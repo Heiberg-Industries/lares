@@ -334,6 +334,17 @@ def _normal_hba(subnet: str, version: int = _NORMAL_POLICY_VERSION) -> bytes:
     return "\n".join(lines).encode("ascii")
 
 
+# Set only by an update's admission, and so only inherited by what that update runs. While it is set,
+# a server still on the previous rules (version 2, exactly as that version wrote them) counts as valid,
+# so the update can run its checks, its backup and its confirmation before anything is changed. The
+# move itself is `upgrade-policy`, which update.sh calls only after those gates.
+_PREVIOUS_POLICY_ENV = "LARES_MAINTENANCE_PREVIOUS_POLICY_OK"
+
+
+def _accepted_policy_versions() -> tuple[int, ...]:
+    return (2, _NORMAL_POLICY_VERSION) if os.environ.get(_PREVIOUS_POLICY_ENV) == "1" else (_NORMAL_POLICY_VERSION,)
+
+
 def _read_custody_file(directory_fd: int, name: str, mode: int, uid: int, maximum_size: int = 4096) -> bytes:
     info = _file_at(directory_fd, name, mode, uid, maximum_size=maximum_size)
     fd = os.open(name, os.O_RDONLY | os.O_NONBLOCK | getattr(os, "O_NOFOLLOW", 0), dir_fd=directory_fd)
@@ -913,35 +924,20 @@ def _acquire_normal_lease(prefix: Path, uid: int, operation: str) -> None:
         if not _same_file(gate_info, os.fstat(gate_fd)) or not _same_file(
                 gate_info, _file_at(by_name["admission"], "service-gate.lock", 0o444, uid)):
             raise ValueError("maintenance service gate changed while locking")
-        def take_run_lock() -> int:
-            fd = _open_run_lock(by_name["custody"], uid)
-            try:
-                fcntl.flock(fd, (fcntl.LOCK_EX if operation == "update" else fcntl.LOCK_SH) | fcntl.LOCK_NB)
-            except BlockingIOError as error:
-                os.close(fd)
-                raise MaintenanceRunBusy(
-                    "another maintenance run is still going (an update cannot run beside an update, a backup, "
-                    "a restore, a rollback, the installer or an agent or budget command); wait until it has "
-                    "finished, then run this again") from error
-            except BaseException:
-                os.close(fd)
-                raise
-            return fd
-
-        if operation == "update":
-            # Alone on the run lock first, so nothing else is reading the rules while they are replaced.
-            run_fd = take_run_lock()
-            if _upgrade_normal_policy(by_name, uid):
-                print("update: this server's database access rules were moved to the current version "
-                      "(they now admit the read-only diagnostic login).", file=sys.stderr)
         receipt = validate(str(prefix))
         if receipt["installationId"] != _read_fd(
                 by_name["admission"], prefix / "var/lib/lares-maintenance/admission", infos["admission"], uid
         )["installationId"]:
             raise ValueError("maintenance receipt changed during admission")
         _assert_namespace_paths(prefix, by_name, infos, uid)
-        if run_fd < 0:
-            run_fd = take_run_lock()
+        run_fd = _open_run_lock(by_name["custody"], uid)
+        try:
+            fcntl.flock(run_fd, (fcntl.LOCK_EX if operation == "update" else fcntl.LOCK_SH) | fcntl.LOCK_NB)
+        except BlockingIOError as error:
+            raise MaintenanceRunBusy(
+                "another maintenance run is still going (an update cannot run beside an update, a backup, "
+                "a restore, a rollback, the installer or an agent or budget command); wait until it has "
+                "finished, then run this again") from error
         if {_LEASE_FD, _RUN_FD} & {command_fd, gate_fd, run_fd}:
             raise ValueError("reserved maintenance descriptor collided")
         os.dup2(gate_fd, _LEASE_FD, inheritable=True)
@@ -1068,6 +1064,8 @@ def _run_normal(prefix: str, operation: str, args: list[str], *, test_owner: boo
     target = Path(prefix)
     if not target.is_absolute() or ".." in target.parts:
         raise ValueError("installation prefix must be absolute and normalized")
+    if operation == "update":
+        os.environ[_PREVIOUS_POLICY_ENV] = "1"
     try:
         os.fstat(_LEASE_FD)
     except OSError:
@@ -1081,6 +1079,41 @@ def _run_normal(prefix: str, operation: str, args: list[str], *, test_owner: boo
     env = os.environ.copy()
     env["LARES_MAINTENANCE_ADMITTED"] = "1"
     os.execve("/bin/bash", ["bash", str(script), *args], env)
+
+
+def _upgrade_policy_held(prefix: str, *, test_owner: bool) -> bool:
+    """`upgrade-policy`: called by update.sh once its gates are passed, under the update's own lease."""
+    uid = _normal_uid(test_owner)
+    target = Path(prefix)
+    if not target.is_absolute() or ".." in target.parts:
+        raise ValueError("installation prefix must be absolute and normalized")
+    if os.environ.get(_PREVIOUS_POLICY_ENV) != "1":
+        raise ValueError("the policy is moved only by an admitted update")
+    try:
+        os.fstat(_RUN_FD)
+    except OSError as error:
+        raise ValueError("the policy is moved only while the update holds the run lock") from error
+    fds, by_name, infos = _open_namespace(target, uid)
+    command_fd = -1
+    locked_command = False
+    try:
+        command_fd, _ = _open_fixed_file(by_name["custody"], "command.lock", 0o600, uid, writable=True)
+        _lock_with_deadline(command_fd, fcntl.LOCK_EX, "maintenance admission")
+        locked_command = True
+        _assert_inherited_lease(target, by_name, uid, test_owner=test_owner)
+        validate(str(target))
+        changed = _upgrade_normal_policy(by_name, uid)
+        os.environ.pop(_PREVIOUS_POLICY_ENV, None)
+        validate(str(target))
+        _assert_namespace_paths(target, by_name, infos, uid)
+        return changed
+    finally:
+        if locked_command:
+            fcntl.flock(command_fd, fcntl.LOCK_UN)
+        if command_fd >= 0:
+            os.close(command_fd)
+        for fd in reversed(fds):
+            os.close(fd)
 
 
 def _assert_normal_held(prefix: str, operation: str, *, test_owner: bool) -> None:
@@ -1140,7 +1173,7 @@ def validate(prefix: str | Path, subnet: str | None = None) -> dict[str, object]
         required = {"version", "installationId", "epoch", "normalPolicyVersion", "databaseSubnet", "hbaSha256", "complete"}
         if (set(receipt) != required or type(receipt["version"]) is not int or receipt["version"] != 1 or
                 type(receipt["epoch"]) is not int or receipt["epoch"] != 1 or
-                type(receipt["normalPolicyVersion"]) is not int or receipt["normalPolicyVersion"] != _NORMAL_POLICY_VERSION or
+                type(receipt["normalPolicyVersion"]) is not int or receipt["normalPolicyVersion"] not in _accepted_policy_versions() or
                 type(receipt["complete"]) is not bool or receipt["complete"] is not True or
                 not isinstance(receipt["databaseSubnet"], str) or not isinstance(receipt["hbaSha256"], str) or
                 not re.fullmatch(r"[0-9a-f]{64}", receipt["hbaSha256"])):
@@ -1151,7 +1184,7 @@ def validate(prefix: str | Path, subnet: str | None = None) -> dict[str, object]
             normalized_subnet = str(ipaddress.ip_network(receipt["databaseSubnet"], strict=True))
         except (ValueError, TypeError, AttributeError) as error:
             raise ValueError("maintenance preparation identity or subnet is invalid") from error
-        approved_hba = _normal_hba(receipt["databaseSubnet"])
+        approved_hba = _normal_hba(receipt["databaseSubnet"], receipt["normalPolicyVersion"])
         if (receipt["hbaSha256"] != hashlib.sha256(hba).hexdigest() or hba != approved_hba or
                 receipt["databaseSubnet"] != normalized_subnet):
             raise ValueError("maintenance preparation receipt does not match the normal policy")
@@ -1294,6 +1327,8 @@ def main(argv: list[str]) -> int:
             if len(argv) < 5 or argv[3] != "--":
                 raise BesideUpdateUsage("usage: beside-update <absolute prefix> -- <program> [arguments]")
             _run_beside_update(argv[2], argv[4:])
+        elif len(argv) in (3, 4) and argv[1] == "upgrade-policy" and (len(argv) == 3 or argv[3] == "--test-owner"):
+            print("upgraded" if _upgrade_policy_held(argv[2], test_owner=len(argv) == 4) else "unchanged")
         elif len(argv) in (4, 5) and argv[1] == "assert-normal-held":
             test_owner = len(argv) == 5 and argv[4] == "--test-owner"
             if len(argv) == 5 and not test_owner:

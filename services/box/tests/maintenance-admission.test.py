@@ -1178,9 +1178,8 @@ while [ ! -e "$MARK.release" ]; do sleep 0.01; done
         with self.assertRaisesRegex(ValueError, "cannot upgrade"):
             self._upgrade(prefix)
 
-    def test_only_update_admission_upgrades_and_it_does_it_before_checking_custody(self) -> None:
+    def test_an_update_that_stops_before_its_gates_pass_leaves_version_2_untouched(self) -> None:
         prefix, installed = self._installed_bundle()
-        # Put this installed server back on version 2.
         subnet = "172.30.0.0/24"
         receipt_path = prefix / "var/lib/lares-maintenance/custody/preparation.json"
         auth_path = prefix / "var/lib/lares-maintenance/postgres-auth/pg_hba.conf"
@@ -1190,25 +1189,51 @@ while [ ! -e "$MARK.release" ]; do sleep 0.01; done
         value["hbaSha256"] = hashlib.sha256(old).hexdigest()
         auth_path.write_bytes(old)
         receipt_path.write_text(json.dumps(value, sort_keys=True, separators=(",", ":")) + "\n", encoding="ascii")
-        for name, operation in (("backup.sh", "backup"), ("update.sh", "update")):
-            (installed / name).write_text(f"""#!/bin/bash
+        untouched = (old, receipt_path.read_bytes())
+        # update.sh stand-in: runs its checks (a backup nested under its lease), then either stops the
+        # way a dry run, a refusal or a declined prompt does, or goes on to move the rules.
+        (installed / "update.sh").write_text("""#!/bin/bash
 set -euo pipefail
-python3 "$(dirname "$0")/maintenance-custody.py" assert-normal-held "$LARES_MAINTENANCE_TEST_PREFIX" {operation} --test-owner
+here="$(dirname "$0")"
+python3 "$here/maintenance-custody.py" assert-normal-held "$LARES_MAINTENANCE_TEST_PREFIX" update --test-owner
+python3 "$here/maintenance-custody.py" run-normal "$LARES_MAINTENANCE_TEST_PREFIX" backup --test-owner --
+[ "${STOP_BEFORE_THE_SWITCH:-}" != 1 ] || exit 0
+python3 "$here/maintenance-custody.py" upgrade-policy "$LARES_MAINTENANCE_TEST_PREFIX" --test-owner
 """, encoding="utf8")
-            (installed / name).chmod(0o750)
+        (installed / "update.sh").chmod(0o750)
+        (installed / "backup.sh").write_text("""#!/bin/bash
+set -euo pipefail
+python3 "$(dirname "$0")/maintenance-custody.py" assert-normal-held "$LARES_MAINTENANCE_TEST_PREFIX" backup --test-owner
+""", encoding="utf8")
+        (installed / "backup.sh").chmod(0o750)
 
-        def run(operation: str) -> subprocess.CompletedProcess[str]:
+        def run(operation: str, **extra: str) -> subprocess.CompletedProcess[str]:
             return subprocess.run(["python3", str(installed / "maintenance-custody.py"), "run-normal",
                                    str(prefix), operation, "--test-owner", "--"],
-                                  env=self._test_env(prefix), text=True, capture_output=True, timeout=10)
+                                  env=self._test_env(prefix, **extra), text=True, capture_output=True, timeout=10)
 
-        refused = run("backup")
-        self.assertNotEqual(refused.returncode, 0, "a backup must not move the server to new rules")
-        self.assertEqual(auth_path.read_bytes(), old)
-        admitted = run("update")
-        self.assertEqual(admitted.returncode, 0, admitted.stdout + admitted.stderr)
+        # A backup run on its own, outside an update, still refuses a version 2 server.
+        self.assertNotEqual(run("backup").returncode, 0)
+        self.assertEqual((auth_path.read_bytes(), receipt_path.read_bytes()), untouched)
+        # An update that ends before the switch (dry run, refused backup proof, declined prompt) changes nothing,
+        # even though its own checks and a nested backup ran against the version 2 server.
+        stopped = run("update", STOP_BEFORE_THE_SWITCH="1")
+        self.assertEqual(stopped.returncode, 0, stopped.stdout + stopped.stderr)
+        self.assertEqual((auth_path.read_bytes(), receipt_path.read_bytes()), untouched)
+        # An update that reaches the switch moves it, and afterwards every command accepts the server.
+        moved = run("update")
+        self.assertEqual(moved.returncode, 0, moved.stdout + moved.stderr)
         self.assertEqual(auth_path.read_bytes(), custody._normal_hba(subnet))
+        self.assertEqual(custody.validate(prefix)["normalPolicyVersion"], 3)
         self.assertEqual(run("backup").returncode, 0)
+
+    def test_the_policy_is_moved_only_by_an_admitted_update(self) -> None:
+        prefix, installed = self._installed_bundle()
+        refused = subprocess.run(["python3", str(installed / "maintenance-custody.py"), "upgrade-policy",
+                                  str(prefix), "--test-owner"], env=self._test_env(prefix), text=True,
+                                 capture_output=True, timeout=10)
+        self.assertNotEqual(refused.returncode, 0)
+        self.assertIn("admitted update", refused.stderr)
 
     def test_receipt_requires_exact_types_and_no_unknown_or_duplicate_fields(self) -> None:
         fresh = self.root / "strict-receipt"

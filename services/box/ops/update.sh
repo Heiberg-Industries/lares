@@ -1212,6 +1212,21 @@ fi
 
 # --- 10. the switch — the first moment anything changes -------------------------------------
 # undo: $OPS_DIR/rollback.sh, which puts back exactly the digests written down in step 7.
+# A server prepared by an earlier release keeps its previous database access rules until here: the
+# dry run, the backup proof, the confirmation, the backup, the pull and the migrations are all behind
+# us, so a refused or unfinished update has changed nothing about them. Only now are they moved (and
+# only an admitted update can move them: maintenance-custody.py).
+POLICY_MOVED=unchanged
+if [ "$MAINTENANCE_TEST_OWNER" = 1 ]; then
+  POLICY_MOVED=$(python3 "$HERE/maintenance-custody.py" upgrade-policy "$ADMISSION_PREFIX" --test-owner) || POLICY_MOVED=failed
+else
+  POLICY_MOVED=$(python3 "$HERE/maintenance-custody.py" upgrade-policy "$ADMISSION_PREFIX") || POLICY_MOVED=failed
+fi
+if [ "$POLICY_MOVED" = failed ]; then
+  close_record failed "the database access rules could not be moved to this release's version"
+  echo "update: the database access rules could not be moved to this release's version, so nothing was switched. Run the same update again." >&2
+  exit "$EX_FAILED"
+fi
 echo "update: starting the new images."
 if ! docker compose ${COMPOSE_ARGS[@]+"${COMPOSE_ARGS[@]}"} up -d; then
   close_record failed "the new images could not be started"
@@ -1220,13 +1235,15 @@ if ! docker compose ${COMPOSE_ARGS[@]+"${COMPOSE_ARGS[@]}"} up -d; then
   exit "$EX_FAILED"
 fi
 
-# The database's access rules may have been replaced at admission (maintenance-custody.py moves an
-# older server to the current rules). A database that was not recreated by the step above reads
-# them again only when told to; one that was recreated already has them. Telling it is harmless.
-if ! LARES_OPERATOR_PASSWORD_FILE="$OPERATOR_PASSWORD_FILE" PGPORT="$UPDATE_PGPORT" OPERATOR_DB_TIMEOUT="$STATUS_TIMEOUT" \
-    operator_db_run ${COMPOSE_ARGS[@]+"${COMPOSE_ARGS[@]}"} -- \
-    psql -U lares_operator -d "$PG_DATABASE" -tAc "SELECT pg_reload_conf()" >/dev/null 2>&1; then
-  echo "update: I could not tell the database to read its access rules again. If 'sudo lares db' is refused, restart the database: docker compose restart db" >&2
+# The access rules were moved to this release's version above, before the switch. A database that
+# was not recreated by the step above reads them again only when told to; one that was recreated
+# already has them.
+if [ "$POLICY_MOVED" = upgraded ]; then
+  if ! LARES_OPERATOR_PASSWORD_FILE="$OPERATOR_PASSWORD_FILE" PGPORT="$UPDATE_PGPORT" OPERATOR_DB_TIMEOUT="$STATUS_TIMEOUT" \
+      operator_db_run ${COMPOSE_ARGS[@]+"${COMPOSE_ARGS[@]}"} -- \
+      psql -U lares_operator -d "$PG_DATABASE" -tAc "SELECT pg_reload_conf()" >/dev/null 2>&1; then
+    echo "update: I could not tell the database to read its access rules again. If 'sudo lares db' is refused, restart the database." >&2
+  fi
 fi
 
 # --- 11. did they come up? ------------------------------------------------------------------
