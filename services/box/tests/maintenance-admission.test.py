@@ -1278,6 +1278,23 @@ python3 "$here/maintenance-custody.py" downgrade-policy "$LARES_MAINTENANCE_TEST
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual((auth_path.read_bytes(), receipt_path.read_bytes()), untouched)
 
+    def test_the_restore_policy_operation_puts_version_2_back_for_the_old_release(self) -> None:
+        prefix, installed = self._installed_bundle()
+        auth_path = prefix / "var/lib/lares-maintenance/postgres-auth/pg_hba.conf"
+        self.assertIn(b"lares_diagnostic", auth_path.read_bytes())
+        result = subprocess.run(["python3", str(installed / "maintenance-custody.py"), "run-normal",
+                                 str(prefix), "restore-policy", "--test-owner", "--", str(prefix), "--test-owner"],
+                                env=self._test_env(prefix), text=True, capture_output=True, timeout=10)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(auth_path.read_bytes(), custody._normal_hba("172.30.0.0/24", 2))
+        receipt = json.loads((prefix / "var/lib/lares-maintenance/custody/preparation.json").read_text("ascii"))
+        self.assertEqual(receipt["normalPolicyVersion"], 2)
+        # Run again: nothing left to put back, and nothing changes.
+        again = subprocess.run(["python3", str(installed / "maintenance-custody.py"), "run-normal",
+                                str(prefix), "restore-policy", "--test-owner", "--", str(prefix), "--test-owner"],
+                               env=self._test_env(prefix), text=True, capture_output=True, timeout=10)
+        self.assertNotEqual(again.returncode, 0, "a server on version 2 is not valid for the new release's own admission")
+
     def test_the_policy_is_moved_only_by_an_admitted_update(self) -> None:
         prefix, installed = self._installed_bundle()
         refused = subprocess.run(["python3", str(installed / "maintenance-custody.py"), "upgrade-policy",

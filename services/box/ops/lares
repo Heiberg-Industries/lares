@@ -113,6 +113,18 @@ export LARES_PREFIX="$PREFIX"
 # update.sh and rollback.sh read the installation's compose file from here.
 export DB_COMPOSE_DIR="${DB_COMPOSE_DIR:-$ROOT}"
 
+# The new release's access rules version is moved by update.sh just before it switches the images.
+# If a later step of `lares update` fails, before the new release is current, the release that still
+# is current may only read the previous version: put it back, when that release reads version 2.
+put_policy_back_for_old_release() {
+  local old_release="$1" old_version
+  [ -n "$old_release" ] || return 0
+  old_version=$(sed -n 's/^_NORMAL_POLICY_VERSION = \([0-9][0-9]*\)$/\1/p' "$ROOT/releases/$old_release/services/box/ops/maintenance-custody.py" 2>/dev/null | head -1) || old_version=""
+  [ "$old_version" = 2 ] || return 0
+  python3 "$new/services/box/ops/maintenance-custody.py" run-normal "$PREFIX" restore-policy -- "$PREFIX" >/dev/null 2>&1 \
+    || printf 'lares: I could not put the database access rules back to the version %s reads, so its maintenance commands may refuse this server. Run lares update again with the same release to finish.\n' "$old_release" >&2
+}
+
 cmd_update() {
   local name="" file="" extra=() fetch=() new on code dry=0 prune=()
   while [ "$#" -gt 0 ]; do
@@ -157,12 +169,18 @@ cmd_update() {
   code=0
   bash "$new/services/box/ops/install.sh" --yes --release "$new/release.json" || code=$?
   if [ "$code" -ne 0 ]; then
+    put_policy_back_for_old_release "$on"
     printf 'lares: the images were updated but refreshing the keeper and its settings stopped (exit %s). This server is still marked as %s; run lares update again with the same release to finish.\n' "$code" "${on:-the previous release}" >&2
     exit "$code"
   fi
 
   # Confirm the installed recovery programs before marking the release current.
-  bash "$new/services/box/ops/refresh-recovery.sh" --prefix "$PREFIX" --check
+  code=0
+  bash "$new/services/box/ops/refresh-recovery.sh" --prefix "$PREFIX" --check || code=$?
+  if [ "$code" -ne 0 ]; then
+    put_policy_back_for_old_release "$on"
+    exit "$code"
+  fi
 
   if [ -n "$on" ] && [ "$on" != "$name" ]; then ln -sfn "releases/$on" "$ROOT/previous"; fi
   ln -sfn "releases/$name" "$CUR"

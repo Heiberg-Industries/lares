@@ -38,6 +38,7 @@ _NORMAL_OPERATIONS = {
     "update": "update.sh",
     "rollback": "rollback.sh",
     "restore": "restore.sh",
+    "restore-policy": "restore-policy.sh",
 }
 
 

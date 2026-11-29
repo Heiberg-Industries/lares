@@ -491,17 +491,9 @@ if [ -n "$MISSING" ]; then
   exit "$EX_FAILED"
 fi
 
-# --- 10. write down that this happened ---------------------------------------------------------
-# undo: none. This is what stops a second rollback from walking further back.
-DETAIL=$(printf '%s' "put back the images recorded before release $TO_RELEASE; the database was not touched" | cut -c1-400)
-if ! recorder finish "$UPDATE_ID" rolled-back "$DETAIL"; then
-  echo "rollback: the previous images are running, and I could not write that down (record id $UPDATE_ID). Until that row says rolled-back, this command will offer to do the same thing again." >&2
-  exit "$EX_FAILED"
-fi
-
-echo "rollback: the images that were running before release $TO_RELEASE are back."
-echo "rollback: the database was not touched, and nothing has been restored. If this installation now behaves as though it cannot read its own data, that is a migration the older software does not know about: restore the backup taken before that update (docs/runbooks/export-and-teardown.md)."
-# The release that becomes current next may only read the previous database access rules version.
+# --- 9b. the release that becomes current next may only read the previous access rules version ---
+# Done before the record below says rolled-back, so a failure here can be retried: the record still
+# offers the rollback again, and the images are already back.
 # `lares rollback` names its folder; the version it reads is written in its own custody program.
 PREVIOUS_POLICY=""
 if [ -n "${LARES_PREVIOUS_RELEASE_DIR:-}" ]; then
@@ -517,4 +509,14 @@ if [ "$PREVIOUS_POLICY" = 2 ]; then
     exit "$EX_FAILED"
   }
 fi
+# --- 10. write down that this happened ---------------------------------------------------------
+# undo: none. This is what stops a second rollback from walking further back.
+DETAIL=$(printf '%s' "put back the images recorded before release $TO_RELEASE; the database was not touched" | cut -c1-400)
+if ! recorder finish "$UPDATE_ID" rolled-back "$DETAIL"; then
+  echo "rollback: the previous images are running, and I could not write that down (record id $UPDATE_ID). Until that row says rolled-back, this command will offer to do the same thing again." >&2
+  exit "$EX_FAILED"
+fi
+
+echo "rollback: the images that were running before release $TO_RELEASE are back."
+echo "rollback: the database was not touched, and nothing has been restored. If this installation now behaves as though it cannot read its own data, that is a migration the older software does not know about: restore the backup taken before that update (docs/runbooks/export-and-teardown.md)."
 echo "rollback: that was the one step back this command has. To move again, $OPS_DIR/update.sh with a release file."
