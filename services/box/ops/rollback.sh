@@ -515,6 +515,14 @@ if [ "$PREVIOUS_POLICY" = 2 ]; then
     echo "rollback: I could not put the database access rules back to the version the previous release reads, so it would refuse this server. The release marked current has not been changed. Run the rollback again to finish." >&2
     exit "$EX_FAILED"
   }
+  # The database already loaded the newer rules; make it read the restored ones and wait for t.
+  RELOAD_ANSWER=$(LARES_OPERATOR_PASSWORD_FILE="$OPERATOR_PASSWORD_FILE" PGPORT="$ROLLBACK_PGPORT" OPERATOR_DB_TIMEOUT=20 \
+    operator_db_run ${COMPOSE_ARGS[@]+"${COMPOSE_ARGS[@]}"} -- \
+    psql -U lares_operator -d "$PG_DATABASE" -tAc "SELECT pg_reload_conf()" 2>/dev/null) || RELOAD_ANSWER=""
+  if [ "$(printf '%s' "$RELOAD_ANSWER" | tr -d '\r[:space:]')" != t ]; then
+    echo "rollback: the access rules were put back, but I could not make the database read them. The release marked current has not been changed. Run the rollback again to finish." >&2
+    exit "$EX_FAILED"
+  fi
 fi
 # --- 10. write down that this happened ---------------------------------------------------------
 # undo: none. This is what stops a second rollback from walking further back.

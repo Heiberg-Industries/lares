@@ -117,12 +117,20 @@ export DB_COMPOSE_DIR="${DB_COMPOSE_DIR:-$ROOT}"
 # If a later step of `lares update` fails, before the new release is current, the release that still
 # is current may only read the previous version: put it back, when that release reads version 2.
 put_policy_back_for_old_release() {
-  local old_release="$1" old_version
+  local old_release="$1" old_version reload_answer
   [ -n "$old_release" ] || return 0
   old_version=$(sed -n 's/^_NORMAL_POLICY_VERSION = \([0-9][0-9]*\)$/\1/p' "$ROOT/releases/$old_release/services/box/ops/maintenance-custody.py" 2>/dev/null | head -1) || old_version=""
   [ "$old_version" = 2 ] || return 0
-  python3 "$new/services/box/ops/maintenance-custody.py" run-normal "$PREFIX" restore-policy -- "$PREFIX" >/dev/null 2>&1 \
-    || printf 'lares: I could not put the database access rules back to the version %s reads, so its maintenance commands may refuse this server. Run lares update again with the same release to finish.\n' "$old_release" >&2
+  if python3 "$new/services/box/ops/maintenance-custody.py" run-normal "$PREFIX" restore-policy -- "$PREFIX" >/dev/null 2>&1; then
+    # The database already loaded the newer rules; make it read the restored ones and wait for t.
+    # shellcheck source=engine-run.sh
+    . "$OPS/engine-run.sh"
+    reload_answer=$(operator_db_run -f "$DB_COMPOSE_DIR/compose.yaml" -- psql -X -qAt -U lares_operator -d "${PGDATABASE:-lares_state}" -c "SELECT pg_reload_conf()" </dev/null 2>/dev/null) || reload_answer=""
+    [ "$(printf '%s' "$reload_answer" | tr -d '\r[:space:]')" = t ] \
+      || printf 'lares: the access rules were put back, but I could not confirm that the database now reads them. Restart the database to be sure.\n' >&2
+  else
+    printf 'lares: I could not put the database access rules back to the version %s reads, so its maintenance commands may refuse this server. Run lares update again with the same release to finish.\n' "$old_release" >&2
+  fi
 }
 
 cmd_update() {
