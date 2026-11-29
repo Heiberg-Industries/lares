@@ -1252,7 +1252,7 @@ fi
 # The access rules were moved to this release's version above, before the switch. A database that
 # was not recreated by the step above reads them again only when told to; one that was recreated
 # already has them.
-if [ "$POLICY_MOVED" = upgraded ]; then
+if [ "$POLICY_MOVED" = upgraded ] || [ "$POLICY_MOVED" = reload-owed ]; then
   # A database that was just recreated may need a moment before it answers.
   RELOADED=0
   for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do
@@ -1269,9 +1269,14 @@ if [ "$POLICY_MOVED" = upgraded ]; then
     exit "$EX_FAILED"
   fi
   if [ "$MAINTENANCE_TEST_OWNER" = 1 ]; then
-    python3 "$HERE/maintenance-custody.py" policy-reloaded "$ADMISSION_PREFIX" --test-owner >/dev/null || true
+    python3 "$HERE/maintenance-custody.py" policy-reloaded "$ADMISSION_PREFIX" --test-owner >/dev/null || RELOADED=0
   else
-    python3 "$HERE/maintenance-custody.py" policy-reloaded "$ADMISSION_PREFIX" >/dev/null || true
+    python3 "$HERE/maintenance-custody.py" policy-reloaded "$ADMISSION_PREFIX" >/dev/null || RELOADED=0
+  fi
+  if [ "$RELOADED" -ne 1 ]; then
+    close_record failed "the note that the database was told to read its access rules could not be cleared"
+    echo "update: I could not clear the note that the database was told to read its access rules. Run the same update again." >&2
+    exit "$EX_FAILED"
   fi
 fi
 

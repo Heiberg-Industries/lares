@@ -1384,7 +1384,7 @@ python3 "$here/maintenance-custody.py" downgrade-policy "$LARES_MAINTENANCE_TEST
             self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         # First run moved it and was killed before the reload; the second still owed the reload and did
         # it; the third had nothing left to do.
-        self.assertEqual(out.read_text().split(), ["upgraded", "upgraded", "unchanged"])
+        self.assertEqual(out.read_text().split(), ["upgraded", "reload-owed", "unchanged"])
 
     def test_the_policy_is_moved_only_by_an_admitted_update(self) -> None:
         prefix, installed = self._installed_bundle()

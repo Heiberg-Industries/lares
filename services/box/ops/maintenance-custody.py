@@ -1138,7 +1138,7 @@ def _run_normal(prefix: str, operation: str, args: list[str], *, test_owner: boo
     os.execve("/bin/bash", ["bash", str(script), *args], env)
 
 
-def _upgrade_policy_held(prefix: str, *, test_owner: bool) -> bool:
+def _upgrade_policy_held(prefix: str, *, test_owner: bool) -> str:
     """`upgrade-policy`: called by update.sh once its gates are passed, under the update's own lease."""
     uid = _normal_uid(test_owner)
     target = Path(prefix)
@@ -1167,7 +1167,7 @@ def _upgrade_policy_held(prefix: str, *, test_owner: bool) -> bool:
                 _write_exclusive_at(by_name["custody"], _RELOAD_PENDING, b"", 0o600, uid)
             except FileExistsError:
                 pass
-        owed = changed
+        owed = False
         try:
             _file_at(by_name["custody"], _RELOAD_PENDING, 0o600, uid, maximum_size=0)
             owed = True
@@ -1176,7 +1176,7 @@ def _upgrade_policy_held(prefix: str, *, test_owner: bool) -> bool:
         os.environ.pop(_PREVIOUS_POLICY_ENV, None)
         validate(str(target))
         _assert_namespace_paths(target, by_name, infos, uid)
-        return owed
+        return "upgraded" if changed else ("reload-owed" if owed else "unchanged")
     finally:
         if locked_command:
             fcntl.flock(command_fd, fcntl.LOCK_UN)
@@ -1474,7 +1474,7 @@ def main(argv: list[str]) -> int:
                 raise BesideUpdateUsage("usage: beside-update <absolute prefix> -- <program> [arguments]")
             _run_beside_update(argv[2], argv[4:])
         elif len(argv) in (3, 4) and argv[1] == "upgrade-policy" and (len(argv) == 3 or argv[3] == "--test-owner"):
-            print("upgraded" if _upgrade_policy_held(argv[2], test_owner=len(argv) == 4) else "unchanged")
+            print(_upgrade_policy_held(argv[2], test_owner=len(argv) == 4))
         elif len(argv) in (3, 4) and argv[1] == "policy-reloaded" and (len(argv) == 3 or argv[3] == "--test-owner"):
             _policy_reloaded(argv[2], test_owner=len(argv) == 4)
         elif len(argv) in (3, 4) and argv[1] == "downgrade-policy" and (len(argv) == 3 or argv[3] == "--test-owner"):
