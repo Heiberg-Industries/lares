@@ -1253,10 +1253,20 @@ fi
 # was not recreated by the step above reads them again only when told to; one that was recreated
 # already has them.
 if [ "$POLICY_MOVED" = upgraded ]; then
-  if ! LARES_OPERATOR_PASSWORD_FILE="$OPERATOR_PASSWORD_FILE" PGPORT="$UPDATE_PGPORT" OPERATOR_DB_TIMEOUT="$STATUS_TIMEOUT" \
-      operator_db_run ${COMPOSE_ARGS[@]+"${COMPOSE_ARGS[@]}"} -- \
-      psql -U lares_operator -d "$PG_DATABASE" -tAc "SELECT pg_reload_conf()" >/dev/null 2>&1; then
-    echo "update: I could not tell the database to read its access rules again. If 'sudo lares db' is refused, restart the database." >&2
+  # A database that was just recreated may need a moment before it answers.
+  RELOADED=0
+  for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do
+    if LARES_OPERATOR_PASSWORD_FILE="$OPERATOR_PASSWORD_FILE" PGPORT="$UPDATE_PGPORT" OPERATOR_DB_TIMEOUT="$STATUS_TIMEOUT" \
+        operator_db_run ${COMPOSE_ARGS[@]+"${COMPOSE_ARGS[@]}"} -- \
+        psql -U lares_operator -d "$PG_DATABASE" -tAc "SELECT pg_reload_conf()" >/dev/null 2>&1; then
+      RELOADED=1; break
+    fi
+    sleep 2
+  done
+  if [ "$RELOADED" -ne 1 ]; then
+    close_record failed "the database could not be told to read its access rules again"
+    echo "update: the database could not be told to read its access rules again, so I put them back and stopped. Run the same update again." >&2
+    exit "$EX_FAILED"
   fi
 fi
 

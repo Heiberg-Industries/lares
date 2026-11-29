@@ -1191,6 +1191,14 @@ def _downgrade_policy_held(prefix: str, *, test_owner: bool) -> bool:
         _lock_with_deadline(command_fd, fcntl.LOCK_EX, "maintenance admission")
         locked_command = True
         _assert_inherited_lease(target, by_name, uid, test_owner=test_owner)
+        # A restore or a backup beside this run would see the rules change under it: take the run
+        # lock exclusively (an update already holds it so), or say another run is going.
+        try:
+            fcntl.flock(_RUN_FD, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as error:
+            raise MaintenanceRunBusy(
+                "another maintenance run is still going (a restore or a backup); wait until it has "
+                "finished, then run this again") from error
         changed = _downgrade_normal_policy(by_name, uid)
         _assert_namespace_paths(target, by_name, infos, uid)
         return changed

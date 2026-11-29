@@ -1350,6 +1350,25 @@ python3 "$here/maintenance-custody.py" downgrade-policy "$LARES_MAINTENANCE_TEST
         with self.assertRaisesRegex(ValueError, "incomplete or unsupported"):
             custody.validate(prefix)
 
+    def test_putting_the_rules_back_waits_for_a_run_that_is_reading_them(self) -> None:
+        prefix, installed = self._installed_bundle()
+        auth_path = prefix / "var/lib/lares-maintenance/postgres-auth/pg_hba.conf"
+        before = auth_path.read_bytes()
+        reader = os.open(prefix / "var/lib/lares-maintenance/custody" / custody._RUN_LOCK, os.O_RDWR)
+        try:
+            fcntl.flock(reader, fcntl.LOCK_SH)  # a restore or a backup in progress
+            blocked = self._run_op(prefix, installed, "rollback",
+                                   'python3 "$here/maintenance-custody.py" downgrade-policy "$LARES_MAINTENANCE_TEST_PREFIX" --test-owner\n')
+            self.assertNotEqual(blocked.returncode, 0)
+            self.assertIn("another maintenance run", blocked.stderr)
+            self.assertEqual(auth_path.read_bytes(), before)
+        finally:
+            os.close(reader)
+        free = self._run_op(prefix, installed, "rollback",
+                            'python3 "$here/maintenance-custody.py" downgrade-policy "$LARES_MAINTENANCE_TEST_PREFIX" --test-owner\n')
+        self.assertEqual(free.returncode, 0, free.stdout + free.stderr)
+        self.assertEqual(auth_path.read_bytes(), custody._normal_hba("172.30.0.0/24", 2))
+
     def test_the_policy_is_moved_only_by_an_admitted_update(self) -> None:
         prefix, installed = self._installed_bundle()
         refused = subprocess.run(["python3", str(installed / "maintenance-custody.py"), "upgrade-policy",
