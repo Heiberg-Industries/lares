@@ -399,6 +399,14 @@ def _upgrade_normal_policy(by_name: dict[str, int], uid: int) -> bool:
     if type(version) is not int:
         raise ValueError("maintenance preparation receipt is incomplete or unsupported")
     if version == _NORMAL_POLICY_VERSION:
+        # A rollback that stopped half-way leaves version 3's receipt beside version 2's rules.
+        subnet = receipt.get("databaseSubnet")
+        if isinstance(subnet, str) and isinstance(receipt.get("installationId"), str):
+            old, new = _normal_hba(subnet, 2), _normal_hba(subnet)
+            if (receipt.get("hbaSha256") == hashlib.sha256(new).hexdigest() and
+                    _read_custody_file(auth_fd, "pg_hba.conf", 0o644, uid) == old):
+                _replace_file_at(auth_fd, "pg_hba.conf", new, 0o644, uid)
+                return True
         return False
     if version != 2:
         raise ValueError("maintenance preparation receipt is for a policy this release cannot upgrade")
@@ -1105,7 +1113,7 @@ def _run_normal(prefix: str, operation: str, args: list[str], *, test_owner: boo
     target = Path(prefix)
     if not target.is_absolute() or ".." in target.parts:
         raise ValueError("installation prefix must be absolute and normalized")
-    if operation == "update":
+    if operation in ("update", "rollback"):
         os.environ[_PREVIOUS_POLICY_ENV] = "1"
     try:
         os.fstat(_LEASE_FD)
@@ -1256,6 +1264,15 @@ def validate(prefix: str | Path, subnet: str | None = None) -> dict[str, object]
         except (ValueError, TypeError, AttributeError) as error:
             raise ValueError("maintenance preparation identity or subnet is invalid") from error
         approved_hba = _normal_hba(receipt["databaseSubnet"], receipt["normalPolicyVersion"])
+        # While an update or rollback runs, the pair a stopped move leaves behind is also valid: the
+        # rules of one version beside the receipt of the other, the receipt's checksum being its own
+        # version's rules. The same run (upgrade-policy, downgrade-policy) then finishes the move.
+        transitional = (os.environ.get(_PREVIOUS_POLICY_ENV) == "1" and receipt["normalPolicyVersion"] in (2, 3) and
+                        hba == _normal_hba(receipt["databaseSubnet"], 5 - receipt["normalPolicyVersion"]) and
+                        receipt["hbaSha256"] == hashlib.sha256(approved_hba).hexdigest())
+        if transitional:
+            approved_hba = hba
+            receipt = {**receipt, "hbaSha256": hashlib.sha256(hba).hexdigest()}
         if (receipt["hbaSha256"] != hashlib.sha256(hba).hexdigest() or hba != approved_hba or
                 receipt["databaseSubnet"] != normalized_subnet):
             raise ValueError("maintenance preparation receipt does not match the normal policy")

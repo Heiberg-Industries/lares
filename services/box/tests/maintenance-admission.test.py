@@ -1295,6 +1295,55 @@ python3 "$here/maintenance-custody.py" downgrade-policy "$LARES_MAINTENANCE_TEST
                                env=self._test_env(prefix), text=True, capture_output=True, timeout=10)
         self.assertNotEqual(again.returncode, 0, "a server on version 2 is not valid for the new release's own admission")
 
+    def _write_pair(self, prefix: Path, rules_version: int, receipt_version: int) -> tuple[Path, Path]:
+        """The rules of one version beside the receipt of the other, as a stopped move leaves them."""
+        subnet = "172.30.0.0/24"
+        receipt_path = prefix / "var/lib/lares-maintenance/custody/preparation.json"
+        auth_path = prefix / "var/lib/lares-maintenance/postgres-auth/pg_hba.conf"
+        value = json.loads(receipt_path.read_text("ascii"))
+        value["normalPolicyVersion"] = receipt_version
+        value["hbaSha256"] = hashlib.sha256(custody._normal_hba(subnet, receipt_version)).hexdigest()
+        auth_path.write_bytes(custody._normal_hba(subnet, rules_version))
+        receipt_path.write_text(json.dumps(value, sort_keys=True, separators=(",", ":")) + "\n", encoding="ascii")
+        return auth_path, receipt_path
+
+    def _run_op(self, prefix: Path, installed: Path, operation: str, script: str) -> subprocess.CompletedProcess[str]:
+        (installed / f"{operation}.sh").write_text("#!/bin/bash\nset -euo pipefail\nhere=\"$(dirname \"$0\")\"\n" + script, encoding="utf8")
+        (installed / f"{operation}.sh").chmod(0o750)
+        return subprocess.run(["python3", str(installed / "maintenance-custody.py"), "run-normal",
+                               str(prefix), operation, "--test-owner", "--"],
+                              env=self._test_env(prefix), text=True, capture_output=True, timeout=10)
+
+    def test_a_move_stopped_between_its_two_files_is_finished_by_the_next_update(self) -> None:
+        prefix, installed = self._installed_bundle()
+        auth_path, _ = self._write_pair(prefix, rules_version=3, receipt_version=2)
+        with self.assertRaisesRegex(ValueError, "incomplete or unsupported"):
+            custody.validate(prefix)
+        done = self._run_op(prefix, installed, "update",
+                            'python3 "$here/maintenance-custody.py" upgrade-policy "$LARES_MAINTENANCE_TEST_PREFIX" --test-owner\n')
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertEqual(custody.validate(prefix)["normalPolicyVersion"], 3)
+        self.assertEqual(auth_path.read_bytes(), custody._normal_hba("172.30.0.0/24"))
+
+    def test_a_rollback_can_be_run_again_after_it_put_the_rules_back(self) -> None:
+        prefix, installed = self._installed_bundle()
+        # The rollback put version 2 back, then failed to record itself. The retry is admitted by the
+        # release that is still current (version 3's code) and has nothing left to put back.
+        auth_path, _ = self._write_pair(prefix, rules_version=2, receipt_version=2)
+        retry = self._run_op(prefix, installed, "rollback",
+                             'python3 "$here/maintenance-custody.py" downgrade-policy "$LARES_MAINTENANCE_TEST_PREFIX" --test-owner\n')
+        self.assertEqual(retry.returncode, 0, retry.stdout + retry.stderr)
+        self.assertEqual(auth_path.read_bytes(), custody._normal_hba("172.30.0.0/24", 2))
+        # A rollback that stopped between its two files is finished by the retry.
+        auth_path, _ = self._write_pair(prefix, rules_version=2, receipt_version=3)
+        again = self._run_op(prefix, installed, "rollback",
+                             'python3 "$here/maintenance-custody.py" downgrade-policy "$LARES_MAINTENANCE_TEST_PREFIX" --test-owner\n')
+        self.assertEqual(again.returncode, 0, again.stdout + again.stderr)
+        self.assertEqual(json.loads((prefix / "var/lib/lares-maintenance/custody/preparation.json").read_text("ascii"))["normalPolicyVersion"], 2)
+        # Outside an update or a rollback, none of these pairs is accepted.
+        with self.assertRaisesRegex(ValueError, "incomplete or unsupported"):
+            custody.validate(prefix)
+
     def test_the_policy_is_moved_only_by_an_admitted_update(self) -> None:
         prefix, installed = self._installed_bundle()
         refused = subprocess.run(["python3", str(installed / "maintenance-custody.py"), "upgrade-policy",
