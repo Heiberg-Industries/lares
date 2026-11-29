@@ -12,7 +12,7 @@ import type { KeeperConfig } from './config.js';
 import type { DockerBoundary } from './docker.js';
 import type { AgentLifecycle } from './lifecycle.js';
 import { z } from 'zod';
-import type { NotionSyncService } from './sync-service.js';
+import { NOTION_SYNC_NAME, NOTION_SYNC_SERVICE, type NotionSyncService } from './sync-service.js';
 
 function canonical(value: unknown): string {
   const sorted = (v: any): any => Array.isArray(v) ? v.map(sorted) : v && typeof v === 'object'
@@ -90,17 +90,30 @@ export class OwnedCredentialRuntime implements CredentialRuntime {
     const revision = createHash('sha256').update(canonical({ consumers, rows, doors, lifecycle: this.config.lifecycle, inventory: this.config.credentials })).digest('hex');
     return { revision, consumers };
   }
+  /** Host recovery only. True when every consumer is stopped (an owned agent with its own incarnation, or the
+   * managed Notion sync) and at least one of them was created from another image than this release's: that is what
+   * shows an update, and not some other change, moved the inventory digest. */
   async stoppedOnEarlierRelease(consumers: CredentialConsumer[]): Promise<boolean> {
     if (!consumers.length || !this.docker.inspect) return false;
+    let earlier = false;
     for (const c of consumers) {
+      if (c.category === 'managed-service') {
+        if (c.name !== NOTION_SYNC_NAME || !this.sync || !this.docker.serviceInspect) return false;
+        const found = await this.docker.serviceInspect(NOTION_SYNC_SERVICE);
+        if (found?.running) return false;
+        const image = this.config.lifecycle?.services?.notionSyncImage;
+        if (found && image && found.image !== image) earlier = true;
+        continue;
+      }
       if (c.category !== 'owned-agent' || !c.incarnation) return false;
       const row = (await this.pool.query('SELECT applied_definition FROM agent_resources WHERE name=$1', [c.name])).rows[0];
       const role = z.enum(['chief-of-staff', 'creative']).safeParse(row?.applied_definition?.role);
       if (!role.success) return false;
       const runtime = await this.docker.inspect(c.name);
-      if (runtime.running || runtime.incarnation !== c.incarnation || runtime.image === this.config.lifecycle!.imageByRole[role.data]) return false;
+      if (runtime.running || runtime.incarnation !== c.incarnation) return false;
+      if (runtime.image !== this.config.lifecycle!.imageByRole[role.data]) earlier = true;
     }
-    return true;
+    return earlier;
   }
   async quiesce(name: string, incarnation: string) {
     await this.owned(name, incarnation);
