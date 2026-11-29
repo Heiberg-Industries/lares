@@ -1159,20 +1159,18 @@ def _upgrade_policy_held(prefix: str, *, test_owner: bool) -> str:
         locked_command = True
         _assert_inherited_lease(target, by_name, uid, test_owner=test_owner)
         validate(str(target))
-        changed = _upgrade_normal_policy(by_name, uid)
-        if changed:
-            # Owed until the database has been told to read the new rules (`policy-reloaded`), so an
-            # update killed between the move and the reload still reloads when it is run again.
-            try:
-                _write_exclusive_at(by_name["custody"], _RELOAD_PENDING, b"", 0o600, uid)
-            except FileExistsError:
-                pass
+        # The note that a reload is owed is written before anything is moved, so a stop at any point
+        # after the first file changes still leaves it; it is removed again if nothing needed moving.
         owed = False
         try:
             _file_at(by_name["custody"], _RELOAD_PENDING, 0o600, uid, maximum_size=0)
             owed = True
         except FileNotFoundError:
-            pass
+            _write_exclusive_at(by_name["custody"], _RELOAD_PENDING, b"", 0o600, uid)
+        changed = _upgrade_normal_policy(by_name, uid)
+        if not changed and not owed:
+            os.unlink(_RELOAD_PENDING, dir_fd=by_name["custody"])
+            os.fsync(by_name["custody"])
         os.environ.pop(_PREVIOUS_POLICY_ENV, None)
         validate(str(target))
         _assert_namespace_paths(target, by_name, infos, uid)
