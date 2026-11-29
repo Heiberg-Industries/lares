@@ -42,7 +42,24 @@ Commit titles from 4ae92750a1b4439531af1c86a8bf07bf3912c5e2 to 5c56d16e03d9586e8
 
 ## What changed, and what breaks
 
-TO BE WRITTEN BY A PERSON. Replace this paragraph with what changed in plain words, one short paragraph or bullet for each change a person using the release would notice. Then write each breaking change as one sentence in the `breaking` list of the release file, or delete the placeholder line if nothing breaks. The tests refuse to pass while this marker is still in a release file or in these notes.
+- **Background work says where it stands.** Pages that start or depend on work done in the background now show one of: asked for, waiting to be picked up, running, finished (with when), failed (with why) or skipped (with why, and a link to the switch that fixes it). They follow the work by themselves, so no page asks you to reload any more.
+  - **Writing style:** "Re-learn from Sent mail" shows its progress, and says so when Voice Learn is switched off for the agent, no mailbox is chosen, or no model for comparing texts is set. The button now shows real runs; it used to read the wrong record.
+  - **Edit agent:** Apply and Start follow the restart until the agent answers, or say why it failed.
+  - **Outside tools:** "Connected" now means the agent has applied the connection, not only that one was chosen for it.
+  - **Deadlines:** "No unresolved candidates" is told apart from "the mail scanner has not run, is switched off or has no mailbox".
+  - **Agent page, Schedules tab:** each schedule that is on shows its last run and why.
+  - **Reviews:** an approval that is not confirmed yet keeps checking by itself.
+  - **Backups:** unchanged.
+- **The Notion page is simpler.** One sentence at the top says where things stand. Two steps follow: Connect (one field, "Save and check", then "Start using this key"), and which agents may use Notion (one switch each, moved out of the Clipping card). Clipping and People sync sit below, each with its status. Document sync, Notion proposals and Frozen show only when there is something in them. The words Activation, Rollback, Replacement and Discard are gone. The safety rules are unchanged: a key must pass its check before it is used, and a failed switch goes back to the previous key by itself.
+- **Meeting follow-ups is now Meetings, at `/meetings`.** The old address `/meeting-follow-ups` is gone and does not redirect. The page has two parts: where your meeting notes come from (paste the link of a Notion meetings database; this moved here from the Notion page), and the follow-ups, now with the last run's outcome.
+- **The Notion key check works on a fresh install.** It used to always say "unavailable", because the outbound proxy refused the keeper's own request to Notion.
+- **The console address** (General) reaches creative agents too, and defaults to `https://<your domain>` when none is saved.
+- **Every open Slack approval card has an "Open in console" link** to its request on Reviews, when the console address is known.
+- **Chat shows the agent's picture** instead of the Lares mark, for the owner, admins and members who may use that agent.
+- **Smaller fixes:** a teal sign-in panel; Alerts and Alert routing say calmly that alerts are not set up on a standard install; brand and domain lists show one entry per line, and CRM tracks are shown in full to someone who cannot edit them.
+- **Two database files:** `041_schedule_run.sql` (where background work records its outcome) and `042_notion_meetings_lookup.sql` (lets the Meetings page ask the agent to look up a meetings database). `lares update` applies both. No setting changes.
+
+Model prices were last checked on 18 November 2026.
 
 ## Security scan
 

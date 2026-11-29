@@ -26,6 +26,8 @@
     "chiefOfStaff": "006-eve-workflow-beta32-to-beta42-upgrade.sql"
   },
   "breaking": [
-    "TO BE WRITTEN BY A PERSON: replace this line with one sentence for each change an operator updating from the previous release must know, or delete it if there is none."
+    "This is a test release, not a finished rc.15. Use it only on a test server or on an installation whose owner has agreed to test it.",
+    "Update in place from rc.15.test.20 with lares update. It applies two new database files (041_schedule_run.sql and 042_notion_meetings_lookup.sql) and moves every agent to the new software by itself. No setting changes.",
+    "Meeting follow-ups moved to /meetings and the old address /meeting-follow-ups does not redirect, so a bookmark to it stops working."
   ]
 }
