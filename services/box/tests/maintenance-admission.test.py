@@ -1227,6 +1227,57 @@ python3 "$(dirname "$0")/maintenance-custody.py" assert-normal-held "$LARES_MAIN
         self.assertEqual(custody.validate(prefix)["normalPolicyVersion"], 3)
         self.assertEqual(run("backup").returncode, 0)
 
+    def test_a_failed_update_puts_version_2_back_exactly(self) -> None:
+        prefix = self._server_on_policy_v2("put-back")
+        auth_path = prefix / "var/lib/lares-maintenance/postgres-auth/pg_hba.conf"
+        receipt_path = prefix / "var/lib/lares-maintenance/custody/preparation.json"
+        original = (auth_path.read_bytes(), receipt_path.read_bytes())
+        self.assertTrue(self._upgrade(prefix))
+
+        def put_back() -> bool:
+            fds, by_name, _ = custody._open_namespace(prefix, self.owner)
+            try:
+                return custody._downgrade_normal_policy(by_name, self.owner)
+            finally:
+                for fd in reversed(fds):
+                    os.close(fd)
+
+        self.assertTrue(put_back())
+        self.assertEqual((auth_path.read_bytes(), receipt_path.read_bytes()), original)
+        self.assertFalse(put_back(), "putting back twice must change nothing")
+        # Rules that are not exactly version 3's are refused, not repaired.
+        self.assertTrue(self._upgrade(prefix))
+        edited = auth_path.read_bytes().replace(b"172.30.0.1/32", b"0.0.0.0/0")
+        auth_path.write_bytes(edited)
+        with self.assertRaisesRegex(ValueError, "current normal policy"):
+            put_back()
+        self.assertEqual(auth_path.read_bytes(), edited)
+
+    def test_an_update_that_fails_after_the_switch_step_can_put_the_rules_back(self) -> None:
+        prefix, installed = self._installed_bundle()
+        subnet = "172.30.0.0/24"
+        receipt_path = prefix / "var/lib/lares-maintenance/custody/preparation.json"
+        auth_path = prefix / "var/lib/lares-maintenance/postgres-auth/pg_hba.conf"
+        old = custody._normal_hba(subnet, 2)
+        value = json.loads(receipt_path.read_text("ascii"))
+        value["normalPolicyVersion"] = 2
+        value["hbaSha256"] = hashlib.sha256(old).hexdigest()
+        auth_path.write_bytes(old)
+        receipt_path.write_text(json.dumps(value, sort_keys=True, separators=(",", ":")) + "\n", encoding="ascii")
+        untouched = (old, receipt_path.read_bytes())
+        (installed / "update.sh").write_text("""#!/bin/bash
+set -euo pipefail
+here="$(dirname "$0")"
+python3 "$here/maintenance-custody.py" upgrade-policy "$LARES_MAINTENANCE_TEST_PREFIX" --test-owner
+python3 "$here/maintenance-custody.py" downgrade-policy "$LARES_MAINTENANCE_TEST_PREFIX" --test-owner
+""", encoding="utf8")
+        (installed / "update.sh").chmod(0o750)
+        result = subprocess.run(["python3", str(installed / "maintenance-custody.py"), "run-normal",
+                                 str(prefix), "update", "--test-owner", "--"],
+                                env=self._test_env(prefix), text=True, capture_output=True, timeout=10)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual((auth_path.read_bytes(), receipt_path.read_bytes()), untouched)
+
     def test_the_policy_is_moved_only_by_an_admitted_update(self) -> None:
         prefix, installed = self._installed_bundle()
         refused = subprocess.run(["python3", str(installed / "maintenance-custody.py"), "upgrade-policy",

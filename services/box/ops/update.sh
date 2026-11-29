@@ -241,8 +241,23 @@ if [ "$?" -ne 0 ]; then
   exit "$EX_REFUSED"
 fi
 
+POLICY_MOVED=unchanged
+# The database access rules are moved to this release's version just before the switch. Until the
+# outer `lares update` makes this release current, the release that is current only reads the
+# previous version, so when this run fails after the move it puts them back first.
+policy_put_back() {
+  [ "$POLICY_MOVED" = upgraded ] || return 0
+  local -a owner=()
+  [ "$MAINTENANCE_TEST_OWNER" != 1 ] || owner=(--test-owner)
+  if python3 "$HERE/maintenance-custody.py" downgrade-policy "$ADMISSION_PREFIX" ${owner[@]+"${owner[@]}"} >/dev/null; then
+    POLICY_MOVED=unchanged
+    echo "update: the database access rules were put back to the version the current release reads." >&2
+  else
+    echo "update: I could not put the database access rules back to the version the current release reads. Run the same update again; it finishes the job." >&2
+  fi
+}
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/lares-update-XXXXXX")
-trap 'client_status=$?; trap - EXIT; workflow_last_word "$client_status"; if engine_normal_client_cleanup; then rm -rf "$WORK"; else client_status=78; echo "update: client cleanup is uncertain; evidence retained at $WORK" >&2; fi; exit "$client_status"' EXIT
+trap 'client_status=$?; trap - EXIT; workflow_last_word "$client_status"; if [ "$client_status" -ne 0 ]; then policy_put_back; fi; if engine_normal_client_cleanup; then rm -rf "$WORK"; else client_status=78; echo "update: client cleanup is uncertain; evidence retained at $WORK" >&2; fi; exit "$client_status"' EXIT
 # If this script ends for a reason none of its own messages covered while the agents are stopped,
 # say so: a silent exit must never leave someone guessing why nothing answers.
 workflow_last_word() {
@@ -1216,7 +1231,6 @@ fi
 # dry run, the backup proof, the confirmation, the backup, the pull and the migrations are all behind
 # us, so a refused or unfinished update has changed nothing about them. Only now are they moved (and
 # only an admitted update can move them: maintenance-custody.py).
-POLICY_MOVED=unchanged
 if [ "$MAINTENANCE_TEST_OWNER" = 1 ]; then
   POLICY_MOVED=$(python3 "$HERE/maintenance-custody.py" upgrade-policy "$ADMISSION_PREFIX" --test-owner) || POLICY_MOVED=failed
 else

@@ -501,4 +501,17 @@ fi
 
 echo "rollback: the images that were running before release $TO_RELEASE are back."
 echo "rollback: the database was not touched, and nothing has been restored. If this installation now behaves as though it cannot read its own data, that is a migration the older software does not know about: restore the backup taken before that update (docs/runbooks/export-and-teardown.md)."
+# The release that becomes current next may only read the previous database access rules version.
+# `lares rollback` names its folder; the version it reads is written in its own custody program.
+PREVIOUS_POLICY=""
+if [ -n "${LARES_PREVIOUS_RELEASE_DIR:-}" ]; then
+  PREVIOUS_POLICY=$(sed -n 's/^_NORMAL_POLICY_VERSION = \([0-9][0-9]*\)$/\1/p' "$LARES_PREVIOUS_RELEASE_DIR/services/box/ops/maintenance-custody.py" 2>/dev/null | head -1) || PREVIOUS_POLICY=""
+fi
+if [ "$PREVIOUS_POLICY" = 2 ]; then
+  if [ "$MAINTENANCE_TEST_OWNER" = 1 ]; then
+    python3 "$HERE/maintenance-custody.py" downgrade-policy "$ADMISSION_PREFIX" --test-owner >/dev/null
+  else
+    python3 "$HERE/maintenance-custody.py" downgrade-policy "$ADMISSION_PREFIX" >/dev/null
+  fi || echo "rollback: I could not put the database access rules back to the version the previous release reads, so its maintenance commands may refuse this server. Run the rollback again to finish." >&2
+fi
 echo "rollback: that was the one step back this command has. To move again, $OPS_DIR/update.sh with a release file."

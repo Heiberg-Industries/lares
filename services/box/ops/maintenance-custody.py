@@ -424,6 +424,46 @@ def _upgrade_normal_policy(by_name: dict[str, int], uid: int) -> bool:
     return True
 
 
+def _downgrade_normal_policy(by_name: dict[str, int], uid: int) -> bool:
+    """Put an installation moved to version 3 back on version 2, exactly as it was.
+
+    Used when an update fails after moving the rules but before the new release is in place, and by a
+    rollback that has put the previous release's images back: the release that is then current only
+    knows version 2. It touches nothing unless the rules and receipt are exactly version 3's. The rules
+    file goes first and the receipt second; an interrupted run is finished by the next one."""
+    custody_fd, auth_fd = by_name["custody"], by_name["auth"]
+    receipt_raw = _read_custody_file(custody_fd, "preparation.json", 0o600, uid)
+    try:
+        receipt = json.loads(receipt_raw)
+    except (UnicodeDecodeError, json.JSONDecodeError) as error:
+        raise ValueError("maintenance preparation receipt is malformed") from error
+    if not isinstance(receipt, dict) or receipt_raw != (json.dumps(receipt, sort_keys=True, separators=(",", ":")) + "\n").encode("ascii"):
+        raise ValueError("maintenance preparation receipt is not canonical")
+    if receipt.get("normalPolicyVersion") == 2:
+        return False
+    if (receipt.get("normalPolicyVersion") != _NORMAL_POLICY_VERSION or receipt.get("version") != 1 or receipt.get("epoch") != 1 or
+            receipt.get("complete") is not True or not isinstance(receipt.get("installationId"), str) or
+            not isinstance(receipt.get("databaseSubnet"), str)):
+        raise ValueError("maintenance preparation receipt is for a policy this release cannot put back")
+    try:
+        if str(uuid.UUID(receipt["installationId"])) != receipt["installationId"]:
+            raise ValueError
+        subnet = str(ipaddress.ip_network(receipt["databaseSubnet"], strict=True))
+    except (ValueError, TypeError) as error:
+        raise ValueError("maintenance preparation identity or subnet is invalid") from error
+    if subnet != receipt["databaseSubnet"]:
+        raise ValueError("maintenance preparation identity or subnet is invalid")
+    old, new = _normal_hba(subnet, 2), _normal_hba(subnet)
+    installed = _read_custody_file(auth_fd, "pg_hba.conf", 0o644, uid)
+    if receipt["hbaSha256"] != hashlib.sha256(new).hexdigest() or installed not in (old, new):
+        raise ValueError("maintenance preparation does not match the current normal policy; it was not put back")
+    if installed == new:
+        _replace_file_at(auth_fd, "pg_hba.conf", old, 0o644, uid)
+    _replace_file_at(custody_fd, "preparation.json",
+                     _receipt(receipt["installationId"], receipt["epoch"], subnet, old, 2), 0o600, uid)
+    return True
+
+
 def _open_safe_chain(path: Path, uid: int) -> tuple[int, os.stat_result]:
     """Pin an existing absolute directory and validate every ancestor without following links."""
     if not path.is_absolute() or ".." in path.parts:
@@ -523,9 +563,9 @@ def _existing_path(prefix_fd: int, parts: tuple[str, ...]) -> bool:
         os.close(fd)
 
 
-def _receipt(identity: str, epoch: int, subnet: str, hba: bytes) -> bytes:
+def _receipt(identity: str, epoch: int, subnet: str, hba: bytes, version: int = _NORMAL_POLICY_VERSION) -> bytes:
     value = {"version": 1, "installationId": identity, "epoch": epoch,
-             "normalPolicyVersion": _NORMAL_POLICY_VERSION,
+             "normalPolicyVersion": version,
              "databaseSubnet": str(ipaddress.ip_network(subnet, strict=True)),
              "hbaSha256": hashlib.sha256(hba).hexdigest(), "complete": True}
     return (json.dumps(value, sort_keys=True, separators=(",", ":")) + "\n").encode("ascii")
@@ -1116,6 +1156,36 @@ def _upgrade_policy_held(prefix: str, *, test_owner: bool) -> bool:
             os.close(fd)
 
 
+def _downgrade_policy_held(prefix: str, *, test_owner: bool) -> bool:
+    """`downgrade-policy`: undo `upgrade-policy` when the release that is current cannot read version 3."""
+    uid = _normal_uid(test_owner)
+    target = Path(prefix)
+    if not target.is_absolute() or ".." in target.parts:
+        raise ValueError("installation prefix must be absolute and normalized")
+    try:
+        os.fstat(_RUN_FD)
+    except OSError as error:
+        raise ValueError("the policy is put back only while an update or rollback holds the run lock") from error
+    fds, by_name, infos = _open_namespace(target, uid)
+    command_fd = -1
+    locked_command = False
+    try:
+        command_fd, _ = _open_fixed_file(by_name["custody"], "command.lock", 0o600, uid, writable=True)
+        _lock_with_deadline(command_fd, fcntl.LOCK_EX, "maintenance admission")
+        locked_command = True
+        _assert_inherited_lease(target, by_name, uid, test_owner=test_owner)
+        changed = _downgrade_normal_policy(by_name, uid)
+        _assert_namespace_paths(target, by_name, infos, uid)
+        return changed
+    finally:
+        if locked_command:
+            fcntl.flock(command_fd, fcntl.LOCK_UN)
+        if command_fd >= 0:
+            os.close(command_fd)
+        for fd in reversed(fds):
+            os.close(fd)
+
+
 def _assert_normal_held(prefix: str, operation: str, *, test_owner: bool) -> None:
     if operation not in _NORMAL_OPERATIONS:
         raise ValueError("maintenance operation is not supported")
@@ -1329,6 +1399,8 @@ def main(argv: list[str]) -> int:
             _run_beside_update(argv[2], argv[4:])
         elif len(argv) in (3, 4) and argv[1] == "upgrade-policy" and (len(argv) == 3 or argv[3] == "--test-owner"):
             print("upgraded" if _upgrade_policy_held(argv[2], test_owner=len(argv) == 4) else "unchanged")
+        elif len(argv) in (3, 4) and argv[1] == "downgrade-policy" and (len(argv) == 3 or argv[3] == "--test-owner"):
+            print("downgraded" if _downgrade_policy_held(argv[2], test_owner=len(argv) == 4) else "unchanged")
         elif len(argv) in (4, 5) and argv[1] == "assert-normal-held":
             test_owner = len(argv) == 5 and argv[4] == "--test-owner"
             if len(argv) == 5 and not test_owner:

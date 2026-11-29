@@ -189,7 +189,9 @@ cmd_update() {
 cmd_rollback() {
   local code=0 a dry=0 target
   for a in "$@"; do [ "$a" != "--dry-run" ] || dry=1; done
-  bash "$OPS/rollback.sh" "$@" || code=$?
+  local previous_dir=""
+  [ ! -L "$ROOT/previous" ] || previous_dir="$ROOT/$(readlink "$ROOT/previous")"
+  LARES_PREVIOUS_RELEASE_DIR="$previous_dir" bash "$OPS/rollback.sh" "$@" || code=$?
   if [ "$code" -eq 0 ] && [ "$dry" -eq 0 ]; then
     if [ -L "$ROOT/previous" ] && [ -d "$ROOT/$(readlink "$ROOT/previous")" ]; then
       target=$(readlink "$ROOT/previous")
