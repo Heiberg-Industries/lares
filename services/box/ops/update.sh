@@ -1256,9 +1256,11 @@ if [ "$POLICY_MOVED" = upgraded ] || [ "$POLICY_MOVED" = reload-owed ]; then
   # A database that was just recreated may need a moment before it answers.
   RELOADED=0
   for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do
-    if LARES_OPERATOR_PASSWORD_FILE="$OPERATOR_PASSWORD_FILE" PGPORT="$UPDATE_PGPORT" OPERATOR_DB_TIMEOUT="$STATUS_TIMEOUT" \
-        operator_db_run ${COMPOSE_ARGS[@]+"${COMPOSE_ARGS[@]}"} -- \
-        psql -U lares_operator -d "$PG_DATABASE" -tAc "SELECT pg_reload_conf()" >/dev/null 2>&1; then
+    # pg_reload_conf() answers t when the signal was sent and f when it was not.
+    RELOAD_ANSWER=$(LARES_OPERATOR_PASSWORD_FILE="$OPERATOR_PASSWORD_FILE" PGPORT="$UPDATE_PGPORT" OPERATOR_DB_TIMEOUT="$STATUS_TIMEOUT" \
+      operator_db_run ${COMPOSE_ARGS[@]+"${COMPOSE_ARGS[@]}"} -- \
+      psql -U lares_operator -d "$PG_DATABASE" -tAc "SELECT pg_reload_conf()" 2>/dev/null) || RELOAD_ANSWER=""
+    if [ "$(printf '%s' "$RELOAD_ANSWER" | tr -d '\r[:space:]')" = t ]; then
       RELOADED=1; break
     fi
     sleep 2
