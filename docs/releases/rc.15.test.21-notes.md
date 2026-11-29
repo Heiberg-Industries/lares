@@ -75,7 +75,7 @@ Scanner: Trivy, no ignore list, run by CI against each final linux/amd64 image i
 | creative runtime | 1 | 109 |
 | sync jobs | 1 | 108 |
 
-A carried-over image was scanned when it was built, for 2026-11-27-rc.15.test.20; this run did not scan it again, and reuse does not clear it.
+No image this project builds was carried over: all seven above were built and scanned in this run. The database, gateway and Caddy images reused from the previous record are built by others, and this project's runs do not scan them, neither for this release nor for 2026-11-27-rc.15.test.20.
 
 ## What the automated run tested
 
