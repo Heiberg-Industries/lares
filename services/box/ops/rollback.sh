@@ -308,6 +308,13 @@ case "$OUTCOME" in
     :
     ;;
   rolled-back)
+    # The images and the access rules are already back, and the record says so, but `lares rollback`
+    # was stopped before it moved the release link: current still names the release rolled back from.
+    # Let the wrapper finish that one step.
+    if [ -n "${LARES_PREVIOUS_RELEASE_DIR:-}" ] && [ "${LARES_CURRENT_RELEASE:-}" = "$TO_RELEASE" ]; then
+      echo "rollback: the images were already put back; only the marker for the release now running is left to move."
+      exit 0
+    fi
     echo "rollback: this installation has already been put back one step, from release $TO_RELEASE, so there is nothing further to put back. Nothing has been changed." >&2
     echo "rollback: a rollback goes back exactly one step, on purpose. The further back you go, the more likely the database has moved on in a way the older software cannot read." >&2
     echo "rollback: if this version is not the one you want either, the way forward is $OPS_DIR/update.sh with a release file." >&2

@@ -117,7 +117,12 @@ describe("lares doctor: the diagnostic sign-in probe", () => {
   it("says ok when the sign-in answers 1, and failed when the database refuses it", () => {
     expect(probe("echo 1")).toEqual({ out: "ok", status: 0 });
     expect(probe(`echo 'FATAL: pg_hba.conf rejects connection' >&2; return 2`)).toEqual({ out: "failed", status: 0 });
-    expect(probe("return 0")).toEqual({ out: "failed", status: 0 });
+  });
+
+  it("says skipped when a local fault stopped it before psql ran", () => {
+    expect(probe("return 0").out).toBe("skipped");
+    expect(probe(`echo 'operator_db_run: offline operator credential must be root-owned mode 0600' >&2; return 78`).out).toBe("skipped");
+    expect(probe(`echo 'operator_db_run: database Compose configuration could not be read' >&2; return 1`).out).toBe("skipped");
   });
 
   it("says skipped when it could not be tried: another session, no login yet, not root, no operator login", () => {

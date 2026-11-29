@@ -209,7 +209,9 @@ cmd_rollback() {
   for a in "$@"; do [ "$a" != "--dry-run" ] || dry=1; done
   local previous_dir=""
   [ ! -L "$ROOT/previous" ] || previous_dir="$ROOT/$(readlink "$ROOT/previous")"
-  LARES_PREVIOUS_RELEASE_DIR="$previous_dir" bash "$OPS/rollback.sh" "$@" || code=$?
+  local current_release=""
+  [ ! -L "$CUR" ] || current_release=$(readlink "$CUR"); current_release="${current_release##*/}"
+  LARES_PREVIOUS_RELEASE_DIR="$previous_dir" LARES_CURRENT_RELEASE="$current_release" bash "$OPS/rollback.sh" "$@" || code=$?
   if [ "$code" -eq 0 ] && [ "$dry" -eq 0 ]; then
     if [ -L "$ROOT/previous" ] && [ -d "$ROOT/$(readlink "$ROOT/previous")" ]; then
       target=$(readlink "$ROOT/previous")
@@ -226,7 +228,7 @@ cmd_rollback() {
 # One real sign-in as the diagnostic login: prints ok, failed or skipped, and nothing else. It is the
 # same path `lares db` takes (temporary password, psql with no secret, password cleared), run on a
 # fixed statement. "skipped" when it cannot be tried: not root, no operator login, another lares db
-# session open, or no diagnostic login yet (the doctor already says that one itself).
+# session open, no diagnostic login yet, or any local fault before psql itself ran.
 diagnostic_connect_probe() {
   local out="" err_file code=0
   if [ "$(id -u)" != 0 ] || [ ! -r "$PREFIX/etc/lares/operator/database-password" ] || [ ! -f "$DB_COMPOSE_DIR/compose.yaml" ]; then
@@ -236,10 +238,13 @@ diagnostic_connect_probe() {
   out=$( ( cmd_db -qAt -c "SELECT 1" ) 2>"$err_file" </dev/null ) || code=$?
   if [ "$code" -eq 0 ] && [ "$out" = 1 ]; then
     printf 'ok\n'
-  elif grep -qE 'another lares db session|no diagnostic login yet|no flock program' "$err_file" 2>/dev/null; then
-    printf 'skipped\n'
-  else
+  elif grep -qE 'psql: error|FATAL:' "$err_file" 2>/dev/null; then
+    # psql itself ran and the database turned the sign-in away.
     printf 'failed\n'
+  else
+    # Anything else stopped before a sign-in was tried (another session, no login yet, an unreadable
+    # operator credential, a Compose or image problem): nothing is known about the sign-in.
+    printf 'skipped\n'
   fi
   rm -f -- "$err_file"
 }
@@ -372,7 +377,7 @@ for line in sys.stdin:
   # containers `lares db` does), so the result is handed to the doctor as one word.
   local -a diagnostic_args=()
   case " $* " in
-    *" --help "*|*" -h "*) ;;
+    *" --help "*|*" -h "*|*" --model-only "*) ;;
     *) diagnostic_args=(--diagnostic-connect "$(diagnostic_connect_probe)") ;;
   esac
   engine_run "${read_only_files[@]}" \
