@@ -290,17 +290,23 @@ def read_intent(admission_dir: str | Path, *, expected_uid: int = 0) -> dict[str
         os.close(admission_fd)
 
 
-_NORMAL_POLICY_VERSION = 2
+# Version 3 admits the read-only diagnostic login (`lares db`). An installation prepared under
+# version 2 is moved to 3 by `lares update` (_upgrade_normal_policy); nothing else rewrites it.
+_NORMAL_POLICY_VERSION = 3
 
 
-def _normal_hba(subnet: str) -> bytes:
+def _normal_hba(subnet: str, version: int = _NORMAL_POLICY_VERSION) -> bytes:
+    """The one approved access rules for an installation. Only the current version and the version
+    an update still has to move away from (2) can be generated."""
+    if version not in (2, _NORMAL_POLICY_VERSION):
+        raise ValueError("unsupported normal policy version")
     network = ipaddress.ip_network(subnet, strict=True)
     if network.version != 4:
         raise ValueError("installation database subnet must be IPv4")
     roles = ("lares_app", "lares_financial", "lares_workflow_provisioner",
              "lares_workflow", "lares_gateway", "lares_outside_custody")
     lines = [
-        "# Lares normal authentication policy v2; generated during explicit fresh preparation.",
+        f"# Lares normal authentication policy v{version}; generated during explicit fresh preparation.",
         "local all lares_operator scram-sha-256",
         "host all lares_operator 127.0.0.1/32 scram-sha-256",
         "host all lares_operator ::1/128 scram-sha-256",
@@ -311,6 +317,12 @@ def _normal_hba(subnet: str) -> bytes:
         "host all lares_workflow 127.0.0.1/32 scram-sha-256",
         "host all lares_outside_custody 127.0.0.1/32 scram-sha-256",
     ]
+    if version >= 3:
+        # `lares db` runs psql in a host-network container that reaches the published port on
+        # 127.0.0.1; Docker hands that connection to the database as coming from the bridge's own
+        # gateway address, the first address of the installation's database subnet. Only that one
+        # address is admitted, and only this one read-only login.
+        lines.append(f"host all lares_diagnostic {network.network_address + 1}/32 scram-sha-256")
     lines.extend(f"host all {role} {network.with_prefixlen} scram-sha-256" for role in roles)
     lines.extend((
         "host replication all 0.0.0.0/0 reject",
@@ -320,6 +332,85 @@ def _normal_hba(subnet: str) -> bytes:
         "local all all reject",
         ""))
     return "\n".join(lines).encode("ascii")
+
+
+def _read_custody_file(directory_fd: int, name: str, mode: int, uid: int, maximum_size: int = 4096) -> bytes:
+    info = _file_at(directory_fd, name, mode, uid, maximum_size=maximum_size)
+    fd = os.open(name, os.O_RDONLY | os.O_NONBLOCK | getattr(os, "O_NOFOLLOW", 0), dir_fd=directory_fd)
+    try:
+        opened = os.fstat(fd)
+        if not _same_file(info, opened):
+            raise ValueError("maintenance custody file changed while opening")
+        data = os.read(fd, maximum_size + 1)
+        if len(data) != opened.st_size or len(data) > maximum_size or not _same_file(opened, os.fstat(fd)):
+            raise ValueError("maintenance custody file changed while reading")
+        return data
+    finally:
+        os.close(fd)
+
+
+def _replace_file_at(directory_fd: int, name: str, payload: bytes, mode: int, uid: int) -> None:
+    """Write beside the old file and rename over it, so a reader sees the old or the new, never half."""
+    temporary = name + ".upgrade"
+    try:
+        os.unlink(temporary, dir_fd=directory_fd)
+    except FileNotFoundError:
+        pass
+    _write_exclusive_at(directory_fd, temporary, payload, mode, uid)
+    os.rename(temporary, name, src_dir_fd=directory_fd, dst_dir_fd=directory_fd)
+    os.fsync(directory_fd)
+
+
+def _upgrade_normal_policy(by_name: dict[str, int], uid: int) -> bool:
+    """Move an installation prepared under normal policy version 2 to the current version.
+
+    Called only by `update`, which holds the maintenance admission lock and the run lock exclusively.
+    It changes nothing unless the installed rules and receipt are exactly what version 2 would have
+    written for the receipt's own subnet (anything else is refused, never repaired). The rules file
+    is replaced first and the receipt second; if the run stops between them, the next run sees the
+    new rules beside the old receipt and finishes the receipt. Returns true when it changed anything."""
+    custody_fd, auth_fd = by_name["custody"], by_name["auth"]
+    try:
+        _file_at(custody_fd, "preparation.pending", 0o600, uid, maximum_size=128)
+    except FileNotFoundError:
+        pass
+    else:
+        raise ValueError("maintenance preparation is incomplete or uncertain")
+    receipt_raw = _read_custody_file(custody_fd, "preparation.json", 0o600, uid)
+    try:
+        receipt = json.loads(receipt_raw)
+    except (UnicodeDecodeError, json.JSONDecodeError) as error:
+        raise ValueError("maintenance preparation receipt is malformed") from error
+    if not isinstance(receipt, dict) or receipt_raw != (json.dumps(receipt, sort_keys=True, separators=(",", ":")) + "\n").encode("ascii"):
+        raise ValueError("maintenance preparation receipt is not canonical")
+    version = receipt.get("normalPolicyVersion")
+    if type(version) is not int:
+        raise ValueError("maintenance preparation receipt is incomplete or unsupported")
+    if version == _NORMAL_POLICY_VERSION:
+        return False
+    if version != 2:
+        raise ValueError("maintenance preparation receipt is for a policy this release cannot upgrade")
+    if (set(receipt) != {"version", "installationId", "epoch", "normalPolicyVersion", "databaseSubnet", "hbaSha256", "complete"} or
+            receipt["version"] != 1 or type(receipt["epoch"]) is not int or receipt["epoch"] != 1 or receipt["complete"] is not True or
+            not isinstance(receipt["installationId"], str) or not isinstance(receipt["databaseSubnet"], str)):
+        raise ValueError("maintenance preparation receipt is incomplete or unsupported")
+    try:
+        if str(uuid.UUID(receipt["installationId"])) != receipt["installationId"]:
+            raise ValueError
+        subnet = str(ipaddress.ip_network(receipt["databaseSubnet"], strict=True))
+    except (ValueError, TypeError) as error:
+        raise ValueError("maintenance preparation identity or subnet is invalid") from error
+    if subnet != receipt["databaseSubnet"]:
+        raise ValueError("maintenance preparation identity or subnet is invalid")
+    old, new = _normal_hba(subnet, 2), _normal_hba(subnet)
+    installed = _read_custody_file(auth_fd, "pg_hba.conf", 0o644, uid)
+    if receipt["hbaSha256"] != hashlib.sha256(old).hexdigest() or installed not in (old, new):
+        raise ValueError("maintenance preparation does not match the previous normal policy; it was not upgraded")
+    if installed == old:
+        _replace_file_at(auth_fd, "pg_hba.conf", new, 0o644, uid)
+    _replace_file_at(custody_fd, "preparation.json",
+                     _receipt(receipt["installationId"], receipt["epoch"], subnet, new), 0o600, uid)
+    return True
 
 
 def _open_safe_chain(path: Path, uid: int) -> tuple[int, os.stat_result]:
@@ -822,20 +913,35 @@ def _acquire_normal_lease(prefix: Path, uid: int, operation: str) -> None:
         if not _same_file(gate_info, os.fstat(gate_fd)) or not _same_file(
                 gate_info, _file_at(by_name["admission"], "service-gate.lock", 0o444, uid)):
             raise ValueError("maintenance service gate changed while locking")
+        def take_run_lock() -> int:
+            fd = _open_run_lock(by_name["custody"], uid)
+            try:
+                fcntl.flock(fd, (fcntl.LOCK_EX if operation == "update" else fcntl.LOCK_SH) | fcntl.LOCK_NB)
+            except BlockingIOError as error:
+                os.close(fd)
+                raise MaintenanceRunBusy(
+                    "another maintenance run is still going (an update cannot run beside an update, a backup, "
+                    "a restore, a rollback, the installer or an agent or budget command); wait until it has "
+                    "finished, then run this again") from error
+            except BaseException:
+                os.close(fd)
+                raise
+            return fd
+
+        if operation == "update":
+            # Alone on the run lock first, so nothing else is reading the rules while they are replaced.
+            run_fd = take_run_lock()
+            if _upgrade_normal_policy(by_name, uid):
+                print("update: this server's database access rules were moved to the current version "
+                      "(they now admit the read-only diagnostic login).", file=sys.stderr)
         receipt = validate(str(prefix))
         if receipt["installationId"] != _read_fd(
                 by_name["admission"], prefix / "var/lib/lares-maintenance/admission", infos["admission"], uid
         )["installationId"]:
             raise ValueError("maintenance receipt changed during admission")
         _assert_namespace_paths(prefix, by_name, infos, uid)
-        run_fd = _open_run_lock(by_name["custody"], uid)
-        try:
-            fcntl.flock(run_fd, (fcntl.LOCK_EX if operation == "update" else fcntl.LOCK_SH) | fcntl.LOCK_NB)
-        except BlockingIOError as error:
-            raise MaintenanceRunBusy(
-                "another maintenance run is still going (an update cannot run beside an update, a backup, "
-                "a restore, a rollback, the installer or an agent or budget command); wait until it has "
-                "finished, then run this again") from error
+        if run_fd < 0:
+            run_fd = take_run_lock()
         if {_LEASE_FD, _RUN_FD} & {command_fd, gate_fd, run_fd}:
             raise ValueError("reserved maintenance descriptor collided")
         os.dup2(gate_fd, _LEASE_FD, inheritable=True)

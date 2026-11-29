@@ -100,3 +100,34 @@ f=open(sys.argv[1],'w'); fcntl.flock(f, fcntl.LOCK_EX); print('held', flush=True
     expect(runs().length).toBe(4);
   });
 });
+
+// The doctor's real sign-in test: the host function that decides ok / failed / skipped from what
+// `lares db` did. Taken out of the script as written and run against a stand-in for `lares db`.
+describe("lares doctor: the diagnostic sign-in probe", () => {
+  const probe = (db: string): { out: string; status: number | null } => {
+    const script = readFileSync(join(OPS, "lares"), "utf8");
+    const fn = /^diagnostic_connect_probe\(\) \{\n[\s\S]*?^\}\n/m.exec(script)![0];
+    const r = spawnSync("/bin/bash", ["-c", `${fn}\ncmd_db() { ${db}; }\ndiagnostic_connect_probe`], {
+      encoding: "utf8",
+      env: { PATH: `${join(dir, "bin")}:/usr/bin:/bin`, HOME: dir, PREFIX: prefix, DB_COMPOSE_DIR: join(prefix, "opt/lares"), TMPDIR: dir },
+    });
+    return { out: r.stdout.trim(), status: r.status };
+  };
+
+  it("says ok when the sign-in answers 1, and failed when the database refuses it", () => {
+    expect(probe("echo 1")).toEqual({ out: "ok", status: 0 });
+    expect(probe(`echo 'FATAL: pg_hba.conf rejects connection' >&2; return 2`)).toEqual({ out: "failed", status: 0 });
+    expect(probe("return 0")).toEqual({ out: "failed", status: 0 });
+  });
+
+  it("says skipped when it could not be tried: another session, no login yet, not root, no operator login", () => {
+    expect(probe(`echo 'lares: another lares db session is open.' >&2; return 78`).out).toBe("skipped");
+    expect(probe(`echo 'lares: this installation has no diagnostic login yet.' >&2; return 78`).out).toBe("skipped");
+    stub("id", "echo 1000");
+    expect(probe("echo 1").out).toBe("skipped");
+    stub("id", "echo 0");
+    rmSync(join(prefix, "etc/lares/operator/database-password"));
+    expect(probe("echo 1").out).toBe("skipped");
+  });
+});
+

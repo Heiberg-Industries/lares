@@ -805,14 +805,19 @@ while [ ! -e "$MARK.release" ]; do sleep 0.01; done
         receipt = custody.validate(fresh, "172.30.0.0/24")
         self.assertEqual(receipt["epoch"], 1)
         self.assertEqual(receipt["version"], 1)
-        self.assertEqual(receipt["normalPolicyVersion"], 2)
+        self.assertEqual(receipt["normalPolicyVersion"], 3)
         auth = fresh / "var/lib/lares-maintenance/postgres-auth/pg_hba.conf"
         policy = auth.read_text(encoding="ascii")
-        self.assertIn("# Lares normal authentication policy v2;", policy)
+        self.assertIn("# Lares normal authentication policy v3;", policy)
         self.assertIn("local all lares_operator scram-sha-256", policy)
         self.assertIn("host all lares_operator 127.0.0.1/32 scram-sha-256", policy)
         self.assertIn("host all lares_operator ::1/128 scram-sha-256", policy)
         self.assertIn("host all lares_operator 172.30.0.0/24 scram-sha-256", policy)
+        # A fresh install admits the read-only diagnostic login from the database network's own
+        # gateway address, and only that: scram-sha-256, one address, before the final rejections.
+        diagnostic = [line for line in policy.splitlines() if "lares_diagnostic" in line]
+        self.assertEqual(diagnostic, ["host all lares_diagnostic 172.30.0.1/32 scram-sha-256"])
+        self.assertLess(policy.index(diagnostic[0]), policy.index("host all all 0.0.0.0/0 reject"))
         for role in ("lares_app", "lares_financial", "lares_workflow_provisioner", "lares_workflow", "lares_gateway"):
             self.assertIn(f"host all {role} 172.30.0.0/24 scram-sha-256", policy)
         self.assertIn("host all lares_workflow_provisioner 127.0.0.1/32 scram-sha-256", policy)
@@ -1084,6 +1089,126 @@ while [ ! -e "$MARK.release" ]; do sleep 0.01; done
         self.assertEqual(after, before)
         self.assertIn("lares_outside_custody", auth_path.read_text(encoding="ascii"))
         self.assertTrue(gate_path.is_file())
+
+    def _server_on_policy_v2(self, name: str, subnet: str = "172.30.0.0/24") -> Path:
+        """A prepared server rewritten to exactly what the previous release left on disk."""
+        prefix = self.root / name
+        prefix.mkdir()
+        custody.prepare_fresh(prefix, subnet, expected_uid=self.owner)
+        receipt_path = prefix / "var/lib/lares-maintenance/custody/preparation.json"
+        auth_path = prefix / "var/lib/lares-maintenance/postgres-auth/pg_hba.conf"
+        old = custody._normal_hba(subnet, 2)
+        value = json.loads(receipt_path.read_text(encoding="ascii"))
+        value["normalPolicyVersion"] = 2
+        value["hbaSha256"] = hashlib.sha256(old).hexdigest()
+        for path, payload in ((auth_path, old), (receipt_path, (json.dumps(value, sort_keys=True, separators=(",", ":")) + "\n").encode("ascii"))):
+            path.write_bytes(payload)
+        self.assertNotIn(b"lares_diagnostic", old)
+        with self.assertRaisesRegex(ValueError, "incomplete or unsupported"):
+            custody.validate(prefix, subnet)
+        return prefix
+
+    def _upgrade(self, prefix: Path) -> bool:
+        fds, by_name, _ = custody._open_namespace(prefix, self.owner)
+        try:
+            return custody._upgrade_normal_policy(by_name, self.owner)
+        finally:
+            for fd in reversed(fds):
+                os.close(fd)
+
+    def test_an_update_moves_a_version_2_server_to_the_current_rules_once(self) -> None:
+        prefix = self._server_on_policy_v2("on-v2")
+        auth_path = prefix / "var/lib/lares-maintenance/postgres-auth/pg_hba.conf"
+        self.assertTrue(self._upgrade(prefix))
+        receipt = custody.validate(prefix, "172.30.0.0/24")
+        self.assertEqual(receipt["normalPolicyVersion"], 3)
+        self.assertEqual(auth_path.read_bytes(), custody._normal_hba("172.30.0.0/24"))
+        self.assertEqual(stat.S_IMODE(auth_path.stat().st_mode), 0o644)
+        self.assertEqual(stat.S_IMODE((prefix / "var/lib/lares-maintenance/custody/preparation.json").stat().st_mode), 0o600)
+        # Nothing but the new rule and the version line differ from what the server had.
+        added = set(auth_path.read_text("ascii").splitlines()) - set(custody._normal_hba("172.30.0.0/24", 2).decode("ascii").splitlines())
+        self.assertEqual(added, {"# Lares normal authentication policy v3; generated during explicit fresh preparation.",
+                                 "host all lares_diagnostic 172.30.0.1/32 scram-sha-256"})
+        before = auth_path.read_bytes()
+        self.assertFalse(self._upgrade(prefix), "a second run must change nothing")
+        self.assertEqual(auth_path.read_bytes(), before)
+
+    def test_the_diagnostic_address_follows_the_servers_own_subnet(self) -> None:
+        prefix = self._server_on_policy_v2("other-subnet", "10.77.4.0/24")
+        self.assertTrue(self._upgrade(prefix))
+        self.assertIn("host all lares_diagnostic 10.77.4.1/32 scram-sha-256",
+                      (prefix / "var/lib/lares-maintenance/postgres-auth/pg_hba.conf").read_text("ascii"))
+        custody.validate(prefix, "10.77.4.0/24")
+
+    def test_an_interrupted_upgrade_is_finished_by_the_next_run(self) -> None:
+        prefix = self._server_on_policy_v2("interrupted")
+        auth_path = prefix / "var/lib/lares-maintenance/postgres-auth/pg_hba.conf"
+        original = custody._replace_file_at
+        calls: list[str] = []
+
+        def stop_before_receipt(directory_fd: int, name: str, payload: bytes, mode: int, uid: int) -> None:
+            if name == "preparation.json":
+                raise OSError("simulated crash between the rules and the receipt")
+            calls.append(name)
+            original(directory_fd, name, payload, mode, uid)
+
+        with patch.object(custody, "_replace_file_at", side_effect=stop_before_receipt), self.assertRaises(OSError):
+            self._upgrade(prefix)
+        self.assertEqual(calls, ["pg_hba.conf"])
+        self.assertEqual(auth_path.read_bytes(), custody._normal_hba("172.30.0.0/24"))
+        with self.assertRaisesRegex(ValueError, "incomplete or unsupported"):
+            custody.validate(prefix, "172.30.0.0/24")
+        self.assertTrue(self._upgrade(prefix))
+        self.assertEqual(custody.validate(prefix, "172.30.0.0/24")["normalPolicyVersion"], 3)
+
+    def test_an_upgrade_refuses_rules_that_are_not_exactly_the_previous_ones(self) -> None:
+        prefix = self._server_on_policy_v2("edited")
+        auth_path = prefix / "var/lib/lares-maintenance/postgres-auth/pg_hba.conf"
+        edited = auth_path.read_bytes().replace(b"host all all 0.0.0.0/0 reject", b"host all all 0.0.0.0/0 trust")
+        auth_path.write_bytes(edited)
+        with self.assertRaisesRegex(ValueError, "previous normal policy"):
+            self._upgrade(prefix)
+        self.assertEqual(auth_path.read_bytes(), edited)
+        receipt_path = prefix / "var/lib/lares-maintenance/custody/preparation.json"
+        self.assertEqual(json.loads(receipt_path.read_text("ascii"))["normalPolicyVersion"], 2)
+        # A receipt for an older policy than 2 is not something this release knows how to move.
+        value = json.loads(receipt_path.read_text("ascii"))
+        value["normalPolicyVersion"] = 1
+        receipt_path.write_text(json.dumps(value, sort_keys=True, separators=(",", ":")) + "\n", encoding="ascii")
+        with self.assertRaisesRegex(ValueError, "cannot upgrade"):
+            self._upgrade(prefix)
+
+    def test_only_update_admission_upgrades_and_it_does_it_before_checking_custody(self) -> None:
+        prefix, installed = self._installed_bundle()
+        # Put this installed server back on version 2.
+        subnet = "172.30.0.0/24"
+        receipt_path = prefix / "var/lib/lares-maintenance/custody/preparation.json"
+        auth_path = prefix / "var/lib/lares-maintenance/postgres-auth/pg_hba.conf"
+        old = custody._normal_hba(subnet, 2)
+        value = json.loads(receipt_path.read_text("ascii"))
+        value["normalPolicyVersion"] = 2
+        value["hbaSha256"] = hashlib.sha256(old).hexdigest()
+        auth_path.write_bytes(old)
+        receipt_path.write_text(json.dumps(value, sort_keys=True, separators=(",", ":")) + "\n", encoding="ascii")
+        for name, operation in (("backup.sh", "backup"), ("update.sh", "update")):
+            (installed / name).write_text(f"""#!/bin/bash
+set -euo pipefail
+python3 "$(dirname "$0")/maintenance-custody.py" assert-normal-held "$LARES_MAINTENANCE_TEST_PREFIX" {operation} --test-owner
+""", encoding="utf8")
+            (installed / name).chmod(0o750)
+
+        def run(operation: str) -> subprocess.CompletedProcess[str]:
+            return subprocess.run(["python3", str(installed / "maintenance-custody.py"), "run-normal",
+                                   str(prefix), operation, "--test-owner", "--"],
+                                  env=self._test_env(prefix), text=True, capture_output=True, timeout=10)
+
+        refused = run("backup")
+        self.assertNotEqual(refused.returncode, 0, "a backup must not move the server to new rules")
+        self.assertEqual(auth_path.read_bytes(), old)
+        admitted = run("update")
+        self.assertEqual(admitted.returncode, 0, admitted.stdout + admitted.stderr)
+        self.assertEqual(auth_path.read_bytes(), custody._normal_hba(subnet))
+        self.assertEqual(run("backup").returncode, 0)
 
     def test_receipt_requires_exact_types_and_no_unknown_or_duplicate_fields(self) -> None:
         fresh = self.root / "strict-receipt"

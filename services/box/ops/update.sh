@@ -1220,6 +1220,15 @@ if ! docker compose ${COMPOSE_ARGS[@]+"${COMPOSE_ARGS[@]}"} up -d; then
   exit "$EX_FAILED"
 fi
 
+# The database's access rules may have been replaced at admission (maintenance-custody.py moves an
+# older server to the current rules). A database that was not recreated by the step above reads
+# them again only when told to; one that was recreated already has them. Telling it is harmless.
+if ! LARES_OPERATOR_PASSWORD_FILE="$OPERATOR_PASSWORD_FILE" PGPORT="$UPDATE_PGPORT" OPERATOR_DB_TIMEOUT="$STATUS_TIMEOUT" \
+    operator_db_run ${COMPOSE_ARGS[@]+"${COMPOSE_ARGS[@]}"} -- \
+    psql -U lares_operator -d "$PG_DATABASE" -tAc "SELECT pg_reload_conf()" >/dev/null 2>&1; then
+  echo "update: I could not tell the database to read its access rules again. If 'sudo lares db' is refused, restart the database: docker compose restart db" >&2
+fi
+
 # --- 11. did they come up? ------------------------------------------------------------------
 RUNNING=$(docker compose ${COMPOSE_ARGS[@]+"${COMPOSE_ARGS[@]}"} ps --services --filter status=running 2>/dev/null) || RUNNING=""
 MISSING=""

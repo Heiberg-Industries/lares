@@ -203,6 +203,27 @@ cmd_rollback() {
   exit "$code"
 }
 
+# One real sign-in as the diagnostic login: prints ok, failed or skipped, and nothing else. It is the
+# same path `lares db` takes (temporary password, psql with no secret, password cleared), run on a
+# fixed statement. "skipped" when it cannot be tried: not root, no operator login, another lares db
+# session open, or no diagnostic login yet (the doctor already says that one itself).
+diagnostic_connect_probe() {
+  local out="" err_file code=0
+  if [ "$(id -u)" != 0 ] || [ ! -r "$PREFIX/etc/lares/operator/database-password" ] || [ ! -f "$DB_COMPOSE_DIR/compose.yaml" ]; then
+    printf 'skipped\n'; return 0
+  fi
+  err_file=$(mktemp "${TMPDIR:-/var/tmp}/lares-doctor-db.XXXXXX") || { printf 'skipped\n'; return 0; }
+  out=$( ( cmd_db -qAt -c "SELECT 1" ) 2>"$err_file" </dev/null ) || code=$?
+  if [ "$code" -eq 0 ] && [ "$out" = 1 ]; then
+    printf 'ok\n'
+  elif grep -qE 'another lares db session|no diagnostic login yet|no flock program' "$err_file" 2>/dev/null; then
+    printf 'skipped\n'
+  else
+    printf 'failed\n'
+  fi
+  rm -f -- "$err_file"
+}
+
 cmd_doctor() {
   # shellcheck source=engine-run.sh
   . "$OPS/engine-run.sh"
@@ -327,12 +348,19 @@ for line in sys.stdin:
     *" --help "*|*" -h "*) ;;
     *) [ ! -f "$OPS/ledger-status.py" ] || python3 "$OPS/ledger-status.py" --prefix "${PREFIX:-/}" || ledger_status=$? ;;
   esac
+  # Does the read-only login really sign in? Only the host can try it (it starts the same short-lived
+  # containers `lares db` does), so the result is handed to the doctor as one word.
+  local -a diagnostic_args=()
+  case " $* " in
+    *" --help "*|*" -h "*) ;;
+    *) diagnostic_args=(--diagnostic-connect "$(diagnostic_connect_probe)") ;;
+  esac
   engine_run "${read_only_files[@]}" \
     --env "DATABASE_PASSWORD_FILE=$database_password_file" \
     --env "CONSOLE_SESSION_SECRET_FILE=$console_session_secret_file" \
     --env "PGHOST=${PGHOST:-127.0.0.1}" --env "PGPORT=${PGPORT:-5432}" \
     --env "PGDATABASE=${PGDATABASE:-lares_state}" --env "PGUSER=lares_app" \
-    bin/doctor.ts --installed-settings-file "$installation_env_file" ${ledger_args[@]+"${ledger_args[@]}"} ${parity_args[@]+"${parity_args[@]}"} ${model_args[@]+"${model_args[@]}"} "$@" || doctor_status=$?
+    bin/doctor.ts --installed-settings-file "$installation_env_file" ${diagnostic_args[@]+"${diagnostic_args[@]}"} ${ledger_args[@]+"${ledger_args[@]}"} ${parity_args[@]+"${parity_args[@]}"} ${model_args[@]+"${model_args[@]}"} "$@" || doctor_status=$?
   [ "$doctor_status" -ne 0 ] && return "$doctor_status"
   return "$ledger_status"
 }

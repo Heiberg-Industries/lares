@@ -63,6 +63,10 @@ export interface DoctorDeps {
   /** The login that may read the migration ledger. The application login is deliberately denied
    *  it, so `lares doctor` opens this from the root-only operator file when it can. */
   readonly ledgerDb?: Queryable;
+  /** What a real sign-in as the diagnostic login did, tried by `lares doctor` on the host before this
+   *  runs: "ok" it connected, "failed" the database refused or never answered, "skipped" it could not
+   *  be tried (not root, or another `lares db` session was open). Absent: not tried. */
+  readonly diagnosticConnect?: "ok" | "failed" | "skipped";
   /** How to learn what is true of a `*_FILE` setting's file, without reading its bytes. Defaults
    *  to a real filesystem probe; a test injects its own. */
   readonly probeFile?: ProbeFile;
@@ -233,13 +237,22 @@ async function checkPermissions(operatorDb: Queryable | undefined): Promise<Chec
 }
 
 /** The read-only diagnostic login (`lares db`) must exist and see only what it is meant to. */
-async function checkDiagnosticLogin(operatorDb: Queryable | undefined): Promise<CheckResult> {
+async function checkDiagnosticLogin(operatorDb: Queryable | undefined, connect?: "ok" | "failed" | "skipped"): Promise<CheckResult> {
   if (!operatorDb) {
     return { id: "diagnostic", state: "unknown", say: "The diagnostic database login can only be checked with the root-only database login.", fix: "Run `sudo lares doctor`." };
   }
   const state = await diagnosticLoginState(operatorDb as Parameters<typeof diagnosticLoginState>[0]);
   if (state === "ok") {
-    return { id: "diagnostic", state: "ok", say: "The read-only diagnostic database login is in place: it reads non-secret state and can change nothing (`sudo lares db`).", fix: null };
+    if (connect === "failed") {
+      return {
+        id: "diagnostic",
+        state: "fail",
+        say: "The read-only diagnostic database login exists but the database refused to let it sign in, so `sudo lares db` does not work.",
+        fix: "Update to a release whose update repairs the database access rules: `sudo lares update --release <name>`. If this keeps failing after an update, ask for help.",
+      };
+    }
+    const tried = connect === "ok" ? " A real sign-in with it worked." : " A real sign-in was not tried from here.";
+    return { id: "diagnostic", state: "ok", say: `The read-only diagnostic database login is in place: it reads non-secret state and can change nothing (\`sudo lares db\`).${tried}`, fix: null };
   }
   if (state === "missing") {
     return { id: "diagnostic", state: "warn", say: "This installation has no read-only diagnostic database login yet, so its database cannot be inspected safely.", fix: "Update to a release that has it: `sudo lares update --release <name>`. The update creates it." };
@@ -886,7 +899,7 @@ export async function runDoctor(deps: DoctorDeps): Promise<CheckResult[]> {
     ? await checkProviderKey(deps.testProviderKey)
     : await checkGateway(deps.testModel);
 
-  const diagnostic = installed ? (db ? await checkDiagnosticLogin(deps.ledgerDb) : unknownBecauseNoDatabase("diagnostic")) : undefined;
+  const diagnostic = installed ? (db ? await checkDiagnosticLogin(deps.ledgerDb, deps.diagnosticConnect) : unknownBecauseNoDatabase("diagnostic")) : undefined;
   return [settings, database, migrations, ...(permissions ? [permissions] : []), ...(diagnostic ? [diagnostic] : []), owner, backup, repairs, gateway, ...(deps.parity ? [checkParity(deps.parity), checkOutsideTools(deps.parity)] : [])];
 }
 
