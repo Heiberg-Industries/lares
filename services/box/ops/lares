@@ -41,6 +41,8 @@
 #                                                       make an agent pay with its own model-provider
 #                                                       key (path "-" reads a key piped to it)
 #   lares agent provider-key remove <name>              put the agent back on the installation's key
+#   lares notion recover                                finish a change to the Notion key that stopped
+#                                                       half-way: put it back and start its agents again
 #   lares provider-key set --key-file <path>            replace the installation's own model-provider
 #                                                       key (path "-" reads a key piped to it) and
 #                                                       restart the model gateway, nothing else
@@ -90,6 +92,7 @@ Usage: lares update --release <name> [--dry-run] [--yes] [--even-though-the-back
        lares agent provider-key set <name> --key-file <path>
        lares agent provider-key remove <name>
        lares provider-key set --key-file <path>
+       lares notion recover
 
 <name> is the full release name from the repository's releases folder, for example
 2026-10-19-rc.11. Run as root.
@@ -100,7 +103,7 @@ EOF
 cmd="$1"
 shift
 case "$cmd" in
-  update|rollback|restore|doctor|import-preview|vault|voices|owner-bootstrap|backups|budget|agent|provider-key|db) ;;
+  update|rollback|restore|doctor|import-preview|vault|voices|owner-bootstrap|backups|budget|agent|provider-key|notion|db) ;;
   -h|--help) usage; exit "$EX_USAGE" ;;
   *) printf 'lares: I do not know the command %s.\n' "'$cmd'" >&2; usage; exit "$EX_USAGE" ;;
 esac
@@ -625,6 +628,11 @@ cmd_provider_key() {
   budget_commands provider-key-set "$@"
 }
 
+cmd_notion() {
+  [ "${1:-}" = recover ] && [ "$#" -eq 1 ] || { printf 'lares: the notion command is: lares notion recover\n' >&2; usage; exit "$EX_USAGE"; }
+  budget_commands notion-recover
+}
+
 case "$cmd" in
   update) cmd_update "$@" ;;
   rollback) cmd_rollback "$@" ;;
@@ -639,4 +647,5 @@ case "$cmd" in
   agent) cmd_agent "$@" ;;
   db) cmd_db "$@" ;;
   provider-key) cmd_provider_key "$@" ;;
+  notion) cmd_notion "$@" ;;
 esac

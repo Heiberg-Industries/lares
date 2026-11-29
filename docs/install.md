@@ -652,6 +652,23 @@ configuration shows that Notion is already used another way (a service outside L
 reach Notion, or an agent with its own key file); the installer prints one line saying which and
 leaves it as it was for you to review. A key that is ready is never switched back by a later run.
 
+**If a change to the key stopped half-way.** Starting a key, stopping Notion, or switching an agent on
+or off under **Which agents may use Notion** stops the agents involved, moves the key and starts them
+again. If that is cut off (the keeper was restarted, or an agent would not start), the Notion page says
+"A change to the key stopped half-way", the agents it stopped may stay stopped, and the console refuses
+other agent changes until it is finished. Finish it on the server:
+
+```bash
+sudo lares notion recover
+```
+
+It puts the key and the agents switched on for it back as they were before that change, starts again
+the agents the change stopped, and prints which. It never calls Notion. Afterwards `docker ps` lists
+those agents as running and the Notion page no longer says the change stopped half-way; make the
+change again in the console. It works after a `lares update` too. If it cannot finish, it says why and
+where the keeper's log line about it is; fix that and run it again. It reports "Nothing to recover"
+when no change is waiting.
+
 The choice is stored in the installation's database (as the meetings data source id), so running the
 installer again keeps it. An older installation may still carry it in `/etc/lares/keeper.json` under
 `defaultBindings["chief-of-staff"].environment.NOTION_MEETINGS_DATA_SOURCE_ID`; that value is used

@@ -26,7 +26,7 @@ beforeEach(() => {
     lifecycle: { imageByRole: { creative: image }, defaultBindings: { creative: { role: 'creative', secrets: { NOTION_TOKEN_FILE: join(root, 'secrets/notion-token') }, environment: {}, mounts: [] } } } } as unknown as KeeperConfig;
   runtime = { id: 'a'.repeat(64), running: true, incarnation, notionRevision: revision, image, mounts: [{ source: join(root, 'secrets/notion-token'), destination: '/run/secrets/notion-token' }], addresses: ['172.30.0.10'] };
   docker = { inspect: vi.fn(async () => runtime), healthy: vi.fn(async () => true), credentialMounts: vi.fn(async () => [{ name: 'example', incarnation, owned: true }]), stop: vi.fn(async () => { runtime.running = false; }) } as unknown as DockerBoundary;
-  const pool = { query: async (sql: string) => ({ rows: sql.includes('agent_door_connections') ? [] : [row] }), connect: async () => ({ query: async (sql: string) => { if (sql.includes('unlock')) await unlock(); return { rows: [{ acquired: true }] }; }, release: vi.fn() }) } as unknown as Pool;
+  const pool = { query: async (sql: string) => ({ rows: sql.includes('agent_door_connections') ? [] : [row] }), connect: async () => ({ query: async (query: string | { text: string }) => { if ((typeof query === 'string' ? query : query.text).includes('unlock')) await unlock(); return { rows: [{ acquired: true, unlocked: true }] }; }, release: vi.fn() }) } as unknown as Pool;
   boundary = new OwnedCredentialRuntime(pool, config, { credentialPreflight: preflight, reconcileCredential: reconcile } as unknown as AgentLifecycle, docker);
   preflight.mockClear(); reconcile.mockClear(); unlock.mockClear();
 });
@@ -49,6 +49,18 @@ it.each(['incarnation', 'image', 'address', 'mount', 'revision', 'health', 'unkn
   if (change === 'grant') writeFileSync(join(config.agentsDir, 'example', 'duties.md'), 'changed grant instructions');
   if (change === 'pending') row.pending = true;
   await expect(boundary.snapshot(record())).rejects.toThrow(); expect(docker.stop).not.toHaveBeenCalled(); expect(reconcile).not.toHaveBeenCalled();
+});
+it('a stopped agent left on an earlier release image is still its own for recovery, never while it runs', async () => {
+  runtime.running = false; runtime.addresses = []; runtime.image = 'example/runtime@sha256:' + 'e'.repeat(64);
+  await expect(boundary.snapshot(record(), true)).resolves.toMatchObject({ consumers: [{ name: 'example' }] });
+  expect(await boundary.stoppedOnEarlierRelease([{ name: 'example', category: 'owned-agent', incarnation }])).toBe(true);
+  expect(await boundary.stoppedOnEarlierRelease([{ name: 'example', category: 'owned-agent', incarnation: randomUUID() }])).toBe(false);
+  expect(await boundary.stoppedOnEarlierRelease([])).toBe(false);
+  runtime.image = image;
+  expect(await boundary.stoppedOnEarlierRelease([{ name: 'example', category: 'owned-agent', incarnation }])).toBe(false);
+  runtime.running = true; runtime.addresses = ['172.30.0.10']; runtime.image = 'example/runtime@sha256:' + 'e'.repeat(64);
+  await expect(boundary.snapshot(record(), true)).rejects.toThrow('Actual runtime ownership or readiness changed');
+  expect(await boundary.stoppedOnEarlierRelease([{ name: 'example', category: 'owned-agent', incarnation }])).toBe(false);
 });
 it('quiesces only proven incarnation and verifies the stopped state', async () => {
   vi.mocked(docker.stop).mockImplementation(async () => { runtime.running = false; runtime.addresses = []; });

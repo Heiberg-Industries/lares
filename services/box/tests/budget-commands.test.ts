@@ -120,6 +120,95 @@ if len(names) != 5 or result.testsRun != 5 or not result.wasSuccessful():
     expect(result.status, result.stderr).toBe(0);
   }, 60_000);
 
+  // A change to the Notion key that stopped half-way (the keeper stopped an agent and never started it) is finished
+  // from the host: the command reads the keeper's journal version and sends the host-only recovery once, with it.
+  it("notion recover sends the keeper's recovery once with the version it reported, and says what was put back", () => {
+    const script = String.raw`
+import importlib.util, sys, unittest
+spec = importlib.util.spec_from_file_location("budget_commands_safety", sys.argv[1])
+safety = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(safety)
+ok = safety.ok
+
+def status(state, revision=7, consumers=("helper",)):
+    return ok({"slot": "notion:shared", "state": state, "guidance": "inspect-journal" if state == "recovery-required" else None,
+               "revision": revision, "activeRevision": "33333333-3333-4333-8333-333333333333", "candidateRevision": None,
+               "phase": None, "test": None, "consumers": [{"name": n, "category": "owned-agent", "incarnation": None} for n in consumers],
+               "activation": [], "rollback": [], "grants": []})
+
+class NotionRecover(safety.BudgetCommandTests):
+    def recovers(self):
+        return [r["input"] for r in self.keeper.requests if r["action"] == "credential.recover"]
+
+    def test_puts_the_key_back_and_names_the_agent_started_again(self) -> None:
+        self.keeper.answers["credential.status"] = status("recovery-required", revision=7)
+        self.keeper.answers["credential.recover"] = ok({**status("applied", revision=11)["result"], "grants": [],
+            "rollback": [{"name": "helper", "revision": "33333333-3333-4333-8333-333333333333", "state": "complete"}]})
+        code, output = self.run_command("notion-recover")
+        self.assertEqual(code, 0, output)
+        self.assertEqual(self.keeper.actions(), ["credential.status", "credential.recover"])
+        self.assertEqual(self.recovers(), [{"slot": "notion:shared", "expectedRevision": 7}])
+        self.assertIn("A change to the Notion key stopped half-way. Putting the key back as it was before that change, and starting again: helper.", output)
+        self.assertIn("Restored: the Notion key is the one in use before the change. No agent is switched on for Notion.", output)
+        self.assertIn("Started again: helper.", output)
+        self.assertIn("switch an agent on for Notion again, use the Notion page under Integrations", output)
+        self.assertEqual(self.docker_calls(), [])
+
+    def test_names_the_agents_still_switched_on_and_a_disconnected_key(self) -> None:
+        self.keeper.answers["credential.status"] = status("recovery-required")
+        self.keeper.answers["credential.recover"] = ok({**status("applied")["result"], "grants": [{"agent": "other", "purposes": ["clipping"]}]})
+        code, output = self.run_command("notion-recover")
+        self.assertEqual(code, 0, output)
+        self.assertIn("Agents switched on for Notion: other.", output)
+        self.assertIn("No agent needed starting again.", output)
+        self.keeper.answers["credential.recover"] = ok(status("disconnected")["result"])
+        code, output = self.run_command("notion-recover")
+        self.assertEqual(code, 0, output)
+        self.assertIn("Restored: Notion is not connected, as before the change.", output)
+
+    def test_nothing_waiting_sends_nothing(self) -> None:
+        self.keeper.answers["credential.status"] = status("applied")
+        code, output = self.run_command("notion-recover")
+        self.assertEqual(code, 0, output)
+        self.assertIn("Nothing to recover: no change to the Notion key is waiting half-way (the keeper reports: applied). Nothing was changed.", output)
+        self.assertEqual(self.keeper.actions(), ["credential.status"])
+
+    def test_a_refusal_is_said_with_its_reason_and_where_to_look(self) -> None:
+        self.keeper.answers["credential.status"] = status("recovery-required")
+        self.keeper.answers["credential.recover"] = {"ok": False, "outcome": "refused", "error": "Credential revision changed; refresh status"}
+        code, output = self.run_command("notion-recover")
+        self.assertEqual(code, 78, output)
+        self.assertIn("The keeper refused the recovery: Credential revision changed; refresh status Nothing was changed.", output)
+        self.assertIn("logs --tail 100 lares-keeper", output)
+        self.assertEqual(len(self.recovers()), 1)
+
+    def test_an_unfinished_recovery_says_agents_may_be_stopped_and_to_run_it_again(self) -> None:
+        self.keeper.answers["credential.status"] = status("recovery-required")
+        self.keeper.answers["credential.recover"] = {"ok": False, "outcome": "unknown", "error": "keeper: outcome uncertain; inspect credential status; do not retry automatically"}
+        code, output = self.run_command("notion-recover")
+        self.assertEqual(code, 78, output)
+        self.assertIn("The recovery did not finish", output)
+        self.assertIn("Some agents may still be stopped", output)
+        self.assertIn("then run sudo lares notion recover again", output)
+        self.assertEqual(len(self.recovers()), 1)
+
+    def test_a_status_without_a_version_sends_nothing(self) -> None:
+        self.keeper.answers["credential.status"] = status("recovery-required", revision=None)
+        code, output = self.run_command("notion-recover")
+        self.assertEqual(code, 78, output)
+        self.assertIn("did not report which version", output)
+        self.assertEqual(self.keeper.actions(), ["credential.status"])
+
+names = [name for name in dir(NotionRecover) if name.startswith("test_") and name not in dir(safety.BudgetCommandTests)]
+suite = unittest.TestSuite(NotionRecover(name) for name in sorted(names))
+result = unittest.TextTestRunner(stream=sys.stderr, verbosity=1).run(suite)
+if len(names) != 6 or result.testsRun != 6 or not result.wasSuccessful():
+    sys.exit(1)
+`;
+    const result = spawnSync("python3", ["-B", "-c", script, join(here, "budget-commands-safety.py")], { encoding: "utf8" });
+    expect(result.status, result.stderr).toBe(0);
+  }, 60_000);
+
   // An update holds the maintenance run lock exclusively for its whole length while it stops the
   // keeper and the agents and upgrades their stores (maintenance-custody.py). Every one of these
   // commands can start, restart or recreate the keeper or an agent, so each holds the same lock
@@ -140,6 +229,7 @@ COMMANDS = (
     ("agent-refresh",),
     ("agent-import", "/nonexistent-agent-folder"),
     ("agent-provider-key", "remove", "first"),
+    ("notion-recover",),
 )
 
 class BesideAnUpdate(safety.BudgetCommandTests):

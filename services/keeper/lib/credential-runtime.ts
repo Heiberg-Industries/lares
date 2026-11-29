@@ -4,9 +4,10 @@ import type { Pool } from 'pg';
 import { hashOf, loadDefinition, manifestViewOf } from '@lares/agent-kit/definition';
 import { assertDeclarationIntegrity } from '@lares/agent-kit/manifest';
 import { KeeperRefusedError } from './actions.js';
+import { DEFINITION_NAMESPACE_UNAVAILABLE, withDefinitionNamespace } from './definition-namespace.js';
 import { credentialConsumers } from './credential-consumers.js';
 import type { CredentialRuntime } from './credential-activation.js';
-import { inventoryGrants, type CredentialRecord } from './credential-state.js';
+import { inventoryGrants, type CredentialConsumer, type CredentialRecord } from './credential-state.js';
 import type { KeeperConfig } from './config.js';
 import type { DockerBoundary } from './docker.js';
 import type { AgentLifecycle } from './lifecycle.js';
@@ -18,21 +19,24 @@ function canonical(value: unknown): string {
     ? Object.fromEntries(Object.keys(v).sort().map(k => [k, sorted(v[k])])) : v;
   return JSON.stringify(sorted(value));
 }
-/** Uses the SAME namespace lock as definitions and door mutations. Try-lock refuses contention
- * before effects rather than queueing a later restart. Never acts on unowned Docker services.
+/** How long a credential change waits for the definition lock before it is refused. Short: a change that
+ * meets other agent work is refused at once rather than queued to restart agents at a surprising later time. */
+export const CREDENTIAL_LOCK_WAIT_MS = 2_000;
+const CREDENTIAL_LOCK_BUSY = 'Agent changes in progress; refresh status before Apply';
+/** Uses the SAME namespace lock as definitions and door mutations, through withDefinitionNamespace, so the
+ * lifecycle's own namespace calls inside the work reuse this holder's connection instead of waiting on it.
+ * Never acts on unowned Docker services.
  */
 export class OwnedCredentialRuntime implements CredentialRuntime {
   constructor(private pool: Pool, private config: KeeperConfig, private lifecycle: AgentLifecycle, private docker: DockerBoundary, private sync?: NotionSyncService) {}
   async locked<T>(work: () => Promise<T>): Promise<T> {
-    const client = await this.pool.connect();
-    let acquired = false, broken = false;
+    let entered = false;
     try {
-      acquired = (await client.query('SELECT pg_try_advisory_lock(1279349317,12) AS acquired')).rows[0]?.acquired === true;
-      if (!acquired) throw new KeeperRefusedError('Agent changes in progress; refresh status before Apply');
-      return await work();
-    } finally {
-      if (acquired) try { await client.query('SELECT pg_advisory_unlock(1279349317,12)'); } catch { broken = true; }
-      client.release(broken);
+      return await withDefinitionNamespace(this.pool, () => { entered = true; return work(); }, { waitMs: CREDENTIAL_LOCK_WAIT_MS });
+    } catch (error) {
+      // Only the wait for the lock is turned into the refusal; an error from the work itself keeps its own meaning.
+      if (!entered && error instanceof Error && error.message === DEFINITION_NAMESPACE_UNAVAILABLE) throw new KeeperRefusedError(CREDENTIAL_LOCK_BUSY);
+      throw error;
     }
   }
   private async owned(name: string, incarnation: string, revision?: string | null, requireRunning = false) {
@@ -44,9 +48,12 @@ export class OwnedCredentialRuntime implements CredentialRuntime {
     if (!parsedRole.success) throw new KeeperRefusedError('This agent has a role the engine no longer runs');
     const role = parsedRole.data;
     const address = String(row.address).split('/')[0];
-    // Docker clears a stopped container's IP. Its immutable ownership labels/image still
-    // identify it for quiescence and rollback; only running containers must hold the address.
-    if (runtime.incarnation !== incarnation || runtime.running && !runtime.addresses.includes(address) || runtime.image !== this.config.lifecycle!.imageByRole[role] || requireRunning && !runtime.running)
+    // Docker clears a stopped container's IP. Its immutable ownership label still identifies it for
+    // quiescence and rollback; only running containers must hold the address. A stopped container may also
+    // still carry the image of the release before an update (a change cut off before it started the agent
+    // again): it is recreated on the current image before it runs, and verify checks the running one.
+    if (runtime.incarnation !== incarnation || runtime.running && !runtime.addresses.includes(address) ||
+        runtime.running && runtime.image !== this.config.lifecycle!.imageByRole[role] || requireRunning && !runtime.running)
       throw new KeeperRefusedError('Actual runtime ownership or readiness changed');
     if (requireRunning && (!this.docker.healthy || !await this.docker.healthy(address))) throw new KeeperRefusedError('Runtime health unavailable');
     if (revision !== undefined) {
@@ -82,6 +89,18 @@ export class OwnedCredentialRuntime implements CredentialRuntime {
     // Not a key fingerprint: only configuration/definition/ownership facts enter this digest.
     const revision = createHash('sha256').update(canonical({ consumers, rows, doors, lifecycle: this.config.lifecycle, inventory: this.config.credentials })).digest('hex');
     return { revision, consumers };
+  }
+  async stoppedOnEarlierRelease(consumers: CredentialConsumer[]): Promise<boolean> {
+    if (!consumers.length || !this.docker.inspect) return false;
+    for (const c of consumers) {
+      if (c.category !== 'owned-agent' || !c.incarnation) return false;
+      const row = (await this.pool.query('SELECT applied_definition FROM agent_resources WHERE name=$1', [c.name])).rows[0];
+      const role = z.enum(['chief-of-staff', 'creative']).safeParse(row?.applied_definition?.role);
+      if (!role.success) return false;
+      const runtime = await this.docker.inspect(c.name);
+      if (runtime.running || runtime.incarnation !== c.incarnation || runtime.image === this.config.lifecycle!.imageByRole[role.data]) return false;
+    }
+    return true;
   }
   async quiesce(name: string, incarnation: string) {
     await this.owned(name, incarnation);
