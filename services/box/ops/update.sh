@@ -245,13 +245,41 @@ POLICY_MOVED=unchanged
 # The database access rules are moved to this release's version just before the switch. Until the
 # outer `lares update` makes this release current, the release that is current only reads the
 # previous version, so when this run fails after the move it puts them back first.
+# Tells the database to read its access rules again and waits for the answer t (f means the signal
+# was not sent). A database that was just recreated may need a moment, so it tries $1 times.
+reload_database_rules() {
+  local tries="$1" i answer
+  for ((i = 0; i < tries; i++)); do
+    answer=$(LARES_OPERATOR_PASSWORD_FILE="$OPERATOR_PASSWORD_FILE" PGPORT="$UPDATE_PGPORT" OPERATOR_DB_TIMEOUT="${STATUS_TIMEOUT:-}" \
+      operator_db_run ${COMPOSE_ARGS[@]+"${COMPOSE_ARGS[@]}"} -- \
+      psql -U lares_operator -d "$PG_DATABASE" -tAc "SELECT pg_reload_conf()" 2>/dev/null) || answer=""
+    [ "$(printf '%s' "$answer" | tr -d '\r[:space:]')" != t ] || return 0
+    [ "$i" -ge $((tries - 1)) ] || sleep 2
+  done
+  return 1
+}
+# True when the release that is current still reads only version 2 of the access rules.
+current_release_reads_v2() {
+  local root version
+  root="$(cd "$HERE/../../../../.." 2>/dev/null && pwd)" || return 1
+  version=$(sed -n 's/^_NORMAL_POLICY_VERSION = \([0-9][0-9]*\)$/\1/p' "$root/current/services/box/ops/maintenance-custody.py" 2>/dev/null | head -1) || return 1
+  [ "$version" = 2 ]
+}
 policy_put_back() {
-  [ "$POLICY_MOVED" = upgraded ] || return 0
+  case "$POLICY_MOVED" in
+    upgraded) ;;
+    # Only a reload was owed, but the files are on this release's version: put them back too when
+    # the release that is current cannot read it.
+    reload-owed) current_release_reads_v2 || return 0 ;;
+    *) return 0 ;;
+  esac
   local -a owner=()
   [ "$MAINTENANCE_TEST_OWNER" != 1 ] || owner=(--test-owner)
   if python3 "$HERE/maintenance-custody.py" downgrade-policy "$ADMISSION_PREFIX" ${owner[@]+"${owner[@]}"} >/dev/null; then
     POLICY_MOVED=unchanged
     echo "update: the database access rules were put back to the version the current release reads." >&2
+    # The database may already be enforcing the newer rules; make it read the restored ones.
+    reload_database_rules 3 || echo "update: I could not confirm that the database now enforces the restored access rules. Restart the database to be sure." >&2
   else
     echo "update: I could not put the database access rules back to the version the current release reads. Run the same update again; it finishes the job." >&2
   fi
@@ -1253,18 +1281,8 @@ fi
 # was not recreated by the step above reads them again only when told to; one that was recreated
 # already has them.
 if [ "$POLICY_MOVED" = upgraded ] || [ "$POLICY_MOVED" = reload-owed ]; then
-  # A database that was just recreated may need a moment before it answers.
   RELOADED=0
-  for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do
-    # pg_reload_conf() answers t when the signal was sent and f when it was not.
-    RELOAD_ANSWER=$(LARES_OPERATOR_PASSWORD_FILE="$OPERATOR_PASSWORD_FILE" PGPORT="$UPDATE_PGPORT" OPERATOR_DB_TIMEOUT="$STATUS_TIMEOUT" \
-      operator_db_run ${COMPOSE_ARGS[@]+"${COMPOSE_ARGS[@]}"} -- \
-      psql -U lares_operator -d "$PG_DATABASE" -tAc "SELECT pg_reload_conf()" 2>/dev/null) || RELOAD_ANSWER=""
-    if [ "$(printf '%s' "$RELOAD_ANSWER" | tr -d '\r[:space:]')" = t ]; then
-      RELOADED=1; break
-    fi
-    sleep 2
-  done
+  if reload_database_rules 15; then RELOADED=1; fi
   if [ "$RELOADED" -ne 1 ]; then
     close_record failed "the database could not be told to read its access rules again"
     echo "update: the database could not be told to read its access rules again, so I put them back and stopped. Run the same update again." >&2
