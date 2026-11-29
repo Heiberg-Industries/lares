@@ -512,6 +512,9 @@ if [ "$PREVIOUS_POLICY" = 2 ]; then
     python3 "$HERE/maintenance-custody.py" downgrade-policy "$ADMISSION_PREFIX" --test-owner >/dev/null
   else
     python3 "$HERE/maintenance-custody.py" downgrade-policy "$ADMISSION_PREFIX" >/dev/null
-  fi || echo "rollback: I could not put the database access rules back to the version the previous release reads, so its maintenance commands may refuse this server. Run the rollback again to finish." >&2
+  fi || {
+    echo "rollback: I could not put the database access rules back to the version the previous release reads, so it would refuse this server. The release marked current has not been changed. Run the rollback again to finish." >&2
+    exit "$EX_FAILED"
+  }
 fi
 echo "rollback: that was the one step back this command has. To move again, $OPS_DIR/update.sh with a release file."

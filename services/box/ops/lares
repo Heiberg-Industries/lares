@@ -362,7 +362,7 @@ for line in sys.stdin:
     --env "CONSOLE_SESSION_SECRET_FILE=$console_session_secret_file" \
     --env "PGHOST=${PGHOST:-127.0.0.1}" --env "PGPORT=${PGPORT:-5432}" \
     --env "PGDATABASE=${PGDATABASE:-lares_state}" --env "PGUSER=lares_app" \
-    bin/doctor.ts --installed-settings-file "$installation_env_file" ${diagnostic_args[@]+"${diagnostic_args[@]}"} ${ledger_args[@]+"${ledger_args[@]}"} ${parity_args[@]+"${parity_args[@]}"} ${model_args[@]+"${model_args[@]}"} "$@" || doctor_status=$?
+    bin/doctor.ts --installed-settings-file "$installation_env_file" ${ledger_args[@]+"${ledger_args[@]}"} ${parity_args[@]+"${parity_args[@]}"} ${model_args[@]+"${model_args[@]}"} "$@" ${diagnostic_args[@]+"${diagnostic_args[@]}"} || doctor_status=$?
   [ "$doctor_status" -ne 0 ] && return "$doctor_status"
   return "$ledger_status"
 }
