@@ -87,4 +87,27 @@ describe('shared definition namespace', () => {
     const unlockCall = uncertain.query.mock.calls.find(([query]) => typeof query !== 'string' && query.text.includes('pg_advisory_unlock'))?.[0];
     expect(typeof unlockCall === 'string' ? undefined : unlockCall?.query_timeout).toBeLessThanOrEqual(250);
   });
+  it('waitMs bounds only the wait: busy refuses in time, and work longer than the wait unlocks plainly and keeps its client', async () => {
+    const busy = fixture();
+    busy.query.mockImplementation(async (query: string | { text: string; query_timeout?: number; values?: unknown[] }) => {
+      const sql = typeof query === 'string' ? query : query.text;
+      return sql.includes('pg_try_advisory_lock') ? { rows: [{ acquired: false }] } : { rows: [] };
+    });
+    const started = Date.now();
+    await expect(withDefinitionNamespace(busy.pool, async () => {}, { waitMs: 60 })).rejects.toThrow('keeper: definition namespace unavailable');
+    expect(Date.now() - started).toBeLessThan(1000);
+    expect(busy.query).not.toHaveBeenCalledWith('SELECT pg_advisory_lock($1,$2)', expect.anything());
+
+    const f = fixture();
+    await withDefinitionNamespace(f.pool, async client => {
+      await new Promise(resolve => setTimeout(resolve, 40));
+      await withDefinitionNamespace(f.pool, async nested => expect(nested).toBe(client));
+    }, { waitMs: 10 });
+    expect(f.pool.connect).toHaveBeenCalledTimes(1);
+    expect(f.statements.at(-1)).toBe('SELECT pg_advisory_unlock($1,$2) AS unlocked');
+    expect(f.query).toHaveBeenLastCalledWith('SELECT pg_advisory_unlock($1,$2) AS unlocked', expect.anything());
+    expect(f.client.release).toHaveBeenCalledWith(false);
+    await expect(withDefinitionNamespace(f.pool, async () => {}, { waitMs: 0 })).rejects.toThrow('keeper: definition namespace unavailable');
+    await expect(withDefinitionNamespace(f.pool, async () => {}, { waitMs: 10, deadlineAtMs: Date.now() + 10 })).rejects.toThrow('keeper: definition namespace unavailable');
+  });
 });

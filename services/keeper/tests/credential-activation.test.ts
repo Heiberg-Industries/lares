@@ -135,6 +135,30 @@ it('rechecks complete inventory after finishing intent before recovery can delet
   expect(files.rollbackExists(oldRevision)).toBe(true); expect(store.record.activationIntent).toBeTruthy();
 });
 
+it('after an update, recovery goes on with the current inventory only when the touched agents are stopped on the earlier release and unchanged', async () => {
+  await stage(); store.crashAt = store.writes + 3;
+  await expect(runAction('credential.apply', input(), actor)).rejects.toThrow(); store.dead = false; store.crashAt = 0;
+  const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+  try {
+    // The update moved the digest; Docker shows both agents stopped on the earlier image; the consumers are the same.
+    vi.mocked(runtime.snapshot).mockResolvedValue({ revision: 'b'.repeat(64), consumers });
+    runtime.stoppedOnEarlierRelease = vi.fn(async () => true);
+    // A different agent list is never taken over: the usual check refuses.
+    vi.mocked(runtime.snapshot).mockResolvedValueOnce({ revision: 'b'.repeat(64), consumers: consumers.slice(0, 1) });
+    await expect(credentials.recover(store.record.version, host)).rejects.toThrow('outcome uncertain');
+    expect(store.record.activationIntent?.inventoryRevision).toBe(inventoryRevision);
+    // Not stopped on an earlier release: refused as before.
+    vi.mocked(runtime.stoppedOnEarlierRelease!).mockResolvedValueOnce(false);
+    await expect(credentials.recover(store.record.version, host)).rejects.toThrow('outcome uncertain');
+    expect(store.record.activationIntent?.inventoryRevision).toBe(inventoryRevision);
+    vi.mocked(runtime.reconcile).mockImplementation(async (name, revision) => { running.set(name, revision); });
+    expect(await credentials.recover(store.record.version, host)).toMatchObject({ state: 'applied', activeRevision: oldRevision });
+    expect(files.readActive()).toBe('old-synthetic');
+    expect(logged.mock.calls.map(call => String(call[0]))).toContain(
+      "keeper: the interrupted Notion key apply was made on an earlier release; the agents it touched are unchanged (example-one, example-two), so recovery goes on with this release's settings");
+  } finally { logged.mockRestore(); }
+});
+
 // ---- owner switch: grant / revoke of the managed key for one purpose ----
 const grantInput = (over: object = {}) => ({ ...input(), agent: 'example-one', purpose: 'clipping', ...over });
 const granted = [{ agent: 'example-one', purposes: ['clipping' as const] }];
@@ -195,6 +219,27 @@ it('a failure mid-reconcile rolls back, leaving no grant and the previous mount'
   expect(store.record.grants ?? []).toEqual([]); expect(store.record.phase).toBe('applied'); expect(store.record.activationIntent).toBeNull();
   expect(running.get('example-one')).toBeNull(); expect(running.get('example-two')).toBe(oldRevision);
   expect(files.readActive()).toBe('old-synthetic'); expect(files.unexpectedFiles(null, null)).toBe(false);
+});
+it('a restart that fails logs the agent, the change and the real cause, once on the way forward and once putting it back', async () => {
+  modelMounts(); running.set('example-one', null);
+  const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+  try {
+    vi.mocked(runtime.reconcile).mockRejectedValue(new Error('synthetic start failure:\n  the container exited'));
+    await expect(runAction('credential.grant', grantInput(), actor)).rejects.toThrow('outcome uncertain');
+    const lines = logged.mock.calls.map(call => String(call[0])).filter(line => line.includes('Notion key'));
+    expect(lines).toEqual([
+      'keeper: the Notion key grant could not restart example-one; putting the previous setting back. Cause: synthetic start failure: the container exited',
+      'keeper: putting back the Notion key after a failed grant could not restart example-one; it stays stopped until: sudo lares notion recover. Cause: synthetic start failure: the container exited',
+    ]);
+    expect(store.record.phase).toBe('recovery-required');
+    expect(JSON.stringify(logged.mock.calls)).not.toContain('old-synthetic'); // the key's bytes never reach the log
+    // Recovery that stops before any restart says so once, with its cause.
+    logged.mockClear();
+    vi.mocked(runtime.snapshot).mockRejectedValueOnce(new Error('synthetic inventory failure'));
+    await expect(credentials.recover(store.record.version, host)).rejects.toThrow('outcome uncertain');
+    expect(logged.mock.calls.map(call => String(call[0])).filter(line => line.includes('Notion key')))
+      .toEqual(['keeper: recovering the interrupted Notion key grant stopped. Cause: synthetic inventory failure']);
+  } finally { logged.mockRestore(); }
 });
 it('a failed revoke restores the grant and the mount', async () => {
   modelMounts(); store.record = { ...store.record, grants: granted }; let once = true;

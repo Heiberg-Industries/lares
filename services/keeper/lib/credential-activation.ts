@@ -16,6 +16,16 @@ export interface CredentialRuntime {
   quiesceService?(name: string): Promise<void>;
   reconcileService?(name: string, revision: string | null): Promise<void>;
   verifyService?(name: string, revision: string | null): Promise<void>;
+  /** True only when every one of these is an owned agent whose container is stopped and was created from another
+   * image than this release's for its role: the change was cut off on an earlier release (host recovery only). */
+  stoppedOnEarlierRelease?(consumers: CredentialConsumer[]): Promise<boolean>;
+}
+/** Failures whose cause the restart step already logged, so the steps above it do not log it again. */
+const reported = new WeakSet<Error>();
+/** One line, bounded: a multi-line or very long message cannot flood or split the keeper log. */
+function failureText(error: unknown): string {
+  const text = error instanceof Error ? `${error.name === 'Error' ? '' : `${error.name}: `}${error.message}` : 'unknown failure';
+  return text.replace(/\s+/g, ' ').trim().slice(0, 300) || 'unknown failure';
 }
 export interface CredentialGrantRequest { agent: string; purpose: 'clipping' }
 export interface CredentialActivationInput {
@@ -83,7 +93,11 @@ export class CredentialActivation {
         try {
           r = credentialRecordSchema.parse(await journal.read());
           if (r.activationIntent && !r.activationIntent.finishing) await this.rollback(journal, r);
-        } catch { /* Retain intent and protected rollback for explicit host recovery. */ }
+        } catch (error) {
+          // Retain intent and protected rollback for explicit host recovery.
+          if (!(error instanceof Error && reported.has(error)))
+            console.error(`keeper: putting back the Notion key after a failed ${kind} stopped; the change waits for: sudo lares notion recover. Cause: ${failureText(error)}`);
+        }
         throw new KeeperOutcomeUncertainError();
       }
     });
@@ -176,9 +190,16 @@ export class CredentialActivation {
         await this.reconcileOne(c, revision);
         await this.verifyOne(c, revision);
         r = await journal.save(r, { ...r, [field]: r[field].map(p => p.name === c.name ? { ...p, state: 'complete' } : p) });
-      } catch {
+      } catch (error) {
+        // The one line the owner and support read to learn why: agent, step and the real message. Errors here come
+        // from Docker, the lifecycle and the database, never from the key's bytes, which this code does not read.
+        const kind = r.operation?.kind ?? 'change';
+        console.error(rollback
+          ? `keeper: putting back the Notion key after a failed ${kind} could not restart ${c.name}; it stays stopped until: sudo lares notion recover. Cause: ${failureText(error)}`
+          : `keeper: the Notion key ${kind} could not restart ${c.name}; putting the previous setting back. Cause: ${failureText(error)}`);
         await journal.save(r, { ...r, phase: 'recovery-required', [field]: r[field].map(p => p.name === c.name ? { ...p, state: 'failed' } : p) });
-        throw new KeeperOutcomeUncertainError();
+        const uncertain = new KeeperOutcomeUncertainError(); reported.add(uncertain);
+        throw uncertain;
       }
     }
     // Verify ALL again: completing the last consumer alone proves no fleet-wide agreement.
@@ -228,15 +249,39 @@ export class CredentialActivation {
     r = await journal.save(r, { ...r, activationIntent: { ...intent, finishing: true } });
     return this.finish(journal, r, true);
   }
-  async recover(journal: CredentialJournal, old: CredentialRecord): Promise<CredentialRecord> {
-    if (!old.activationIntent) throw new KeeperRefusedError('Host inspection required for unknown activation intent');
+  async recover(journal: CredentialJournal, interrupted: CredentialRecord): Promise<CredentialRecord> {
+    if (!interrupted.activationIntent) throw new KeeperRefusedError('Host inspection required for unknown activation intent');
+    let old = interrupted;
     return this.runtime.locked(async () => {
       try {
         if (this.files.unexpectedFiles(old.candidateRevision, old.rollbackRevision, true))
           throw new KeeperRefusedError('Host inspection required for unjournaled credential files');
+        old = await this.rebase(journal, old);
         if (old.activationIntent!.finishing) return await this.finish(journal, old, old.phase === 'rolling-back');
         return await this.rollback(journal, old);
-      } catch { throw new KeeperOutcomeUncertainError(); }
+      } catch (error) {
+        if (!(error instanceof Error && reported.has(error)))
+          console.error(`keeper: recovering the interrupted Notion key ${old.operation?.kind ?? 'change'} stopped. Cause: ${failureText(error)}`);
+        throw new KeeperOutcomeUncertainError();
+      }
     });
+  }
+  /** Host recovery only. The journaled inventory digest also covers installation settings such as the role images,
+   * which every update changes, so a change cut off before an update could never be recovered after it. Recovery
+   * goes on against the current digest only when Docker shows every consumer the change touched stopped on an
+   * earlier release's image (so an update is what moved the digest) and those consumers are exactly the ones there
+   * now: same name, kind and incarnation, and for a key apply or disconnect the whole list. Otherwise the record is
+   * returned unchanged and the usual check refuses, as before. */
+  private async rebase(journal: CredentialJournal, r: CredentialRecord): Promise<CredentialRecord> {
+    const intent = r.activationIntent!;
+    const current = await this.runtime.snapshot(r, true);
+    if (current.revision === intent.inventoryRevision) return r;
+    if (!this.runtime.stoppedOnEarlierRelease || !await this.runtime.stoppedOnEarlierRelease(r.consumers)) return r;
+    const key = (c: CredentialConsumer) => JSON.stringify([c.name, c.category, c.incarnation ?? null]);
+    const now = new Set(current.consumers.map(key));
+    if (!r.consumers.every(c => now.has(key(c))) || !intent.grantChange && now.size !== new Set(r.consumers.map(key)).size) return r;
+    console.error(`keeper: the interrupted Notion key ${r.operation?.kind ?? 'change'} was made on an earlier release; `
+      + `the agents it touched are unchanged (${r.consumers.map(c => c.name).join(', ')}), so recovery goes on with this release's settings`);
+    return journal.save(r, { ...r, activationIntent: { ...intent, inventoryRevision: current.revision } });
   }
 }
