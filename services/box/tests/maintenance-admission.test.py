@@ -1369,6 +1369,23 @@ python3 "$here/maintenance-custody.py" downgrade-policy "$LARES_MAINTENANCE_TEST
         self.assertEqual(free.returncode, 0, free.stdout + free.stderr)
         self.assertEqual(auth_path.read_bytes(), custody._normal_hba("172.30.0.0/24", 2))
 
+    def test_an_update_killed_before_the_reload_still_owes_it_on_the_next_run(self) -> None:
+        prefix, installed = self._installed_bundle()
+        self._write_pair(prefix, rules_version=2, receipt_version=2)
+        out = self.root / "upgrade-answers"
+        script = (f'python3 "$here/maintenance-custody.py" upgrade-policy "$LARES_MAINTENANCE_TEST_PREFIX" --test-owner >> {out}\n'
+                  '[ "${REACHED_THE_RELOAD:-}" != 1 ] || python3 "$here/maintenance-custody.py" policy-reloaded "$LARES_MAINTENANCE_TEST_PREFIX" --test-owner\n')
+        for reached in ("0", "1", "1"):
+            (installed / "update.sh").write_text("#!/bin/bash\nset -euo pipefail\nhere=\"$(dirname \"$0\")\"\n" + script, encoding="utf8")
+            (installed / "update.sh").chmod(0o750)
+            done = subprocess.run(["python3", str(installed / "maintenance-custody.py"), "run-normal", str(prefix), "update",
+                                   "--test-owner", "--"], env=self._test_env(prefix, REACHED_THE_RELOAD=reached),
+                                  text=True, capture_output=True, timeout=10)
+            self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        # First run moved it and was killed before the reload; the second still owed the reload and did
+        # it; the third had nothing left to do.
+        self.assertEqual(out.read_text().split(), ["upgraded", "upgraded", "unchanged"])
+
     def test_the_policy_is_moved_only_by_an_admitted_update(self) -> None:
         prefix, installed = self._installed_bundle()
         refused = subprocess.run(["python3", str(installed / "maintenance-custody.py"), "upgrade-policy",

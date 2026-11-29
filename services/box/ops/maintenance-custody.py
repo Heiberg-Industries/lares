@@ -1160,15 +1160,53 @@ def _upgrade_policy_held(prefix: str, *, test_owner: bool) -> bool:
         _assert_inherited_lease(target, by_name, uid, test_owner=test_owner)
         validate(str(target))
         changed = _upgrade_normal_policy(by_name, uid)
+        if changed:
+            # Owed until the database has been told to read the new rules (`policy-reloaded`), so an
+            # update killed between the move and the reload still reloads when it is run again.
+            try:
+                _write_exclusive_at(by_name["custody"], _RELOAD_PENDING, b"", 0o600, uid)
+            except FileExistsError:
+                pass
+        owed = changed
+        try:
+            _file_at(by_name["custody"], _RELOAD_PENDING, 0o600, uid, maximum_size=0)
+            owed = True
+        except FileNotFoundError:
+            pass
         os.environ.pop(_PREVIOUS_POLICY_ENV, None)
         validate(str(target))
         _assert_namespace_paths(target, by_name, infos, uid)
-        return changed
+        return owed
     finally:
         if locked_command:
             fcntl.flock(command_fd, fcntl.LOCK_UN)
         if command_fd >= 0:
             os.close(command_fd)
+        for fd in reversed(fds):
+            os.close(fd)
+
+
+_RELOAD_PENDING = "reload-pending"
+
+
+def _policy_reloaded(prefix: str, *, test_owner: bool) -> None:
+    """`policy-reloaded`: the database has read the moved rules; the reload is no longer owed."""
+    uid = _normal_uid(test_owner)
+    target = Path(prefix)
+    if not target.is_absolute() or ".." in target.parts:
+        raise ValueError("installation prefix must be absolute and normalized")
+    try:
+        os.fstat(_RUN_FD)
+    except OSError as error:
+        raise ValueError("this is only done while an update holds the run lock") from error
+    fds, by_name, _ = _open_namespace(target, uid)
+    try:
+        try:
+            os.unlink(_RELOAD_PENDING, dir_fd=by_name["custody"])
+        except FileNotFoundError:
+            pass
+        os.fsync(by_name["custody"])
+    finally:
         for fd in reversed(fds):
             os.close(fd)
 
@@ -1200,6 +1238,10 @@ def _downgrade_policy_held(prefix: str, *, test_owner: bool) -> bool:
                 "another maintenance run is still going (a restore or a backup); wait until it has "
                 "finished, then run this again") from error
         changed = _downgrade_normal_policy(by_name, uid)
+        try:
+            os.unlink(_RELOAD_PENDING, dir_fd=by_name["custody"])
+        except FileNotFoundError:
+            pass
         _assert_namespace_paths(target, by_name, infos, uid)
         return changed
     finally:
@@ -1433,6 +1475,8 @@ def main(argv: list[str]) -> int:
             _run_beside_update(argv[2], argv[4:])
         elif len(argv) in (3, 4) and argv[1] == "upgrade-policy" and (len(argv) == 3 or argv[3] == "--test-owner"):
             print("upgraded" if _upgrade_policy_held(argv[2], test_owner=len(argv) == 4) else "unchanged")
+        elif len(argv) in (3, 4) and argv[1] == "policy-reloaded" and (len(argv) == 3 or argv[3] == "--test-owner"):
+            _policy_reloaded(argv[2], test_owner=len(argv) == 4)
         elif len(argv) in (3, 4) and argv[1] == "downgrade-policy" and (len(argv) == 3 or argv[3] == "--test-owner"):
             print("downgraded" if _downgrade_policy_held(argv[2], test_owner=len(argv) == 4) else "unchanged")
         elif len(argv) in (4, 5) and argv[1] == "assert-normal-held":

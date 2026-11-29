@@ -1268,6 +1268,11 @@ if [ "$POLICY_MOVED" = upgraded ]; then
     echo "update: the database could not be told to read its access rules again, so I put them back and stopped. Run the same update again." >&2
     exit "$EX_FAILED"
   fi
+  if [ "$MAINTENANCE_TEST_OWNER" = 1 ]; then
+    python3 "$HERE/maintenance-custody.py" policy-reloaded "$ADMISSION_PREFIX" --test-owner >/dev/null || true
+  else
+    python3 "$HERE/maintenance-custody.py" policy-reloaded "$ADMISSION_PREFIX" >/dev/null || true
+  fi
 fi
 
 # --- 11. did they come up? ------------------------------------------------------------------
