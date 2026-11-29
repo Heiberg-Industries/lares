@@ -1,0 +1,31 @@
+{
+  "release": "2026-11-29-rc.15.test.21",
+  "images": {
+    "db": "docker.io/pgvector/pgvector@sha256:ccc6e83d6e35e931dc7c5def2022729d5a6c370318d099181995567ff1fb4d6b",
+    "console": "ghcr.io/heiberg-industries/lares-engine-console@sha256:36b9e826d4fdb16da9d3eeb85db4b64a421dbf4b9489c817f74282bdc02c3239",
+    "lares-gateway": "ghcr.io/berriai/litellm@sha256:fc0e36a0965e4ffe75bc509b3a1085f5d6c6b78b16efa2ffbb525e122e51f83b",
+    "caddy": "docker.io/library/caddy@sha256:f2a1290d0463aad60660d4ec134943f183ee2a5f6c3eb7bf32dd984f2f020772",
+    "lares-keeper": "ghcr.io/heiberg-industries/lares-engine-keeper@sha256:6f0944a2d8d97b969f44ce24603507934a7b5642551a31ff97e5a21bd20828fe",
+    "lares-egress-proxy": "ghcr.io/heiberg-industries/lares-engine-egress-proxy@sha256:d23e1a98b5375418fd2affeef259a508f624411b8f7c66357bc5910f8ecc35d2",
+    "lares-firewall-helper": "ghcr.io/heiberg-industries/lares-engine-firewall-helper@sha256:cd037254800abeb66f9b1809b83bc339dadabbf32741fbaf2fb0bd37a6389058",
+    "chief-of-staff": "ghcr.io/heiberg-industries/lares-engine-chief-of-staff-runtime@sha256:74dc6c23cddfca1cd0c0df79d16dfd8bc8e2bbe2e10d5b355a0c102cfff1654c",
+    "creative": "ghcr.io/heiberg-industries/lares-engine-creative-runtime@sha256:59560d1e648600c8bb5008e5bae309811b91f32a2fbc5d24d816bfaf383e6f5e",
+    "sync-jobs": "ghcr.io/heiberg-industries/lares-sync-jobs@sha256:9f657e30b21f8059608bcd9239ddf83e960876ab6449fda70056c428c7ad63a8"
+  },
+  "sources": {
+    "console": "5c56d16e03d9586e886f05ce18f6c35e6979d6ce",
+    "lares-keeper": "5c56d16e03d9586e886f05ce18f6c35e6979d6ce",
+    "lares-egress-proxy": "5c56d16e03d9586e886f05ce18f6c35e6979d6ce",
+    "lares-firewall-helper": "5c56d16e03d9586e886f05ce18f6c35e6979d6ce",
+    "chief-of-staff": "5c56d16e03d9586e886f05ce18f6c35e6979d6ce",
+    "creative": "5c56d16e03d9586e886f05ce18f6c35e6979d6ce",
+    "sync-jobs": "5c56d16e03d9586e886f05ce18f6c35e6979d6ce"
+  },
+  "migrations": {
+    "box": "042_notion_meetings_lookup.sql",
+    "chiefOfStaff": "006-eve-workflow-beta32-to-beta42-upgrade.sql"
+  },
+  "breaking": [
+    "TO BE WRITTEN BY A PERSON: replace this line with one sentence for each change an operator updating from the previous release must know, or delete it if there is none."
+  ]
+}
