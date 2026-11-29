@@ -1340,6 +1340,12 @@ python3 "$here/maintenance-custody.py" downgrade-policy "$LARES_MAINTENANCE_TEST
                              'python3 "$here/maintenance-custody.py" downgrade-policy "$LARES_MAINTENANCE_TEST_PREFIX" --test-owner\n')
         self.assertEqual(again.returncode, 0, again.stdout + again.stderr)
         self.assertEqual(json.loads((prefix / "var/lib/lares-maintenance/custody/preparation.json").read_text("ascii"))["normalPolicyVersion"], 2)
+        # A rollback after an update that stopped between its two files puts the rules back too.
+        auth_path, _ = self._write_pair(prefix, rules_version=3, receipt_version=2)
+        last = self._run_op(prefix, installed, "rollback",
+                            'python3 "$here/maintenance-custody.py" downgrade-policy "$LARES_MAINTENANCE_TEST_PREFIX" --test-owner\n')
+        self.assertEqual(last.returncode, 0, last.stdout + last.stderr)
+        self.assertEqual(auth_path.read_bytes(), custody._normal_hba("172.30.0.0/24", 2))
         # Outside an update or a rollback, none of these pairs is accepted.
         with self.assertRaisesRegex(ValueError, "incomplete or unsupported"):
             custody.validate(prefix)

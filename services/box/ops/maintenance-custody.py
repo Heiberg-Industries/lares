@@ -449,6 +449,14 @@ def _downgrade_normal_policy(by_name: dict[str, int], uid: int) -> bool:
     if not isinstance(receipt, dict) or receipt_raw != (json.dumps(receipt, sort_keys=True, separators=(",", ":")) + "\n").encode("ascii"):
         raise ValueError("maintenance preparation receipt is not canonical")
     if receipt.get("normalPolicyVersion") == 2:
+        # An update that stopped between its two files leaves version 3's rules beside version 2's receipt.
+        subnet = receipt.get("databaseSubnet")
+        if isinstance(subnet, str) and isinstance(receipt.get("installationId"), str):
+            old, new = _normal_hba(subnet, 2), _normal_hba(subnet)
+            if (receipt.get("hbaSha256") == hashlib.sha256(old).hexdigest() and
+                    _read_custody_file(auth_fd, "pg_hba.conf", 0o644, uid) == new):
+                _replace_file_at(auth_fd, "pg_hba.conf", old, 0o644, uid)
+                return True
         return False
     if (receipt.get("normalPolicyVersion") != _NORMAL_POLICY_VERSION or receipt.get("version") != 1 or receipt.get("epoch") != 1 or
             receipt.get("complete") is not True or not isinstance(receipt.get("installationId"), str) or
