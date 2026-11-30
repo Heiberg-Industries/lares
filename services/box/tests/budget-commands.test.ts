@@ -112,17 +112,22 @@ class AgentsStoppedByAnUpdate(safety.BudgetCommandTests):
 
     # An update started by an older release's lares program never moves the database access rules, but it
     # ends by running this command. So agent-refresh finishes the move first, once, and only when it is owed.
-    def policy_calls(self, owed: bool, move_code: int = 0) -> list:
+    def policy_calls(self, owed: bool, move_code: int = 0, broken: bool = False) -> list:
         import subprocess
         from unittest import mock
         calls = []
-        state = {"owed": owed}
+        budget_real = safety.REAL_MOVE_PENDING_POLICY
+        safety.budget.move_pending_policy = budget_real
+        self.addCleanup(setattr, safety.budget, "move_pending_policy", lambda prefix: None)
+        state = {"owed": owed, "broken": broken}
         real = subprocess.run
         def fake(arguments, *args, **kwargs):
             if isinstance(arguments, list) and any(str(part).endswith("maintenance-custody.py") for part in arguments):
                 calls.append(arguments[2])
                 if arguments[2] == "policy-pending":
-                    return subprocess.CompletedProcess(arguments, 0, stdout="pending\n" if state["owed"] else "unchanged\n", stderr="")
+                    if state["broken"]:
+                        return subprocess.CompletedProcess(arguments, 1, stdout="", stderr="the receipt cannot be read")
+                    return subprocess.CompletedProcess(arguments, 0, stdout="pending\n" if state["owed"] else "current\n", stderr="")
                 if arguments[2] == "run-normal":
                     state["owed"] = state["owed"] and move_code != 0
                     return subprocess.CompletedProcess(arguments, move_code)
@@ -151,6 +156,16 @@ class AgentsStoppedByAnUpdate(safety.BudgetCommandTests):
         self.assertEqual(code, 0, output)
         self.assertEqual(calls, ["policy-pending"])
 
+    def test_a_status_check_that_fails_stops_before_any_agent_is_touched(self) -> None:
+        self.listed()
+        calls = self.policy_calls(owed=False, broken=True)
+        code, output = self.run_command("agent-refresh")
+        self.assertNotEqual(code, 0, output)
+        self.assertIn("could not be checked", output)
+        self.assertIn("the receipt cannot be read", output)
+        self.assertEqual(calls, ["policy-pending"])
+        self.assertEqual(self.keeper.actions(), [])
+
     def test_a_move_that_fails_stops_before_any_agent_is_touched(self) -> None:
         self.listed()
         self.policy_calls(owed=True, move_code=70)
@@ -163,7 +178,7 @@ class AgentsStoppedByAnUpdate(safety.BudgetCommandTests):
 names = [name for name in dir(AgentsStoppedByAnUpdate) if name.startswith("test_") and name not in dir(safety.BudgetCommandTests)]
 suite = unittest.TestSuite(AgentsStoppedByAnUpdate(name) for name in sorted(names))
 result = unittest.TextTestRunner(stream=sys.stderr, verbosity=1).run(suite)
-if len(names) != 8 or result.testsRun != 8 or not result.wasSuccessful():
+if len(names) != 9 or result.testsRun != 9 or not result.wasSuccessful():
     sys.exit(1)
 `;
     const result = spawnSync("python3", ["-B", "-c", script, join(here, "budget-commands-safety.py")], { encoding: "utf8" });

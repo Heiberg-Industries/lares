@@ -1442,9 +1442,14 @@ def move_pending_policy(prefix: str) -> None:
     custody = str(Path(__file__).resolve().with_name("maintenance-custody.py"))
     owner = ["--test-owner"] if os.environ.get("LARES_MAINTENANCE_TESTING") == "1" and os.geteuid() != 0 else []
     try:
-        pending = subprocess.run(["python3", custody, "policy-pending", prefix, *owner], capture_output=True, text=True, check=False).stdout.strip()
-    except OSError:
-        return
+        probe = subprocess.run(["python3", custody, "policy-pending", prefix, *owner], capture_output=True, text=True, check=False)
+    except OSError as error:
+        raise Stop(f"Whether the database access rules need moving could not be checked ({error}). No agent was restarted. "
+                   "Run the same update again.") from None
+    if probe.returncode != 0:
+        raise Stop("Whether the database access rules need moving could not be checked (the maintenance program refused: "
+                   f"{probe.stderr.strip() or 'no reason given'}). No agent was restarted. Run the same update again.")
+    pending = probe.stdout.strip()
     if pending != "pending":
         return
     say("The database access rules are still on the previous version; moving them to this release's.")
