@@ -281,6 +281,9 @@ describe("lares", () => {
     expect(r.code).toBe(78);
     expect(current()).toBe(`releases/${RC12}`);
     expect(r.stderr).toMatch(/now on 2026-10-20-rc\.12, but not every agent moved/);
+    expect(r.stderr).toContain(`sudo lares update --release ${RC12}`);
+    // The note stays, so that the rerun it names resumes the steps after the link.
+    expect(existsSync(join(root(), "post-update-pending"))).toBe(true);
   });
 
   it("update --release-file updates from a release file already on the server, downloading nothing", () => {
