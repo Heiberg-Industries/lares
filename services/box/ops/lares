@@ -113,6 +113,21 @@ export LARES_PREFIX="$PREFIX"
 # update.sh and rollback.sh read the installation's compose file from here.
 export DB_COMPOSE_DIR="${DB_COMPOSE_DIR:-$ROOT}"
 
+# The database access rules are moved to a release's version last, once that release is current: a stop
+# at any earlier point leaves the previous rules, which every release accepts. A stop in the middle of
+# this step is finished by running the same update again, which (the release then being current) runs
+# only this step and leaves the update's own record, and so rollback's history, alone.
+move_policy_step() {
+  local name="$1" new="$2" code=0
+  local -a owner=()
+  [ "${LARES_MAINTENANCE_TESTING:-}" != 1 ] || owner=(--test-owner)
+  python3 "$new/services/box/ops/maintenance-custody.py" run-normal "$PREFIX" move-policy ${owner[@]+"${owner[@]}"} -- "$PREFIX" ${owner[@]+"${owner[@]}"} || code=$?
+  if [ "$code" -ne 0 ]; then
+    printf 'lares: now on %s, but the database access rules could not be moved to its version (exit %s), so sudo lares db may be refused. Run lares update again with the same release to finish.\n' "$name" "$code" >&2
+    return "$code"
+  fi
+}
+
 cmd_update() {
   local name="" file="" extra=() fetch=() new on code dry=0 prune=()
   while [ "$#" -gt 0 ]; do
@@ -141,6 +156,11 @@ cmd_update() {
     name=$(grep -o '"release"[[:space:]]*:[[:space:]]*"[^"]*"' "$file" | head -n 1 | sed -e 's/^[^:]*:[[:space:]]*"//' -e 's/"$//')
   fi
   new="$ROOT/releases/$name"
+  if [ "$on" = "$name" ] && [ "$dry" -eq 0 ]; then
+    printf 'lares: this server is already on %s, so only the last step runs: moving the database access rules to its version.\n' "$name"
+    move_policy_step "$name" "$new" || exit "$?"
+    return 0
+  fi
 
   code=0
   bash "$new/services/box/ops/update.sh" --release "$new/release.json" ${extra[@]+"${extra[@]}"} || code=$?
@@ -168,15 +188,7 @@ cmd_update() {
   ln -sfn "releases/$name" "$CUR"
   printf 'lares: now on %s.\n' "$name"
 
-  # The database access rules are moved to this release's version last, now that the new release is
-  # current: a stop at any earlier point leaves the previous rules, which every release accepts. A stop
-  # in the middle of this step is finished by running the same update again.
-  code=0
-  python3 "$new/services/box/ops/maintenance-custody.py" run-normal "$PREFIX" move-policy -- "$PREFIX" || code=$?
-  if [ "$code" -ne 0 ]; then
-    printf 'lares: now on %s, but the database access rules could not be moved to its version (exit %s), so sudo lares db may be refused. Run lares update again with the same release to finish.\n' "$name" "$code" >&2
-    exit "$code"
-  fi
+  move_policy_step "$name" "$new" || exit "$?"
 
   # The keeper now renders the new release's agent images, but a running agent keeps the one it
   # started from until it is restarted. $OPS is under current, so this runs the new release's code.

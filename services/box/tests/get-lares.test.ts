@@ -54,7 +54,7 @@ beforeEach(() => {
   script(join(fake, "setup-backups.sh"), "exit 0");
   writeFileSync(join(fake, "budget-commands.py"), "import os, sys\nopen(os.environ['STUB_LOG'], 'a').write('budget-commands.py ' + ' '.join(sys.argv[1:]) + '\\n')\nsys.exit(78 if os.environ.get('FAIL_REFRESH') else 0)\n");
   writeFileSync(join(fake, "backup.sh"), "# new backup script\n");
-  for(const name of ["prune-images.sh","export.sh","backup-verify.sh","restore-drill.sh","vault-storage.sh","refresh-recovery.sh","maintenance-custody.py","lares-backup.service","lares-backup.timer","lares-backup-verify.service","lares-backup-verify.timer","lares-restore-drill.service","lares-restore-drill.timer"])copyFileSync(join(OPS,name),join(fake,name));
+  for(const name of ["prune-images.sh","export.sh","backup-verify.sh","restore-drill.sh","vault-storage.sh","refresh-recovery.sh","maintenance-custody.py","move-policy.sh","lares-backup.service","lares-backup.timer","lares-backup-verify.service","lares-backup-verify.timer","lares-restore-drill.service","lares-restore-drill.timer"])copyFileSync(join(OPS,name),join(fake,name));
 
   copyFileSync(GET, join(fake, "get-lares.sh")); chmodSync(join(fake, "get-lares.sh"), 0o755);
   copyFileSync(join(OPS, "lares"), join(fake, "lares")); chmodSync(join(fake, "lares"), 0o755);
@@ -229,6 +229,16 @@ describe("lares", () => {
     // Then old release images go, keeping this release and the one before it.
     expect(c.findIndex((l) => l.startsWith("docker ps -a -q"))).toBeGreaterThan(refreshed);
     expect(r.stdout).toMatch(/no old release images to remove/);
+  });
+
+  it("running the same update again once the release is current only moves the access rules, and leaves the update record alone", () => {
+    expect(lares(["update", "--release", RC12, "--yes"]).code).toBe(0);
+    writeFileSync(log, "");
+    const again = lares(["update", "--release", RC12, "--yes"]);
+    expect(again.code, again.stderr).toBe(0);
+    expect(again.stdout).toMatch(/already on 2026-10-20-rc\.12, so only the last step runs/);
+    expect(names()).not.toContain("update.sh");
+    expect(names()).not.toContain("install.sh");
   });
 
   it("update does not clean up images when an agent stayed behind", () => {
