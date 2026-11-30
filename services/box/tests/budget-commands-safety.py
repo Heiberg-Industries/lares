@@ -28,6 +28,10 @@ budget = importlib.util.module_from_spec(spec)
 assert spec and spec.loader
 sys.modules["budget_commands"] = budget
 spec.loader.exec_module(budget)
+# The access-rules move needs a real maintenance setup and root; these tests have neither, so they run
+# without it. The tests of the move itself put the real one back.
+REAL_MOVE_PENDING_POLICY = budget.move_pending_policy
+budget.move_pending_policy = lambda prefix: None
 
 IMAGE = "example.invalid/keeper@sha256:" + "a" * 64
 OWNER = "stable-owner"

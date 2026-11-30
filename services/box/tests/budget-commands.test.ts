@@ -110,10 +110,108 @@ class AgentsStoppedByAnUpdate(safety.BudgetCommandTests):
         self.assertEqual(code, 0, output)
         self.assertNotIn("definition.reconcile", self.keeper.actions())
 
+    # An update started by an older release's lares program never moves the database access rules, but it
+    # ends by running this command. So agent-refresh finishes the move first, once, and only when it is owed.
+    def policy_calls(self, owed: bool, move_code: int = 0, broken: bool = False, folder: bool = True) -> list:
+        import subprocess
+        from unittest import mock
+        calls = []
+        if folder:
+            custody = self.prefix / "var/lib/lares-maintenance/custody"
+            custody.mkdir(parents=True, exist_ok=True)
+            custody.chmod(0o700)
+            (custody / "operation.lock").touch(mode=0o600)
+            (custody / "operation.lock").chmod(0o600)
+        budget_real = safety.REAL_MOVE_PENDING_POLICY
+        safety.budget.move_pending_policy = budget_real
+        self.addCleanup(setattr, safety.budget, "move_pending_policy", lambda prefix: None)
+        state = {"owed": owed, "broken": broken}
+        real = subprocess.run
+        def fake(arguments, *args, **kwargs):
+            if isinstance(arguments, list) and any(str(part).endswith("maintenance-custody.py") for part in arguments):
+                calls.append(arguments[2])
+                if arguments[2] == "policy-pending":
+                    if state["broken"]:
+                        return subprocess.CompletedProcess(arguments, 1, stdout="", stderr="the receipt cannot be read")
+                    return subprocess.CompletedProcess(arguments, 0, stdout="pending\n" if state["owed"] else "current\n", stderr="")
+                if arguments[2] == "run-normal":
+                    state["owed"] = state["owed"] and move_code != 0
+                    return subprocess.CompletedProcess(arguments, move_code)
+            return real(arguments, *args, **kwargs)
+        self.addCleanup(mock.patch.stopall)
+        mock.patch.object(subprocess, "run", fake).start()
+        return calls
+
+    def test_moves_the_access_rules_first_when_an_older_update_left_them_owed(self) -> None:
+        self.listed()
+        calls = self.policy_calls(owed=True)
+        code, output = self.run_command("agent-refresh")
+        self.assertEqual(code, 0, output)
+        self.assertEqual(calls, ["policy-pending", "run-normal"])
+        self.assertIn("moving them to this release's", output)
+        self.assertIn("definition.refresh-image", self.keeper.actions())
+        # Run again: nothing is owed any more, so nothing moves twice.
+        code, output = self.run_command("agent-refresh")
+        self.assertEqual(code, 0, output)
+        self.assertEqual(calls, ["policy-pending", "run-normal", "policy-pending"])
+
+    def test_moves_nothing_when_the_current_update_program_already_did(self) -> None:
+        self.listed()
+        calls = self.policy_calls(owed=False)
+        code, output = self.run_command("agent-refresh")
+        self.assertEqual(code, 0, output)
+        self.assertEqual(calls, ["policy-pending"])
+
+    def test_a_waiting_notion_key_change_says_what_to_run_once(self) -> None:
+        self.listed()
+        self.keeper.answers["definition.refresh-image"] = {"ok": False, "outcome": "refused",
+            "error": "Credential recovery required before changing agents or connections"}
+        code, output = self.run_command("agent-refresh")
+        self.assertNotEqual(code, 0, output)
+        self.assertIn("first stays on the previous software: the keeper refused", output)
+        line = "A Notion key change is waiting to be finished. Run sudo lares notion recover, then sudo lares agent refresh."
+        self.assertEqual(output.count(line), 1, output)
+        self.assertGreater(output.index(line), output.index("third stays on the previous software"))
+
+    def test_another_refusal_does_not_mention_notion(self) -> None:
+        self.listed()
+        self.keeper.answers["definition.refresh-image"] = {"ok": False, "outcome": "refused", "error": "something else"}
+        code, output = self.run_command("agent-refresh")
+        self.assertNotEqual(code, 0, output)
+        self.assertNotIn("Notion key change", output)
+
+    def test_a_server_without_a_maintenance_folder_has_nothing_to_move(self) -> None:
+        self.listed()
+        calls = self.policy_calls(owed=True, folder=False)
+        self.assertFalse((self.prefix / "var/lib/lares-maintenance/custody").exists())
+        code, output = self.run_command("agent-refresh")
+        self.assertEqual(code, 0, output)
+        self.assertEqual(calls, [])
+        self.assertIn("definition.refresh-image", self.keeper.actions())
+
+    def test_a_status_check_that_fails_stops_before_any_agent_is_touched(self) -> None:
+        self.listed()
+        calls = self.policy_calls(owed=False, broken=True)
+        code, output = self.run_command("agent-refresh")
+        self.assertNotEqual(code, 0, output)
+        self.assertIn("could not be checked", output)
+        self.assertIn("the receipt cannot be read", output)
+        self.assertEqual(calls, ["policy-pending"])
+        self.assertEqual(self.keeper.actions(), [])
+
+    def test_a_move_that_fails_stops_before_any_agent_is_touched(self) -> None:
+        self.listed()
+        self.policy_calls(owed=True, move_code=70)
+        code, output = self.run_command("agent-refresh")
+        self.assertNotEqual(code, 0, output)
+        self.assertIn("could not be moved to this release's version (exit 70)", output)
+        self.assertIn("No agent was restarted. Run the same update again", output)
+        self.assertEqual(self.keeper.actions(), [])
+
 names = [name for name in dir(AgentsStoppedByAnUpdate) if name.startswith("test_") and name not in dir(safety.BudgetCommandTests)]
 suite = unittest.TestSuite(AgentsStoppedByAnUpdate(name) for name in sorted(names))
 result = unittest.TextTestRunner(stream=sys.stderr, verbosity=1).run(suite)
-if len(names) != 5 or result.testsRun != 5 or not result.wasSuccessful():
+if len(names) != 12 or result.testsRun != 12 or not result.wasSuccessful():
     sys.exit(1)
 `;
     const result = spawnSync("python3", ["-B", "-c", script, join(here, "budget-commands-safety.py")], { encoding: "utf8" });

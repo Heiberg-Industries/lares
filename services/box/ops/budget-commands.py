@@ -1213,6 +1213,7 @@ def agent_refresh(installation: Installation, options: argparse.Namespace) -> in
                    "where it stopped.")
     wait_for_keeper(installation)
     left = 0
+    recovery_waiting = False
     if note is not None:
         if note["agents"]:
             left += start_agents_stopped_by_update(installation, note)
@@ -1230,6 +1231,7 @@ def agent_refresh(installation: Installation, options: argparse.Namespace) -> in
                     f"Start it with: sudo lares agent start {name}")
             else:
                 say(f"{name} stays on the previous software: the keeper refused ({error}).")
+                recovery_waiting = recovery_waiting or "Credential recovery required" in str(error)
             left += 1
             continue
         except KeeperReportedError:
@@ -1255,6 +1257,8 @@ def agent_refresh(installation: Installation, options: argparse.Namespace) -> in
         else:
             say(f"{name} stays on the previous software: {result.get('reason') or 'the keeper did not say why'}.")
             left += 1
+    if recovery_waiting:
+        say("A Notion key change is waiting to be finished. Run sudo lares notion recover, then sudo lares agent refresh.")
     return 0 if left == 0 else EX_REFUSED
 
 
@@ -1434,6 +1438,35 @@ def hold_beside_update(prefix: str) -> int | None:
                    "mode 0600, and none of them may be a link; fix that, then run this again.") from None
 
 
+def move_pending_policy(prefix: str) -> None:
+    """An update started by an older release's `lares` program never moves the database access rules: it
+    ends by running this command's agent-refresh, which is this release's code. So agent-refresh finishes
+    the move first, the same custody step the current `lares update` runs, and only when it is owed. It
+    runs before this command takes its shared hold, because the move needs the run lock alone."""
+    # A server with no maintenance folder has no access rules under maintenance custody, so nothing is owed
+    # (hold_beside_update treats it the same way).
+    if not os.path.lexists(os.path.join(prefix, "var/lib/lares-maintenance/custody")):
+        return
+    custody = str(Path(__file__).resolve().with_name("maintenance-custody.py"))
+    owner = ["--test-owner"] if os.environ.get("LARES_MAINTENANCE_TESTING") == "1" and os.geteuid() != 0 else []
+    try:
+        probe = subprocess.run(["python3", custody, "policy-pending", prefix, *owner], capture_output=True, text=True, check=False)
+    except OSError as error:
+        raise Stop(f"Whether the database access rules need moving could not be checked ({error}). No agent was restarted. "
+                   "Run the same update again.") from None
+    if probe.returncode != 0:
+        raise Stop("Whether the database access rules need moving could not be checked (the maintenance program refused: "
+                   f"{probe.stderr.strip() or 'no reason given'}). No agent was restarted. Run the same update again.")
+    pending = probe.stdout.strip()
+    if pending != "pending":
+        return
+    say("The database access rules are still on the previous version; moving them to this release's.")
+    code = subprocess.run(["python3", custody, "run-normal", prefix, "move-policy", *owner, "--", prefix, *owner], check=False).returncode
+    if code != 0:
+        raise Stop(f"The database access rules could not be moved to this release's version (exit {code}), so sudo lares db may be "
+                   "refused. No agent was restarted. Run the same update again to finish.")
+
+
 def parse_arguments(argv: list[str]) -> argparse.Namespace:
     parser = argparse.ArgumentParser(prog="lares", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--prefix", required=True)
@@ -1475,6 +1508,8 @@ def main(argv: list[str]) -> int:
         return EX_NOTROOT
     installation = Installation(options.prefix, options.image, options.release)
     try:
+        if options.command == "agent-refresh":
+            move_pending_policy(options.prefix)
         beside_update = hold_beside_update(options.prefix)
         try:
             lock = installation.lock()
