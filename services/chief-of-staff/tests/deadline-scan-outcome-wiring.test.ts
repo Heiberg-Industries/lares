@@ -74,10 +74,10 @@ vi.mock("../lib/calendar-fanout.js", async (importOriginal) => ({
   listEventsEverywhere: async () => [],
 }));
 
-const mailbox = vi.hoisted(() => ({ result: { ok: true } as { ok: boolean; reason?: string }, stall: false }));
+const mailbox = vi.hoisted(() => ({ result: { ok: true } as { ok: boolean; reason?: string }, stall: false, asked: false }));
 vi.mock("../lib/chosen-mailbox.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../lib/chosen-mailbox.js")>()),
-  chosenMailbox: () => (mailbox.stall ? new Promise(() => {}) : Promise.resolve(mailbox.result)),
+  chosenMailbox: () => (mailbox.asked = true, mailbox.stall ? new Promise(() => {}) : Promise.resolve(mailbox.result)),
 }));
 
 /** What the gather does: record this many due notices, or throw. */
@@ -120,6 +120,8 @@ async function tick(instant: string): Promise<void> {
 }
 const BRIEF_MINUTE = "2026-09-16T06:00:00Z"; // 08:00 Berlin
 const realImmediate = setImmediate;
+// Captured before any test installs fake timers, so the guards below measure real time.
+const realNow = Date.now.bind(Date);
 const JOB = "chief-of-staff/deadline-scan";
 
 beforeEach(() => {
@@ -129,6 +131,7 @@ beforeEach(() => {
   process.env["TELEGRAM_PRINCIPAL_ID"] = "123456";
   mailbox.result = { ok: true };
   mailbox.stall = false;
+  mailbox.asked = false;
   candidateWriteFails.value = false;
   gather = { notices: 0 };
   queue = [];
@@ -197,16 +200,27 @@ describe("the mail scan for due notices records what it did", () => {
     mailbox.stall = true;
     gather = { notices: 1 };
     let done = false;
-    const pass = tick(BRIEF_MINUTE).then(() => { done = true; });
-    // The pass reads its definition for real first; step the fake clock until it is through.
-    for (let i = 0; i < 200 && !done; i++) {
+    const pass = tick(BRIEF_MINUTE);
+    // Settled either way; the rejection itself still reaches `await pass` below.
+    pass.then(() => { done = true; }, () => { done = true; });
+    // The pass reads its definition (real file reads) before it asks about the mailbox, and the brief only runs
+    // inside its own minute. So the fake clock stays still until the mailbox has been asked, however long the
+    // real reads take; then one jump past the mailbox check's limit (10s) lets it give up.
+    const startedWaiting = realNow();
+    while (!mailbox.asked && !done) {
+      if (realNow() - startedWaiting > 20_000) throw new Error("the pass never asked about the mailbox");
       await new Promise((r) => realImmediate(r));
-      await vi.advanceTimersByTimeAsync(1_000);
+    }
+    await vi.advanceTimersByTimeAsync(10_000);
+    while (!done) {
+      if (realNow() - startedWaiting > 20_000) throw new Error("the pass never finished after the mailbox check gave up");
+      await new Promise((r) => realImmediate(r));
+      await vi.advanceTimersByTimeAsync(0);
     }
     await pass;
     expect(outcome.started).toHaveBeenCalledTimes(1);
     expect(outcome.finished.mock.calls[0]!.slice(1)).toEqual([JOB, { agent: "chief-of-staff", counts: { found: 1 } }]);
-  });
+  }, 30_000); // longer than the 20s real-time guards inside, so a stuck pass reports their message
 
   it("a test brief records nothing: it is not the day's scan", async () => {
     queue = [{ id: "r1", door: "telegram" }];
