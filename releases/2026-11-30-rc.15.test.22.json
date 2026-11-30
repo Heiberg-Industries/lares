@@ -1,0 +1,32 @@
+{
+  "release": "2026-11-30-rc.15.test.22",
+  "images": {
+    "db": "docker.io/pgvector/pgvector@sha256:ccc6e83d6e35e931dc7c5def2022729d5a6c370318d099181995567ff1fb4d6b",
+    "console": "ghcr.io/heiberg-industries/lares-engine-console@sha256:2abb043dae0448268578b3ebea4daf96edb5bbdcc2a8075480a8184e2f6eaa3a",
+    "lares-gateway": "ghcr.io/berriai/litellm@sha256:fc0e36a0965e4ffe75bc509b3a1085f5d6c6b78b16efa2ffbb525e122e51f83b",
+    "caddy": "docker.io/library/caddy@sha256:f2a1290d0463aad60660d4ec134943f183ee2a5f6c3eb7bf32dd984f2f020772",
+    "lares-keeper": "ghcr.io/heiberg-industries/lares-engine-keeper@sha256:73444ef03b0a4e1b992cb4630374fecbc048b917d43825445e79b3bb323d7a8d",
+    "lares-egress-proxy": "ghcr.io/heiberg-industries/lares-engine-egress-proxy@sha256:e740ad10e20f31d917744fac9b9db237f70389e8774d940cacd0580fb0208669",
+    "lares-firewall-helper": "ghcr.io/heiberg-industries/lares-engine-firewall-helper@sha256:549f2dc090f97e30f53e83f38e47727429d68332e6a1b70f5cc5fd097850c854",
+    "chief-of-staff": "ghcr.io/heiberg-industries/lares-engine-chief-of-staff-runtime@sha256:e7ff00897d66d30df54ae89e803608e50a41d9627a93a47b239617434e3fc8f5",
+    "creative": "ghcr.io/heiberg-industries/lares-engine-creative-runtime@sha256:b6f6617f05dccb660f2f442c081e1e23161efe2111a76a68d38271abd232c9bb",
+    "sync-jobs": "ghcr.io/heiberg-industries/lares-sync-jobs@sha256:51c1a6f09a14b85ce3b93fbf903eeb88c625dfec648881300fd4dc8fc821d018"
+  },
+  "sources": {
+    "console": "e6425d6aef0b68218c0079ae5c90cec02cb6e6eb",
+    "lares-keeper": "e6425d6aef0b68218c0079ae5c90cec02cb6e6eb",
+    "lares-egress-proxy": "e6425d6aef0b68218c0079ae5c90cec02cb6e6eb",
+    "lares-firewall-helper": "e6425d6aef0b68218c0079ae5c90cec02cb6e6eb",
+    "chief-of-staff": "e6425d6aef0b68218c0079ae5c90cec02cb6e6eb",
+    "creative": "e6425d6aef0b68218c0079ae5c90cec02cb6e6eb",
+    "sync-jobs": "e6425d6aef0b68218c0079ae5c90cec02cb6e6eb"
+  },
+  "migrations": {
+    "box": "042_notion_meetings_lookup.sql",
+    "chiefOfStaff": "006-eve-workflow-beta32-to-beta42-upgrade.sql"
+  },
+  "breaking": [
+    "This is a test release, not a finished rc.15. Use it only on a test server or on an installation whose owner has agreed to test it.",
+    "Update from 2026-11-29-rc.15.test.21 by running sudo lares update --release 2026-11-30-rc.15.test.22 twice: the first run uses the older release's lares command, which does not move the database access rules, so sudo lares db stays refused until the second run, which moves the rules to version 3 and then restarts the running agents once more."
+  ]
+}
