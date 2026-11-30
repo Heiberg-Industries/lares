@@ -41,7 +41,7 @@ required=(
   "$box/ops/keeper-personal-mounts.py"
   "$box/ops/update.sh"
   "$box/ops/rollback.sh"
-  "$box/ops/restore-policy.sh"
+  "$box/ops/move-policy.sh"
   "$box/ops/restore.sh"
   "$box/ops/Caddyfile"
   "$box/sql/001_baseline.sql"

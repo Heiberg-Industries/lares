@@ -38,7 +38,7 @@ _NORMAL_OPERATIONS = {
     "update": "update.sh",
     "rollback": "rollback.sh",
     "restore": "restore.sh",
-    "restore-policy": "restore-policy.sh",
+    "move-policy": "move-policy.sh",
 }
 
 
@@ -335,15 +335,10 @@ def _normal_hba(subnet: str, version: int = _NORMAL_POLICY_VERSION) -> bytes:
     return "\n".join(lines).encode("ascii")
 
 
-# Set only by an update's admission, and so only inherited by what that update runs. While it is set,
-# a server still on the previous rules (version 2, exactly as that version wrote them) counts as valid,
-# so the update can run its checks, its backup and its confirmation before anything is changed. The
-# move itself is `upgrade-policy`, which update.sh calls only after those gates.
-_PREVIOUS_POLICY_ENV = "LARES_MAINTENANCE_PREVIOUS_POLICY_OK"
-
-
-def _accepted_policy_versions() -> tuple[int, ...]:
-    return (2, _NORMAL_POLICY_VERSION) if os.environ.get(_PREVIOUS_POLICY_ENV) == "1" else (_NORMAL_POLICY_VERSION,)
+# Version 2 stays a valid policy for this release: a server is moved to the current version by
+# `lares update` as its very last step, after the new release is current (`move-policy`), and until then
+# (or if that step never ran) it keeps working exactly as before, only without the diagnostic login.
+_ACCEPTED_POLICY_VERSIONS = (2, _NORMAL_POLICY_VERSION)
 
 
 def _read_custody_file(directory_fd: int, name: str, mode: int, uid: int, maximum_size: int = 4096) -> bytes:
@@ -989,7 +984,7 @@ def _acquire_normal_lease(prefix: Path, uid: int, operation: str) -> None:
         _assert_namespace_paths(prefix, by_name, infos, uid)
         run_fd = _open_run_lock(by_name["custody"], uid)
         try:
-            fcntl.flock(run_fd, (fcntl.LOCK_EX if operation == "update" else fcntl.LOCK_SH) | fcntl.LOCK_NB)
+            fcntl.flock(run_fd, (fcntl.LOCK_EX if operation in ("update", "move-policy") else fcntl.LOCK_SH) | fcntl.LOCK_NB)
         except BlockingIOError as error:
             raise MaintenanceRunBusy(
                 "another maintenance run is still going (an update cannot run beside an update, a backup, "
@@ -1121,8 +1116,6 @@ def _run_normal(prefix: str, operation: str, args: list[str], *, test_owner: boo
     target = Path(prefix)
     if not target.is_absolute() or ".." in target.parts:
         raise ValueError("installation prefix must be absolute and normalized")
-    if operation in ("update", "rollback"):
-        os.environ[_PREVIOUS_POLICY_ENV] = "1"
     try:
         os.fstat(_LEASE_FD)
     except OSError:
@@ -1144,8 +1137,6 @@ def _upgrade_policy_held(prefix: str, *, test_owner: bool) -> str:
     target = Path(prefix)
     if not target.is_absolute() or ".." in target.parts:
         raise ValueError("installation prefix must be absolute and normalized")
-    if os.environ.get(_PREVIOUS_POLICY_ENV) != "1":
-        raise ValueError("the policy is moved only by an admitted update")
     try:
         os.fstat(_RUN_FD)
     except OSError as error:
@@ -1171,7 +1162,6 @@ def _upgrade_policy_held(prefix: str, *, test_owner: bool) -> str:
         if not changed and not owed:
             os.unlink(_RELOAD_PENDING, dir_fd=by_name["custody"])
             os.fsync(by_name["custody"])
-        os.environ.pop(_PREVIOUS_POLICY_ENV, None)
         validate(str(target))
         _assert_namespace_paths(target, by_name, infos, uid)
         return "upgraded" if changed else ("reload-owed" if owed else "unchanged")
@@ -1308,7 +1298,7 @@ def validate(prefix: str | Path, subnet: str | None = None) -> dict[str, object]
         required = {"version", "installationId", "epoch", "normalPolicyVersion", "databaseSubnet", "hbaSha256", "complete"}
         if (set(receipt) != required or type(receipt["version"]) is not int or receipt["version"] != 1 or
                 type(receipt["epoch"]) is not int or receipt["epoch"] != 1 or
-                type(receipt["normalPolicyVersion"]) is not int or receipt["normalPolicyVersion"] not in _accepted_policy_versions() or
+                type(receipt["normalPolicyVersion"]) is not int or receipt["normalPolicyVersion"] not in _ACCEPTED_POLICY_VERSIONS or
                 type(receipt["complete"]) is not bool or receipt["complete"] is not True or
                 not isinstance(receipt["databaseSubnet"], str) or not isinstance(receipt["hbaSha256"], str) or
                 not re.fullmatch(r"[0-9a-f]{64}", receipt["hbaSha256"])):
@@ -1320,10 +1310,10 @@ def validate(prefix: str | Path, subnet: str | None = None) -> dict[str, object]
         except (ValueError, TypeError, AttributeError) as error:
             raise ValueError("maintenance preparation identity or subnet is invalid") from error
         approved_hba = _normal_hba(receipt["databaseSubnet"], receipt["normalPolicyVersion"])
-        # While an update or rollback runs, the pair a stopped move leaves behind is also valid: the
-        # rules of one version beside the receipt of the other, the receipt's checksum being its own
-        # version's rules. The same run (upgrade-policy, downgrade-policy) then finishes the move.
-        transitional = (os.environ.get(_PREVIOUS_POLICY_ENV) == "1" and receipt["normalPolicyVersion"] in (2, 3) and
+        # The pair a stopped move leaves behind is also valid: the rules of one version beside the
+        # receipt of the other, the receipt's checksum being its own version's rules. The next move
+        # (upgrade-policy, downgrade-policy) finishes it.
+        transitional = (receipt["normalPolicyVersion"] in (2, 3) and
                         hba == _normal_hba(receipt["databaseSubnet"], 5 - receipt["normalPolicyVersion"]) and
                         receipt["hbaSha256"] == hashlib.sha256(approved_hba).hexdigest())
         if transitional:

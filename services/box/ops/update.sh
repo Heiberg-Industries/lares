@@ -241,51 +241,8 @@ if [ "$?" -ne 0 ]; then
   exit "$EX_REFUSED"
 fi
 
-POLICY_MOVED=unchanged
-# The database access rules are moved to this release's version just before the switch. Until the
-# outer `lares update` makes this release current, the release that is current only reads the
-# previous version, so when this run fails after the move it puts them back first.
-# Tells the database to read its access rules again and waits for the answer t (f means the signal
-# was not sent). A database that was just recreated may need a moment, so it tries $1 times.
-reload_database_rules() {
-  local tries="$1" i answer
-  for ((i = 0; i < tries; i++)); do
-    answer=$(LARES_OPERATOR_PASSWORD_FILE="$OPERATOR_PASSWORD_FILE" PGPORT="$UPDATE_PGPORT" OPERATOR_DB_TIMEOUT="${STATUS_TIMEOUT:-}" \
-      operator_db_run ${COMPOSE_ARGS[@]+"${COMPOSE_ARGS[@]}"} -- \
-      psql -U lares_operator -d "$PG_DATABASE" -tAc "SELECT pg_reload_conf()" 2>/dev/null) || answer=""
-    [ "$(printf '%s' "$answer" | tr -d '\r[:space:]')" != t ] || return 0
-    [ "$i" -ge $((tries - 1)) ] || sleep 2
-  done
-  return 1
-}
-# True when the release that is current still reads only version 2 of the access rules.
-current_release_reads_v2() {
-  local root version
-  root="$(cd "$HERE/../../../../.." 2>/dev/null && pwd)" || return 1
-  version=$(sed -n 's/^_NORMAL_POLICY_VERSION = \([0-9][0-9]*\)$/\1/p' "$root/current/services/box/ops/maintenance-custody.py" 2>/dev/null | head -1) || return 1
-  [ "$version" = 2 ]
-}
-policy_put_back() {
-  case "$POLICY_MOVED" in
-    upgraded) ;;
-    # Only a reload was owed, but the files are on this release's version: put them back too when
-    # the release that is current cannot read it.
-    reload-owed) current_release_reads_v2 || return 0 ;;
-    *) return 0 ;;
-  esac
-  local -a owner=()
-  [ "$MAINTENANCE_TEST_OWNER" != 1 ] || owner=(--test-owner)
-  if python3 "$HERE/maintenance-custody.py" downgrade-policy "$ADMISSION_PREFIX" ${owner[@]+"${owner[@]}"} >/dev/null; then
-    POLICY_MOVED=unchanged
-    echo "update: the database access rules were put back to the version the current release reads." >&2
-    # The database may already be enforcing the newer rules; make it read the restored ones.
-    reload_database_rules 3 || echo "update: I could not confirm that the database now enforces the restored access rules. Restart the database to be sure." >&2
-  else
-    echo "update: I could not put the database access rules back to the version the current release reads. Run the same update again; it finishes the job." >&2
-  fi
-}
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/lares-update-XXXXXX")
-trap 'client_status=$?; trap - EXIT; workflow_last_word "$client_status"; if [ "$client_status" -ne 0 ]; then policy_put_back; fi; if engine_normal_client_cleanup; then rm -rf "$WORK"; else client_status=78; echo "update: client cleanup is uncertain; evidence retained at $WORK" >&2; fi; exit "$client_status"' EXIT
+trap 'client_status=$?; trap - EXIT; workflow_last_word "$client_status"; if engine_normal_client_cleanup; then rm -rf "$WORK"; else client_status=78; echo "update: client cleanup is uncertain; evidence retained at $WORK" >&2; fi; exit "$client_status"' EXIT
 # If this script ends for a reason none of its own messages covered while the agents are stopped,
 # say so: a silent exit must never leave someone guessing why nothing answers.
 workflow_last_word() {
@@ -1255,49 +1212,12 @@ fi
 
 # --- 10. the switch — the first moment anything changes -------------------------------------
 # undo: $OPS_DIR/rollback.sh, which puts back exactly the digests written down in step 7.
-# A server prepared by an earlier release keeps its previous database access rules until here: the
-# dry run, the backup proof, the confirmation, the backup, the pull and the migrations are all behind
-# us, so a refused or unfinished update has changed nothing about them. Only now are they moved (and
-# only an admitted update can move them: maintenance-custody.py).
-if [ "$MAINTENANCE_TEST_OWNER" = 1 ]; then
-  POLICY_MOVED=$(python3 "$HERE/maintenance-custody.py" upgrade-policy "$ADMISSION_PREFIX" --test-owner) || POLICY_MOVED=failed
-else
-  POLICY_MOVED=$(python3 "$HERE/maintenance-custody.py" upgrade-policy "$ADMISSION_PREFIX") || POLICY_MOVED=failed
-fi
-if [ "$POLICY_MOVED" = failed ]; then
-  close_record failed "the database access rules could not be moved to this release's version"
-  echo "update: the database access rules could not be moved to this release's version, so nothing was switched. Run the same update again." >&2
-  exit "$EX_FAILED"
-fi
 echo "update: starting the new images."
 if ! docker compose ${COMPOSE_ARGS[@]+"${COMPOSE_ARGS[@]}"} up -d; then
   close_record failed "the new images could not be started"
   echo "update: the new images could not be started. Put the previous ones back with: $OPS_DIR/rollback.sh" >&2
   workflow_say_moved
   exit "$EX_FAILED"
-fi
-
-# The access rules were moved to this release's version above, before the switch. A database that
-# was not recreated by the step above reads them again only when told to; one that was recreated
-# already has them.
-if [ "$POLICY_MOVED" = upgraded ] || [ "$POLICY_MOVED" = reload-owed ]; then
-  RELOADED=0
-  if reload_database_rules 15; then RELOADED=1; fi
-  if [ "$RELOADED" -ne 1 ]; then
-    close_record failed "the database could not be told to read its access rules again"
-    echo "update: the database could not be told to read its access rules again, so I put them back and stopped. Run the same update again." >&2
-    exit "$EX_FAILED"
-  fi
-  if [ "$MAINTENANCE_TEST_OWNER" = 1 ]; then
-    python3 "$HERE/maintenance-custody.py" policy-reloaded "$ADMISSION_PREFIX" --test-owner >/dev/null || RELOADED=0
-  else
-    python3 "$HERE/maintenance-custody.py" policy-reloaded "$ADMISSION_PREFIX" >/dev/null || RELOADED=0
-  fi
-  if [ "$RELOADED" -ne 1 ]; then
-    close_record failed "the note that the database was told to read its access rules could not be cleared"
-    echo "update: I could not clear the note that the database was told to read its access rules. Run the same update again." >&2
-    exit "$EX_FAILED"
-  fi
 fi
 
 # --- 11. did they come up? ------------------------------------------------------------------
