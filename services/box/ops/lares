@@ -129,6 +129,15 @@ move_policy_step() {
   fi
 }
 
+# Whether a release that is already current still has its last step to do (its access rules or their
+# reload): the mark of an update that was stopped after the release link moved. Anything unclear is "no".
+policy_step_pending() {
+  local new="$1"
+  local -a owner=()
+  [ "${LARES_MAINTENANCE_TESTING:-}" != 1 ] || [ "$EUID" -eq 0 ] || owner=(--test-owner)
+  [ "$(python3 "$new/services/box/ops/maintenance-custody.py" policy-pending "${PREFIX:-/}" ${owner[@]+"${owner[@]}"} 2>/dev/null)" = pending ]
+}
+
 cmd_update() {
   local name="" file="" extra=() fetch=() new on code dry=0 prune=()
   while [ "$#" -gt 0 ]; do
@@ -157,11 +166,12 @@ cmd_update() {
     name=$(grep -o '"release"[[:space:]]*:[[:space:]]*"[^"]*"' "$file" | head -n 1 | sed -e 's/^[^:]*:[[:space:]]*"//' -e 's/"$//')
   fi
   new="$ROOT/releases/$name"
-  # A release that is already current has had its update and its installer step; only what comes after
-  # the release link is left to do (the access rules, the running agents, the clean-up). Running those
-  # alone also leaves the update record, and so rollback's history, as the original update wrote it.
+  # A release that is current but whose access rules still need moving was stopped after the release
+  # link: only what comes after the link is left to do (the access rules, the running agents, the
+  # clean-up). Running those alone leaves the update record, and so rollback's history, as written. Any
+  # other rerun of the current release is a full update and repair, as before.
   local already_current=0
-  if [ "$on" = "$name" ] && [ "$dry" -eq 0 ]; then
+  if [ "$on" = "$name" ] && [ "$dry" -eq 0 ] && policy_step_pending "$new"; then
     already_current=1
     printf 'lares: this server is already on %s, so only the steps after the update run again.\n' "$name"
   fi

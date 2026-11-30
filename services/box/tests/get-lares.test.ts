@@ -231,15 +231,30 @@ describe("lares", () => {
     expect(r.stdout).toMatch(/no old release images to remove/);
   });
 
-  it("running the same update again once the release is current runs only the steps after the update (access rules, agents, clean-up) and leaves the update record alone", () => {
+  it("running the same update again after its last step was left undone runs only the steps after the update, and leaves the update record alone", () => {
     expect(lares(["update", "--release", RC12, "--yes"]).code).toBe(0);
+    // The note an interrupted access-rules step leaves behind.
+    writeFileSync(join(prefix, "var/lib/lares-maintenance/custody/reload-pending"), "", { mode: 0o600 });
+    // The reload itself needs a database; stand in for that script and note that it ran.
+    const moveScript = join(fake, "move-policy.sh");
+    writeFileSync(moveScript, `#!/bin/bash\necho "move-policy.sh $*" >> "$STUB_LOG"\nrm -f "${prefix}/var/lib/lares-maintenance/custody/reload-pending"\n`);
     writeFileSync(log, "");
     const again = lares(["update", "--release", RC12, "--yes"]);
     expect(again.code, again.stderr).toBe(0);
     expect(again.stdout).toMatch(/already on 2026-10-20-rc\.12, so only the steps after the update run again/);
-    expect(names()).toContain("budget-commands.py");
     expect(names()).not.toContain("update.sh");
     expect(names()).not.toContain("install.sh");
+    expect(names()).toContain("move-policy.sh");
+    expect(names()).toContain("budget-commands.py");
+  });
+
+  it("running the same update again with nothing left undone is a full update and repair, as before", () => {
+    expect(lares(["update", "--release", RC12, "--yes"]).code).toBe(0);
+    writeFileSync(log, "");
+    const again = lares(["update", "--release", RC12, "--yes"]);
+    expect(again.code, again.stderr).toBe(0);
+    expect(names()).toContain("update.sh");
+    expect(names()).toContain("install.sh");
   });
 
   it("update does not clean up images when an agent stayed behind", () => {

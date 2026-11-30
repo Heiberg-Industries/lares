@@ -1199,6 +1199,26 @@ def _policy_reloaded(prefix: str, *, test_owner: bool) -> None:
             os.close(fd)
 
 
+def _policy_pending(prefix: str, *, test_owner: bool) -> bool:
+    """`policy-pending`: true when this server's access rules are not yet at this release's version, or
+    a reload of them is still owed, i.e. an earlier update stopped after the release link moved."""
+    uid = _normal_uid(test_owner)
+    target = Path(prefix)
+    if not target.is_absolute() or ".." in target.parts:
+        raise ValueError("installation prefix must be absolute and normalized")
+    fds, by_name, _ = _open_namespace(target, uid)
+    try:
+        receipt = json.loads(_read_custody_file(by_name["custody"], "preparation.json", 0o600, uid))
+        try:
+            _file_at(by_name["custody"], _RELOAD_PENDING, 0o600, uid, maximum_size=0)
+            return True
+        except FileNotFoundError:
+            return receipt.get("normalPolicyVersion") != _NORMAL_POLICY_VERSION
+    finally:
+        for fd in reversed(fds):
+            os.close(fd)
+
+
 def _downgrade_policy_held(prefix: str, *, test_owner: bool) -> bool:
     """`downgrade-policy`: undo `upgrade-policy` when the release that is current cannot read version 3."""
     uid = _normal_uid(test_owner)
@@ -1463,6 +1483,8 @@ def main(argv: list[str]) -> int:
             _run_beside_update(argv[2], argv[4:])
         elif len(argv) in (3, 4) and argv[1] == "upgrade-policy" and (len(argv) == 3 or argv[3] == "--test-owner"):
             print(_upgrade_policy_held(argv[2], test_owner=len(argv) == 4))
+        elif len(argv) in (3, 4) and argv[1] == "policy-pending" and (len(argv) == 3 or argv[3] == "--test-owner"):
+            print("pending" if _policy_pending(argv[2], test_owner=len(argv) == 4) else "current")
         elif len(argv) in (3, 4) and argv[1] == "policy-reloaded" and (len(argv) == 3 or argv[3] == "--test-owner"):
             _policy_reloaded(argv[2], test_owner=len(argv) == 4)
         elif len(argv) in (3, 4) and argv[1] == "downgrade-policy" and (len(argv) == 3 or argv[3] == "--test-owner"):
