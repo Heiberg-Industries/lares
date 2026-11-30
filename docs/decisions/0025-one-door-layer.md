@@ -1,7 +1,16 @@
 # ADR 0025 — One door-neutral layer; a door is an adapter
 
 **Date:** 2026-11-12
-**Status:** Accepted; to be built after the framework branch reaches main
+**Status:** Accepted; partly built (see "Build status" at the end). Built: the card rules in the
+kit (`card-layer.ts`, `card-sentences.ts`), the one shared Slack door and its card
+(`slack-door.ts`, `slack-approval-card.ts`, `door-channels.ts`), the shared-room rule
+(`shared-room.ts`), the allow-list and owner check (`principals.ts` in the kit; each role's
+`lib/principals.ts` only binds it to its doors), and the card record columns
+(`services/box/sql/038_approval_card_record.sql`). Not yet moved: the reply-to-an-answered-request
+rule, which is still in the chief-of-staff role only (`services/chief-of-staff/lib/approval-card-turns.ts`);
+the Telegram adapter's tap handling, which stays in the role service
+(`services/chief-of-staff/lib/telegram-tap-gate.ts`, now asking the kit's `decideTap`); and the
+web chat claim list for two simultaneous answers (`claimAnswer` in `services/console/lib/chat-proxy.ts`).
 **Amends:** ADR-0016 §2 and ADR-0021 §7 (when a framework patch is allowed)
 
 ## In plain language
@@ -28,10 +37,15 @@ and a message id). The **kit** is the shared package `packages/agent-kit`.
 The owner decided on 12 November 2026 that every card rule lives once and that a door is only an
 adapter. This section records what the code does today on the framework branch (`eve-1.0`), so
 the build starts from facts. Statements about eve itself say which eve version they were read on
-(eve `1.0.0-rc.9` at the time of writing; the framework branch moves to `1.0.0-rc.10`, and those
-statements are not assumed to carry over). Paths are from the repository root.
+(eve `1.0.0-rc.9` at the time of writing; the framework branch was about to move to `1.0.0-rc.10`, and those
+statements are not assumed to carry over). On the day this record was updated (30 November 2026),
+main runs eve `1.0.1`, so every `rc.9` and `rc.10` below names the version a statement was read on,
+not the version in use. Paths are from the repository root.
 `cos` stands for `services/chief-of-staff`, `creative` for `services/creative`, `console` for
 `services/console`, `kit` for `packages/agent-kit/src`.
+
+This table records the code as it stood when the decision was taken (12 November 2026). The
+"Build status" section at the end says what has changed since.
 
 | Concern | Telegram | Slack (two role services) | Web chat | Already shared in the kit? |
 | --- | --- | --- | --- | --- |
@@ -53,7 +67,9 @@ Four facts about the framework shape the decision:
 - eve's documentation gives no such policy for a **question** (see also vercel/eve#6283).
 - eve treats an answer to a request that is already settled as a new message, and starts a turn
   for it. This happens in one door-neutral place, `deliver()` in `harness/hitl/delivery.js`
-  (`convertStaleResponsesToUserMessage`), as read on `rc.9`. It was not re-read on `rc.10`. The
+  (`convertStaleResponsesToUserMessage`), as read on `rc.9`. It was not re-read on `rc.10`. Main now runs eve `1.0.1`; the Lares patch
+  (`patches/eve.patch`, applied to `eve@1.0.1`) changes the same file, which shows the step is still
+  there, but this record does not claim the step was re-read in full on `1.0.1`. The
   Lares patch already changes that file once, so that typed text never answers an approval.
 - eve ships a bridge, `eve/channels/chat-sdk`, that turns any Chat SDK adapter into a door. The
   bridge takes the state store it is given and passes the tapper's identity on
@@ -204,7 +220,7 @@ Shared:
 - Behaviour changes on Slack: a member can answer a question put to that member. Today only the
   owner can answer any card there.
 - The framework patch grows by one hunk in minified code until eve accepts #6280.
-- Until the layer is built, the drift in the table above remains.
+- Where the layer is not yet built (see "Build status"), the drift in the table above remains.
 
 ## Unverified
 
@@ -227,8 +243,9 @@ when the layer is built.
    with a live probe, before the door is started.
 7. The four eve issues were read on eve's public tracker on 12 November 2026; all four were
    open. #6280 describes the delivery step as of eve `rc.10`. The function it names was read in
-   eve `rc.9`; it was not re-read in `rc.10`. When the framework branch is on `rc.10`, check
-   that the delivery step still looks as #6280 describes before the patch addition is written.
+   eve `rc.9`; it was not re-read in `rc.10`. Main now runs eve `1.0.1`, and the patch addition
+   has been written (see "Build status"). Whether the delivery step in `1.0.1` still looks as
+   #6280 describes has not been checked for this record.
 
 ## Open questions
 
@@ -271,7 +288,7 @@ when the layer is built.
    over (rule 6). Rule 9 says a new door adds no sentence. Does a new door reuse one general
    sentence, or may it add its variant to the kit?
 
-## Build status (18 November 2026)
+## Build status (18 November 2026, updated 30 November 2026)
 
 The card rules (decision rules 1 to 4) are built. The Context table above describes the code
 before the build.
@@ -309,6 +326,15 @@ before the build.
 - A door is a row in the layer's table (who answers an approval, what an unknown card means, the
   owner's id, where a long card is read) plus an adapter; the layer names no door in its logic.
 - Erasing a person also removes the card records put to them (`put_to`), matched on every alias.
+
+Also built since the refactor list was written: one Slack door and one Slack card in the kit
+(`slack-door.ts`, `slack-approval-card.ts`; the two copies are gone); the allow-list and owner
+check in the kit (`principals.ts`), with each role's `lib/principals.ts` a thin binding; the answer
+policy built once in the kit (`approval-policy.ts`) and re-exported by each role's
+`lib/approvals.ts`; the console no longer holds `cardStillWaiting`. Still open from the refactor
+list: `approval-card-turns.ts` (chief-of-staff only), the Telegram adapter's file
+`telegram-tap-gate.ts` (now a thin caller of `decideTap`, as this record intends for an adapter),
+and the console's `claimAnswer`.
 
 ## Cross-references
 
