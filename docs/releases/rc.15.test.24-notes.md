@@ -37,7 +37,12 @@ Commit titles from e6425d6aef0b68218c0079ae5c90cec02cb6e6eb to b33f33becf77b9a0e
 
 ## What changed, and what breaks
 
-TO BE WRITTEN BY A PERSON. Replace this paragraph with what changed in plain words, one short paragraph or bullet for each change a person using the release would notice. Then write each breaking change as one sentence in the `breaking` list of the release file, or delete the placeholder line if nothing breaks. The tests refuse to pass while this marker is still in a release file or in these notes.
+- **Three security fixes in software we use.** The dependency check before the cut found three published fixes we lacked, in packages reached only through other packages: `effect` 3.22.1 (high, a slow-pattern denial of service), `minimatch` 11.0.9 (moderate, a denial of service; it moves up one major version, and its only user calls it the same way) and `fast-xml-parser` 5.12.1 (low). The audit of the production packages now reports nothing.
+- **The one-run update from an older release (new since test.22).** From a release before test.22, one `sudo lares update --release <name>` now also moves the database access rules, so `sudo lares db` works after a single run. If the agent refresh at the end of the update stops because a Notion key change is waiting, it now says so and tells you to run `sudo lares notion recover`, then `sudo lares agent refresh`.
+- **Test fix only:** the stalled-mailbox check no longer races the clock. No change for installations.
+- No database files and no setting changes since test.22. Everything else is as in test.22.
+
+Model prices were last checked on 30 November 2026 (no change since 18 November).
 
 ## Security scan
 
@@ -53,7 +58,7 @@ Scanner: Trivy, no ignore list, run by CI against each final linux/amd64 image i
 | creative runtime | 1 | 107 |
 | sync jobs | 1 | 107 |
 
-A carried-over image was scanned when it was built, for 2026-11-30-rc.15.test.22; this run did not scan it again, and reuse does not clear it.
+No image this project builds was carried over: all seven above were built and scanned in this run. The database, gateway and Caddy images reused from the previous record are built by others, and this project's runs do not scan them, neither for this release nor for 2026-11-30-rc.15.test.22.
 
 ## What the automated run tested
 
@@ -67,7 +72,7 @@ These jobs of the publishing run finished, in this order of name:
 - keeper-runtime / runtime (creative): success
 - keeper-runtime / select: success
 - plan: success
-- record: 
+- record: success (the job that wrote this file; its result was filled in by hand after the run finished)
 - sync-jobs / build-push: success
 
 The automated run does not replace trying the release on a test server: nothing above says that a live conversation, a live approval or an update with a conversation open works. Add here what a person has tried.
