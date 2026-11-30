@@ -134,6 +134,8 @@ move_policy_step() {
 policy_step_pending() {
   local new="$1"
   local -a owner=()
+  # The note an update leaves from the moment the release link moves until its last step is done.
+  [ "$(cat "$ROOT/post-update-pending" 2>/dev/null || true)" != "$name" ] || return 0
   [ "${LARES_MAINTENANCE_TESTING:-}" != 1 ] || [ "$EUID" -eq 0 ] || owner=(--test-owner)
   [ "$(python3 "$new/services/box/ops/maintenance-custody.py" policy-pending "${PREFIX:-/}" ${owner[@]+"${owner[@]}"} 2>/dev/null)" = pending ]
 }
@@ -200,6 +202,9 @@ cmd_update() {
   bash "$new/services/box/ops/refresh-recovery.sh" --prefix "$PREFIX" --check
 
   if [ -n "$on" ] && [ "$on" != "$name" ]; then ln -sfn "releases/$on" "$ROOT/previous"; fi
+  # Until every step after the link is done, a rerun of this release resumes them instead of
+  # starting a new update (which would replace rollback's history).
+  printf '%s\n' "$name" > "$ROOT/post-update-pending.partial" && mv -f "$ROOT/post-update-pending.partial" "$ROOT/post-update-pending"
   ln -sfn "releases/$name" "$CUR"
   printf 'lares: now on %s.\n' "$name"
   fi
@@ -222,6 +227,7 @@ cmd_update() {
   # `previous` is the release this update left (set above, or from the update before when this is a re-run).
   if [ -L "$ROOT/previous" ] && [ -f "$ROOT/previous/release.json" ]; then prune+=(--keep "$ROOT/previous/release.json"); fi
   bash "${prune[@]}" || printf 'lares: could not clean up old release images (the update itself is done). Run docker image ls to see what is left.\n' >&2
+  rm -f "$ROOT/post-update-pending"
 }
 
 cmd_rollback() {

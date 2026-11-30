@@ -248,6 +248,19 @@ describe("lares", () => {
     expect(names()).toContain("budget-commands.py");
   });
 
+  it("a finished update leaves no note, and a stopped one resumes the steps after the link even when the access rules are done", () => {
+    expect(lares(["update", "--release", RC12, "--yes"]).code).toBe(0);
+    expect(existsSync(join(root(), "post-update-pending"))).toBe(false);
+    // Killed after the access rules were done but before the agents were refreshed.
+    writeFileSync(join(root(), "post-update-pending"), `${RC12}\n`);
+    writeFileSync(log, "");
+    const again = lares(["update", "--release", RC12, "--yes"]);
+    expect(again.code, again.stderr).toBe(0);
+    expect(names()).not.toContain("update.sh");
+    expect(names()).toContain("budget-commands.py");
+    expect(existsSync(join(root(), "post-update-pending"))).toBe(false);
+  });
+
   it("running the same update again with nothing left undone is a full update and repair, as before", () => {
     expect(lares(["update", "--release", RC12, "--yes"]).code).toBe(0);
     writeFileSync(log, "");
