@@ -107,10 +107,10 @@ describe("every page: who may open it", () => {
           signIn(who);
           const ended = await outcome(() => mod.default(params));
           if (allowed) {
-            expect(ended.threw ?? "", "the page sent an allowed person away").not.toMatch(/^redirect:\/(your-membership\?refused|sign-in)/);
+            expect(ended.threw ?? "", "the page sent an allowed person away").not.toMatch(/^redirect:\/(settings\/account\?refused|sign-in)/);
           } else {
             // Sent to Your membership, which says why; nothing was read for them.
-            expect(ended.threw).toBe("redirect:/your-membership?refused=1");
+            expect(ended.threw).toBe("redirect:/settings/account?refused=1");
             expect(mocks.state.touched, "data was read for a refused person").toEqual([]);
           }
         });

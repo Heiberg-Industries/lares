@@ -6,7 +6,7 @@
  * NO NEW STATE FLIP. Every decision goes through the guarded transition the other surfaces use
  * (`resolveProposal`, `resolveAtlasProposal` in `@lares/agent-box`): one statement that moves a row
  * only while it is still open. The engine's next sync tick does the actual write, exactly as for a
- * decision made on /integrations or in chat. Memory proposals are not handled here.
+ * decision made on /settings/connections or in chat. Memory proposals are not handled here.
  *
  * AUTHORISATION is that of `app/api/notion-proposals/route.ts`: any signed-in console member
  * (the page and the action both check the session before they get here).

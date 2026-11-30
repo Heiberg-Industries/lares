@@ -1,6 +1,6 @@
 "use client";
 /**
- *  — the owner's controls on `/deadlines`: the reminders switch, per-row Done/Dismiss/Bring
+ *  — the owner's controls on `/settings/deadlines`: the reminders switch, per-row Done/Dismiss/Bring
  * back, the Add form, the statutory-year mint form, and a candidate's Add/Ignore.
  *
  * Shaped like `ProactivityControls.tsx`: every write reports `{ ok }|{ ok: false, message }` and a

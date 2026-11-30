@@ -723,7 +723,7 @@ export function DefinitionForm(p: DefinitionFormProps) {
               {validation && <Notice error>{validation}</Notice>}
               <Sub>Permission levels</Sub>
               <p>
-                <a href="/integrations">Open the permissions board</a> for
+                <a href="/settings/connections">Open the permissions board</a> for
                 evidence and always-ask actions.
               </p>
               {!editing ? (
@@ -977,7 +977,7 @@ export function DefinitionForm(p: DefinitionFormProps) {
       {!editing && feedback}
       {!editing && uncertain && (
         <p>
-          <a href={`/agents/${encodeURIComponent(definition.name)}/edit`}>
+          <a href={`/settings/personality/${encodeURIComponent(definition.name)}/edit`}>
             Reload this agent’s current state
           </a>
         </p>
@@ -1082,7 +1082,7 @@ export function DefinitionForm(p: DefinitionFormProps) {
                             },
                           );
                         setDeleteConfirm(false);
-                        router.push("/agents");
+                        router.push("/settings/personality");
                       } else {
                         const response = await retireAgent({
                           name: definition.name,
@@ -1156,8 +1156,8 @@ export function DefinitionForm(p: DefinitionFormProps) {
       open
       onOpenChange={(open) => {
         if (open || busy) return;
-        if (dirty && !uncertain) setLeaveTo("/agents");
-        else router.push("/agents");
+        if (dirty && !uncertain) setLeaveTo("/settings/personality");
+        else router.push("/settings/personality");
       }}
     >
       <DialogContent

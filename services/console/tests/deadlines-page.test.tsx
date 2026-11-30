@@ -55,7 +55,7 @@ function view(overrides: Partial<DeadlinesView> = {}): DeadlinesView {
 
 async function render(v: DeadlinesView): Promise<string> {
   getDeadlinesView.mockResolvedValue(v);
-  const { default: DeadlinesPage } = await import("../app/deadlines/page");
+  const { default: DeadlinesPage } = await import("../app/settings/deadlines/page");
   return renderToStaticMarkup(await DeadlinesPage());
 }
 
@@ -64,7 +64,7 @@ beforeEach(() => {
   vi.resetModules();
 });
 
-describe("/deadlines", () => {
+describe("/settings/deadlines", () => {
   /** The mail scan's facts as the page reads them: one chief-of-staff agent and its last scan outcome. */
   async function scanRows(outcome: Record<string, unknown> | null): Promise<void> {
     const { pool } = await import("../lib/db");
@@ -80,7 +80,7 @@ describe("/deadlines", () => {
     const html = await render(view({ candidates: [] }));
     expect(html).toContain('data-state="skipped"');
     expect(html).toContain("No mailbox chosen for Example, so there was no mail to scan.");
-    expect(html).toContain('href="/agents/chief-of-staff"');
+    expect(html).toContain('href="/settings/personality/chief-of-staff"');
     expect(html).not.toContain("No unresolved candidates.");
     expect(html).toContain("No candidates to show. The mail scan&#x27;s status above says why.");
   });

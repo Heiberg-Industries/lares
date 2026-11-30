@@ -48,4 +48,11 @@ export {
   DatabaseBackup,
   UserRound,
   SunMoon,
+  Settings,
+  KeyRound,
+  Database,
+  RefreshCw,
+  Brain,
+  Library,
+  Activity,
 } from "lucide-react";

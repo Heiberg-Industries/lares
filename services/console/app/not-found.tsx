@@ -10,7 +10,7 @@ export default function NotFound() {
       />
       <div className="lares-actions">
         <Button variant="outline" asChild>
-          <Link href="/agents">Back to agents</Link>
+          <Link href="/settings/personality">Back to agents</Link>
         </Button>
       </div>
     </Page>

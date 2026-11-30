@@ -15,7 +15,7 @@ vi.mock("../components/MeetingsSourceControl", () => ({ MeetingsSourceControl: (
   <section>SOURCE notion:{notion} off:{requestsOff ? requestsOff.map((a) => a.name).join("+") : "none"} nobody:{String(nobodyMayUse)}</section> }));
 vi.mock("../components/MeetingSeriesRow", () => ({ MeetingSeriesRow: ({ name }: { name: string }) => <li>SERIES {name}</li> }));
 vi.mock("../components/KeepPageFresh", () => ({ KeepPageFresh: ({ active }: { active: boolean }) => <i>fresh:{String(active)}</i> }));
-import MeetingsPage from "../app/meetings/page";
+import MeetingsPage from "../app/settings/meetings/page";
 
 const show = async () => renderToStaticMarkup(await MeetingsPage()).replace(/<[^>]+>/g, " ").replace(/&#x27;/g, "'").replace(/\s+/g, " ");
 const status = (over: object = {}) => ({ kind: "status", status: { activeRevision: "x", state: "applied", consumers: [], grants: [], ...over } });

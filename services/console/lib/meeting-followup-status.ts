@@ -63,14 +63,14 @@ export function followupStatus(runs: readonly ScheduleRunRow[], agents: readonly
   }
   if (run.state === "finished") return { state: "finished", when, why: `${byWhom}${countsSentence(run.counts)}`, active: false };
   if (run.state === "failed") return { state: "failed", when, why: `${byWhom}${run.detail ? `The error was: ${run.detail}` : ""}`.trim() || undefined, active: false };
-  const agentPage = agent ? `/agents/${encodeURIComponent(agent.name)}` : null;
+  const agentPage = agent ? `/settings/personality/${encodeURIComponent(agent.name)}` : null;
   switch (run.reason) {
     case MEETING_FOLLOWUP_SKIPS.switchedOff:
       return { state: "skipped", when, why: `Meeting follow-ups are switched off for ${named}.`, ...(agentPage ? { fix: { href: `${agentPage}/edit`, label: "Switch them on in Edit agent" } } : {}), active: false };
     case MEETING_FOLLOWUP_SKIPS.noDelivery:
       return { state: "skipped", when, why: `${named[0]!.toUpperCase()}${named.slice(1)} has nowhere to send follow-ups: the chat it uses is not connected.`, ...(agentPage ? { fix: { href: agentPage, label: "Open the agent" } } : {}), active: false };
     case MEETING_FOLLOWUP_SKIPS.noNotion:
-      return { state: "skipped", when, why: `${named[0]!.toUpperCase()}${named.slice(1)} may not use Notion, so it cannot read the meeting notes.`, fix: { href: "/integrations/notion", label: "Switch it on on the Notion page" }, active: false };
+      return { state: "skipped", when, why: `${named[0]!.toUpperCase()}${named.slice(1)} may not use Notion, so it cannot read the meeting notes.`, fix: { href: "/settings/connections/notion", label: "Switch it on on the Notion page" }, active: false };
     case MEETING_FOLLOWUP_SKIPS.noMeetingsDatabase:
       return { state: "skipped", when, why: "No meetings database is chosen yet. Choose one above.", active: false };
     default:

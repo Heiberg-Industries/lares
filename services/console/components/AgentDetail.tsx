@@ -83,7 +83,7 @@ export function AgentDetail({
   /** True for the owner. Editing the agent and changing how freely it acts are the owner's. */
   owner: boolean;
 }) {
-  const edit = `/agents/${encodeURIComponent(agent.name)}/edit`;
+  const edit = `/settings/personality/${encodeURIComponent(agent.name)}/edit`;
   const state = STATUS[status];
   const access = agent.grants.filter((g) => g.scope !== "none").length;
   const groups = [
@@ -120,7 +120,7 @@ export function AgentDetail({
   return (
     <>
       <div>
-        <Link href="/agents">← Agents</Link>
+        <Link href="/settings/personality">← Agents</Link>
       </div>
       <div className={styles.identity}>
         <AgentAvatar role={agent.role} src={agent.avatarVersion ? `/api/agents/${encodeURIComponent(agent.name)}/avatar?v=${agent.avatarVersion}` : undefined} />
@@ -273,7 +273,7 @@ export function AgentDetail({
                 );
               })}
               <Button variant="outline" asChild>
-                <Link href="/meetings">Meetings →</Link>
+                <Link href="/settings/meetings">Meetings →</Link>
               </Button>
             </>
           )}
@@ -342,7 +342,7 @@ export function AgentDetail({
             not show that a task was finished.
           </p>
           <PermissionEvents events={events} />
-          <Link href={`/permission-checks?agent=${encodeURIComponent(agent.name)}`}>
+          <Link href={`/activity/permission-checks?agent=${encodeURIComponent(agent.name)}`}>
             View all checks →
           </Link>
         </TabsContent>

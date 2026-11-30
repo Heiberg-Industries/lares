@@ -21,9 +21,9 @@ export async function removeAccount(input: RemoveAccountInput): Promise<void> {
       await deleteToken(pool, consolePrincipal(), "google", input.email);
     }
   } catch { throw new Error("Account could not be disconnected. Refresh the page and try again."); }
-  revalidatePath("/your-membership");
-  revalidatePath("/your-accounts");
-  revalidatePath("/integrations");
+  revalidatePath("/settings/account");
+  revalidatePath("/settings/your-accounts");
+  revalidatePath("/settings/connections");
 }
 
 /** Review only. Authentication, current binding, selected account and encrypted stored proposal

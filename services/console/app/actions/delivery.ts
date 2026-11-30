@@ -76,7 +76,7 @@ export async function saveDelivery(input: { name: string; delivery: DeliveryMap 
     }
     return { ok: false, message: "The settings could not be saved. Reload and try again." };
   }
-  revalidatePath(`/agents/${input.name}`);
+  revalidatePath(`/settings/personality/${input.name}`);
   return { ok: true };
 }
 

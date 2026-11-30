@@ -203,12 +203,14 @@ which one shows.
 
 The console's menu is data in `services/console/components/Nav.tsx`:
 
-- `OWNER_MENU` is the owner's groups and pages, in order. A page's address is its menu words in
-  lower case with dashes: **Alert routing** is `/alert-routing`.
-- `COMING` is the one list of pages that are announced but not built. Each shows greyed with a
-  "Coming" tag and is plain text, not a link. When one ships, delete its line and add the page to
-  its group.
-- `MEMBER_MENU` is what a member who is not the owner sees.
+- `MAIN_MENU` is the four pages of daily use: Home, Chat, Reviews, Activity.
+- `SETTINGS_MENU` is the Settings page's own left menu: its groups and pages, in order. A page's
+  address is its menu words in lower case with dashes under `/settings`: **Alert routing** is
+  `/settings/alert-routing`. Each page carries the level that may open it, and a test keeps that
+  equal to what the page itself enforces.
+- A `coming` entry in `SETTINGS_MENU` is a page that is announced but not built. It shows greyed with
+  a "Coming" tag and is plain text, not a link. When one ships, replace it with the page.
+- `mainMenuFor` and `settingsMenuFor` pick what each person sees from those lists by level; a member who is not the owner sees Chat, and in Settings Your accounts and Account.
 - Exactly one entry is current: the one whose address is the longest match for the page address.
 - Each entry has its own icon, from `@lares/ui/icons`. An icon that is missing is added there.
 

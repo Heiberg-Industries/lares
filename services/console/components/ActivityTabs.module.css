@@ -1,0 +1,20 @@
+.tabs {
+  display: flex;
+  gap: var(--space-4);
+  margin: 0 0 var(--space-4);
+  border-bottom: 1px solid var(--lares-line);
+}
+.tab {
+  padding: var(--space-2) 0;
+  color: var(--lares-text-muted);
+  border-bottom: 2px solid transparent;
+  margin-bottom: -1px;
+}
+.tab:hover {
+  color: var(--lares-text);
+  text-decoration: none;
+}
+.tab[aria-current="page"] {
+  color: var(--lares-text);
+  border-bottom-color: var(--lares-accent);
+}

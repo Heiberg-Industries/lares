@@ -24,7 +24,7 @@ describe("relearnStatus", () => {
   it("requested, then waiting once it has not been picked up for a while", () => {
     expect(view({ requestedAt: ago(10_000) })).toMatchObject({ state: "requested", active: true });
     expect(view({ requestedAt: ago(RELEARN_NOT_PICKED_UP_MS + 1) })).toMatchObject({
-      state: "waiting", why: "Example Agent has not picked this up yet. It may be stopped.", fix: { href: "/agents/example-agent" }, active: true,
+      state: "waiting", why: "Example Agent has not picked this up yet. It may be stopped.", fix: { href: "/settings/personality/example-agent" }, active: true,
     });
   });
 
@@ -54,7 +54,7 @@ describe("relearnStatus", () => {
 
   it("switched off now: said before anyone presses, with a link to the switch; polls only while a request waits", () => {
     const off = { ...AGENT, voiceLearnOn: false };
-    expect(view({ agents: [off] })).toMatchObject({ state: "skipped", fix: { href: "/agents/example-agent/edit", label: "Switch it on in Edit agent" }, active: false });
+    expect(view({ agents: [off] })).toMatchObject({ state: "skipped", fix: { href: "/settings/personality/example-agent/edit", label: "Switch it on in Edit agent" }, active: false });
     expect(view({ agents: [off], requestedAt: ago(1_000) })).toMatchObject({ state: "skipped", active: true });
     expect(view({ agents: [off], requestedAt: ago(1_000) })!.why).toContain("Your request runs once it is switched on.");
   });
@@ -73,13 +73,13 @@ describe("relearnStatus", () => {
 
   it("each skip reason has its own words, and a link where something can be switched on or chosen", () => {
     const skip = (reason: string) => view({ runs: [run("skipped", { reason, startedAt: null })] });
-    expect(skip(VOICE_LEARN_SKIPS.noMailbox)).toMatchObject({ why: "No mailbox chosen for Example Agent.", fix: { href: "/agents/example-agent" } });
-    expect(skip(VOICE_LEARN_SKIPS.mailboxUnusable)).toMatchObject({ why: "The mailbox chosen for Example Agent cannot be used right now.", fix: { href: "/agents/example-agent" } });
+    expect(skip(VOICE_LEARN_SKIPS.noMailbox)).toMatchObject({ why: "No mailbox chosen for Example Agent.", fix: { href: "/settings/personality/example-agent" } });
+    expect(skip(VOICE_LEARN_SKIPS.mailboxUnusable)).toMatchObject({ why: "The mailbox chosen for Example Agent cannot be used right now.", fix: { href: "/settings/personality/example-agent" } });
     expect(skip(VOICE_LEARN_SKIPS.noCompareModel)).toMatchObject({ why: "No model for comparing texts is set up, so emails cannot be sorted for learning." });
     expect(skip(VOICE_LEARN_SKIPS.noCompareModel)!.fix).toBeUndefined();
     expect(skip(VOICE_LEARN_SKIPS.switchedOff)).toMatchObject({ why: "Voice Learn was switched off for Example Agent. It is on now: press Re-learn to run it." });
     expect(view({ agents: [AGENT, { ...AGENT, name: "other", displayName: "Other", voiceLearnOn: false }], runs: [run("skipped", { reason: VOICE_LEARN_SKIPS.switchedOff, agent: "other" })] }))
-      .toMatchObject({ why: "Voice Learn is switched off for Other.", fix: { href: "/agents/other/edit" } });
+      .toMatchObject({ why: "Voice Learn is switched off for Other.", fix: { href: "/settings/personality/other/edit" } });
     expect(view({ runs: [run("skipped", { reason: "something-new", detail: "A newer engine's reason." })] })).toMatchObject({ why: "A newer engine's reason." });
   });
 
@@ -127,7 +127,7 @@ describe("relearnStatus with more than one chief-of-staff agent: one record each
 
   it("each skip names the agent whose record it is", () => {
     expect(both({ runs: [run("skipped", { agent: "other-agent", reason: VOICE_LEARN_SKIPS.noMailbox, startedAt: null })] })).toMatchObject({
-      why: "No mailbox chosen for Other Agent.", fix: { href: "/agents/other-agent" },
+      why: "No mailbox chosen for Other Agent.", fix: { href: "/settings/personality/other-agent" },
     });
   });
 
@@ -138,7 +138,7 @@ describe("relearnStatus with more than one chief-of-staff agent: one record each
       state: "requested", why: "Other Agent starts it within a minute or two.", active: true,
     });
     expect(view({ agents: [offHere, OTHER], requestedAt: ago(RELEARN_NOT_PICKED_UP_MS + 1), runs: [skip] })).toMatchObject({
-      state: "waiting", fix: { href: "/agents/other-agent" },
+      state: "waiting", fix: { href: "/settings/personality/other-agent" },
     });
   });
 

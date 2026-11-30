@@ -20,9 +20,9 @@ describe("RunStatus", () => {
   it("finished with when; failed and skipped with why and the link that fixes it", () => {
     expect(renderToStaticMarkup(<RunStatus state="finished" when="today at 14:03" why="Kept 3." />)).toContain("Finished today at 14:03. Kept 3.");
     expect(renderToStaticMarkup(<RunStatus state="failed" why="The error was: x" />)).toContain(">The error was: x<");
-    const skipped = renderToStaticMarkup(<RunStatus state="skipped" why="It is switched off." fix={{ href: "/agents/a/edit", label: "Switch it on" }} />);
+    const skipped = renderToStaticMarkup(<RunStatus state="skipped" why="It is switched off." fix={{ href: "/settings/personality/a/edit", label: "Switch it on" }} />);
     expect(skipped).toContain(">It is switched off.<");
-    expect(skipped).toContain('<a class="lares-run-status-fix" href="/agents/a/edit">Switch it on</a>');
+    expect(skipped).toContain('<a class="lares-run-status-fix" href="/settings/personality/a/edit">Switch it on</a>');
   });
 
   it("only requested, waiting and running keep a page polling", () => {

@@ -18,7 +18,7 @@ function request(path: string, method = "POST", from: string | null = origin, he
 afterEach(() => vi.unstubAllEnvs());
 
 describe("console mutation origin boundary", () => {
-  it.each(["/api/notion-proposals", "/api/credentials/notion", "/api/accounts/google/start", "/api/accounts/microsoft/start", "/api/chat/example/eve/v1/session/one", "/agents/example/edit"])("allows authenticated public-origin requests behind the proxy: %s", async path => {
+  it.each(["/api/notion-proposals", "/api/credentials/notion", "/api/accounts/google/start", "/api/accounts/microsoft/start", "/api/chat/example/eve/v1/session/one", "/settings/personality/example/edit"])("allows authenticated public-origin requests behind the proxy: %s", async path => {
     const middleware = await guard();
     expect((await middleware(request(path))).headers.get("x-middleware-next")).toBe("1");
 
@@ -31,7 +31,7 @@ describe("console mutation origin boundary", () => {
   });
   it.each(["PUT", "PATCH", "DELETE"])("protects %s too", async method => {
     const middleware = await guard();
-    expect((await middleware(request("/general", method, null))).status).toBe(403);
+    expect((await middleware(request("/settings/general", method, null))).status).toBe(403);
   });
   it("does not let forwarded headers choose the trusted origin", async () => {
     const middleware = await guard();
@@ -83,7 +83,7 @@ it("cannot authorise from cookie presence: Edge has no Node database or verifier
   expect(source).not.toMatch(/from ["'].*(?:auth|db|member-store)["']/);
   const middleware = await guard();
   // A well-shaped but forged cookie may pass navigation; Node guards must deny it.
-  expect((await middleware(request("/agents", "GET", null))).headers.get("x-middleware-next")).toBe("1");
+  expect((await middleware(request("/settings/personality", "GET", null))).headers.get("x-middleware-next")).toBe("1");
 });
 
 it.each(["/api/authentication", "/api/auth/login/extra", "/api/auth/callback/extra"])("does not exempt auth-looking path %s", async path => {

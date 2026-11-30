@@ -111,7 +111,7 @@ export const RELEARN_NOT_PICKED_UP_MS = 3 * 60_000;
 
 const RUNNING_WHY = "Reading Sent mail and learning how you write. This can take several minutes.";
 
-const agentPage = (a: VoiceLearnAgent) => `/agents/${encodeURIComponent(a.name)}`;
+const agentPage = (a: VoiceLearnAgent) => `/settings/personality/${encodeURIComponent(a.name)}`;
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
 function countsSentence(counts: Record<string, number>): string | undefined {

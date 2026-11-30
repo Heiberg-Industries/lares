@@ -35,8 +35,8 @@ vi.mock("../app/actions/autonomy", () => ({ setAutonomy: vi.fn() }));
 vi.mock("../app/actions/delivery", () => ({ sendTestBrief: m.sendTestBrief, testBriefStatus: m.testBriefStatus }));
 vi.mock("../app/actions/outside-connectors", () => ({ checkConnector: vi.fn(), removeConnector: vi.fn(), renameConnector: vi.fn() }));
 
-import MembersPage from "../app/members/page";
-import MembershipPage from "../app/your-membership/page";
+import MembersPage from "../app/settings/members/page";
+import MembershipPage from "../app/settings/account/page";
 import { WaitingList } from "../components/WaitingList";
 import { ConnectorActions } from "../components/ConnectorActions";
 import { ConversationControl } from "../components/ConversationControl";
@@ -91,7 +91,7 @@ describe("Members: the owner picks Admin or Member per person", () => {
   it("is not rendered for an admin or a member: they are sent away and the directory is never read", async () => {
     for (const who of [person("a-1", "admin"), person("m-1", "member"), person("odd", "superuser")]) {
       m.person = who; m.directory.mockClear();
-      await expect(MembersPage()).rejects.toThrow("redirect:/your-membership?refused=1");
+      await expect(MembersPage()).rejects.toThrow("redirect:/settings/account?refused=1");
       expect(m.directory).not.toHaveBeenCalled();
     }
   });

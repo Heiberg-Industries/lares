@@ -9,8 +9,8 @@ vi.mock("../app/actions/outside-connect", () => ({ connectApplicationStates: m.s
 vi.mock("../lib/agents", () => ({ listAgents: async () => [{ name: "ada", displayName: "Ada" }] }));
 vi.mock("../lib/outside-tools", () => ({ getOutsideToolEvidence: async () => ({ keys: { available: false }, locks: { available: false } }) }));
 vi.mock("../lib/outside-connector-view", () => ({ agentUsesByConnector: m.uses, knownToolNames: async () => ({}) }));
-import ConnectorPage from "../app/outside-tools/[id]/page";
-import OutsideToolsDirectoryPage from "../app/outside-tools/page";
+import ConnectorPage from "../app/settings/connections/outside-tools/[id]/page";
+import OutsideToolsDirectoryPage from "../app/settings/connections/outside-tools/page";
 
 const id = "00000000-0000-4000-8000-000000000001";
 const row = { id, slug: "rates", displayName: "Rates", url: "https://tools.example.org/mcp", authKind: "token", description: "", state: "setup", createdBy: "owner", createdAt: "", probedAt: null, toolCount: null, catalogueAt: null };

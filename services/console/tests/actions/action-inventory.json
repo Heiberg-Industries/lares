@@ -14,129 +14,9 @@
       "routes": ["GET /api/agents/[name]/avatar"]
     },
     {
-      "id": "/agents",
+      "id": "/activity",
       "kind": "page",
-      "file": "app/agents/page.tsx",
-      "see": "admin",
-      "act": "none",
-      "guards": ["requirePage"],
-      "source": "derived",
-      "actions": [],
-      "routes": ["GET /api/agents/[name]/avatar"]
-    },
-    {
-      "id": "/agents/[name]",
-      "kind": "page",
-      "file": "app/agents/[name]/page.tsx",
-      "see": "admin",
-      "act": "admin",
-      "guards": ["requirePage"],
-      "source": "derived",
-      "ownerExtras": true,
-      "actions": [
-        "agent-access.adoptAgent",
-        "agent-access.saveAgentAccess",
-        "autonomy.setAutonomy",
-        "definition.acceptOutsideDescriptions",
-        "delivery.saveDelivery",
-        "outside-connect.connectApplicationStates"
-      ],
-      "routes": [
-        "GET /api/agent-mailbox",
-        "GET /api/agents/[name]/avatar",
-        "POST /api/accounts/google/start",
-        "POST /api/agent-mailbox",
-        "POST /api/provider-key"
-      ]
-    },
-    {
-      "id": "/agents/[name]/edit",
-      "kind": "page",
-      "file": "app/agents/[name]/edit/page.tsx",
-      "see": "owner",
-      "act": "owner",
-      "guards": ["requirePage"],
-      "source": "derived",
-      "actions": [
-        "autonomy.setAutonomy",
-        "avatar.saveAvatar",
-        "definition.agentRuntime",
-        "definition.applyConnections",
-        "definition.claimCode",
-        "definition.connectDoor",
-        "definition.createAgent",
-        "definition.deleteAgent",
-        "definition.doorStatus",
-        "definition.listConversations",
-        "definition.registerTelegram",
-        "definition.retireAgent",
-        "definition.saveDefinition",
-        "definition.savedDefinition",
-        "definition.setDoorEnabled",
-        "definition.startFreshConversation",
-        "definition.verifyDoor",
-        "delivery.sendTestBrief",
-        "delivery.testBriefStatus"
-      ],
-      "routes": ["GET /api/agents/[name]/avatar"]
-    },
-    {
-      "id": "/agents/new",
-      "kind": "page",
-      "file": "app/agents/new/page.tsx",
-      "see": "owner",
-      "act": "owner",
-      "guards": ["requirePage"],
-      "source": "derived",
-      "actions": [
-        "autonomy.setAutonomy",
-        "avatar.saveAvatar",
-        "definition.agentRuntime",
-        "definition.applyConnections",
-        "definition.claimCode",
-        "definition.connectDoor",
-        "definition.createAgent",
-        "definition.deleteAgent",
-        "definition.doorStatus",
-        "definition.listConversations",
-        "definition.registerTelegram",
-        "definition.retireAgent",
-        "definition.saveDefinition",
-        "definition.savedDefinition",
-        "definition.setDoorEnabled",
-        "definition.startFreshConversation",
-        "definition.verifyDoor",
-        "delivery.sendTestBrief",
-        "delivery.testBriefStatus"
-      ],
-      "routes": ["GET /api/agents/[name]/avatar"]
-    },
-    {
-      "id": "/alert-routing",
-      "kind": "page",
-      "file": "app/alert-routing/page.tsx",
-      "see": "admin",
-      "act": "admin",
-      "guards": ["requirePage"],
-      "source": "derived",
-      "actions": ["signals.saveConsumers", "signals.saveRules"],
-      "routes": []
-    },
-    {
-      "id": "/alert-routing/catalogue",
-      "kind": "page",
-      "file": "app/alert-routing/catalogue/page.tsx",
-      "see": "admin",
-      "act": "admin",
-      "guards": ["requirePage"],
-      "source": "derived",
-      "actions": ["signals.saveCatalogue"],
-      "routes": []
-    },
-    {
-      "id": "/alerts",
-      "kind": "page",
-      "file": "app/alerts/page.tsx",
+      "file": "app/activity/page.tsx",
       "see": "admin",
       "act": "none",
       "guards": ["requirePage"],
@@ -145,10 +25,21 @@
       "routes": []
     },
     {
-      "id": "/backups",
+      "id": "/activity/alerts",
       "kind": "page",
-      "file": "app/backups/page.tsx",
-      "see": "owner",
+      "file": "app/activity/alerts/page.tsx",
+      "see": "admin",
+      "act": "none",
+      "guards": ["requirePage"],
+      "source": "derived",
+      "actions": [],
+      "routes": []
+    },
+    {
+      "id": "/activity/permission-checks",
+      "kind": "page",
+      "file": "app/activity/permission-checks/page.tsx",
+      "see": "admin",
       "act": "none",
       "guards": ["requirePage"],
       "source": "derived",
@@ -182,40 +73,106 @@
       ]
     },
     {
-      "id": "/deadlines",
+      "id": "/invite",
       "kind": "page",
-      "file": "app/deadlines/page.tsx",
+      "file": "app/invite/page.tsx",
+      "see": "public",
+      "act": "none",
+      "guards": [],
+      "source": "override",
+      "actions": [],
+      "routes": [],
+      "reason": "Explains a bearer invitation to a person who has no account yet; it reads no data."
+    },
+    {
+      "id": "/reviews",
+      "kind": "page",
+      "file": "app/reviews/page.tsx",
       "see": "admin",
       "act": "admin",
+      "guards": ["actingAddress", "requirePage"],
+      "source": "derived",
+      "ownerExtras": true,
+      "actions": ["waiting.checkDecision", "waiting.decide"],
+      "routes": []
+    },
+    {
+      "id": "/settings",
+      "kind": "page",
+      "file": "app/settings/page.tsx",
+      "see": "member",
+      "act": "none",
+      "guards": ["requirePage"],
+      "source": "derived",
+      "actions": [],
+      "routes": []
+    },
+    {
+      "id": "/settings/account",
+      "kind": "page",
+      "file": "app/settings/account/page.tsx",
+      "see": "member",
+      "act": "member",
       "guards": ["requirePage"],
       "source": "derived",
       "actions": [
-        "deadlines.addDeadline",
-        "deadlines.addFromCandidate",
-        "deadlines.dismiss",
-        "deadlines.ignoreCandidate",
-        "deadlines.markDone",
-        "deadlines.mintStatutoryYear",
-        "deadlines.resetRung",
-        "deadlines.saveLadderEnabled"
+        "members.signOutEverywhere",
+        "outside-discovery.acceptOutsideDescriptorReview",
+        "outside-discovery.applyOutsideCredentialCandidate",
+        "outside-discovery.discoverOutsideTools",
+        "outside-discovery.inspectOutsideDiscovery",
+        "outside-discovery.listOutsideDiscoveryTargets",
+        "outside-discovery.previewOutsideCredentialApply",
+        "outside-discovery.previewOutsideDescriptorReview",
+        "outside-discovery.previewOutsideDiscovery",
+        "outside-discovery.publishOutsideDescriptorReview",
+        "outside-discovery.removeOutsideCredential",
+        "outside-discovery.stageOutsideCredentialCandidate",
+        "private-metadata.createPrivateMetadataDataset",
+        "private-metadata.issuePrivateMetadataDevice",
+        "private-metadata.previewPrivateMetadataTarget",
+        "private-metadata.privateMetadataDeviceStatus",
+        "private-metadata.revokePrivateMetadataDevice"
       ],
       "routes": []
     },
     {
-      "id": "/general",
+      "id": "/settings/alert-routing",
       "kind": "page",
-      "file": "app/general/page.tsx",
-      "see": "owner",
-      "act": "owner",
+      "file": "app/settings/alert-routing/page.tsx",
+      "see": "admin",
+      "act": "admin",
       "guards": ["requirePage"],
       "source": "derived",
-      "actions": ["definition.setAgentLimit", "definition.setAgentSetting"],
+      "actions": ["signals.saveConsumers", "signals.saveRules"],
       "routes": []
     },
     {
-      "id": "/integrations",
+      "id": "/settings/alert-routing/catalogue",
       "kind": "page",
-      "file": "app/integrations/page.tsx",
+      "file": "app/settings/alert-routing/catalogue/page.tsx",
+      "see": "admin",
+      "act": "admin",
+      "guards": ["requirePage"],
+      "source": "derived",
+      "actions": ["signals.saveCatalogue"],
+      "routes": []
+    },
+    {
+      "id": "/settings/backups",
+      "kind": "page",
+      "file": "app/settings/backups/page.tsx",
+      "see": "owner",
+      "act": "none",
+      "guards": ["requirePage"],
+      "source": "derived",
+      "actions": [],
+      "routes": []
+    },
+    {
+      "id": "/settings/business-data-and-crm",
+      "kind": "page",
+      "file": "app/settings/business-data-and-crm/page.tsx",
       "see": "admin",
       "act": "none",
       "guards": ["requirePage"],
@@ -224,9 +181,20 @@
       "routes": []
     },
     {
-      "id": "/integrations/[id]",
+      "id": "/settings/connections",
       "kind": "page",
-      "file": "app/integrations/[id]/page.tsx",
+      "file": "app/settings/connections/page.tsx",
+      "see": "admin",
+      "act": "none",
+      "guards": ["requirePage"],
+      "source": "derived",
+      "actions": [],
+      "routes": []
+    },
+    {
+      "id": "/settings/connections/[id]",
+      "kind": "page",
+      "file": "app/settings/connections/[id]/page.tsx",
       "see": "admin",
       "act": "owner",
       "guards": ["requirePage"],
@@ -249,50 +217,9 @@
       ]
     },
     {
-      "id": "/invite",
+      "id": "/settings/connections/outside-tools",
       "kind": "page",
-      "file": "app/invite/page.tsx",
-      "see": "public",
-      "act": "none",
-      "guards": [],
-      "source": "override",
-      "actions": [],
-      "routes": [],
-      "reason": "Explains a bearer invitation to a person who has no account yet; it reads no data."
-    },
-    {
-      "id": "/meetings",
-      "kind": "page",
-      "file": "app/meetings/page.tsx",
-      "see": "admin",
-      "act": "admin",
-      "guards": ["requirePage"],
-      "source": "derived",
-      "actions": ["definition.setMeetingsSource", "meeting-series.revokeSeries"],
-      "routes": ["GET /api/meetings/source", "POST /api/meetings/source"]
-    },
-    {
-      "id": "/members",
-      "kind": "page",
-      "file": "app/members/page.tsx",
-      "see": "owner",
-      "act": "owner",
-      "guards": ["requirePage"],
-      "source": "derived",
-      "actions": [
-        "members.createInvitation",
-        "members.removeMember",
-        "members.revokeInvitation",
-        "members.setInitialMemberLimit",
-        "members.setMemberRole",
-        "members.signOutMember"
-      ],
-      "routes": []
-    },
-    {
-      "id": "/outside-tools",
-      "kind": "page",
-      "file": "app/outside-tools/page.tsx",
+      "file": "app/settings/connections/outside-tools/page.tsx",
       "see": "admin",
       "act": "admin",
       "guards": ["requireAction", "requirePage"],
@@ -301,9 +228,9 @@
       "routes": []
     },
     {
-      "id": "/outside-tools/[id]",
+      "id": "/settings/connections/outside-tools/[id]",
       "kind": "page",
-      "file": "app/outside-tools/[id]/page.tsx",
+      "file": "app/settings/connections/outside-tools/[id]/page.tsx",
       "see": "admin",
       "act": "admin",
       "guards": ["requireAction", "requirePage"],
@@ -329,9 +256,9 @@
       "routes": []
     },
     {
-      "id": "/outside-tools/new",
+      "id": "/settings/connections/outside-tools/new",
       "kind": "page",
-      "file": "app/outside-tools/new/page.tsx",
+      "file": "app/settings/connections/outside-tools/new/page.tsx",
       "see": "admin",
       "act": "admin",
       "guards": ["requirePage"],
@@ -340,49 +267,69 @@
       "routes": []
     },
     {
-      "id": "/permission-checks",
+      "id": "/settings/deadlines",
       "kind": "page",
-      "file": "app/permission-checks/page.tsx",
-      "see": "admin",
-      "act": "none",
-      "guards": ["requirePage"],
-      "source": "derived",
-      "actions": [],
-      "routes": []
-    },
-    {
-      "id": "/quiet-hours-and-delivery",
-      "kind": "page",
-      "file": "app/quiet-hours-and-delivery/page.tsx",
+      "file": "app/settings/deadlines/page.tsx",
       "see": "admin",
       "act": "admin",
       "guards": ["requirePage"],
       "source": "derived",
       "actions": [
-        "proactivity.saveBriefLanguage",
-        "proactivity.saveCeilings",
-        "proactivity.saveDnd",
-        "proactivity.saveQuietHours",
-        "proactivity.saveScheduleHours"
+        "deadlines.addDeadline",
+        "deadlines.addFromCandidate",
+        "deadlines.dismiss",
+        "deadlines.ignoreCandidate",
+        "deadlines.markDone",
+        "deadlines.mintStatutoryYear",
+        "deadlines.resetRung",
+        "deadlines.saveLadderEnabled"
       ],
       "routes": []
     },
     {
-      "id": "/reviews",
+      "id": "/settings/general",
       "kind": "page",
-      "file": "app/reviews/page.tsx",
-      "see": "admin",
-      "act": "admin",
-      "guards": ["actingAddress", "requirePage"],
+      "file": "app/settings/general/page.tsx",
+      "see": "owner",
+      "act": "owner",
+      "guards": ["requirePage"],
       "source": "derived",
-      "ownerExtras": true,
-      "actions": ["waiting.checkDecision", "waiting.decide"],
+      "actions": ["definition.setAgentLimit", "definition.setAgentSetting"],
       "routes": []
     },
     {
-      "id": "/saved-preferences",
+      "id": "/settings/meetings",
       "kind": "page",
-      "file": "app/saved-preferences/page.tsx",
+      "file": "app/settings/meetings/page.tsx",
+      "see": "admin",
+      "act": "admin",
+      "guards": ["requirePage"],
+      "source": "derived",
+      "actions": ["definition.setMeetingsSource", "meeting-series.revokeSeries"],
+      "routes": ["GET /api/meetings/source", "POST /api/meetings/source"]
+    },
+    {
+      "id": "/settings/members",
+      "kind": "page",
+      "file": "app/settings/members/page.tsx",
+      "see": "owner",
+      "act": "owner",
+      "guards": ["requirePage"],
+      "source": "derived",
+      "actions": [
+        "members.createInvitation",
+        "members.removeMember",
+        "members.revokeInvitation",
+        "members.setInitialMemberLimit",
+        "members.setMemberRole",
+        "members.signOutMember"
+      ],
+      "routes": []
+    },
+    {
+      "id": "/settings/memory",
+      "kind": "page",
+      "file": "app/settings/memory/page.tsx",
       "see": "admin",
       "act": "admin",
       "guards": ["requirePage"],
@@ -399,22 +346,158 @@
       "routes": []
     },
     {
-      "id": "/sign-in",
+      "id": "/settings/models-and-keys",
       "kind": "page",
-      "file": "app/sign-in/page.tsx",
-      "see": "public",
+      "file": "app/settings/models-and-keys/page.tsx",
+      "see": "owner",
       "act": "none",
-      "guards": [],
-      "source": "override",
-      "ownerExtras": true,
+      "guards": ["requirePage"],
+      "source": "derived",
       "actions": [],
-      "routes": [],
-      "reason": "The sign-in page; it only sends someone who is already signed in to the right place."
+      "routes": []
     },
     {
-      "id": "/writing-style",
+      "id": "/settings/personality",
       "kind": "page",
-      "file": "app/writing-style/page.tsx",
+      "file": "app/settings/personality/page.tsx",
+      "see": "admin",
+      "act": "none",
+      "guards": ["requirePage"],
+      "source": "derived",
+      "ownerExtras": true,
+      "actions": [],
+      "routes": ["GET /api/agents/[name]/avatar"]
+    },
+    {
+      "id": "/settings/personality/[name]",
+      "kind": "page",
+      "file": "app/settings/personality/[name]/page.tsx",
+      "see": "admin",
+      "act": "admin",
+      "guards": ["requirePage"],
+      "source": "derived",
+      "ownerExtras": true,
+      "actions": [
+        "agent-access.adoptAgent",
+        "agent-access.saveAgentAccess",
+        "autonomy.setAutonomy",
+        "definition.acceptOutsideDescriptions",
+        "delivery.saveDelivery",
+        "outside-connect.connectApplicationStates"
+      ],
+      "routes": [
+        "GET /api/agent-mailbox",
+        "GET /api/agents/[name]/avatar",
+        "POST /api/accounts/google/start",
+        "POST /api/agent-mailbox",
+        "POST /api/provider-key"
+      ]
+    },
+    {
+      "id": "/settings/personality/[name]/edit",
+      "kind": "page",
+      "file": "app/settings/personality/[name]/edit/page.tsx",
+      "see": "owner",
+      "act": "owner",
+      "guards": ["requirePage"],
+      "source": "derived",
+      "actions": [
+        "autonomy.setAutonomy",
+        "avatar.saveAvatar",
+        "definition.agentRuntime",
+        "definition.applyConnections",
+        "definition.claimCode",
+        "definition.connectDoor",
+        "definition.createAgent",
+        "definition.deleteAgent",
+        "definition.doorStatus",
+        "definition.listConversations",
+        "definition.registerTelegram",
+        "definition.retireAgent",
+        "definition.saveDefinition",
+        "definition.savedDefinition",
+        "definition.setDoorEnabled",
+        "definition.startFreshConversation",
+        "definition.verifyDoor",
+        "delivery.sendTestBrief",
+        "delivery.testBriefStatus"
+      ],
+      "routes": ["GET /api/agents/[name]/avatar"]
+    },
+    {
+      "id": "/settings/personality/new",
+      "kind": "page",
+      "file": "app/settings/personality/new/page.tsx",
+      "see": "owner",
+      "act": "owner",
+      "guards": ["requirePage"],
+      "source": "derived",
+      "actions": [
+        "autonomy.setAutonomy",
+        "avatar.saveAvatar",
+        "definition.agentRuntime",
+        "definition.applyConnections",
+        "definition.claimCode",
+        "definition.connectDoor",
+        "definition.createAgent",
+        "definition.deleteAgent",
+        "definition.doorStatus",
+        "definition.listConversations",
+        "definition.registerTelegram",
+        "definition.retireAgent",
+        "definition.saveDefinition",
+        "definition.savedDefinition",
+        "definition.setDoorEnabled",
+        "definition.startFreshConversation",
+        "definition.verifyDoor",
+        "delivery.sendTestBrief",
+        "delivery.testBriefStatus"
+      ],
+      "routes": ["GET /api/agents/[name]/avatar"]
+    },
+    {
+      "id": "/settings/profile",
+      "kind": "page",
+      "file": "app/settings/profile/page.tsx",
+      "see": "admin",
+      "act": "none",
+      "guards": ["requirePage"],
+      "source": "derived",
+      "actions": [],
+      "routes": []
+    },
+    {
+      "id": "/settings/quiet-hours-and-delivery",
+      "kind": "page",
+      "file": "app/settings/quiet-hours-and-delivery/page.tsx",
+      "see": "admin",
+      "act": "admin",
+      "guards": ["requirePage"],
+      "source": "derived",
+      "actions": [
+        "proactivity.saveBriefLanguage",
+        "proactivity.saveCeilings",
+        "proactivity.saveDnd",
+        "proactivity.saveQuietHours",
+        "proactivity.saveScheduleHours"
+      ],
+      "routes": []
+    },
+    {
+      "id": "/settings/updates",
+      "kind": "page",
+      "file": "app/settings/updates/page.tsx",
+      "see": "owner",
+      "act": "none",
+      "guards": ["requirePage"],
+      "source": "derived",
+      "actions": [],
+      "routes": []
+    },
+    {
+      "id": "/settings/writing-style",
+      "kind": "page",
+      "file": "app/settings/writing-style/page.tsx",
       "see": "admin",
       "act": "admin",
       "guards": ["requirePage"],
@@ -430,9 +513,9 @@
       "routes": []
     },
     {
-      "id": "/your-accounts",
+      "id": "/settings/your-accounts",
       "kind": "page",
-      "file": "app/your-accounts/page.tsx",
+      "file": "app/settings/your-accounts/page.tsx",
       "see": "member",
       "act": "member",
       "guards": ["requirePage"],
@@ -442,33 +525,17 @@
       "routes": ["POST /api/accounts/google/start", "POST /api/accounts/microsoft/start"]
     },
     {
-      "id": "/your-membership",
+      "id": "/sign-in",
       "kind": "page",
-      "file": "app/your-membership/page.tsx",
-      "see": "member",
-      "act": "member",
-      "guards": ["requirePage"],
-      "source": "derived",
-      "actions": [
-        "members.signOutEverywhere",
-        "outside-discovery.acceptOutsideDescriptorReview",
-        "outside-discovery.applyOutsideCredentialCandidate",
-        "outside-discovery.discoverOutsideTools",
-        "outside-discovery.inspectOutsideDiscovery",
-        "outside-discovery.listOutsideDiscoveryTargets",
-        "outside-discovery.previewOutsideCredentialApply",
-        "outside-discovery.previewOutsideDescriptorReview",
-        "outside-discovery.previewOutsideDiscovery",
-        "outside-discovery.publishOutsideDescriptorReview",
-        "outside-discovery.removeOutsideCredential",
-        "outside-discovery.stageOutsideCredentialCandidate",
-        "private-metadata.createPrivateMetadataDataset",
-        "private-metadata.issuePrivateMetadataDevice",
-        "private-metadata.previewPrivateMetadataTarget",
-        "private-metadata.privateMetadataDeviceStatus",
-        "private-metadata.revokePrivateMetadataDevice"
-      ],
-      "routes": []
+      "file": "app/sign-in/page.tsx",
+      "see": "public",
+      "act": "none",
+      "guards": [],
+      "source": "override",
+      "ownerExtras": true,
+      "actions": [],
+      "routes": [],
+      "reason": "The sign-in page; it only sends someone who is already signed in to the right place."
     },
     {
       "id": "layout (root)",
@@ -502,7 +569,7 @@
       "guards": ["requireAction"],
       "source": "derived",
       "ownerExtras": true,
-      "usedBy": ["/your-accounts"],
+      "usedBy": ["/settings/your-accounts"],
       "see": "member"
     },
     {
@@ -512,7 +579,7 @@
       "act": "owner",
       "guards": ["requireAction"],
       "source": "derived",
-      "usedBy": ["/agents/[name]"],
+      "usedBy": ["/settings/personality/[name]"],
       "see": "admin"
     },
     {
@@ -522,7 +589,7 @@
       "act": "owner",
       "guards": ["requireAction"],
       "source": "derived",
-      "usedBy": ["/agents/[name]"],
+      "usedBy": ["/settings/personality/[name]"],
       "see": "admin"
     },
     {
@@ -532,7 +599,12 @@
       "act": "owner",
       "guards": ["actingAddress"],
       "source": "derived",
-      "usedBy": ["/agents/[name]", "/agents/[name]/edit", "/agents/new", "/integrations/[id]"],
+      "usedBy": [
+        "/settings/connections/[id]",
+        "/settings/personality/[name]",
+        "/settings/personality/[name]/edit",
+        "/settings/personality/new"
+      ],
       "see": "admin"
     },
     {
@@ -542,7 +614,7 @@
       "act": "owner",
       "guards": ["actingAddress"],
       "source": "derived",
-      "usedBy": ["/agents/[name]/edit", "/agents/new"],
+      "usedBy": ["/settings/personality/[name]/edit", "/settings/personality/new"],
       "see": "owner"
     },
     {
@@ -552,7 +624,7 @@
       "act": "admin",
       "guards": ["actingAddress"],
       "source": "derived",
-      "usedBy": ["/deadlines"],
+      "usedBy": ["/settings/deadlines"],
       "see": "admin"
     },
     {
@@ -562,7 +634,7 @@
       "act": "admin",
       "guards": ["actingAddress"],
       "source": "derived",
-      "usedBy": ["/deadlines"],
+      "usedBy": ["/settings/deadlines"],
       "see": "admin"
     },
     {
@@ -572,7 +644,7 @@
       "act": "admin",
       "guards": ["actingAddress"],
       "source": "derived",
-      "usedBy": ["/deadlines"],
+      "usedBy": ["/settings/deadlines"],
       "see": "admin"
     },
     {
@@ -582,7 +654,7 @@
       "act": "admin",
       "guards": ["actingAddress"],
       "source": "derived",
-      "usedBy": ["/deadlines"],
+      "usedBy": ["/settings/deadlines"],
       "see": "admin"
     },
     {
@@ -592,7 +664,7 @@
       "act": "admin",
       "guards": ["actingAddress"],
       "source": "derived",
-      "usedBy": ["/deadlines"],
+      "usedBy": ["/settings/deadlines"],
       "see": "admin"
     },
     {
@@ -602,7 +674,7 @@
       "act": "admin",
       "guards": ["actingAddress"],
       "source": "derived",
-      "usedBy": ["/deadlines"],
+      "usedBy": ["/settings/deadlines"],
       "see": "admin"
     },
     {
@@ -612,7 +684,7 @@
       "act": "admin",
       "guards": ["actingAddress"],
       "source": "derived",
-      "usedBy": ["/deadlines"],
+      "usedBy": ["/settings/deadlines"],
       "see": "admin"
     },
     {
@@ -622,7 +694,7 @@
       "act": "admin",
       "guards": ["actingAddress"],
       "source": "derived",
-      "usedBy": ["/deadlines"],
+      "usedBy": ["/settings/deadlines"],
       "see": "admin"
     },
     {
@@ -632,7 +704,7 @@
       "act": "owner",
       "guards": ["actingAddress"],
       "source": "derived",
-      "usedBy": ["/integrations/[id]"],
+      "usedBy": ["/settings/connections/[id]"],
       "see": "admin"
     },
     {
@@ -642,7 +714,7 @@
       "act": "owner",
       "guards": ["actingAddress"],
       "source": "derived",
-      "usedBy": ["/agents/[name]"],
+      "usedBy": ["/settings/personality/[name]"],
       "see": "admin"
     },
     {
@@ -652,7 +724,7 @@
       "act": "owner",
       "guards": ["actingAddress"],
       "source": "derived",
-      "usedBy": ["/agents/[name]/edit", "/agents/new"],
+      "usedBy": ["/settings/personality/[name]/edit", "/settings/personality/new"],
       "see": "owner"
     },
     {
@@ -662,7 +734,7 @@
       "act": "owner",
       "guards": ["actingAddress"],
       "source": "derived",
-      "usedBy": ["/agents/[name]/edit", "/agents/new"],
+      "usedBy": ["/settings/personality/[name]/edit", "/settings/personality/new"],
       "see": "owner"
     },
     {
@@ -672,7 +744,7 @@
       "act": "owner",
       "guards": ["actingAddress"],
       "source": "derived",
-      "usedBy": ["/agents/[name]/edit", "/agents/new"],
+      "usedBy": ["/settings/personality/[name]/edit", "/settings/personality/new"],
       "see": "owner"
     },
     {
@@ -682,7 +754,7 @@
       "act": "owner",
       "guards": ["actingAddress"],
       "source": "derived",
-      "usedBy": ["/agents/[name]/edit", "/agents/new"],
+      "usedBy": ["/settings/personality/[name]/edit", "/settings/personality/new"],
       "see": "owner"
     },
     {
@@ -692,7 +764,7 @@
       "act": "owner",
       "guards": ["actingAddress"],
       "source": "derived",
-      "usedBy": ["/agents/[name]/edit", "/agents/new"],
+      "usedBy": ["/settings/personality/[name]/edit", "/settings/personality/new"],
       "see": "owner"
     },
     {
@@ -702,7 +774,7 @@
       "act": "owner",
       "guards": ["actingAddress"],
       "source": "derived",
-      "usedBy": ["/agents/[name]/edit", "/agents/new"],
+      "usedBy": ["/settings/personality/[name]/edit", "/settings/personality/new"],
       "see": "owner"
     },
     {
@@ -712,7 +784,7 @@
       "act": "owner",
       "guards": ["actingAddress"],
       "source": "derived",
-      "usedBy": ["/agents/[name]/edit", "/agents/new"],
+      "usedBy": ["/settings/personality/[name]/edit", "/settings/personality/new"],
       "see": "owner"
     },
     {
@@ -722,7 +794,7 @@
       "act": "owner",
       "guards": ["actingAddress"],
       "source": "derived",
-      "usedBy": ["/agents/[name]/edit", "/agents/new"],
+      "usedBy": ["/settings/personality/[name]/edit", "/settings/personality/new"],
       "see": "owner"
     },
     {
@@ -732,7 +804,7 @@
       "act": "owner",
       "guards": ["actingAddress"],
       "source": "derived",
-      "usedBy": ["/agents/[name]/edit", "/agents/new"],
+      "usedBy": ["/settings/personality/[name]/edit", "/settings/personality/new"],
       "see": "owner"
     },
     {
@@ -742,7 +814,7 @@
       "act": "owner",
       "guards": ["actingAddress"],
       "source": "derived",
-      "usedBy": ["/agents/[name]/edit", "/agents/new"],
+      "usedBy": ["/settings/personality/[name]/edit", "/settings/personality/new"],
       "see": "owner"
     },
     {
@@ -752,7 +824,7 @@
       "act": "owner",
       "guards": ["actingAddress"],
       "source": "derived",
-      "usedBy": ["/integrations/[id]"],
+      "usedBy": ["/settings/connections/[id]"],
       "see": "admin"
     },
     {
@@ -762,7 +834,7 @@
       "act": "owner",
       "guards": ["actingAddress"],
       "source": "derived",
-      "usedBy": ["/agents/[name]/edit", "/agents/new"],
+      "usedBy": ["/settings/personality/[name]/edit", "/settings/personality/new"],
       "see": "owner"
     },
     {
@@ -772,7 +844,7 @@
       "act": "owner",
       "guards": ["actingAddress"],
       "source": "derived",
-      "usedBy": ["/agents/[name]/edit", "/agents/new"],
+      "usedBy": ["/settings/personality/[name]/edit", "/settings/personality/new"],
       "see": "owner"
     },
     {
@@ -782,7 +854,7 @@
       "act": "owner",
       "guards": ["actingAddress"],
       "source": "derived",
-      "usedBy": ["/general"],
+      "usedBy": ["/settings/general"],
       "see": "owner"
     },
     {
@@ -792,7 +864,7 @@
       "act": "owner",
       "guards": ["actingAddress"],
       "source": "derived",
-      "usedBy": ["/general"],
+      "usedBy": ["/settings/general"],
       "see": "owner"
     },
     {
@@ -802,7 +874,7 @@
       "act": "owner",
       "guards": ["actingAddress"],
       "source": "derived",
-      "usedBy": ["/agents/[name]/edit", "/agents/new"],
+      "usedBy": ["/settings/personality/[name]/edit", "/settings/personality/new"],
       "see": "owner"
     },
     {
@@ -812,7 +884,7 @@
       "act": "owner",
       "guards": ["actingAddress"],
       "source": "derived",
-      "usedBy": ["/meetings"],
+      "usedBy": ["/settings/meetings"],
       "see": "admin"
     },
     {
@@ -822,7 +894,7 @@
       "act": "owner",
       "guards": ["actingAddress"],
       "source": "derived",
-      "usedBy": ["/integrations/[id]"],
+      "usedBy": ["/settings/connections/[id]"],
       "see": "admin"
     },
     {
@@ -832,7 +904,7 @@
       "act": "owner",
       "guards": ["actingAddress"],
       "source": "derived",
-      "usedBy": ["/agents/[name]/edit", "/agents/new"],
+      "usedBy": ["/settings/personality/[name]/edit", "/settings/personality/new"],
       "see": "owner"
     },
     {
@@ -842,7 +914,7 @@
       "act": "owner",
       "guards": ["actingAddress"],
       "source": "derived",
-      "usedBy": ["/agents/[name]/edit", "/agents/new"],
+      "usedBy": ["/settings/personality/[name]/edit", "/settings/personality/new"],
       "see": "owner"
     },
     {
@@ -852,7 +924,7 @@
       "act": "admin",
       "guards": ["actingAddress"],
       "source": "derived",
-      "usedBy": ["/agents/[name]"],
+      "usedBy": ["/settings/personality/[name]"],
       "see": "admin"
     },
     {
@@ -862,7 +934,7 @@
       "act": "owner",
       "guards": ["actingAddress"],
       "source": "derived",
-      "usedBy": ["/agents/[name]/edit", "/agents/new"],
+      "usedBy": ["/settings/personality/[name]/edit", "/settings/personality/new"],
       "see": "owner"
     },
     {
@@ -872,7 +944,7 @@
       "act": "owner",
       "guards": ["actingAddress"],
       "source": "derived",
-      "usedBy": ["/agents/[name]/edit", "/agents/new"],
+      "usedBy": ["/settings/personality/[name]/edit", "/settings/personality/new"],
       "see": "owner"
     },
     {
@@ -892,7 +964,7 @@
       "act": "admin",
       "guards": ["actingAddress"],
       "source": "derived",
-      "usedBy": ["/meetings"],
+      "usedBy": ["/settings/meetings"],
       "see": "admin"
     },
     {
@@ -902,7 +974,7 @@
       "act": "owner",
       "guards": ["requireAction"],
       "source": "derived",
-      "usedBy": ["/members"],
+      "usedBy": ["/settings/members"],
       "see": "owner"
     },
     {
@@ -912,7 +984,7 @@
       "act": "owner",
       "guards": ["actingAddress", "requireAction"],
       "source": "derived",
-      "usedBy": ["/members"],
+      "usedBy": ["/settings/members"],
       "see": "owner"
     },
     {
@@ -922,7 +994,7 @@
       "act": "owner",
       "guards": ["requireAction"],
       "source": "derived",
-      "usedBy": ["/members"],
+      "usedBy": ["/settings/members"],
       "see": "owner"
     },
     {
@@ -932,7 +1004,7 @@
       "act": "owner",
       "guards": ["requireAction"],
       "source": "derived",
-      "usedBy": ["/members"],
+      "usedBy": ["/settings/members"],
       "see": "owner"
     },
     {
@@ -942,7 +1014,7 @@
       "act": "owner",
       "guards": ["requireAction"],
       "source": "derived",
-      "usedBy": ["/members"],
+      "usedBy": ["/settings/members"],
       "see": "owner"
     },
     {
@@ -952,7 +1024,7 @@
       "act": "member",
       "guards": ["requireAction"],
       "source": "derived",
-      "usedBy": ["/your-membership"],
+      "usedBy": ["/settings/account"],
       "see": "member"
     },
     {
@@ -962,7 +1034,7 @@
       "act": "owner",
       "guards": ["requireAction"],
       "source": "derived",
-      "usedBy": ["/members"],
+      "usedBy": ["/settings/members"],
       "see": "owner"
     },
     {
@@ -972,7 +1044,7 @@
       "act": "admin",
       "guards": ["requireAction"],
       "source": "derived",
-      "usedBy": ["/outside-tools/[id]"],
+      "usedBy": ["/settings/connections/outside-tools/[id]"],
       "see": "admin"
     },
     {
@@ -982,7 +1054,11 @@
       "act": "admin",
       "guards": ["requireAction"],
       "source": "derived",
-      "usedBy": ["/agents/[name]", "/outside-tools", "/outside-tools/[id]"],
+      "usedBy": [
+        "/settings/connections/outside-tools",
+        "/settings/connections/outside-tools/[id]",
+        "/settings/personality/[name]"
+      ],
       "see": "admin"
     },
     {
@@ -992,7 +1068,7 @@
       "act": "admin",
       "guards": ["requireAction"],
       "source": "derived",
-      "usedBy": ["/outside-tools/[id]"],
+      "usedBy": ["/settings/connections/outside-tools/[id]"],
       "see": "admin"
     },
     {
@@ -1002,7 +1078,7 @@
       "act": "admin",
       "guards": ["requireAction"],
       "source": "derived",
-      "usedBy": ["/outside-tools/[id]"],
+      "usedBy": ["/settings/connections/outside-tools/[id]"],
       "see": "admin"
     },
     {
@@ -1022,7 +1098,7 @@
       "act": "admin",
       "guards": ["requireAction"],
       "source": "derived",
-      "usedBy": ["/outside-tools/[id]"],
+      "usedBy": ["/settings/connections/outside-tools/[id]"],
       "see": "admin"
     },
     {
@@ -1042,7 +1118,7 @@
       "act": "admin",
       "guards": ["requireAction"],
       "source": "derived",
-      "usedBy": ["/outside-tools/[id]"],
+      "usedBy": ["/settings/connections/outside-tools/[id]"],
       "see": "admin"
     },
     {
@@ -1052,7 +1128,7 @@
       "act": "owner",
       "guards": ["requireAction"],
       "source": "derived",
-      "usedBy": ["/outside-tools/[id]"],
+      "usedBy": ["/settings/connections/outside-tools/[id]"],
       "see": "admin"
     },
     {
@@ -1063,7 +1139,7 @@
       "guards": ["requireAction"],
       "source": "derived",
       "ownerExtras": true,
-      "usedBy": ["/outside-tools/[id]"],
+      "usedBy": ["/settings/connections/outside-tools/[id]"],
       "see": "admin"
     },
     {
@@ -1073,7 +1149,7 @@
       "act": "owner",
       "guards": ["requireAction"],
       "source": "derived",
-      "usedBy": ["/outside-tools/[id]"],
+      "usedBy": ["/settings/connections/outside-tools/[id]"],
       "see": "admin"
     },
     {
@@ -1083,7 +1159,7 @@
       "act": "admin",
       "guards": ["requireAction"],
       "source": "derived",
-      "usedBy": ["/outside-tools/new"],
+      "usedBy": ["/settings/connections/outside-tools/new"],
       "see": "admin"
     },
     {
@@ -1093,7 +1169,7 @@
       "act": "admin",
       "guards": ["requireAction"],
       "source": "derived",
-      "usedBy": ["/outside-tools/[id]"],
+      "usedBy": ["/settings/connections/outside-tools/[id]"],
       "see": "admin"
     },
     {
@@ -1103,7 +1179,7 @@
       "act": "admin",
       "guards": ["requireAction"],
       "source": "derived",
-      "usedBy": ["/outside-tools", "/outside-tools/[id]"],
+      "usedBy": ["/settings/connections/outside-tools", "/settings/connections/outside-tools/[id]"],
       "see": "admin"
     },
     {
@@ -1113,7 +1189,7 @@
       "act": "owner",
       "guards": ["requireAction"],
       "source": "derived",
-      "usedBy": ["/outside-tools/[id]"],
+      "usedBy": ["/settings/connections/outside-tools/[id]"],
       "see": "admin"
     },
     {
@@ -1123,7 +1199,7 @@
       "act": "admin",
       "guards": ["requireAction"],
       "source": "derived",
-      "usedBy": ["/outside-tools/[id]"],
+      "usedBy": ["/settings/connections/outside-tools/[id]"],
       "see": "admin"
     },
     {
@@ -1133,7 +1209,7 @@
       "act": "admin",
       "guards": ["requireAction"],
       "source": "derived",
-      "usedBy": ["/outside-tools/[id]"],
+      "usedBy": ["/settings/connections/outside-tools/[id]"],
       "see": "admin"
     },
     {
@@ -1143,7 +1219,7 @@
       "act": "admin",
       "guards": ["requireAction"],
       "source": "derived",
-      "usedBy": ["/outside-tools/[id]"],
+      "usedBy": ["/settings/connections/outside-tools/[id]"],
       "see": "admin"
     },
     {
@@ -1153,7 +1229,7 @@
       "act": "member",
       "guards": ["mayUse"],
       "source": "derived",
-      "usedBy": ["/your-membership"],
+      "usedBy": ["/settings/account"],
       "see": "member"
     },
     {
@@ -1163,7 +1239,7 @@
       "act": "member",
       "guards": ["mayUse"],
       "source": "derived",
-      "usedBy": ["/your-membership"],
+      "usedBy": ["/settings/account"],
       "see": "member"
     },
     {
@@ -1173,7 +1249,7 @@
       "act": "member",
       "guards": ["mayUse"],
       "source": "derived",
-      "usedBy": ["/your-membership"],
+      "usedBy": ["/settings/account"],
       "see": "member"
     },
     {
@@ -1183,7 +1259,7 @@
       "act": "member",
       "guards": ["mayUse"],
       "source": "derived",
-      "usedBy": ["/your-membership"],
+      "usedBy": ["/settings/account"],
       "see": "member"
     },
     {
@@ -1193,7 +1269,7 @@
       "act": "member",
       "guards": ["mayUse"],
       "source": "derived",
-      "usedBy": ["/your-membership"],
+      "usedBy": ["/settings/account"],
       "see": "member"
     },
     {
@@ -1203,7 +1279,7 @@
       "act": "member",
       "guards": ["mayUse"],
       "source": "derived",
-      "usedBy": ["/your-membership"],
+      "usedBy": ["/settings/account"],
       "see": "member"
     },
     {
@@ -1213,7 +1289,7 @@
       "act": "member",
       "guards": ["mayUse"],
       "source": "derived",
-      "usedBy": ["/your-membership"],
+      "usedBy": ["/settings/account"],
       "see": "member"
     },
     {
@@ -1223,7 +1299,7 @@
       "act": "member",
       "guards": ["mayUse"],
       "source": "derived",
-      "usedBy": ["/your-membership"],
+      "usedBy": ["/settings/account"],
       "see": "member"
     },
     {
@@ -1233,7 +1309,7 @@
       "act": "member",
       "guards": ["mayUse"],
       "source": "derived",
-      "usedBy": ["/your-membership"],
+      "usedBy": ["/settings/account"],
       "see": "member"
     },
     {
@@ -1243,7 +1319,7 @@
       "act": "member",
       "guards": ["mayUse"],
       "source": "derived",
-      "usedBy": ["/your-membership"],
+      "usedBy": ["/settings/account"],
       "see": "member"
     },
     {
@@ -1253,7 +1329,7 @@
       "act": "member",
       "guards": ["mayUse"],
       "source": "derived",
-      "usedBy": ["/your-membership"],
+      "usedBy": ["/settings/account"],
       "see": "member"
     },
     {
@@ -1263,7 +1339,7 @@
       "act": "member",
       "guards": ["mayUse"],
       "source": "derived",
-      "usedBy": ["/your-membership"],
+      "usedBy": ["/settings/account"],
       "see": "member"
     },
     {
@@ -1273,7 +1349,7 @@
       "act": "member",
       "guards": ["mayUse"],
       "source": "derived",
-      "usedBy": ["/your-membership"],
+      "usedBy": ["/settings/account"],
       "see": "member"
     },
     {
@@ -1283,7 +1359,7 @@
       "act": "member",
       "guards": ["mayUse"],
       "source": "derived",
-      "usedBy": ["/your-membership"],
+      "usedBy": ["/settings/account"],
       "see": "member"
     },
     {
@@ -1293,7 +1369,7 @@
       "act": "member",
       "guards": ["mayUse"],
       "source": "derived",
-      "usedBy": ["/your-membership"],
+      "usedBy": ["/settings/account"],
       "see": "member"
     },
     {
@@ -1303,7 +1379,7 @@
       "act": "member",
       "guards": ["mayUse"],
       "source": "derived",
-      "usedBy": ["/your-membership"],
+      "usedBy": ["/settings/account"],
       "see": "member"
     },
     {
@@ -1313,7 +1389,7 @@
       "act": "admin",
       "guards": ["actingAddress"],
       "source": "derived",
-      "usedBy": ["/quiet-hours-and-delivery"],
+      "usedBy": ["/settings/quiet-hours-and-delivery"],
       "see": "admin"
     },
     {
@@ -1323,7 +1399,7 @@
       "act": "admin",
       "guards": ["actingAddress"],
       "source": "derived",
-      "usedBy": ["/quiet-hours-and-delivery"],
+      "usedBy": ["/settings/quiet-hours-and-delivery"],
       "see": "admin"
     },
     {
@@ -1333,7 +1409,7 @@
       "act": "admin",
       "guards": ["actingAddress"],
       "source": "derived",
-      "usedBy": ["/quiet-hours-and-delivery"],
+      "usedBy": ["/settings/quiet-hours-and-delivery"],
       "see": "admin"
     },
     {
@@ -1343,7 +1419,7 @@
       "act": "admin",
       "guards": ["actingAddress"],
       "source": "derived",
-      "usedBy": ["/quiet-hours-and-delivery"],
+      "usedBy": ["/settings/quiet-hours-and-delivery"],
       "see": "admin"
     },
     {
@@ -1353,7 +1429,7 @@
       "act": "admin",
       "guards": ["actingAddress"],
       "source": "derived",
-      "usedBy": ["/quiet-hours-and-delivery"],
+      "usedBy": ["/settings/quiet-hours-and-delivery"],
       "see": "admin"
     },
     {
@@ -1363,7 +1439,7 @@
       "act": "admin",
       "guards": ["actingAddress"],
       "source": "derived",
-      "usedBy": ["/alert-routing/catalogue"],
+      "usedBy": ["/settings/alert-routing/catalogue"],
       "see": "admin"
     },
     {
@@ -1373,7 +1449,7 @@
       "act": "admin",
       "guards": ["actingAddress"],
       "source": "derived",
-      "usedBy": ["/alert-routing"],
+      "usedBy": ["/settings/alert-routing"],
       "see": "admin"
     },
     {
@@ -1383,7 +1459,7 @@
       "act": "admin",
       "guards": ["actingAddress"],
       "source": "derived",
-      "usedBy": ["/alert-routing"],
+      "usedBy": ["/settings/alert-routing"],
       "see": "admin"
     },
     {
@@ -1393,7 +1469,7 @@
       "act": "admin",
       "guards": ["actingAddress"],
       "source": "derived",
-      "usedBy": ["/saved-preferences"],
+      "usedBy": ["/settings/memory"],
       "see": "admin"
     },
     {
@@ -1403,7 +1479,7 @@
       "act": "admin",
       "guards": ["actingAddress"],
       "source": "derived",
-      "usedBy": ["/saved-preferences"],
+      "usedBy": ["/settings/memory"],
       "see": "admin"
     },
     {
@@ -1413,7 +1489,7 @@
       "act": "admin",
       "guards": ["actingAddress"],
       "source": "derived",
-      "usedBy": ["/saved-preferences"],
+      "usedBy": ["/settings/memory"],
       "see": "admin"
     },
     {
@@ -1423,7 +1499,7 @@
       "act": "admin",
       "guards": ["actingAddress"],
       "source": "derived",
-      "usedBy": ["/saved-preferences"],
+      "usedBy": ["/settings/memory"],
       "see": "admin"
     },
     {
@@ -1433,7 +1509,7 @@
       "act": "admin",
       "guards": ["actingAddress"],
       "source": "derived",
-      "usedBy": ["/saved-preferences"],
+      "usedBy": ["/settings/memory"],
       "see": "admin"
     },
     {
@@ -1443,7 +1519,7 @@
       "act": "admin",
       "guards": ["actingAddress"],
       "source": "derived",
-      "usedBy": ["/saved-preferences"],
+      "usedBy": ["/settings/memory"],
       "see": "admin"
     },
     {
@@ -1453,7 +1529,7 @@
       "act": "admin",
       "guards": ["actingAddress"],
       "source": "derived",
-      "usedBy": ["/saved-preferences"],
+      "usedBy": ["/settings/memory"],
       "see": "admin"
     },
     {
@@ -1463,7 +1539,7 @@
       "act": "admin",
       "guards": ["actingAddress"],
       "source": "derived",
-      "usedBy": ["/writing-style"],
+      "usedBy": ["/settings/writing-style"],
       "see": "admin"
     },
     {
@@ -1473,7 +1549,7 @@
       "act": "admin",
       "guards": ["actingAddress"],
       "source": "derived",
-      "usedBy": ["/writing-style"],
+      "usedBy": ["/settings/writing-style"],
       "see": "admin"
     },
     {
@@ -1483,7 +1559,7 @@
       "act": "admin",
       "guards": ["actingAddress"],
       "source": "derived",
-      "usedBy": ["/writing-style"],
+      "usedBy": ["/settings/writing-style"],
       "see": "admin"
     },
     {
@@ -1493,7 +1569,7 @@
       "act": "admin",
       "guards": ["actingAddress"],
       "source": "derived",
-      "usedBy": ["/writing-style"],
+      "usedBy": ["/settings/writing-style"],
       "see": "admin"
     },
     {
@@ -1503,7 +1579,7 @@
       "act": "admin",
       "guards": ["actingAddress"],
       "source": "derived",
-      "usedBy": ["/writing-style"],
+      "usedBy": ["/settings/writing-style"],
       "see": "admin"
     },
     {
@@ -1513,7 +1589,7 @@
       "act": "admin",
       "guards": ["actingAddress"],
       "source": "derived",
-      "usedBy": ["/writing-style"],
+      "usedBy": ["/settings/writing-style"],
       "see": "admin"
     },
     {
@@ -1569,7 +1645,7 @@
       "source": "derived",
       "methods": "GET",
       "changesState": false,
-      "usedBy": ["/agents/[name]"]
+      "usedBy": ["/settings/personality/[name]"]
     },
     {
       "id": "GET /api/agents/[name]/avatar",
@@ -1581,7 +1657,14 @@
       "adminExtras": true,
       "methods": "GET",
       "changesState": false,
-      "usedBy": ["/", "/agents", "/agents/[name]", "/agents/[name]/edit", "/agents/new", "/chat/[name]"]
+      "usedBy": [
+        "/",
+        "/chat/[name]",
+        "/settings/personality",
+        "/settings/personality/[name]",
+        "/settings/personality/[name]/edit",
+        "/settings/personality/new"
+      ]
     },
     {
       "id": "GET /api/auth/[...route]",
@@ -1616,7 +1699,7 @@
       "source": "derived",
       "methods": "GET",
       "changesState": false,
-      "usedBy": ["/integrations/[id]"]
+      "usedBy": ["/settings/connections/[id]"]
     },
     {
       "id": "GET /api/credentials/notion",
@@ -1627,7 +1710,7 @@
       "source": "derived",
       "methods": "GET",
       "changesState": false,
-      "usedBy": ["/integrations/[id]"]
+      "usedBy": ["/settings/connections/[id]"]
     },
     {
       "id": "GET /api/inbox",
@@ -1649,7 +1732,7 @@
       "source": "derived",
       "methods": "GET",
       "changesState": false,
-      "usedBy": ["/meetings"]
+      "usedBy": ["/settings/meetings"]
     },
     {
       "id": "GET /api/notion-proposals",
@@ -1660,7 +1743,7 @@
       "source": "derived",
       "methods": "GET",
       "changesState": false,
-      "usedBy": ["/integrations/[id]"]
+      "usedBy": ["/settings/connections/[id]"]
     },
     {
       "id": "POST /api/accounts/google/start",
@@ -1671,7 +1754,7 @@
       "source": "derived",
       "methods": "POST",
       "changesState": true,
-      "usedBy": ["/agents/[name]", "/your-accounts"]
+      "usedBy": ["/settings/personality/[name]", "/settings/your-accounts"]
     },
     {
       "id": "POST /api/accounts/microsoft/start",
@@ -1682,7 +1765,7 @@
       "source": "derived",
       "methods": "POST",
       "changesState": true,
-      "usedBy": ["/your-accounts"]
+      "usedBy": ["/settings/your-accounts"]
     },
     {
       "id": "POST /api/agent-mailbox",
@@ -1693,7 +1776,7 @@
       "source": "derived",
       "methods": "POST",
       "changesState": true,
-      "usedBy": ["/agents/[name]"]
+      "usedBy": ["/settings/personality/[name]"]
     },
     {
       "id": "POST /api/auth/[...route]",
@@ -1727,7 +1810,7 @@
       "source": "derived",
       "methods": "POST",
       "changesState": true,
-      "usedBy": ["/integrations/[id]"]
+      "usedBy": ["/settings/connections/[id]"]
     },
     {
       "id": "POST /api/credentials/notion",
@@ -1738,7 +1821,7 @@
       "source": "derived",
       "methods": "POST",
       "changesState": true,
-      "usedBy": ["/integrations/[id]"]
+      "usedBy": ["/settings/connections/[id]"]
     },
     {
       "id": "POST /api/credentials/notion/preview",
@@ -1749,7 +1832,7 @@
       "source": "derived",
       "methods": "POST",
       "changesState": true,
-      "usedBy": ["/integrations/[id]"]
+      "usedBy": ["/settings/connections/[id]"]
     },
     {
       "id": "POST /api/doors/[name]/[kind]/events",
@@ -1772,7 +1855,7 @@
       "source": "derived",
       "methods": "POST",
       "changesState": true,
-      "usedBy": ["/meetings"]
+      "usedBy": ["/settings/meetings"]
     },
     {
       "id": "POST /api/notion-proposals",
@@ -1783,7 +1866,7 @@
       "source": "derived",
       "methods": "POST",
       "changesState": true,
-      "usedBy": ["/integrations/[id]"]
+      "usedBy": ["/settings/connections/[id]"]
     },
     {
       "id": "POST /api/private-metadata/credential",
@@ -1806,7 +1889,7 @@
       "source": "derived",
       "methods": "POST",
       "changesState": true,
-      "usedBy": ["/agents/[name]"]
+      "usedBy": ["/settings/personality/[name]"]
     },
     {
       "id": "POST /v1/gateway-budget/[operation]",

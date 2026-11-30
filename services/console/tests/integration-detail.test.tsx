@@ -27,7 +27,7 @@ vi.mock("../components/NotionConnection", () => ({
 vi.mock("../components/NotionProposalsCard", () => ({ NotionProposalsCard: () => <section>NOTION-PROPOSALS</section> }));
 vi.mock("../components/ClippingCard", () => ({ ClippingCard: () => <section>CLIPPING-CARD</section> }));
 vi.mock("next/link", () => ({ default: ({ href, children, ...p }: React.ComponentProps<"a">) => <a href={href} {...p}>{children}</a> }));
-import IntegrationPage from "../app/integrations/[id]/page";
+import IntegrationPage from "../app/settings/connections/[id]/page";
 import type { BoardRowDTO, ConnectionRowDTO } from "../lib/contracts";
 
 const row = (connectionId: string, over: Partial<ConnectionRowDTO> = {}): ConnectionRowDTO => ({
@@ -70,7 +70,7 @@ it("shows the header with the list's name, line and status word", async () => {
   const html = await show("twenty");
   expect(html).toContain("Twenty CRM");
   expect(html).toContain("Keep people and conversations in your CRM.");
-  expect(html).toContain('href="/integrations"');
+  expect(html).toContain('href="/settings/connections"');
   expect(html).toContain("Enabled");
   expect(await show("karakeep")).toContain("Not in use");
 });
@@ -181,16 +181,16 @@ it("holds the clipping card on the Notion page, and points there from the Readab
   expect(await show("notion")).toContain("CLIPPING-CARD");
   const readability = await show("readability");
   expect(readability).not.toContain("CLIPPING-CARD");
-  expect(readability).toContain('href="/integrations/notion"');
+  expect(readability).toContain('href="/settings/connections/notion"');
   expect(await show("twenty")).not.toContain("CLIPPING-CARD");
-  expect(await show("twenty")).not.toContain('href="/integrations/notion"');
+  expect(await show("twenty")).not.toContain('href="/settings/connections/notion"');
 });
 
 it("keeps clipping reachable on the Readability page when the installation has no Notion page", async () => {
   rows = rows.filter(r => r.connectionId !== "notion");
   const html = await show("readability");
   expect(html).toContain("CLIPPING-CARD");
-  expect(html).not.toContain('href="/integrations/notion"');
+  expect(html).not.toContain('href="/settings/connections/notion"');
 });
 
 it("shows the gateway status the grid shows, and which agents use it by display name", async () => {

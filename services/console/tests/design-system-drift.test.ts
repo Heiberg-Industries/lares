@@ -9,11 +9,13 @@ const tsx = [...sourceFiles(root, "app", ".tsx"), ...sourceFiles(root, "componen
 const css = [...sourceFiles(root, "app", ".css"), ...sourceFiles(root, "components", ".css")];
 // Signed-out doors: full-screen, no navigation, one shared layout of their own.
 const DOORS = new Set(["app/sign-in/page.tsx", "app/invite/page.tsx"]);
+/** Pages that only send the person on to another page (Activity to its first tab, Settings to its first page). */
+const FORWARDS = new Set(["app/activity/page.tsx", "app/settings/page.tsx"]);
 const ROUTE = /(^|\/)(page|error|not-found|loading)\.tsx$/;
 
 describe("every page sits on the one grid", () => {
   it("each route returns one Page, with nothing beside it", () => {
-    const wrong = tsx.filter((file) => ROUTE.test(file) && !DOORS.has(file)).flatMap((file) => {
+    const wrong = tsx.filter((file) => ROUTE.test(file) && !DOORS.has(file) && !FORWARDS.has(file)).flatMap((file) => {
       const roots = routeRoots(read(root, file));
       if (!roots.length) return [`${file}: returns no page`];
       return roots.filter((name) => name !== "Page").map((name) => `${file}: returns ${name}`);

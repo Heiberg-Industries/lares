@@ -58,7 +58,7 @@ export interface NotionProposalsView {
   /** Set (never `false`) when the queries themselves failed — DB unreachable, or
    *  the proposal tables not migrated in this environment yet. Same posture as
    *  queries.ts's NotionSyncDTO.unavailable, and for the same reason: a query
-   *  failure here must degrade the card, not take the whole /integrations page
+   *  failure here must degrade the card, not take the whole /settings/connections page
    *  down with it (see getNotionProposalsView). */
   unavailable?: true;
 }
@@ -87,7 +87,7 @@ export function toFrozenDTO(row: FrozenDocRow): FrozenDocDTO {
  * Open proposals (pending + approved) plus every frozen doc — the §10 counts.
  * Degrades to an empty, `unavailable: true` view on any query failure rather
  * than throwing (mirrors queries.ts's getNotionSyncStatus): the other cards on
- * /integrations fetch in the same Promise.all (page.tsx), and a DB hiccup or
+ * /settings/connections fetch in the same Promise.all (page.tsx), and a DB hiccup or
  * an unmigrated table here must not take the whole page down with it.
  */
 export async function getNotionProposalsView(): Promise<NotionProposalsView> {

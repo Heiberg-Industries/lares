@@ -43,7 +43,7 @@ export function AgentsList({
   );
   const create = (
     <Button asChild>
-      <Link href="/agents/new">
+      <Link href="/settings/personality/new">
         <Plus aria-hidden="true" />
         Create agent
       </Link>
@@ -126,7 +126,7 @@ export function AgentsList({
                     <span className={styles.identity}>
                       <AgentAvatar role={agent.role} src={agent.avatarVersion ? `/api/agents/${encodeURIComponent(agent.name)}/avatar?v=${agent.avatarVersion}` : undefined} />
                       <span>
-                        <Link href={`/agents/${encodeURIComponent(agent.name)}`}>
+                        <Link href={`/settings/personality/${encodeURIComponent(agent.name)}`}>
                           {shown}
                         </Link>
                         <span className={styles.role}>{agent.role}</span>

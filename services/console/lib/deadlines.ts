@@ -1,5 +1,5 @@
 /**
- *  — the read layer and pure helpers behind `/deadlines`.
+ *  — the read layer and pure helpers behind `/settings/deadlines`.
  *
  * THE ENGINE VALUES ARE MIRRORED, NOT IMPORTED — the same rule `lib/proactivity.ts` states for
  *  `ENGINE`, and ADR-0014 rule 12 names it as a two-place truth for the console generally:
@@ -387,7 +387,7 @@ export interface DeadlinesView {
   closed: DeadlineRowDTO[];
 }
 
-/** Everything `/deadlines` renders, in one round of reads — the owner resolved internally, the
+/** Everything `/settings/deadlines` renders, in one round of reads — the owner resolved internally, the
  *  same shape as `lib/proactivity.ts`'s `getProactivityView`. */
 export async function getDeadlinesView(): Promise<DeadlinesView> {
   const owner = ownerId();

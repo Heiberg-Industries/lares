@@ -30,7 +30,7 @@ export async function setInitialMemberLimit(_previous: InitialLimitResult, form:
   if (!auditActor) return { error: "Console sign-in expired. Refresh membership and try again." };
   try {
     await setInitialMemberBudgetLimit({ sessionToken, targetMemberId, monthlyLimit },auditActor);
-    revalidatePath("/members");
+    revalidatePath("/settings/members");
     return { saved: true };
   } catch (error) {
     if (error instanceof InitialMemberBudgetRefused) {
@@ -53,7 +53,7 @@ export async function createInvitation(_previous: InviteResult, form: FormData):
   try {
     const invitation = await members.inviteMember(actor.id, { displayName, email, role, expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000) });
     const url = new URL("/invite", consoleRedirect()); url.searchParams.set("token", invitation.token);
-    revalidatePath("/members");
+    revalidatePath("/settings/members");
     return { url: url.href };
   } catch (error) {
     if (error instanceof MemberStoreError) return { error: "The invitation could not be created. Check the address or try again." };
@@ -64,7 +64,7 @@ export async function revokeInvitation(form: FormData): Promise<void> {
   const actor = await requireAction("owner");
   const id = form.get("id"); if (typeof id !== "string") throw new Error("Invalid invitation");
   await memberOperation(() => members.revokeInvitation(actor.id, id));
-  revalidatePath("/members");
+  revalidatePath("/settings/members");
 }
 export async function removeMember(form: FormData): Promise<void> {
   const actor = await requireAction("owner");
@@ -81,14 +81,14 @@ export async function removeMember(form: FormData): Promise<void> {
     if (error instanceof KeeperUnavailableError) throw new ConsoleAdmissionUnavailableError();
     throw new ConsoleAdmissionUnavailableError();
   }
-  revalidatePath("/members");
+  revalidatePath("/settings/members");
 }
 export async function signOutMember(form: FormData): Promise<void> {
   const actor = await requireAction("owner");
   const targetId = form.get("memberId"); if (typeof targetId !== "string") throw new Error("Invalid member");
   await memberOperation(() => members.signOutAll(actor.id, targetId));
   if (targetId === actor.id) { (await cookies()).delete("lares_session"); redirect("/sign-in?signed-out=1"); }
-  revalidatePath("/members");
+  revalidatePath("/settings/members");
 }
 export type RoleResult = { saved?: boolean; error?: string };
 /** The owner makes a person an admin, or an ordinary member again. Only the owner; never the
@@ -103,7 +103,7 @@ export async function setMemberRole(_previous: RoleResult, form: FormData): Prom
     if (error instanceof MemberStoreError) return { error: "The role could not be changed. Refresh membership and try again." };
     throw new ConsoleAdmissionUnavailableError();
   }
-  revalidatePath("/members");
+  revalidatePath("/settings/members");
   return { saved: true };
 }
 /** Every active member can revoke all their own sessions, even without console access. */

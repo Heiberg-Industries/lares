@@ -42,7 +42,7 @@ export function PermissionEvents({ events }: { events: Reading<EventPage> }) {
                 </time>
               </td>
               <td>
-                <Link href={`/agents/${encodeURIComponent(r.agent)}`}>
+                <Link href={`/settings/personality/${encodeURIComponent(r.agent)}`}>
                   {r.agent}
                 </Link>
                 <br />
