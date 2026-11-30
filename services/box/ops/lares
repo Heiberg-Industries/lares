@@ -120,8 +120,9 @@ export DB_COMPOSE_DIR="${DB_COMPOSE_DIR:-$ROOT}"
 move_policy_step() {
   local name="$1" new="$2" code=0
   local -a owner=()
-  [ "${LARES_MAINTENANCE_TESTING:-}" != 1 ] || owner=(--test-owner)
-  python3 "$new/services/box/ops/maintenance-custody.py" run-normal "$PREFIX" move-policy ${owner[@]+"${owner[@]}"} -- "$PREFIX" ${owner[@]+"${owner[@]}"} || code=$?
+  # The test owner is only for a non-root test process; a real run (root) never gets it, whatever the environment says.
+  [ "${LARES_MAINTENANCE_TESTING:-}" != 1 ] || [ "$EUID" -eq 0 ] || owner=(--test-owner)
+  python3 "$new/services/box/ops/maintenance-custody.py" run-normal "${PREFIX:-/}" move-policy ${owner[@]+"${owner[@]}"} -- "${PREFIX:-/}" ${owner[@]+"${owner[@]}"} || code=$?
   if [ "$code" -ne 0 ]; then
     printf 'lares: now on %s, but the database access rules could not be moved to its version (exit %s), so sudo lares db may be refused. Run lares update again with the same release to finish.\n' "$name" "$code" >&2
     return "$code"
