@@ -1434,6 +1434,26 @@ def hold_beside_update(prefix: str) -> int | None:
                    "mode 0600, and none of them may be a link; fix that, then run this again.") from None
 
 
+def move_pending_policy(prefix: str) -> None:
+    """An update started by an older release's `lares` program never moves the database access rules: it
+    ends by running this command's agent-refresh, which is this release's code. So agent-refresh finishes
+    the move first, the same custody step the current `lares update` runs, and only when it is owed. It
+    runs before this command takes its shared hold, because the move needs the run lock alone."""
+    custody = str(Path(__file__).resolve().with_name("maintenance-custody.py"))
+    owner = ["--test-owner"] if os.environ.get("LARES_MAINTENANCE_TESTING") == "1" and os.geteuid() != 0 else []
+    try:
+        pending = subprocess.run(["python3", custody, "policy-pending", prefix, *owner], capture_output=True, text=True, check=False).stdout.strip()
+    except OSError:
+        return
+    if pending != "pending":
+        return
+    say("The database access rules are still on the previous version; moving them to this release's.")
+    code = subprocess.run(["python3", custody, "run-normal", prefix, "move-policy", *owner, "--", prefix, *owner], check=False).returncode
+    if code != 0:
+        raise Stop(f"The database access rules could not be moved to this release's version (exit {code}), so sudo lares db may be "
+                   "refused. No agent was restarted. Run the same update again to finish.")
+
+
 def parse_arguments(argv: list[str]) -> argparse.Namespace:
     parser = argparse.ArgumentParser(prog="lares", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--prefix", required=True)
@@ -1475,6 +1495,8 @@ def main(argv: list[str]) -> int:
         return EX_NOTROOT
     installation = Installation(options.prefix, options.image, options.release)
     try:
+        if options.command == "agent-refresh":
+            move_pending_policy(options.prefix)
         beside_update = hold_beside_update(options.prefix)
         try:
             lock = installation.lock()
