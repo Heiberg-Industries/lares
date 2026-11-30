@@ -37,7 +37,14 @@ Commit titles from 5c56d16e03d9586e886f05ce18f6c35e6979d6ce to e6425d6aef0b68218
 
 ## What changed, and what breaks
 
-TO BE WRITTEN BY A PERSON. Replace this paragraph with what changed in plain words, one short paragraph or bullet for each change a person using the release would notice. Then write each breaking change as one sentence in the `breaking` list of the release file, or delete the placeholder line if nothing breaks. The tests refuse to pass while this marker is still in a release file or in these notes.
+- **Switching an agent on for Notion no longer leaves it stopped.** Switching an agent on or off for Notion, or applying, disconnecting or revoking a Notion key while an agent uses it, stopped the agent and then waited for ever, with nothing in the logs. The keeper now finishes the change. If a restart fails during such a change, the keeper log says which agent, which change and why.
+- **New command: `sudo lares notion recover`.** It finishes, or undoes, a Notion key change that was cut off half-way (the Notion page says the change stopped half-way). It puts the previous key and grants back, starts the agents it stopped, and prints what it did. With nothing to recover it says so and changes nothing. The install guide describes it under Meetings and Notion.
+- **`sudo lares db` works on every install.** The database refused the read-only login on a fresh install. `lares update` now adds that login to the database's access rules as its very last step, after the new release is in place. The login still only reads.
+- **`sudo lares doctor` tries a real sign-in** with the read-only login and fails its "diagnostic login" check if the database refuses it. It says "not tried" when it cannot try: not run as root, another `lares db` open, or no login yet.
+- **Known limit:** if the server loses power or `lares update` is killed in the few seconds while it switches releases or changes the access rules, rollback, backup and restore can refuse to start. Running the same `sudo lares update --release <name>` again finishes the job. If the agent refresh at the end of an update fails, the message now says to run the same update again.
+- No database files and no setting changes in this release.
+
+Model prices were last checked on 18 November 2026.
 
 ## Security scan
 
@@ -53,7 +60,7 @@ Scanner: Trivy, no ignore list, run by CI against each final linux/amd64 image i
 | creative runtime | 1 | 108 |
 | sync jobs | 1 | 107 |
 
-A carried-over image was scanned when it was built, for 2026-11-29-rc.15.test.21; this run did not scan it again, and reuse does not clear it.
+No image this project builds was carried over: all seven above were built and scanned in this run. The database, gateway and Caddy images reused from the previous record are built by others, and this project's runs do not scan them, neither for this release nor for 2026-11-29-rc.15.test.21.
 
 ## What the automated run tested
 
