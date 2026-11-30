@@ -145,6 +145,8 @@ Internal planning, status, handoff notes and lessons live in the project tracker
 - **Root pnpm patches break every image** unless the Dockerfile copies `patches/` before `pnpm install`.
 - **The image probe only runs in CI, and it applies every `services/box/sql` file, in number order, to an empty pgvector database.** The schema is one baseline file (`001_baseline.sql`) plus whatever numbered files come after it, so a new file that needs something the baseline does not create has to be made to run on that database in `services/keeper/tests/runtime-image.probe.py` in the same change. New migrations, probe changes and workflow changes get a manual run on a pushed branch (`gh workflow run "keeper and neutral runtime images" --ref <branch>`) before they reach main; green local tests say nothing about them.
 - Tools are resolved per SESSION from the agent's definition (ADR-0015); the never-widen check on skills runs when a definition is saved and again when a session starts, and an invalid definition fails closed — the agent keeps its last valid one.
+- **Save a container's log before restarting it.** A restart discards the log, which is the evidence of what went wrong.
+- **Never repeat a state-changing step on a retry.** A button press or command that writes may already have worked, so read the state first.
 
 ### Run commands
 
