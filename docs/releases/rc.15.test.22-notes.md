@@ -70,11 +70,11 @@ These jobs of the publishing run finished, in this order of name:
 - console / typecheck: success
 - keeper-runtime / keeper: success
 - keeper-runtime / real-install: success
-- keeper-runtime / runtime (chief-of-staff): success
+- keeper-runtime / runtime (chief-of-staff): success (on the second attempt; the first failed while downloading pnpm, "other side closed", and was re-run unchanged)
 - keeper-runtime / runtime (creative): success
 - keeper-runtime / select: success
 - plan: success
-- record: 
+- record: success (the job that wrote this file; its result was filled in by hand after the run finished)
 - sync-jobs / build-push: success
 
 The automated run does not replace trying the release on a test server: nothing above says that a live conversation, a live approval or an update with a conversation open works. Add here what a person has tried.
