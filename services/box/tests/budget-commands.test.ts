@@ -156,6 +156,24 @@ class AgentsStoppedByAnUpdate(safety.BudgetCommandTests):
         self.assertEqual(code, 0, output)
         self.assertEqual(calls, ["policy-pending"])
 
+    def test_a_waiting_notion_key_change_says_what_to_run_once(self) -> None:
+        self.listed()
+        self.keeper.answers["definition.refresh-image"] = {"ok": False, "outcome": "refused",
+            "error": "Credential recovery required before changing agents or connections"}
+        code, output = self.run_command("agent-refresh")
+        self.assertNotEqual(code, 0, output)
+        self.assertIn("first stays on the previous software: the keeper refused", output)
+        line = "A Notion key change is waiting to be finished. Run sudo lares notion recover, then sudo lares agent refresh."
+        self.assertEqual(output.count(line), 1, output)
+        self.assertGreater(output.index(line), output.index("third stays on the previous software"))
+
+    def test_another_refusal_does_not_mention_notion(self) -> None:
+        self.listed()
+        self.keeper.answers["definition.refresh-image"] = {"ok": False, "outcome": "refused", "error": "something else"}
+        code, output = self.run_command("agent-refresh")
+        self.assertNotEqual(code, 0, output)
+        self.assertNotIn("Notion key change", output)
+
     def test_a_status_check_that_fails_stops_before_any_agent_is_touched(self) -> None:
         self.listed()
         calls = self.policy_calls(owed=False, broken=True)
@@ -178,7 +196,7 @@ class AgentsStoppedByAnUpdate(safety.BudgetCommandTests):
 names = [name for name in dir(AgentsStoppedByAnUpdate) if name.startswith("test_") and name not in dir(safety.BudgetCommandTests)]
 suite = unittest.TestSuite(AgentsStoppedByAnUpdate(name) for name in sorted(names))
 result = unittest.TextTestRunner(stream=sys.stderr, verbosity=1).run(suite)
-if len(names) != 9 or result.testsRun != 9 or not result.wasSuccessful():
+if len(names) != 11 or result.testsRun != 11 or not result.wasSuccessful():
     sys.exit(1)
 `;
     const result = spawnSync("python3", ["-B", "-c", script, join(here, "budget-commands-safety.py")], { encoding: "utf8" });

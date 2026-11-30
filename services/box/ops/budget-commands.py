@@ -1213,6 +1213,7 @@ def agent_refresh(installation: Installation, options: argparse.Namespace) -> in
                    "where it stopped.")
     wait_for_keeper(installation)
     left = 0
+    recovery_waiting = False
     if note is not None:
         if note["agents"]:
             left += start_agents_stopped_by_update(installation, note)
@@ -1230,6 +1231,7 @@ def agent_refresh(installation: Installation, options: argparse.Namespace) -> in
                     f"Start it with: sudo lares agent start {name}")
             else:
                 say(f"{name} stays on the previous software: the keeper refused ({error}).")
+                recovery_waiting = recovery_waiting or "Credential recovery required" in str(error)
             left += 1
             continue
         except KeeperReportedError:
@@ -1255,6 +1257,8 @@ def agent_refresh(installation: Installation, options: argparse.Namespace) -> in
         else:
             say(f"{name} stays on the previous software: {result.get('reason') or 'the keeper did not say why'}.")
             left += 1
+    if recovery_waiting:
+        say("A Notion key change is waiting to be finished. Run sudo lares notion recover, then sudo lares agent refresh.")
     return 0 if left == 0 else EX_REFUSED
 
 
