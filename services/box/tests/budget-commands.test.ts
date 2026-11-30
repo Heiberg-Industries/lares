@@ -112,10 +112,16 @@ class AgentsStoppedByAnUpdate(safety.BudgetCommandTests):
 
     # An update started by an older release's lares program never moves the database access rules, but it
     # ends by running this command. So agent-refresh finishes the move first, once, and only when it is owed.
-    def policy_calls(self, owed: bool, move_code: int = 0, broken: bool = False) -> list:
+    def policy_calls(self, owed: bool, move_code: int = 0, broken: bool = False, folder: bool = True) -> list:
         import subprocess
         from unittest import mock
         calls = []
+        if folder:
+            custody = self.prefix / "var/lib/lares-maintenance/custody"
+            custody.mkdir(parents=True, exist_ok=True)
+            custody.chmod(0o700)
+            (custody / "operation.lock").touch(mode=0o600)
+            (custody / "operation.lock").chmod(0o600)
         budget_real = safety.REAL_MOVE_PENDING_POLICY
         safety.budget.move_pending_policy = budget_real
         self.addCleanup(setattr, safety.budget, "move_pending_policy", lambda prefix: None)
@@ -174,6 +180,15 @@ class AgentsStoppedByAnUpdate(safety.BudgetCommandTests):
         self.assertNotEqual(code, 0, output)
         self.assertNotIn("Notion key change", output)
 
+    def test_a_server_without_a_maintenance_folder_has_nothing_to_move(self) -> None:
+        self.listed()
+        calls = self.policy_calls(owed=True, folder=False)
+        self.assertFalse((self.prefix / "var/lib/lares-maintenance/custody").exists())
+        code, output = self.run_command("agent-refresh")
+        self.assertEqual(code, 0, output)
+        self.assertEqual(calls, [])
+        self.assertIn("definition.refresh-image", self.keeper.actions())
+
     def test_a_status_check_that_fails_stops_before_any_agent_is_touched(self) -> None:
         self.listed()
         calls = self.policy_calls(owed=False, broken=True)
@@ -196,7 +211,7 @@ class AgentsStoppedByAnUpdate(safety.BudgetCommandTests):
 names = [name for name in dir(AgentsStoppedByAnUpdate) if name.startswith("test_") and name not in dir(safety.BudgetCommandTests)]
 suite = unittest.TestSuite(AgentsStoppedByAnUpdate(name) for name in sorted(names))
 result = unittest.TextTestRunner(stream=sys.stderr, verbosity=1).run(suite)
-if len(names) != 11 or result.testsRun != 11 or not result.wasSuccessful():
+if len(names) != 12 or result.testsRun != 12 or not result.wasSuccessful():
     sys.exit(1)
 `;
     const result = spawnSync("python3", ["-B", "-c", script, join(here, "budget-commands-safety.py")], { encoding: "utf8" });

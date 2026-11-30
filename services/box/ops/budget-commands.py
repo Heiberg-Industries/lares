@@ -1443,6 +1443,10 @@ def move_pending_policy(prefix: str) -> None:
     ends by running this command's agent-refresh, which is this release's code. So agent-refresh finishes
     the move first, the same custody step the current `lares update` runs, and only when it is owed. It
     runs before this command takes its shared hold, because the move needs the run lock alone."""
+    # A server with no maintenance folder has no access rules under maintenance custody, so nothing is owed
+    # (hold_beside_update treats it the same way).
+    if not os.path.lexists(os.path.join(prefix, "var/lib/lares-maintenance/custody")):
+        return
     custody = str(Path(__file__).resolve().with_name("maintenance-custody.py"))
     owner = ["--test-owner"] if os.environ.get("LARES_MAINTENANCE_TESTING") == "1" and os.geteuid() != 0 else []
     try:
