@@ -165,7 +165,7 @@ async function journalGatewayFixture(writer:JournalBudgetFinancialWriter,work:(s
 async function journalGatewayWindow(writer:JournalBudgetFinancialWriter,accountId:string,memberId:string|null,opening='0'):Promise<string>{
   const id=randomUUID();
   await journalGatewayFixture(writer,async source=>{
-    await source.query("INSERT INTO budget_windows(id,account_id,live_member_id,starts_at,ends_at,opening_liability,opening_cap,policy_revision) VALUES($1,$2,$3,clock_timestamp()-interval '1 second',clock_timestamp()+interval '1 day',$4,1,0)",[id,accountId,memberId,opening]);
+    await source.query("INSERT INTO budget_windows(id,account_id,live_member_id,starts_at,ends_at,opening_liability,opening_cap,policy_revision) VALUES($1,$2,$3,clock_timestamp()-interval '1 second',GREATEST(date_trunc('month',(clock_timestamp() AT TIME ZONE 'UTC')+interval '1 month') AT TIME ZONE 'UTC',clock_timestamp()+interval '1 minute'),$4,1,0)",[id,accountId,memberId,opening]);
     noteBudgetFinancialChange(source,'budget_windows',id);
     await source.query('UPDATE budget_accounts SET active_window_id=$2 WHERE id=$1',[accountId,id]);
     noteBudgetFinancialChange(source,'budget_accounts',accountId);
@@ -177,7 +177,7 @@ async function seedGatewayFinancialFixture(writer:JournalBudgetFinancialWriter):
     await source.query("INSERT INTO budget_accounts(id,installation_id,kind,installation_account_id,installation_cap,selected_endpoint,recovery_epoch) VALUES($1,'installation','installation',$1,1,$2,'epoch-1')",[installation,endpoint]);
     noteBudgetFinancialChange(source,'budget_accounts',installation);
     const makeWindow=async(id:string,accountId:string,memberId:string|null)=>{
-      await source.query("INSERT INTO budget_windows(id,account_id,live_member_id,starts_at,ends_at,opening_liability,opening_cap,policy_revision) VALUES($1,$2,$3,clock_timestamp()-interval '1 second',clock_timestamp()+interval '1 day',0,1,0)",[id,accountId,memberId]);
+      await source.query("INSERT INTO budget_windows(id,account_id,live_member_id,starts_at,ends_at,opening_liability,opening_cap,policy_revision) VALUES($1,$2,$3,clock_timestamp()-interval '1 second',GREATEST(date_trunc('month',(clock_timestamp() AT TIME ZONE 'UTC')+interval '1 month') AT TIME ZONE 'UTC',clock_timestamp()+interval '1 minute'),0,1,0)",[id,accountId,memberId]);
       noteBudgetFinancialChange(source,'budget_windows',id);
       await source.query('UPDATE budget_accounts SET active_window_id=$2 WHERE id=$1',[accountId,id]);
       noteBudgetFinancialChange(source,'budget_accounts',accountId);
@@ -248,7 +248,7 @@ async function cap(member:string,amount:string|null){
   await freshConsoleSessions();
 }
 async function window(accountId:string,member:string|null,opening='0'){
-  const id=randomUUID();await db.query(`INSERT INTO budget_windows(id,account_id,live_member_id,starts_at,ends_at,opening_liability,opening_cap,policy_revision) VALUES($1,$2,$3,clock_timestamp()-interval '1 second',clock_timestamp()+interval '1 day',$4,1,0)`,[id,accountId,member,opening]);
+  const id=randomUUID();await db.query(`INSERT INTO budget_windows(id,account_id,live_member_id,starts_at,ends_at,opening_liability,opening_cap,policy_revision) VALUES($1,$2,$3,clock_timestamp()-interval '1 second',GREATEST(date_trunc('month',(clock_timestamp() AT TIME ZONE 'UTC')+interval '1 month') AT TIME ZONE 'UTC',clock_timestamp()+interval '1 minute'),$4,1,0)`,[id,accountId,member,opening]);
   await db.query('UPDATE budget_accounts SET active_window_id=$2 WHERE id=$1',[accountId,id]);return id;
 }
 /** Observe entry to the budget lock only after the real authority checks completed. */
