@@ -468,6 +468,15 @@ describe("lares", () => {
     expect(lares(["provider-key", "remove"]).code).toBe(64);
   });
 
+  it("notion recover goes to the budget commands, and anything else is refused", () => {
+    const r = lares(["notion", "recover"]);
+    expect(r.code, r.stderr).toBe(0);
+    expect(calls().find((l) => l.startsWith("budget-commands.py "))).toContain(`--release ${root()}/current/release.json notion-recover`);
+    expect(lares(["notion"]).code).toBe(64);
+    expect(lares(["notion", "recover", "--yes"]).code).toBe(64);
+    expect(lares(["notion", "disconnect"]).code).toBe(64);
+  });
+
   describe("previous and rollback", () => {
     const prev = () => readlinkSync(join(root(), "previous"));
     beforeEach(() => { expect(lares(["update", "--release", RC12]).code).toBe(0); writeFileSync(log, ""); });

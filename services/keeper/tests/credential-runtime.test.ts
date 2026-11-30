@@ -11,7 +11,7 @@ import type { AgentLifecycle } from '../lib/lifecycle.js';
 import { OwnedCredentialRuntime } from '../lib/credential-runtime.js';
 import { initialCredentialRecord } from '../lib/credential-state.js';
 
-let root: string, row: any, runtime: any, config: KeeperConfig, docker: DockerBoundary, boundary: OwnedCredentialRuntime;
+let root: string, row: any, runtime: any, config: KeeperConfig, docker: DockerBoundary, boundary: OwnedCredentialRuntime, pool: Pool;
 const revision = randomUUID(), incarnation = randomUUID(), image = 'example/runtime@sha256:' + 'a'.repeat(64);
 const preflight = vi.fn(async () => {}), reconcile = vi.fn(async () => {}), unlock = vi.fn(async () => {});
 const record = () => ({ ...initialCredentialRecord(), activeRevision: revision, phase: 'applied' as const });
@@ -26,7 +26,7 @@ beforeEach(() => {
     lifecycle: { imageByRole: { creative: image }, defaultBindings: { creative: { role: 'creative', secrets: { NOTION_TOKEN_FILE: join(root, 'secrets/notion-token') }, environment: {}, mounts: [] } } } } as unknown as KeeperConfig;
   runtime = { id: 'a'.repeat(64), running: true, incarnation, notionRevision: revision, image, mounts: [{ source: join(root, 'secrets/notion-token'), destination: '/run/secrets/notion-token' }], addresses: ['172.30.0.10'] };
   docker = { inspect: vi.fn(async () => runtime), healthy: vi.fn(async () => true), credentialMounts: vi.fn(async () => [{ name: 'example', incarnation, owned: true }]), stop: vi.fn(async () => { runtime.running = false; }) } as unknown as DockerBoundary;
-  const pool = { query: async (sql: string) => ({ rows: sql.includes('agent_door_connections') ? [] : [row] }), connect: async () => ({ query: async (sql: string) => { if (sql.includes('unlock')) await unlock(); return { rows: [{ acquired: true }] }; }, release: vi.fn() }) } as unknown as Pool;
+  pool = { query: async (sql: string) => ({ rows: sql.includes('agent_door_connections') ? [] : [row] }), connect: async () => ({ query: async (query: string | { text: string }) => { if ((typeof query === 'string' ? query : query.text).includes('unlock')) await unlock(); return { rows: [{ acquired: true, unlocked: true }] }; }, release: vi.fn() }) } as unknown as Pool;
   boundary = new OwnedCredentialRuntime(pool, config, { credentialPreflight: preflight, reconcileCredential: reconcile } as unknown as AgentLifecycle, docker);
   preflight.mockClear(); reconcile.mockClear(); unlock.mockClear();
 });
@@ -49,6 +49,40 @@ it.each(['incarnation', 'image', 'address', 'mount', 'revision', 'health', 'unkn
   if (change === 'grant') writeFileSync(join(config.agentsDir, 'example', 'duties.md'), 'changed grant instructions');
   if (change === 'pending') row.pending = true;
   await expect(boundary.snapshot(record())).rejects.toThrow(); expect(docker.stop).not.toHaveBeenCalled(); expect(reconcile).not.toHaveBeenCalled();
+});
+it('a stopped agent left on an earlier release image is still its own for recovery, never while it runs', async () => {
+  runtime.running = false; runtime.addresses = []; runtime.image = 'example/runtime@sha256:' + 'e'.repeat(64);
+  await expect(boundary.snapshot(record(), true)).resolves.toMatchObject({ consumers: [{ name: 'example' }] });
+  expect(await boundary.stoppedOnEarlierRelease([{ name: 'example', category: 'owned-agent', incarnation }])).toBe(true);
+  expect(await boundary.stoppedOnEarlierRelease([{ name: 'example', category: 'owned-agent', incarnation: randomUUID() }])).toBe(false);
+  expect(await boundary.stoppedOnEarlierRelease([])).toBe(false);
+  runtime.image = image;
+  expect(await boundary.stoppedOnEarlierRelease([{ name: 'example', category: 'owned-agent', incarnation }])).toBe(false);
+  runtime.running = true; runtime.addresses = ['172.30.0.10']; runtime.image = 'example/runtime@sha256:' + 'e'.repeat(64);
+  await expect(boundary.snapshot(record(), true)).rejects.toThrow('Actual runtime ownership or readiness changed');
+  expect(await boundary.stoppedOnEarlierRelease([{ name: 'example', category: 'owned-agent', incarnation }])).toBe(false);
+});
+it('the stopped Notion sync may be among the consumers recovery takes over after an update, never while it runs', async () => {
+  const syncImage = 'example/sync@sha256:' + 'f'.repeat(64), earlierSync = 'example/sync@sha256:' + '9'.repeat(64);
+  let sync: { running: boolean; image: string } | null = { running: false, image: earlierSync };
+  (docker as any).serviceInspect = vi.fn(async () => sync && { ...sync, notionRevision: null, mounts: [] });
+  (config.lifecycle as any).services = { composeFile: '/unused', notionSyncImage: syncImage };
+  const withSync = new OwnedCredentialRuntime(pool, config, { credentialPreflight: preflight, reconcileCredential: reconcile } as unknown as AgentLifecycle, docker, {} as never);
+  const agent = { name: 'example', category: 'owned-agent' as const, incarnation }, service = { name: 'notion-sync', category: 'managed-service' as const, incarnation: null };
+  runtime.running = false; runtime.addresses = [];
+  // The agent is on this release's image; the stopped sync's earlier image is the sign of the update.
+  expect(await withSync.stoppedOnEarlierRelease([agent, service])).toBe(true);
+  sync = { running: false, image: syncImage };
+  expect(await withSync.stoppedOnEarlierRelease([agent, service])).toBe(false);
+  runtime.image = 'example/runtime@sha256:' + 'e'.repeat(64);
+  expect(await withSync.stoppedOnEarlierRelease([agent, service])).toBe(true);
+  sync = null;
+  expect(await withSync.stoppedOnEarlierRelease([agent, service])).toBe(true);
+  sync = { running: true, image: earlierSync };
+  expect(await withSync.stoppedOnEarlierRelease([agent, service])).toBe(false);
+  // Without the managed sync configured, a sync consumer is never taken over.
+  sync = { running: false, image: earlierSync };
+  expect(await boundary.stoppedOnEarlierRelease([agent, service])).toBe(false);
 });
 it('quiesces only proven incarnation and verifies the stopped state', async () => {
   vi.mocked(docker.stop).mockImplementation(async () => { runtime.running = false; runtime.addresses = []; });

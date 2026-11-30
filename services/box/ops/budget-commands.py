@@ -23,6 +23,10 @@ never printed or logged.
 as root:<its group> 0440 like the installer writes it, and restarts the model gateway, the only service that reads
 it. The key is never printed or logged.
 
+`lares notion recover` finishes a change to the shared Notion key that stopped half-way (the console then says so
+on the Notion page): it asks the keeper, over the same root-only socket, to put the key and the agents switched on
+for it back as they were before that change, and to start the agents it stopped. It never calls Notion.
+
 `lares agent import <dir>` reads the three files of each agent folder here on the host and sends their
 text to the keeper, which creates the agent exactly as a console save does. Nothing is copied into
 /srv/lares/agents by hand.
@@ -1345,6 +1349,64 @@ def budget_recover(installation: Installation, options: argparse.Namespace) -> i
     return 0
 
 
+NOTION_SLOT = "notion:shared"
+# Starting each agent again waits for it to answer its health check; leave room for several.
+NOTION_RECOVER_TIMEOUT_SECONDS = 300
+KEEPER_LOG_HINT = ("env -u COMPOSE_FILE docker compose --env-file /etc/lares/keeper.env logs --tail 100 lares-keeper "
+                   "(the line that starts with 'keeper:' and names the Notion key says why)")
+
+
+def names_of(entries: Any, wanted: str | None = None) -> list[str]:
+    """Agent names from the keeper's status lists, optionally only those in one state."""
+    if not isinstance(entries, list):
+        return []
+    return [str(entry["name"]) for entry in entries
+            if isinstance(entry, dict) and isinstance(entry.get("name"), str) and (wanted is None or entry.get("state") == wanted)]
+
+
+def granted_names(grants: Any) -> list[str]:
+    if not isinstance(grants, list):
+        return []
+    return [str(grant["agent"]) for grant in grants if isinstance(grant, dict) and isinstance(grant.get("agent"), str)]
+
+
+def notion_recover(installation: Installation, options: argparse.Namespace) -> int:
+    """Send credential.recover with the journal version the keeper just reported, once, and say what came back."""
+    status = installation.host_action("credential.status", {"slot": NOTION_SLOT})
+    if not isinstance(status, dict):
+        raise KeeperUnclear("The keeper's answer about the Notion key could not be read.")
+    if status.get("state") != "recovery-required":
+        say(f"Nothing to recover: no change to the Notion key is waiting half-way (the keeper reports: {status.get('state')}). Nothing was changed.")
+        return 0
+    version = status.get("revision")
+    if not isinstance(version, int) or isinstance(version, bool):
+        raise Stop("The keeper did not report which version of the Notion key record it holds, so nothing was sent. Nothing was changed.")
+    involved = names_of(status.get("consumers"))
+    say("A change to the Notion key stopped half-way. Putting the key back as it was before that change"
+        + (f", and starting again: {', '.join(involved)}." if involved else "."))
+    try:
+        result = installation.host_action("credential.recover", {"slot": NOTION_SLOT, "expectedRevision": version},
+                                          timeout=NOTION_RECOVER_TIMEOUT_SECONDS)
+    except KeeperRefused as error:
+        raise Stop(f"The keeper refused the recovery: {error} Nothing was changed. See: {KEEPER_LOG_HINT}") from None
+    except KeeperUnclear as error:
+        raise Stop(f"The recovery did not finish: {error} Some agents may still be stopped. See: {KEEPER_LOG_HINT}. "
+                   "Fix what it names, then run sudo lares notion recover again.") from None
+    if not isinstance(result, dict) or result.get("state") not in ("applied", "disconnected"):
+        state = result.get("state") if isinstance(result, dict) else None
+        raise Stop(f"The keeper answered, but the Notion key is not settled (it reports: {state}). See: {KEEPER_LOG_HINT}.")
+    if result["state"] == "disconnected":
+        say("Restored: Notion is not connected, as before the change.")
+    else:
+        granted = granted_names(result.get("grants"))
+        say("Restored: the Notion key is the one in use before the change. "
+            + (f"Agents switched on for Notion: {', '.join(granted)}." if granted else "No agent is switched on for Notion."))
+    started = names_of(result.get("rollback"), "complete") or names_of(result.get("activation"), "complete")
+    say(f"Started again: {', '.join(started)}." if started else "No agent needed starting again.")
+    say("To switch an agent on for Notion again, use the Notion page under Integrations in the console.")
+    return 0
+
+
 def hold_beside_update(prefix: str) -> int | None:
     """Every command here can start, restart or recreate the keeper or an agent. An update holds the
     maintenance run lock for its whole length while it stops them and upgrades their stores, so each
@@ -1397,6 +1459,7 @@ def parse_arguments(argv: list[str]) -> argparse.Namespace:
     provider_key.add_argument("name")
     provider_key.add_argument("--key-file", help="a private file holding the key; - reads it from standard input")
     commands.add_parser("agent-refresh", help="restart running agents onto this release's software (lares update runs this)")
+    commands.add_parser("notion-recover", help="finish a change to the Notion key that stopped half-way")
     installation_key = commands.add_parser("provider-key-set")
     installation_key.add_argument("--key-file", help="a private file holding the key; - reads it from standard input")
     return parser.parse_args(argv)
@@ -1424,6 +1487,8 @@ def main(argv: list[str]) -> int:
                 return budget_recover(installation, options)
             if options.command == "agent-refresh":
                 return agent_refresh(installation, options)
+            if options.command == "notion-recover":
+                return notion_recover(installation, options)
             if options.command == "agent-import":
                 return agent_import(installation, options)
             if options.command == "agent-provider-key":
