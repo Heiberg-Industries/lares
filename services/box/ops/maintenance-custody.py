@@ -38,6 +38,7 @@ _NORMAL_OPERATIONS = {
     "update": "update.sh",
     "rollback": "rollback.sh",
     "restore": "restore.sh",
+    "move-policy": "move-policy.sh",
 }
 
 
@@ -290,17 +291,23 @@ def read_intent(admission_dir: str | Path, *, expected_uid: int = 0) -> dict[str
         os.close(admission_fd)
 
 
-_NORMAL_POLICY_VERSION = 2
+# Version 3 admits the read-only diagnostic login (`lares db`). An installation prepared under
+# version 2 is moved to 3 by `lares update` (_upgrade_normal_policy); nothing else rewrites it.
+_NORMAL_POLICY_VERSION = 3
 
 
-def _normal_hba(subnet: str) -> bytes:
+def _normal_hba(subnet: str, version: int = _NORMAL_POLICY_VERSION) -> bytes:
+    """The one approved access rules for an installation. Only the current version and the version
+    an update still has to move away from (2) can be generated."""
+    if version not in (2, _NORMAL_POLICY_VERSION):
+        raise ValueError("unsupported normal policy version")
     network = ipaddress.ip_network(subnet, strict=True)
     if network.version != 4:
         raise ValueError("installation database subnet must be IPv4")
     roles = ("lares_app", "lares_financial", "lares_workflow_provisioner",
              "lares_workflow", "lares_gateway", "lares_outside_custody")
     lines = [
-        "# Lares normal authentication policy v2; generated during explicit fresh preparation.",
+        f"# Lares normal authentication policy v{version}; generated during explicit fresh preparation.",
         "local all lares_operator scram-sha-256",
         "host all lares_operator 127.0.0.1/32 scram-sha-256",
         "host all lares_operator ::1/128 scram-sha-256",
@@ -311,6 +318,12 @@ def _normal_hba(subnet: str) -> bytes:
         "host all lares_workflow 127.0.0.1/32 scram-sha-256",
         "host all lares_outside_custody 127.0.0.1/32 scram-sha-256",
     ]
+    if version >= 3:
+        # `lares db` runs psql in a host-network container that reaches the published port on
+        # 127.0.0.1; Docker hands that connection to the database as coming from the bridge's own
+        # gateway address, the first address of the installation's database subnet. Only that one
+        # address is admitted, and only this one read-only login.
+        lines.append(f"host all lares_diagnostic {network.network_address + 1}/32 scram-sha-256")
     lines.extend(f"host all {role} {network.with_prefixlen} scram-sha-256" for role in roles)
     lines.extend((
         "host replication all 0.0.0.0/0 reject",
@@ -320,6 +333,147 @@ def _normal_hba(subnet: str) -> bytes:
         "local all all reject",
         ""))
     return "\n".join(lines).encode("ascii")
+
+
+# Version 2 stays a valid policy for this release: a server is moved to the current version by
+# `lares update` as its very last step, after the new release is current (`move-policy`), and until then
+# (or if that step never ran) it keeps working exactly as before, only without the diagnostic login.
+_ACCEPTED_POLICY_VERSIONS = (2, _NORMAL_POLICY_VERSION)
+
+
+def _read_custody_file(directory_fd: int, name: str, mode: int, uid: int, maximum_size: int = 4096) -> bytes:
+    info = _file_at(directory_fd, name, mode, uid, maximum_size=maximum_size)
+    fd = os.open(name, os.O_RDONLY | os.O_NONBLOCK | getattr(os, "O_NOFOLLOW", 0), dir_fd=directory_fd)
+    try:
+        opened = os.fstat(fd)
+        if not _same_file(info, opened):
+            raise ValueError("maintenance custody file changed while opening")
+        data = os.read(fd, maximum_size + 1)
+        if len(data) != opened.st_size or len(data) > maximum_size or not _same_file(opened, os.fstat(fd)):
+            raise ValueError("maintenance custody file changed while reading")
+        return data
+    finally:
+        os.close(fd)
+
+
+def _replace_file_at(directory_fd: int, name: str, payload: bytes, mode: int, uid: int) -> None:
+    """Write beside the old file and rename over it, so a reader sees the old or the new, never half."""
+    temporary = name + ".upgrade"
+    try:
+        os.unlink(temporary, dir_fd=directory_fd)
+    except FileNotFoundError:
+        pass
+    _write_exclusive_at(directory_fd, temporary, payload, mode, uid)
+    os.rename(temporary, name, src_dir_fd=directory_fd, dst_dir_fd=directory_fd)
+    os.fsync(directory_fd)
+
+
+def _upgrade_normal_policy(by_name: dict[str, int], uid: int) -> bool:
+    """Move an installation prepared under normal policy version 2 to the current version.
+
+    Called only by `update`, which holds the maintenance admission lock and the run lock exclusively.
+    It changes nothing unless the installed rules and receipt are exactly what version 2 would have
+    written for the receipt's own subnet (anything else is refused, never repaired). The rules file
+    is replaced first and the receipt second; if the run stops between them, the next run sees the
+    new rules beside the old receipt and finishes the receipt. Returns true when it changed anything."""
+    custody_fd, auth_fd = by_name["custody"], by_name["auth"]
+    try:
+        _file_at(custody_fd, "preparation.pending", 0o600, uid, maximum_size=128)
+    except FileNotFoundError:
+        pass
+    else:
+        raise ValueError("maintenance preparation is incomplete or uncertain")
+    receipt_raw = _read_custody_file(custody_fd, "preparation.json", 0o600, uid)
+    try:
+        receipt = json.loads(receipt_raw)
+    except (UnicodeDecodeError, json.JSONDecodeError) as error:
+        raise ValueError("maintenance preparation receipt is malformed") from error
+    if not isinstance(receipt, dict) or receipt_raw != (json.dumps(receipt, sort_keys=True, separators=(",", ":")) + "\n").encode("ascii"):
+        raise ValueError("maintenance preparation receipt is not canonical")
+    version = receipt.get("normalPolicyVersion")
+    if type(version) is not int:
+        raise ValueError("maintenance preparation receipt is incomplete or unsupported")
+    if version == _NORMAL_POLICY_VERSION:
+        # A rollback that stopped half-way leaves version 3's receipt beside version 2's rules.
+        subnet = receipt.get("databaseSubnet")
+        if isinstance(subnet, str) and isinstance(receipt.get("installationId"), str):
+            old, new = _normal_hba(subnet, 2), _normal_hba(subnet)
+            if (receipt.get("hbaSha256") == hashlib.sha256(new).hexdigest() and
+                    _read_custody_file(auth_fd, "pg_hba.conf", 0o644, uid) == old):
+                _replace_file_at(auth_fd, "pg_hba.conf", new, 0o644, uid)
+                return True
+        return False
+    if version != 2:
+        raise ValueError("maintenance preparation receipt is for a policy this release cannot upgrade")
+    if (set(receipt) != {"version", "installationId", "epoch", "normalPolicyVersion", "databaseSubnet", "hbaSha256", "complete"} or
+            receipt["version"] != 1 or type(receipt["epoch"]) is not int or receipt["epoch"] != 1 or receipt["complete"] is not True or
+            not isinstance(receipt["installationId"], str) or not isinstance(receipt["databaseSubnet"], str)):
+        raise ValueError("maintenance preparation receipt is incomplete or unsupported")
+    try:
+        if str(uuid.UUID(receipt["installationId"])) != receipt["installationId"]:
+            raise ValueError
+        subnet = str(ipaddress.ip_network(receipt["databaseSubnet"], strict=True))
+    except (ValueError, TypeError) as error:
+        raise ValueError("maintenance preparation identity or subnet is invalid") from error
+    if subnet != receipt["databaseSubnet"]:
+        raise ValueError("maintenance preparation identity or subnet is invalid")
+    old, new = _normal_hba(subnet, 2), _normal_hba(subnet)
+    installed = _read_custody_file(auth_fd, "pg_hba.conf", 0o644, uid)
+    if receipt["hbaSha256"] != hashlib.sha256(old).hexdigest() or installed not in (old, new):
+        raise ValueError("maintenance preparation does not match the previous normal policy; it was not upgraded")
+    if installed == old:
+        _replace_file_at(auth_fd, "pg_hba.conf", new, 0o644, uid)
+    _replace_file_at(custody_fd, "preparation.json",
+                     _receipt(receipt["installationId"], receipt["epoch"], subnet, new), 0o600, uid)
+    return True
+
+
+def _downgrade_normal_policy(by_name: dict[str, int], uid: int) -> bool:
+    """Put an installation moved to version 3 back on version 2, exactly as it was.
+
+    Used when an update fails after moving the rules but before the new release is in place, and by a
+    rollback that has put the previous release's images back: the release that is then current only
+    knows version 2. It touches nothing unless the rules and receipt are exactly version 3's. The rules
+    file goes first and the receipt second; an interrupted run is finished by the next one."""
+    custody_fd, auth_fd = by_name["custody"], by_name["auth"]
+    receipt_raw = _read_custody_file(custody_fd, "preparation.json", 0o600, uid)
+    try:
+        receipt = json.loads(receipt_raw)
+    except (UnicodeDecodeError, json.JSONDecodeError) as error:
+        raise ValueError("maintenance preparation receipt is malformed") from error
+    if not isinstance(receipt, dict) or receipt_raw != (json.dumps(receipt, sort_keys=True, separators=(",", ":")) + "\n").encode("ascii"):
+        raise ValueError("maintenance preparation receipt is not canonical")
+    if receipt.get("normalPolicyVersion") == 2:
+        # An update that stopped between its two files leaves version 3's rules beside version 2's receipt.
+        subnet = receipt.get("databaseSubnet")
+        if isinstance(subnet, str) and isinstance(receipt.get("installationId"), str):
+            old, new = _normal_hba(subnet, 2), _normal_hba(subnet)
+            if (receipt.get("hbaSha256") == hashlib.sha256(old).hexdigest() and
+                    _read_custody_file(auth_fd, "pg_hba.conf", 0o644, uid) == new):
+                _replace_file_at(auth_fd, "pg_hba.conf", old, 0o644, uid)
+                return True
+        return False
+    if (receipt.get("normalPolicyVersion") != _NORMAL_POLICY_VERSION or receipt.get("version") != 1 or receipt.get("epoch") != 1 or
+            receipt.get("complete") is not True or not isinstance(receipt.get("installationId"), str) or
+            not isinstance(receipt.get("databaseSubnet"), str)):
+        raise ValueError("maintenance preparation receipt is for a policy this release cannot put back")
+    try:
+        if str(uuid.UUID(receipt["installationId"])) != receipt["installationId"]:
+            raise ValueError
+        subnet = str(ipaddress.ip_network(receipt["databaseSubnet"], strict=True))
+    except (ValueError, TypeError) as error:
+        raise ValueError("maintenance preparation identity or subnet is invalid") from error
+    if subnet != receipt["databaseSubnet"]:
+        raise ValueError("maintenance preparation identity or subnet is invalid")
+    old, new = _normal_hba(subnet, 2), _normal_hba(subnet)
+    installed = _read_custody_file(auth_fd, "pg_hba.conf", 0o644, uid)
+    if receipt["hbaSha256"] != hashlib.sha256(new).hexdigest() or installed not in (old, new):
+        raise ValueError("maintenance preparation does not match the current normal policy; it was not put back")
+    if installed == new:
+        _replace_file_at(auth_fd, "pg_hba.conf", old, 0o644, uid)
+    _replace_file_at(custody_fd, "preparation.json",
+                     _receipt(receipt["installationId"], receipt["epoch"], subnet, old, 2), 0o600, uid)
+    return True
 
 
 def _open_safe_chain(path: Path, uid: int) -> tuple[int, os.stat_result]:
@@ -421,9 +575,9 @@ def _existing_path(prefix_fd: int, parts: tuple[str, ...]) -> bool:
         os.close(fd)
 
 
-def _receipt(identity: str, epoch: int, subnet: str, hba: bytes) -> bytes:
+def _receipt(identity: str, epoch: int, subnet: str, hba: bytes, version: int = _NORMAL_POLICY_VERSION) -> bytes:
     value = {"version": 1, "installationId": identity, "epoch": epoch,
-             "normalPolicyVersion": _NORMAL_POLICY_VERSION,
+             "normalPolicyVersion": version,
              "databaseSubnet": str(ipaddress.ip_network(subnet, strict=True)),
              "hbaSha256": hashlib.sha256(hba).hexdigest(), "complete": True}
     return (json.dumps(value, sort_keys=True, separators=(",", ":")) + "\n").encode("ascii")
@@ -830,7 +984,7 @@ def _acquire_normal_lease(prefix: Path, uid: int, operation: str) -> None:
         _assert_namespace_paths(prefix, by_name, infos, uid)
         run_fd = _open_run_lock(by_name["custody"], uid)
         try:
-            fcntl.flock(run_fd, (fcntl.LOCK_EX if operation == "update" else fcntl.LOCK_SH) | fcntl.LOCK_NB)
+            fcntl.flock(run_fd, (fcntl.LOCK_EX if operation in ("update", "move-policy") else fcntl.LOCK_SH) | fcntl.LOCK_NB)
         except BlockingIOError as error:
             raise MaintenanceRunBusy(
                 "another maintenance run is still going (an update cannot run beside an update, a backup, "
@@ -977,6 +1131,136 @@ def _run_normal(prefix: str, operation: str, args: list[str], *, test_owner: boo
     os.execve("/bin/bash", ["bash", str(script), *args], env)
 
 
+def _upgrade_policy_held(prefix: str, *, test_owner: bool) -> str:
+    """`upgrade-policy`: called by update.sh once its gates are passed, under the update's own lease."""
+    uid = _normal_uid(test_owner)
+    target = Path(prefix)
+    if not target.is_absolute() or ".." in target.parts:
+        raise ValueError("installation prefix must be absolute and normalized")
+    try:
+        os.fstat(_RUN_FD)
+    except OSError as error:
+        raise ValueError("the policy is moved only while the update holds the run lock") from error
+    fds, by_name, infos = _open_namespace(target, uid)
+    command_fd = -1
+    locked_command = False
+    try:
+        command_fd, _ = _open_fixed_file(by_name["custody"], "command.lock", 0o600, uid, writable=True)
+        _lock_with_deadline(command_fd, fcntl.LOCK_EX, "maintenance admission")
+        locked_command = True
+        _assert_inherited_lease(target, by_name, uid, test_owner=test_owner)
+        validate(str(target))
+        # The note that a reload is owed is written before anything is moved, so a stop at any point
+        # after the first file changes still leaves it; it is removed again if nothing needed moving.
+        owed = False
+        try:
+            _file_at(by_name["custody"], _RELOAD_PENDING, 0o600, uid, maximum_size=0)
+            owed = True
+        except FileNotFoundError:
+            _write_exclusive_at(by_name["custody"], _RELOAD_PENDING, b"", 0o600, uid)
+        changed = _upgrade_normal_policy(by_name, uid)
+        if not changed and not owed:
+            os.unlink(_RELOAD_PENDING, dir_fd=by_name["custody"])
+            os.fsync(by_name["custody"])
+        validate(str(target))
+        _assert_namespace_paths(target, by_name, infos, uid)
+        return "upgraded" if changed else ("reload-owed" if owed else "unchanged")
+    finally:
+        if locked_command:
+            fcntl.flock(command_fd, fcntl.LOCK_UN)
+        if command_fd >= 0:
+            os.close(command_fd)
+        for fd in reversed(fds):
+            os.close(fd)
+
+
+_RELOAD_PENDING = "reload-pending"
+
+
+def _policy_reloaded(prefix: str, *, test_owner: bool) -> None:
+    """`policy-reloaded`: the database has read the moved rules; the reload is no longer owed."""
+    uid = _normal_uid(test_owner)
+    target = Path(prefix)
+    if not target.is_absolute() or ".." in target.parts:
+        raise ValueError("installation prefix must be absolute and normalized")
+    try:
+        os.fstat(_RUN_FD)
+    except OSError as error:
+        raise ValueError("this is only done while an update holds the run lock") from error
+    fds, by_name, _ = _open_namespace(target, uid)
+    try:
+        try:
+            os.unlink(_RELOAD_PENDING, dir_fd=by_name["custody"])
+        except FileNotFoundError:
+            pass
+        os.fsync(by_name["custody"])
+    finally:
+        for fd in reversed(fds):
+            os.close(fd)
+
+
+def _policy_pending(prefix: str, *, test_owner: bool) -> bool:
+    """`policy-pending`: true when this server's access rules are not yet at this release's version, or
+    a reload of them is still owed, i.e. an earlier update stopped after the release link moved."""
+    uid = _normal_uid(test_owner)
+    target = Path(prefix)
+    if not target.is_absolute() or ".." in target.parts:
+        raise ValueError("installation prefix must be absolute and normalized")
+    fds, by_name, _ = _open_namespace(target, uid)
+    try:
+        receipt = json.loads(_read_custody_file(by_name["custody"], "preparation.json", 0o600, uid))
+        try:
+            _file_at(by_name["custody"], _RELOAD_PENDING, 0o600, uid, maximum_size=0)
+            return True
+        except FileNotFoundError:
+            return receipt.get("normalPolicyVersion") != _NORMAL_POLICY_VERSION
+    finally:
+        for fd in reversed(fds):
+            os.close(fd)
+
+
+def _downgrade_policy_held(prefix: str, *, test_owner: bool) -> bool:
+    """`downgrade-policy`: undo `upgrade-policy` when the release that is current cannot read version 3."""
+    uid = _normal_uid(test_owner)
+    target = Path(prefix)
+    if not target.is_absolute() or ".." in target.parts:
+        raise ValueError("installation prefix must be absolute and normalized")
+    try:
+        os.fstat(_RUN_FD)
+    except OSError as error:
+        raise ValueError("the policy is put back only while an update or rollback holds the run lock") from error
+    fds, by_name, infos = _open_namespace(target, uid)
+    command_fd = -1
+    locked_command = False
+    try:
+        command_fd, _ = _open_fixed_file(by_name["custody"], "command.lock", 0o600, uid, writable=True)
+        _lock_with_deadline(command_fd, fcntl.LOCK_EX, "maintenance admission")
+        locked_command = True
+        _assert_inherited_lease(target, by_name, uid, test_owner=test_owner)
+        # A restore or a backup beside this run would see the rules change under it: take the run
+        # lock exclusively (an update already holds it so), or say another run is going.
+        try:
+            fcntl.flock(_RUN_FD, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as error:
+            raise MaintenanceRunBusy(
+                "another maintenance run is still going (a restore or a backup); wait until it has "
+                "finished, then run this again") from error
+        changed = _downgrade_normal_policy(by_name, uid)
+        try:
+            os.unlink(_RELOAD_PENDING, dir_fd=by_name["custody"])
+        except FileNotFoundError:
+            pass
+        _assert_namespace_paths(target, by_name, infos, uid)
+        return changed
+    finally:
+        if locked_command:
+            fcntl.flock(command_fd, fcntl.LOCK_UN)
+        if command_fd >= 0:
+            os.close(command_fd)
+        for fd in reversed(fds):
+            os.close(fd)
+
+
 def _assert_normal_held(prefix: str, operation: str, *, test_owner: bool) -> None:
     if operation not in _NORMAL_OPERATIONS:
         raise ValueError("maintenance operation is not supported")
@@ -1034,7 +1318,7 @@ def validate(prefix: str | Path, subnet: str | None = None) -> dict[str, object]
         required = {"version", "installationId", "epoch", "normalPolicyVersion", "databaseSubnet", "hbaSha256", "complete"}
         if (set(receipt) != required or type(receipt["version"]) is not int or receipt["version"] != 1 or
                 type(receipt["epoch"]) is not int or receipt["epoch"] != 1 or
-                type(receipt["normalPolicyVersion"]) is not int or receipt["normalPolicyVersion"] != _NORMAL_POLICY_VERSION or
+                type(receipt["normalPolicyVersion"]) is not int or receipt["normalPolicyVersion"] not in _ACCEPTED_POLICY_VERSIONS or
                 type(receipt["complete"]) is not bool or receipt["complete"] is not True or
                 not isinstance(receipt["databaseSubnet"], str) or not isinstance(receipt["hbaSha256"], str) or
                 not re.fullmatch(r"[0-9a-f]{64}", receipt["hbaSha256"])):
@@ -1045,7 +1329,16 @@ def validate(prefix: str | Path, subnet: str | None = None) -> dict[str, object]
             normalized_subnet = str(ipaddress.ip_network(receipt["databaseSubnet"], strict=True))
         except (ValueError, TypeError, AttributeError) as error:
             raise ValueError("maintenance preparation identity or subnet is invalid") from error
-        approved_hba = _normal_hba(receipt["databaseSubnet"])
+        approved_hba = _normal_hba(receipt["databaseSubnet"], receipt["normalPolicyVersion"])
+        # The pair a stopped move leaves behind is also valid: the rules of one version beside the
+        # receipt of the other, the receipt's checksum being its own version's rules. The next move
+        # (upgrade-policy, downgrade-policy) finishes it.
+        transitional = (receipt["normalPolicyVersion"] in (2, 3) and
+                        hba == _normal_hba(receipt["databaseSubnet"], 5 - receipt["normalPolicyVersion"]) and
+                        receipt["hbaSha256"] == hashlib.sha256(approved_hba).hexdigest())
+        if transitional:
+            approved_hba = hba
+            receipt = {**receipt, "hbaSha256": hashlib.sha256(hba).hexdigest()}
         if (receipt["hbaSha256"] != hashlib.sha256(hba).hexdigest() or hba != approved_hba or
                 receipt["databaseSubnet"] != normalized_subnet):
             raise ValueError("maintenance preparation receipt does not match the normal policy")
@@ -1188,6 +1481,14 @@ def main(argv: list[str]) -> int:
             if len(argv) < 5 or argv[3] != "--":
                 raise BesideUpdateUsage("usage: beside-update <absolute prefix> -- <program> [arguments]")
             _run_beside_update(argv[2], argv[4:])
+        elif len(argv) in (3, 4) and argv[1] == "upgrade-policy" and (len(argv) == 3 or argv[3] == "--test-owner"):
+            print(_upgrade_policy_held(argv[2], test_owner=len(argv) == 4))
+        elif len(argv) in (3, 4) and argv[1] == "policy-pending" and (len(argv) == 3 or argv[3] == "--test-owner"):
+            print("pending" if _policy_pending(argv[2], test_owner=len(argv) == 4) else "current")
+        elif len(argv) in (3, 4) and argv[1] == "policy-reloaded" and (len(argv) == 3 or argv[3] == "--test-owner"):
+            _policy_reloaded(argv[2], test_owner=len(argv) == 4)
+        elif len(argv) in (3, 4) and argv[1] == "downgrade-policy" and (len(argv) == 3 or argv[3] == "--test-owner"):
+            print("downgraded" if _downgrade_policy_held(argv[2], test_owner=len(argv) == 4) else "unchanged")
         elif len(argv) in (4, 5) and argv[1] == "assert-normal-held":
             test_owner = len(argv) == 5 and argv[4] == "--test-owner"
             if len(argv) == 5 and not test_owner:

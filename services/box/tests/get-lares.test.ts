@@ -54,7 +54,7 @@ beforeEach(() => {
   script(join(fake, "setup-backups.sh"), "exit 0");
   writeFileSync(join(fake, "budget-commands.py"), "import os, sys\nopen(os.environ['STUB_LOG'], 'a').write('budget-commands.py ' + ' '.join(sys.argv[1:]) + '\\n')\nsys.exit(78 if os.environ.get('FAIL_REFRESH') else 0)\n");
   writeFileSync(join(fake, "backup.sh"), "# new backup script\n");
-  for(const name of ["prune-images.sh","export.sh","backup-verify.sh","restore-drill.sh","vault-storage.sh","refresh-recovery.sh","maintenance-custody.py","lares-backup.service","lares-backup.timer","lares-backup-verify.service","lares-backup-verify.timer","lares-restore-drill.service","lares-restore-drill.timer"])copyFileSync(join(OPS,name),join(fake,name));
+  for(const name of ["prune-images.sh","export.sh","backup-verify.sh","restore-drill.sh","vault-storage.sh","refresh-recovery.sh","maintenance-custody.py","move-policy.sh","lares-backup.service","lares-backup.timer","lares-backup-verify.service","lares-backup-verify.timer","lares-restore-drill.service","lares-restore-drill.timer"])copyFileSync(join(OPS,name),join(fake,name));
 
   copyFileSync(GET, join(fake, "get-lares.sh")); chmodSync(join(fake, "get-lares.sh"), 0o755);
   copyFileSync(join(OPS, "lares"), join(fake, "lares")); chmodSync(join(fake, "lares"), 0o755);
@@ -231,6 +231,45 @@ describe("lares", () => {
     expect(r.stdout).toMatch(/no old release images to remove/);
   });
 
+  it("running the same update again after its last step was left undone runs only the steps after the update, and leaves the update record alone", () => {
+    expect(lares(["update", "--release", RC12, "--yes"]).code).toBe(0);
+    // The note an interrupted access-rules step leaves behind.
+    writeFileSync(join(prefix, "var/lib/lares-maintenance/custody/reload-pending"), "", { mode: 0o600 });
+    // The reload itself needs a database; stand in for that script and note that it ran.
+    const moveScript = join(fake, "move-policy.sh");
+    writeFileSync(moveScript, `#!/bin/bash\necho "move-policy.sh $*" >> "$STUB_LOG"\nrm -f "${prefix}/var/lib/lares-maintenance/custody/reload-pending"\n`);
+    writeFileSync(log, "");
+    const again = lares(["update", "--release", RC12, "--yes"]);
+    expect(again.code, again.stderr).toBe(0);
+    expect(again.stdout).toMatch(/already on 2026-10-20-rc\.12, so only the steps after the update run again/);
+    expect(names()).not.toContain("update.sh");
+    expect(names()).not.toContain("install.sh");
+    expect(names()).toContain("move-policy.sh");
+    expect(names()).toContain("budget-commands.py");
+  });
+
+  it("a finished update leaves no note, and a stopped one resumes the steps after the link even when the access rules are done", () => {
+    expect(lares(["update", "--release", RC12, "--yes"]).code).toBe(0);
+    expect(existsSync(join(root(), "post-update-pending"))).toBe(false);
+    // Killed after the access rules were done but before the agents were refreshed.
+    writeFileSync(join(root(), "post-update-pending"), `${RC12}\n`);
+    writeFileSync(log, "");
+    const again = lares(["update", "--release", RC12, "--yes"]);
+    expect(again.code, again.stderr).toBe(0);
+    expect(names()).not.toContain("update.sh");
+    expect(names()).toContain("budget-commands.py");
+    expect(existsSync(join(root(), "post-update-pending"))).toBe(false);
+  });
+
+  it("running the same update again with nothing left undone is a full update and repair, as before", () => {
+    expect(lares(["update", "--release", RC12, "--yes"]).code).toBe(0);
+    writeFileSync(log, "");
+    const again = lares(["update", "--release", RC12, "--yes"]);
+    expect(again.code, again.stderr).toBe(0);
+    expect(names()).toContain("update.sh");
+    expect(names()).toContain("install.sh");
+  });
+
   it("update does not clean up images when an agent stayed behind", () => {
     const r = lares(["update", "--release", RC12, "--yes"], { FAIL_REFRESH: "1" });
     expect(r.code).toBe(78);
@@ -242,6 +281,9 @@ describe("lares", () => {
     expect(r.code).toBe(78);
     expect(current()).toBe(`releases/${RC12}`);
     expect(r.stderr).toMatch(/now on 2026-10-20-rc\.12, but not every agent moved/);
+    expect(r.stderr).toContain(`sudo lares update --release ${RC12}`);
+    // The note stays, so that the rerun it names resumes the steps after the link.
+    expect(existsSync(join(root(), "post-update-pending"))).toBe(true);
   });
 
   it("update --release-file updates from a release file already on the server, downloading nothing", () => {

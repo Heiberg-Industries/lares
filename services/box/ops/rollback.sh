@@ -308,6 +308,13 @@ case "$OUTCOME" in
     :
     ;;
   rolled-back)
+    # The images and the access rules are already back, and the record says so, but `lares rollback`
+    # was stopped before it moved the release link: current still names the release rolled back from.
+    # Let the wrapper finish that one step.
+    if [ -n "${LARES_PREVIOUS_RELEASE_DIR:-}" ] && [ "${LARES_CURRENT_RELEASE:-}" = "$TO_RELEASE" ]; then
+      echo "rollback: the images were already put back; only the marker for the release now running is left to move."
+      exit 0
+    fi
     echo "rollback: this installation has already been put back one step, from release $TO_RELEASE, so there is nothing further to put back. Nothing has been changed." >&2
     echo "rollback: a rollback goes back exactly one step, on purpose. The further back you go, the more likely the database has moved on in a way the older software cannot read." >&2
     echo "rollback: if this version is not the one you want either, the way forward is $OPS_DIR/update.sh with a release file." >&2
@@ -491,6 +498,32 @@ if [ -n "$MISSING" ]; then
   exit "$EX_FAILED"
 fi
 
+# --- 9b. the release that becomes current next may only read the previous access rules version ---
+# Done before the record below says rolled-back, so a failure here can be retried: the record still
+# offers the rollback again, and the images are already back.
+# `lares rollback` names its folder; the version it reads is written in its own custody program.
+PREVIOUS_POLICY=""
+if [ -n "${LARES_PREVIOUS_RELEASE_DIR:-}" ]; then
+  PREVIOUS_POLICY=$(sed -n 's/^_NORMAL_POLICY_VERSION = \([0-9][0-9]*\)$/\1/p' "$LARES_PREVIOUS_RELEASE_DIR/services/box/ops/maintenance-custody.py" 2>/dev/null | head -1) || PREVIOUS_POLICY=""
+fi
+if [ "$PREVIOUS_POLICY" = 2 ]; then
+  if [ "$MAINTENANCE_TEST_OWNER" = 1 ]; then
+    python3 "$HERE/maintenance-custody.py" downgrade-policy "$ADMISSION_PREFIX" --test-owner >/dev/null
+  else
+    python3 "$HERE/maintenance-custody.py" downgrade-policy "$ADMISSION_PREFIX" >/dev/null
+  fi || {
+    echo "rollback: I could not put the database access rules back to the version the previous release reads, so it would refuse this server. The release marked current has not been changed. Run the rollback again to finish." >&2
+    exit "$EX_FAILED"
+  }
+  # The database already loaded the newer rules; make it read the restored ones and wait for t.
+  RELOAD_ANSWER=$(LARES_OPERATOR_PASSWORD_FILE="$OPERATOR_PASSWORD_FILE" PGPORT="$ROLLBACK_PGPORT" OPERATOR_DB_TIMEOUT=20 \
+    operator_db_run ${COMPOSE_ARGS[@]+"${COMPOSE_ARGS[@]}"} -- \
+    psql -U lares_operator -d "$PG_DATABASE" -tAc "SELECT pg_reload_conf()" 2>/dev/null) || RELOAD_ANSWER=""
+  if [ "$(printf '%s' "$RELOAD_ANSWER" | tr -d '\r[:space:]')" != t ]; then
+    echo "rollback: the access rules were put back, but I could not make the database read them. The release marked current has not been changed. Run the rollback again to finish." >&2
+    exit "$EX_FAILED"
+  fi
+fi
 # --- 10. write down that this happened ---------------------------------------------------------
 # undo: none. This is what stops a second rollback from walking further back.
 DETAIL=$(printf '%s' "put back the images recorded before release $TO_RELEASE; the database was not touched" | cut -c1-400)

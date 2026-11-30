@@ -65,12 +65,13 @@ export interface ParsedDoctorArgs {
   keeperConfigFile: string | undefined;
   keeperRenderedFile: string | undefined;
   outsideRoute: "ready" | "not-ready" | undefined;
+  diagnosticConnect: "ok" | "failed" | "skipped" | undefined;
   laresProjects: string[];
 }
 
 const VALUE_FLAGS = new Set([
   "--gateway", "--alias", "--key-file", "--installed-settings-file", "--ledger-password-file",
-  "--release-file", "--containers-file", "--keeper-config-file", "--keeper-rendered-file", "--outside-route", "--lares-project",
+  "--release-file", "--containers-file", "--keeper-config-file", "--keeper-rendered-file", "--outside-route", "--diagnostic-connect", "--lares-project",
   "--gateway-profile-file", "--provider-key-file",
 ]);
 
@@ -92,6 +93,7 @@ export function parseArgs(argv: readonly string[]): ParsedDoctorArgs {
   let keeperConfigFile: string | undefined;
   let keeperRenderedFile: string | undefined;
   let outsideRoute: "ready" | "not-ready" | undefined;
+  let diagnosticConnect: "ok" | "failed" | "skipped" | undefined;
   const laresProjects: string[] = [];
 
   for (let i = 0; i < argv.length; i++) {
@@ -116,6 +118,10 @@ export function parseArgs(argv: readonly string[]): ParsedDoctorArgs {
         if (value !== "ready" && value !== "not-ready") throw new Error('doctor: --outside-route must be "ready" or "not-ready".');
         outsideRoute = value;
       }
+      else if (arg === "--diagnostic-connect") {
+        if (value !== "ok" && value !== "failed" && value !== "skipped") throw new Error('doctor: --diagnostic-connect must be "ok", "failed" or "skipped".');
+        diagnosticConnect = value;
+      }
       else if (arg === "--lares-project") laresProjects.push(value);
       else if (arg === "--gateway-profile-file") gatewayProfileFile = value;
       else if (arg === "--provider-key-file") providerKeyFile = value;
@@ -131,7 +137,7 @@ export function parseArgs(argv: readonly string[]): ParsedDoctorArgs {
   if (modelOnly && !testModel) throw new Error("doctor: --model-only requires --test-model.");
   return {
     help, testModel, modelOnly, installedSettingsFile, ledgerPasswordFile, gatewayUrl, alias, keyFile,
-    gatewayProfileFile, providerKeyFile, releaseFile, containersFile, keeperConfigFile, keeperRenderedFile, outsideRoute, laresProjects,
+    gatewayProfileFile, providerKeyFile, releaseFile, containersFile, keeperConfigFile, keeperRenderedFile, outsideRoute, diagnosticConnect, laresProjects,
   };
 }
 
@@ -323,6 +329,7 @@ export async function main(
   const results = await runDoctor({
     db: deps.db,
     ledgerDb: ledger,
+    ...(args.diagnosticConnect !== undefined ? { diagnosticConnect: args.diagnosticConnect } : {}),
     installed: args.installedSettingsFile !== undefined,
     env: (() => {
       const env = { ...(deps.env ?? process.env) };
