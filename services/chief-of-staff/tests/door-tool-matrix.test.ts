@@ -261,9 +261,8 @@ const TABLE: readonly Row[] = [
   ["gmail_read",                          R,       H,       R,       R,       R],
   ["gmail_search",                        R,       H,       R,       R,       R],
   ["gmail_signature",                     R,       H,       R,       H,       H],
-    // Found: web chat shows the owner these two and refuses every call (see the `it.fails` below).
-  ["gmail_draft",                         C,       H,       C,       X,       H],
-  ["gmail_draft_recipients",              C,       H,       C,       X,       H],
+  ["gmail_draft",                         C,       H,       C,       H,       H],
+  ["gmail_draft_recipients",              C,       H,       C,       H,       H],
   // Calendar
   ["calendar_list_events",                R,       H,       R,       R,       H],
   ["calendar_list_calendars",             R,       H,       R,       R,       H],
@@ -284,8 +283,8 @@ const TABLE: readonly Row[] = [
   ["save_note",                           R,       H,       R,       H,       H],
   ["atlas_proposals",                     R,       H,       R,       H,       H],
   ["atlas_resolve_proposal",              C,       H,       C,       H,       H],
-  // Links. Found: same as the drafts, shown to the owner in web chat and always refused.
-  ["read_url",                            R,       H,       R,       X,       H],
+  // Links. Not offered in web chat: no exact approval card exists for it there.
+  ["read_url",                            R,       H,       R,       H,       H],
   // What the agent remembers
   ["remember",                            R,       H,       R,       H,       H],
   ["forget",                              C,       H,       C,       H,       H],
@@ -547,7 +546,6 @@ function observe(key: DoorKey): Promise<Observation> {
   return seen;
 }
 
-const NOT_PREPARED = "could not be prepared for approval";
 const baseline = (): string[] =>
   readFileSync(new URL("../../../packages/board-evals/snapshots/tools-chief-of-staff.txt", import.meta.url), "utf8")
     .split("\n").filter((line) => line.length > 0);
@@ -1207,18 +1205,12 @@ describe("Found: what the table records today, and what should hold instead", ()
     }
   });
 
-  // Found: web chat sends every tool with an approval policy down the exact-card path, and `adapterFor` in lib/approvals.ts has no card adapter for these three.
+  // Web chat has no exact approval card for drafts and links, so the owner is not offered them.
   for (const tool of ["gmail_draft", "gmail_draft_recipients", "read_url"]) {
-    it.fails(`Web chat · owner · private: sees ${tool}, and a call is not refused out of hand`, async () => {
-      const { shown, calls } = await observe("webOwner");
-      expect(shown).toContain(tool);
-      expect(calls[tool]).not.toBe("refused");
-    });
-
-    it(`Web chat · owner · private: today sees ${tool}, and every call is refused as "could not be prepared"`, async () => {
+    it(`Web chat · owner · private: does not see ${tool}, and a call is refused as console authority`, async () => {
       const { shown, reasons } = await observe("webOwner");
-      expect(shown).toContain(tool);
-      expect(reasons[tool]).toContain(NOT_PREPARED);
+      expect(shown).not.toContain(tool);
+      expect(reasons[tool]).toBe(CONSOLE_AUTHORITY_REFUSED);
     });
   }
 
