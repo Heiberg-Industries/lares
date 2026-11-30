@@ -157,12 +157,16 @@ cmd_update() {
     name=$(grep -o '"release"[[:space:]]*:[[:space:]]*"[^"]*"' "$file" | head -n 1 | sed -e 's/^[^:]*:[[:space:]]*"//' -e 's/"$//')
   fi
   new="$ROOT/releases/$name"
+  # A release that is already current has had its update and its installer step; only what comes after
+  # the release link is left to do (the access rules, the running agents, the clean-up). Running those
+  # alone also leaves the update record, and so rollback's history, as the original update wrote it.
+  local already_current=0
   if [ "$on" = "$name" ] && [ "$dry" -eq 0 ]; then
-    printf 'lares: this server is already on %s, so only the last step runs: moving the database access rules to its version.\n' "$name"
-    move_policy_step "$name" "$new" || exit "$?"
-    return 0
+    already_current=1
+    printf 'lares: this server is already on %s, so only the steps after the update run again.\n' "$name"
   fi
 
+  if [ "$already_current" -eq 0 ]; then
   code=0
   bash "$new/services/box/ops/update.sh" --release "$new/release.json" ${extra[@]+"${extra[@]}"} || code=$?
   if [ "$code" -ne 0 ]; then
@@ -188,6 +192,7 @@ cmd_update() {
   if [ -n "$on" ] && [ "$on" != "$name" ]; then ln -sfn "releases/$on" "$ROOT/previous"; fi
   ln -sfn "releases/$name" "$CUR"
   printf 'lares: now on %s.\n' "$name"
+  fi
 
   move_policy_step "$name" "$new" || exit "$?"
 

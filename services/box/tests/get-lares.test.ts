@@ -231,12 +231,13 @@ describe("lares", () => {
     expect(r.stdout).toMatch(/no old release images to remove/);
   });
 
-  it("running the same update again once the release is current only moves the access rules, and leaves the update record alone", () => {
+  it("running the same update again once the release is current runs only the steps after the update (access rules, agents, clean-up) and leaves the update record alone", () => {
     expect(lares(["update", "--release", RC12, "--yes"]).code).toBe(0);
     writeFileSync(log, "");
     const again = lares(["update", "--release", RC12, "--yes"]);
     expect(again.code, again.stderr).toBe(0);
-    expect(again.stdout).toMatch(/already on 2026-10-20-rc\.12, so only the last step runs/);
+    expect(again.stdout).toMatch(/already on 2026-10-20-rc\.12, so only the steps after the update run again/);
+    expect(names()).toContain("budget-commands.py");
     expect(names()).not.toContain("update.sh");
     expect(names()).not.toContain("install.sh");
   });
