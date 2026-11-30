@@ -200,7 +200,9 @@ describe("the mail scan for due notices records what it did", () => {
     mailbox.stall = true;
     gather = { notices: 1 };
     let done = false;
-    const pass = tick(BRIEF_MINUTE).then(() => { done = true; });
+    const pass = tick(BRIEF_MINUTE);
+    // Settled either way; the rejection itself still reaches `await pass` below.
+    pass.then(() => { done = true; }, () => { done = true; });
     // The pass reads its definition (real file reads) before it asks about the mailbox, and the brief only runs
     // inside its own minute. So the fake clock stays still until the mailbox has been asked, however long the
     // real reads take; then one jump past the mailbox check's limit (10s) lets it give up.
