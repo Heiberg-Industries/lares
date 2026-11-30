@@ -27,6 +27,6 @@
   },
   "breaking": [
     "This is a test release, not a finished rc.15. Use it only on a test server or on an installation whose owner has agreed to test it.",
-    "Update from 2026-11-29-rc.15.test.21 by running sudo lares update --release 2026-11-30-rc.15.test.22 twice: the first run uses the older release's lares command, which does not move the database access rules, so sudo lares db stays refused until the second run, which only moves the rules to version 3."
+    "Update from 2026-11-29-rc.15.test.21 by running sudo lares update --release 2026-11-30-rc.15.test.22 twice: the first run uses the older release's lares command, which does not move the database access rules, so sudo lares db stays refused until the second run, which moves the rules to version 3 and then restarts the running agents once more."
   ]
 }
