@@ -42,7 +42,7 @@ Commit titles from e6425d6aef0b68218c0079ae5c90cec02cb6e6eb to b33f33becf77b9a0e
 - **Test fix only:** the stalled-mailbox check no longer races the clock. No change for installations.
 - No database files and no setting changes since test.22. Everything else is as in test.22.
 
-Model prices were last checked on 30 November 2026 (no change since 18 November).
+Model prices were last checked on 18 November 2026, the date in the price table. They were compared with the providers' pages again on 30 November 2026 and nothing had changed.
 
 ## Security scan
 
