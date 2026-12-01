@@ -20,7 +20,7 @@ import uuid
 import stat
 from unittest.mock import patch
 
-DB_IMAGE = "docker.io/pgvector/pgvector@sha256:ccc6e83d6e35e931dc7c5def2022729d5a6c370318d099181995567ff1fb4d6b"
+DB_IMAGE = "docker.io/pgvector/pgvector@sha256:484e838076e04939d27d3e176e91c86eea96236126023be8d3059761122e579f"
 repo = pathlib.Path(__file__).resolve().parents[3]
 self_test_mode = sys.argv[1:] == ["--self-test"]
 image_store_mode = sys.argv[1:] == ["--prepare-image-store"]

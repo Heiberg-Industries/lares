@@ -20,6 +20,8 @@ function previous(sources?: Record<string, string>): ReleaseManifest {
   return parseReleaseManifest(JSON.stringify({ release: "2026-11-19-rc.15.test.6", images, migrations: { box: "038.sql" }, breaking: [], ...(sources ? { sources } : {}) }));
 }
 
+const PINS = { db: `docker.io/example/db@${digest("5")}`, "lares-gateway": `ghcr.io/example/gateway@${digest("6")}`, caddy: `docker.io/example/caddy@${digest("7")}` };
+
 const everyId = PUBLISHED_IMAGES.map((image) => image.id);
 const answer = (rebuild: string[]): Ask => () => new Map<string, Verdict>(everyId.map((id) => [id, { rebuild: rebuild.includes(id), reason: rebuild.includes(id) ? `${id} changed` : "no changed file is an input of this image" }]));
 const allSources = (commit: string): Record<string, string> => Object.fromEntries(PUBLISHED_IMAGES.map((image) => [image.key, commit]));
@@ -82,29 +84,38 @@ describe("assembling the images of the record", () => {
   const published = (key: string, commit = HEAD): PublishedDigest => ({ key, reference: `ghcr.io/heiberg-industries/${key}@${digest("9")}`, sourceCommit: commit });
 
   it("takes built images from the run, carried images from the previous record, and never relabels a carried one", () => {
-    const { images, sources } = assembleImages(previous(allSources(OLD)), rows(), [published("console")], HEAD);
+    const { images, sources } = assembleImages(previous(allSources(OLD)), rows(), [published("console")], HEAD, PINS);
     expect(images.console).toBe(`ghcr.io/heiberg-industries/console@${digest("9")}`);
     expect(sources.console).toBe(HEAD);
     expect(images.creative).toBe(`ghcr.io/heiberg-industries/creative@${digest("4")}`);
     expect(sources.creative).toBe(OLD);
-    expect(images.db).toBe(`docker.io/example/db@${digest("1")}`);
+    // third-party images come from the pins file, never from the previous record
+    expect(images.db).toBe(PINS.db);
+    expect(images["lares-gateway"]).toBe(PINS["lares-gateway"]);
+    expect(images.caddy).toBe(PINS.caddy);
     expect(sources.db).toBeUndefined();
   });
 
   it("refuses a record when a built image has no digest, two, or one from another commit", () => {
-    expect(() => assembleImages(previous(allSources(OLD)), rows(), [], HEAD)).toThrow(/console: .*no digest/);
-    expect(() => assembleImages(previous(allSources(OLD)), rows(), [published("console"), published("console")], HEAD)).toThrow(/2 digests/);
-    expect(() => assembleImages(previous(allSources(OLD)), rows(), [published("console", OLD)], HEAD)).toThrow(/not from /);
+    expect(() => assembleImages(previous(allSources(OLD)), rows(), [], HEAD, PINS)).toThrow(/console: .*no digest/);
+    expect(() => assembleImages(previous(allSources(OLD)), rows(), [published("console"), published("console")], HEAD, PINS)).toThrow(/2 digests/);
+    expect(() => assembleImages(previous(allSources(OLD)), rows(), [published("console", OLD)], HEAD, PINS)).toThrow(/not from /);
+  });
+
+  it("refuses a record when a third-party pin is missing or not by digest", () => {
+    const { caddy: _gone, ...incomplete } = PINS;
+    expect(() => assembleImages(previous(allSources(OLD)), rows(), [published("console")], HEAD, incomplete)).toThrow(/caddy: .*pinned by digest/);
+    expect(() => assembleImages(previous(allSources(OLD)), rows(), [published("console")], HEAD, { ...PINS, db: "docker.io/pgvector/pgvector:pg16" })).toThrow(/db: .*pinned by digest/);
   });
 
   it("refuses a digest for an image the plan carried over", () => {
-    expect(() => assembleImages(previous(allSources(OLD)), rows(), [published("console"), published("creative")], HEAD)).toThrow(/not to build/);
+    expect(() => assembleImages(previous(allSources(OLD)), rows(), [published("console"), published("creative")], HEAD, PINS)).toThrow(/not to build/);
   });
 
   it("cannot carry over an image with no known source commit", () => {
     const rowsWithBase = planRelease({ previous: previous(), head: HEAD, fallbackBase: OLD, ask: answer([]) });
     // the base given by the caller stands in for the unknown source, and is recorded as the source
-    const { sources } = assembleImages(previous(), rowsWithBase, [], HEAD);
+    const { sources } = assembleImages(previous(), rowsWithBase, [], HEAD, PINS);
     expect(sources.console).toBe(OLD);
   });
 });

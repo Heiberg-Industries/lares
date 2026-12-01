@@ -334,13 +334,18 @@ def publish_locally(local: str, name: str) -> str:
     return match[0]
 
 
+def third_party_images() -> dict[str, str]:
+    """The database, gateway and proxy images, as the one file that pins them says."""
+    return json.loads((REPO / "services/box/third-party-images.json").read_text())
+
+
 def write_release(work: pathlib.Path, images: dict[str, str], tls: dict[str, pathlib.Path], name: str = "real.install.proof") -> pathlib.Path:
     releases = sorted((REPO / "releases").glob("*.json"))
     newest = json.loads(releases[-1].read_text())
     box_sql = sorted(path.name for path in (REPO / "services/box/sql").glob("*.sql"))[-1]
     release = {
         "release": f"{date.today().isoformat()}-{name}",
-        "images": {**newest["images"], **images},
+        "images": {**newest["images"], **third_party_images(), **images},
         "migrations": {**newest["migrations"], "box": box_sql},
         "breaking": [],
     }
@@ -2323,7 +2328,7 @@ def main(argv: list[str]) -> int:
         trusting_image(work, keeper, keeper_trusting, tls, node=True)
         trusting_image(work, chief, chief_trusting, tls, node=True)
         # Pulled from the real registry before the hosts file points that name at the throwaway one.
-        trusting_image(work, newest["images"]["lares-gateway"], gateway_trusting, tls, node=False)
+        trusting_image(work, third_party_images()["lares-gateway"], gateway_trusting, tls, node=False)
         # The release before this one, for the last stage's older store: also pulled while the
         # registry's name still points at the real one.
         # A failed pull stops only that stage, which then counts as not proven.
@@ -2605,7 +2610,7 @@ def main(argv: list[str]) -> int:
             second = f"proof/second-{key}:local"
             second_build(work, local, second)
             second_images[key] = publish_locally(second, name)
-        second_images["lares-gateway"] = release["images"]["lares-gateway"]
+        second_images["lares-gateway"] = third_party_images()["lares-gateway"]
         update_file = write_release(work, second_images, tls, name="real.install.proof.update")
         update = json.loads(update_file.read_text())
         shutil.copy(update_file, home / "update-release.json")

@@ -14,6 +14,7 @@ const REPO = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
 const RECORD = join(REPO, "services", "box", "bin", "write-release-record.ts");
 const PLAN = join(REPO, "services", "box", "bin", "plan-release.ts");
 const digest = (c: string): string => `sha256:${c.repeat(64)}`;
+const PINS = { db: `docker.io/example/db@${digest("5")}`, "lares-gateway": `ghcr.io/example/gw@${digest("6")}`, caddy: `docker.io/example/caddy@${digest("7")}` };
 
 const scratch = mkdtempSync(join(tmpdir(), "release-record-"));
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
@@ -35,6 +36,7 @@ function tree(): { root: string; old: string; head: string; previous: string } {
   writeFileSync(join(root, "services/box/sql/001_baseline.sql"), "-- a\n");
   writeFileSync(join(root, "services/box/sql/002_next.sql"), "-- b\n");
   writeFileSync(join(root, "services/chief-of-staff/sql/001-x.sql"), "-- c\n");
+  writeFileSync(join(root, "services/box/third-party-images.json"), JSON.stringify(PINS));
   writeFileSync(join(root, "a.txt"), "one\n");
   git(root, "add", "-A");
   git(root, "commit", "-q", "-m", "first change");
@@ -94,7 +96,10 @@ describe("writing the record", () => {
     const manifest = parseReleaseManifest(file);
     expect(manifest.images.console).toBe(`ghcr.io/heiberg-industries/console@${digest("9")}`);
     expect(manifest.images.creative).toBe(`ghcr.io/heiberg-industries/creative@${digest("4")}`);
-    expect(manifest.images.db).toBe(`docker.io/example/db@${digest("1")}`);
+    // the three third-party images come from third-party-images.json, not from the previous record
+    expect(manifest.images.db).toBe(PINS.db);
+    expect(manifest.images["lares-gateway"]).toBe(PINS["lares-gateway"]);
+    expect(manifest.images.caddy).toBe(PINS.caddy);
     expect(manifest.sources!.console).toBe(t.head);
     expect(manifest.sources!.creative).toBe(t.old);
     expect(manifest.sources!.db).toBeUndefined();
@@ -106,6 +111,9 @@ describe("writing the record", () => {
     expect(notes).toContain(`| creative runtime | carried over | \`${t.old}\` |`);
     expect(notes).toContain("- Email drafts now wait for Approve (#408)");
     expect(notes).toContain("https://example.invalid/run/1");
+    expect(notes).toContain("pinned in services/box/third-party-images.json");
+    expect(notes).toContain("not built or scanned by this project");
+    expect(notes).not.toMatch(/copied unchanged|nothing in this run checked/);
     expect(notes).toContain("| console | not reported by this run | not reported by this run |");
   });
 
@@ -132,6 +140,21 @@ describe("writing the record", () => {
     const again = run(args(t, plan, digestsDir(t.head, ["console", "lares-keeper"])));
     expect(again.status).toBe(1);
     expect(again.err).toMatch(/already exists/);
+  });
+
+  it("refuses, writing nothing, when the third-party pins file is incomplete or a pin is not by digest", () => {
+    const t = tree();
+    const file = join(t.root, "services/box/third-party-images.json");
+    const plan = planFor(t.head, ["console"]);
+    writeFileSync(file, JSON.stringify({ db: PINS.db, caddy: PINS.caddy }));
+    const missing = run(args(t, plan, digestsDir(t.head, ["console"])));
+    expect(missing.status).toBe(1);
+    expect(missing.err).toMatch(/no reference for "lares-gateway"/);
+    writeFileSync(file, JSON.stringify({ ...PINS, caddy: "docker.io/library/caddy:2.11.9" }));
+    const loose = run(args(t, plan, digestsDir(t.head, ["console"])));
+    expect(loose.status).toBe(1);
+    expect(loose.err).toMatch(/"caddy" is not an image pinned by @sha256:/);
+    expect(readdirSync(join(t.root, "releases"))).toEqual(["2026-11-19-rc.15.test.6.json"]);
   });
 
   it("refuses a plan made for another commit and a malformed release name", () => {

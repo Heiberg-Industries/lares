@@ -33,7 +33,7 @@ export const PUBLISHED_IMAGES: readonly PublishedImage[] = [
   { key: "sync-jobs", id: "sync-jobs", flag: null, group: "sync-jobs" },
 ];
 
-/** Images other people build. They are carried over from the previous record, never rebuilt here. */
+/** Images other people build. Their references come from third-party-images.json, never from the previous record. */
 export const THIRD_PARTY_KEYS: readonly string[] = ["db", "lares-gateway", "caddy"];
 
 /** What the selector says about one image for one pair of commits. */
@@ -131,7 +131,7 @@ export class RecordNotReady extends Error {}
 /**
  * The images and sources of the new record: a digest from this run for every image the plan
  * builds, the previous digest for every image it carries over, each with the commit it was REALLY
- * built from. Throws RecordNotReady when a built image has no digest, has two, or has one that was
+ * built from, plus the three third-party images exactly as `thirdParty` (third-party-images.json) pins them. Throws RecordNotReady when a built image has no digest, has two, or has one that was
  * built from another commit: a record is never written from part of a release.
  */
 export function assembleImages(
@@ -139,11 +139,14 @@ export function assembleImages(
   rows: readonly PlanRow[],
   digests: readonly PublishedDigest[],
   head: string,
+  thirdParty: Readonly<Record<string, string>>,
 ): { images: Record<string, string>; sources: Record<string, string> } {
   const images: Record<string, string> = {};
   const sources: Record<string, string> = {};
-  for (const [key, reference] of Object.entries(previous.images)) {
-    if (THIRD_PARTY_KEYS.includes(key)) images[key] = reference;
+  for (const key of THIRD_PARTY_KEYS) {
+    const reference = thirdParty[key];
+    if (reference === undefined || !/@sha256:[a-f0-9]{64}$/.test(reference)) throw new RecordNotReady(`${key}: third-party-images.json gives no image pinned by digest for it`);
+    images[key] = reference;
   }
   for (const row of rows) {
     if (row.action === "carry") {

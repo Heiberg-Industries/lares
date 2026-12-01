@@ -100,7 +100,7 @@ export function releaseNotesText(facts: RecordFacts): string {
   }
   add(
     "",
-    `The database image, the gateway image (the upstream LiteLLM image) and the proxy in front of the console (Caddy) are not built by this project. They are copied unchanged from the ${facts.previous.release} record; nothing in this run checked whether newer ones exist.`,
+    `The database image, the gateway image (the upstream LiteLLM image) and the proxy in front of the console (Caddy) are not built or scanned by this project. They are pinned in services/box/third-party-images.json, and the dependency check records whether newer ones exist.`,
     "",
     `In total ${built.length} image${built.length === 1 ? " was" : "s were"} built and ${carried.length} carried over.`,
     "",
