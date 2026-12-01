@@ -268,7 +268,14 @@ export function Nav({ level, person }: { level: MenuLevel; person?: string | nul
 
 /** A group that stays folded until clicked. It starts open when the current page is inside it. */
 function FoldedGroup({ group, current, render }: { group: SettingsGroup; current: string | null; render: (entry: SettingsItem) => React.ReactNode }) {
-  const [open, setOpen] = useState(group.items.some((entry) => isPage(entry) && entry.href === current));
+  const holdsCurrent = group.items.some((entry) => isPage(entry) && entry.href === current);
+  const [open, setOpen] = useState(holdsCurrent);
+  // The menu stays mounted while people move between pages, so open the group when the page moves into it.
+  const [wasHolding, setWasHolding] = useState(holdsCurrent);
+  if (holdsCurrent !== wasHolding) {
+    setWasHolding(holdsCurrent);
+    if (holdsCurrent) setOpen(true);
+  }
   const id = `fold-${group.label.toLowerCase().replace(/\W+/g, "-")}`;
   return (
     <SidebarGroup>

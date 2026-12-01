@@ -105,6 +105,15 @@ describe("the Settings menu", () => {
     expect(current()).toEqual(["/settings/backups"]);
   });
 
+  it("opens Advanced when the person moves into it without the menu remounting", () => {
+    path.current = "/settings/profile";
+    const view = render(<Nav level="owner" />);
+    expect(menu(sidebar())).toContain("Advanced [folded: true]");
+    path.current = "/settings/backups";
+    view.rerender(<Nav level="owner" />);
+    expect(menu(sidebar())).toContain("Advanced [folded: false]");
+  });
+
   it("is the owner's menu without Members, General, Backups, Models and keys and Updates for an admin", () => {
     path.current = "/settings/profile";
     render(<Nav level="admin" person="Robin Doe" />);
