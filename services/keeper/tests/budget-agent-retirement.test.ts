@@ -39,7 +39,7 @@ afterAll(async()=>{try{native?.close();}catch{}try{journal?.close();}catch{}if(p
 const policy:BudgetNativeReviewedPolicy=nativeTestPolicy();
 let counter=0;
 /** One bound, active spending key for (agent, incarnation), exactly as provisioning leaves it. */
-async function bind(agent:string,incarnation:string,alias='lares-brain'):Promise<NativeOperation>{
+async function bind(agent:string,incarnation:string,alias='lares-brain',bindIt=true):Promise<NativeOperation>{
   const secret=`sk-${String(++counter).padStart(43,'k')}`,fingerprint=createHash('sha256').update(secret).digest('hex');
   let operation!:NativeOperation;
   await native.withGate(async gate=>{
@@ -51,7 +51,10 @@ async function bind(agent:string,incarnation:string,alias='lares-brain'):Promise
     user=gate.reserveUser(accounts.id,team.ownershipId,policy);
     operation=gate.prepareOperation({bindingId:randomUUID(),credentialGeneration:'0',userOwnershipId:user.ownershipId,
       association:{agent,incarnation,definitionHash:'c'.repeat(64),purposeAlias:'lares-brain'},reviewedPolicy:policy},secret);
-    gate.beginProvisioning(operation.operationId);gate.claimKeyCreate(operation.operationId);gate.verifyKeyCreated(operation.operationId);gate.recordNativeBlockedVerification(operation.operationId);
+    gate.beginProvisioning(operation.operationId);gate.claimKeyCreate(operation.operationId);
+    // A key whose creation outcome is not yet known: it may exist at the gateway with no ledger binding.
+    if(!bindIt)return;
+    gate.verifyKeyCreated(operation.operationId);gate.recordNativeBlockedVerification(operation.operationId);
     await new JournalBudgetFinancialWriter(journal).runWithReceipt('provision',boundary=>consoleSourceTransaction(pool as unknown as SourcePool,async db=>{
       await db.query(`INSERT INTO budget_gateway_bindings(id,installation_account_id,member_account_id,live_member_id,endpoint_hash,credential_generation,key_fingerprint,agent,incarnation,native_team,native_user,purpose_alias,profile_hash,maximum_liability,state,pricing_profile)
         VALUES($1,$2,$3,'retire-member',$4,0,$5,$6,$7,$8,$9,$10,$11,$12,'active',$13)`,[operation.bindingId,accounts.installation_account_id,accounts.id,nativeTestTarget.hash,fingerprint,
@@ -112,4 +115,11 @@ it('does not call a retry complete when the ledger revoked a key the key store n
   const result=await new AgentSpendingKeyRetirer(pool,journal,native).retire('helper-stalled',incarnation);
   expect(result).toEqual({revoked:0,gateway:{status:'blocked',remaining:null}});
   expect((await phases()).find(row=>row.operationId===operation.operationId)).toMatchObject({phase:'bound-closed',plaintext:'present'});
+});
+
+it('does not call a retry complete when a key may exist at the gateway with no ledger binding',async()=>{
+  const incarnation=randomUUID(),operation=await bind('helper-unbound',incarnation,'lares-brain',false);
+  expect((await phases()).find(row=>row.operationId===operation.operationId)).toMatchObject({phase:'provisioning',plaintext:'present'});
+  const result=await new AgentSpendingKeyRetirer(pool,journal,native).retire('helper-unbound',incarnation);
+  expect(result).toEqual({revoked:0,gateway:{status:'blocked',remaining:null}});
 });

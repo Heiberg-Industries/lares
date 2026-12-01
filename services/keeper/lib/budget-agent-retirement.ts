@@ -42,8 +42,9 @@ export class AgentSpendingKeyRetirer {
           const left=own.filter(row=>row.phase==='revoke-pending'&&row.nativeDeletion==='unverified').length;
           // The ledger says revoked but the key store never recorded it (a stop between the two commits): that
           // key is still switched on at the gateway and no cleanup picks it up. Never call this complete; the
-          // existing cleanup-recovery command is what finishes it.
-          const unrecorded=own.filter(row=>row.phase==='bound-closed'||row.phase==='activation-pending'||row.phase==='active').length;
+          // existing cleanup-recovery command is what finishes it. Same for a key whose creation outcome is unknown
+          // (`uncertain`, `provisioning`): it may exist at the gateway with no ledger binding.
+          const unrecorded=own.filter(row=>['bound-closed','activation-pending','active','provisioning','uncertain'].includes(row.phase)).length;
           local=unrecorded?{status:'blocked',remaining:null}:{status:left?'pending':'complete',remaining:left};return;
         }
         const result=await writer.runWithReceipt('agent-retire',(boundary,operationId)=>consoleSourceTransaction(this.pool as unknown as SourcePool,
