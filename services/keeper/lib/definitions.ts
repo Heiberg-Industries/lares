@@ -881,8 +881,9 @@ export function registerDefinitionActions(o: DefinitionOptions): void {
             const plan = await o.storage.prepareDelete(name,ctx.actor);
             // The spending keys are switched off before the storage row (which names the incarnation) goes.
             // A ledger failure refuses the delete with nothing lost; a gateway failure does not, the cleanup command finishes it.
-            const resource = (await db().query('SELECT ownership_token,runtime_control_token FROM agent_resources WHERE name=$1', [name])).rows[0];
-            const incarnation = resource?.ownership_token && resource.ownership_token === resource.runtime_control_token ? String(resource.ownership_token) : undefined;
+            // prepareDelete has verified the ownership token, which names the incarnation even after runtime control was cleared.
+            const resource = (await db().query('SELECT ownership_token FROM agent_resources WHERE name=$1', [name])).rows[0];
+            const incarnation = resource?.ownership_token ? String(resource.ownership_token) : undefined;
             const spending = o.spendingKeys && incarnation ? await o.spendingKeys.retire(name, incarnation).catch(() => refused('The agent was not deleted: its spending keys could not be switched off in the ledger. Nothing was removed; try again.')) : undefined;
             await plan.delete();
             rmSync(path, { recursive: true, force:true });

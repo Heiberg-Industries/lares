@@ -679,6 +679,17 @@ it('deleting an agent switches off its spending keys for that incarnation first,
     expect((await pool.query("SELECT 1 FROM owned_memory WHERE agent='bookkeeper'")).rows).toHaveLength(1);
     expect((await pool.query("SELECT status FROM agent_definitions WHERE name='bookkeeper'")).rows).toEqual([{ status: 'retired' }]);
 });
+it('switches off spending keys on delete even when runtime control was cleared', async () => {
+    await create();
+    const incarnation = '66666666-6666-4666-8666-666666666666';
+    await pool.query(`INSERT INTO agent_resources(name,address,workflow_database,ownership,ownership_token,runtime_control_token,state,pending)
+        VALUES('bookkeeper','172.18.0.27','lares_retire_cleared','owned',$1,NULL,'ready',false)`, [incarnation]);
+    await runAction('definition.retire', { name: 'bookkeeper' }, ctx());
+    const retire: AnyMock = vi.fn(async () => ({ revoked: 1, gateway: { status: 'complete' } }));
+    register(2, true, { retire });
+    await runAction('definition.delete', { name: 'bookkeeper', confirm: true }, ctx());
+    expect(retire).toHaveBeenCalledExactlyOnceWith('bookkeeper', incarnation);
+});
 it('creates, saves and retires locally when optional Git backup is disabled', async () => {
     backup.commit.mockResolvedValue('disabled');
     const disabled={ok:false,status:'disabled',message:'Git backup is not enabled.'};
