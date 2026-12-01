@@ -85,7 +85,7 @@ export default async function HomePage() {
         <h2 id="overview-agents" className="lares-section-title">Agents</h2>
         <AgentsList snapshot={snapshot} compact />
         <Button variant="outline" asChild>
-          <Link href="/settings/personality">Manage agents →</Link>
+          <Link href="/settings/personality?list=1">Manage agents →</Link>
         </Button>
       </section>
       <section className="lares-stack" aria-labelledby="overview-checks">
