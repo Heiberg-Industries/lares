@@ -104,3 +104,12 @@ it('keeps a person under ten keys across repeated delete and recreate of the sam
   expect(await active()).toBe(before+2);
   expect(await active()).toBeLessThan(10);
 });
+
+it('does not call a retry complete when the ledger revoked a key the key store never recorded',async()=>{
+  const incarnation=randomUUID(),operation=await bind('helper-stalled',incarnation);
+  // The ledger commit happened, then keeper stopped before the key store was told.
+  await pool.query("UPDATE budget_gateway_bindings SET state='revoked' WHERE id=$1",[operation.bindingId]);
+  const result=await new AgentSpendingKeyRetirer(pool,journal,native).retire('helper-stalled',incarnation);
+  expect(result).toEqual({revoked:0,gateway:{status:'blocked',remaining:null}});
+  expect((await phases()).find(row=>row.operationId===operation.operationId)).toMatchObject({phase:'bound-closed',plaintext:'present'});
+});

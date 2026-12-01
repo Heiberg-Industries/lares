@@ -38,8 +38,13 @@ export class AgentSpendingKeyRetirer {
           "SELECT id FROM budget_gateway_bindings WHERE agent=$1 AND incarnation=$2 AND state='active' LIMIT 1",[agent,incarnation]),undefined,{deadlineAtMs:Date.now()+5_000});
         if(!active.length){
           // A repeat after an unfinished gateway step: report and retry what is still pending for this identity.
-          const left=gate.inventory().operations.filter(row=>row.kind==='operation'&&row.association.agent===agent&&row.association.incarnation===incarnation&&row.phase==='revoke-pending'&&row.nativeDeletion==='unverified').length;
-          local={status:left?'pending':'complete',remaining:left};return;
+          const own=gate.inventory().operations.filter(row=>row.kind==='operation'&&row.association.agent===agent&&row.association.incarnation===incarnation);
+          const left=own.filter(row=>row.phase==='revoke-pending'&&row.nativeDeletion==='unverified').length;
+          // The ledger says revoked but the key store never recorded it (a stop between the two commits): that
+          // key is still switched on at the gateway and no cleanup picks it up. Never call this complete; the
+          // existing cleanup-recovery command is what finishes it.
+          const unrecorded=own.filter(row=>row.phase==='bound-closed'||row.phase==='activation-pending'||row.phase==='active').length;
+          local=unrecorded?{status:'blocked',remaining:null}:{status:left?'pending':'complete',remaining:left};return;
         }
         const result=await writer.runWithReceipt('agent-retire',(boundary,operationId)=>consoleSourceTransaction(this.pool as unknown as SourcePool,
           db=>this.revokeInLedger(db,agent,incarnation,operationId),boundary,{deadlineAtMs:Date.now()+5_000,afterCommit:()=>{committed=true;}}),
