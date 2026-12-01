@@ -47,7 +47,7 @@ async function findMember(db:SourceDatabase,member:string|undefined,ownerId:stri
 }
 
 export async function readAgentStartStatus(pool:Pool,input:z.infer<typeof agentStartStatusInput>,designatedOwnerId:string,keyPhases?:NativeKeyPhases):Promise<AgentStartStatus>{
-  const status=await consoleSourceTransaction(pool as unknown as SourcePool,async db=>{
+  const status:AgentStartStatus=await consoleSourceTransaction(pool as unknown as SourcePool,async db=>{
     const agentRow=(await rows(db,`SELECT d.status,d.definition->>'model' AS model,r.ownership,r.ownership_token,r.runtime_control_token,r.state,r.pending,r.pending_reason
       FROM agent_definitions d LEFT JOIN agent_resources r ON r.name=d.name WHERE d.name=$1`,[input.agent]))[0];
     const agent=agentRow?{status:String(agentRow.status),model:agentRow.model??null,
