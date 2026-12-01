@@ -33,7 +33,7 @@
     "Approvals on Slack and Telegram that were open at the moment of the update are refused after you approve them; ask again and approve on Reviews.",
     "The note list tool returns at most 200 notes per call, with a cursor, and no longer returns a count.",
     "Web chat no longer reads the x-lares-member address header; anything other than the shipped console that used it alone now names nobody.",
-    "Outside tools are managed only on Integrations > Outside tools, by the owner, and an existing connection asks for every call until its owner switches a lookup tool on.",
+    "Outside tools are managed only on Integrations > Outside tools, by the owner or an admin; only the owner can remove a connection or let its tools run without asking, and an existing connection asks for every call until the owner switches a lookup tool on.",
     "The console's page addresses changed and the old ones do not redirect (for example /waiting is now /reviews); see docs/releases/rc.15-notes.md for the table.",
     "Update from rc.14 by running sudo lares update --release 2026-11-30-rc.15 once; it also moves the database access rules to version 3, then restarts the running agents. On a server with a stuck Notion change, run sudo lares notion recover first, then sudo lares agent refresh (or the update), then sudo lares doctor and sudo lares db -c \"SELECT 1\"."
   ]
