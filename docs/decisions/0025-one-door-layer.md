@@ -8,9 +8,7 @@ kit (`card-layer.ts`, `card-sentences.ts`), the one shared Slack door and its ca
 `lib/principals.ts` only binds it to its doors), and the card record columns
 (`services/box/sql/038_approval_card_record.sql`). Not yet moved: the reply-to-an-answered-request
 rule, which is still in the chief-of-staff role only (`services/chief-of-staff/lib/approval-card-turns.ts`);
-the Telegram adapter's tap handling, which stays in the role service
-(`services/chief-of-staff/lib/telegram-tap-gate.ts`, now asking the kit's `decideTap`); and the
-web chat claim list for two simultaneous answers (`claimAnswer` in `services/console/lib/chat-proxy.ts`).
+and the web chat claim list for two simultaneous answers (`claimAnswer` in `services/console/lib/chat-proxy.ts`).
 **Amends:** ADR-0016 §2 and ADR-0021 §7 (when a framework patch is allowed)
 
 ## In plain language
@@ -331,10 +329,11 @@ Also built since the refactor list was written: one Slack door and one Slack car
 (`slack-door.ts`, `slack-approval-card.ts`; the two copies are gone); the allow-list and owner
 check in the kit (`principals.ts`), with each role's `lib/principals.ts` a thin binding; the answer
 policy built once in the kit (`approval-policy.ts`) and re-exported by each role's
-`lib/approvals.ts`; the console no longer holds `cardStillWaiting`. Still open from the refactor
-list: `approval-card-turns.ts` (chief-of-staff only), the Telegram adapter's file
-`telegram-tap-gate.ts` (now a thin caller of `decideTap`, as this record intends for an adapter),
-and the console's `claimAnswer`.
+`lib/approvals.ts`; the console no longer holds `cardStillWaiting`. The Telegram adapter's
+`telegram-tap-gate.ts` is done as this record intends for an adapter: it recognises the tap,
+reads the tapper and applies the door's allow-list, and asks `decideTap` for the card decision.
+Still open from the refactor list: `approval-card-turns.ts` (chief-of-staff only) and the
+console's `claimAnswer`.
 
 ## Cross-references
 
