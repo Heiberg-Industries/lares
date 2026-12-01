@@ -99,9 +99,9 @@ each only adds, and none changes an existing row.
   come from the outside tools saved in agent definitions.
 - **Integrations > Outside tools** lists every connected service with its state, its tools and which
   agents use it. "Add custom connector" is one screen: name, address and Automatic or Token. Each
-  connector has its own page where the owner chooses tools, sets "run without asking", gives agents
-  access with a token typed once, renames it, replaces the token, checks that it works, or removes
-  it. Only the owner can use these pages.
+  connector has its own page where the owner or an admin chooses tools, gives agents access with a
+  token typed once, renames it, replaces the token or checks that it works. Only the owner can set
+  "run without asking" or remove a connector.
 - **Lookups run without asking.** Connecting a tool switches its lookups (the tools the server marks
   as read-only) to run without asking, recorded as the owner's decision. The owner can untick any of
   them first. A tool that changes something always asks, unless the owner types its exact name in a
@@ -217,10 +217,11 @@ test releases `next` and `undici` were upgraded for security fixes.
   first page.
 - **Web chat no longer reads the `x-lares-member` address header.** Anything other than the shipped
   console that named a member with that header alone now names nobody and can approve nothing.
-- **Outside tools are managed only on Integrations > Outside tools, and only by the owner.** The old
-  Connect screen and the per-agent outside-connections editor are gone. A connection's old
-  whole-connection "trusted" setting no longer exists: an existing connection asks for every call until
-  its owner switches a lookup tool on.
+- **Outside tools are managed only on Integrations > Outside tools, by the owner or an admin; only the
+  owner can remove a connection or let its tools run without asking.** The old Connect screen and the
+  per-agent outside-connections editor are gone. A connection's old whole-connection "trusted" setting
+  no longer exists: an existing connection asks for every call until the owner switches a lookup tool
+  on.
 - **The console's page addresses changed, and the old ones do not redirect**, so bookmarks stop
   working:
 
