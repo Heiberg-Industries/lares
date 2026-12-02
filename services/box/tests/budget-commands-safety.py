@@ -483,6 +483,17 @@ class BudgetCommandTests(unittest.TestCase):
         self.assertIn("budget.provision-native", self.keeper.actions())
         self.assertIn("budget.activate-native", self.keeper.actions())
 
+    def test_an_unknown_key_phase_stops_instead_of_trusting_the_open_account(self) -> None:
+        self.mark_setup_done()
+        bound = status(account={"state": "open"}, binding={"id": "b2", "credentialGeneration": "0"},
+                       bindings=[{"id": "b2", "credentialGeneration": "0", "alias": "lares-brain", "active": None}])
+        self.start_flow(status(account={"state": "open"}), bound)
+        code, output = self.run_command("agent-start", "my-agent")
+        self.assertNotEqual(code, 0, output)
+        self.assertIn("could not tell whether the key", output)
+        self.assertNotIn("budget.activate-native", self.keeper.actions())
+        self.assertNotIn("definition.reconcile", self.keeper.actions())
+
     def test_a_second_person_gets_the_default_limit_and_the_running_agent_is_not_restarted(self) -> None:
         self.mark_setup_done()
         second = {"id": "second-person", "active": True, "verified": True, "limit": None, "canUse": True}

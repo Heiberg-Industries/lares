@@ -878,6 +878,10 @@ def agent_start(installation: Installation, options: argparse.Namespace) -> int:
     # blocked. Go by this agent's own key when the keeper reports it; otherwise by the account.
     own_key = next((entry for entry in status.get("bindings") or [] if entry.get("id") == status["binding"]["id"]), None)
     own_active = own_key.get("active") if own_key else None
+    if own_key and own_active is None:
+        # The keeper listed this key but could not read its phase. The shared account says nothing about it.
+        raise Stop(f"The keeper could not tell whether the key for {name} is switched on, so nothing more was done. "
+                   "Run this command again in a minute: it continues from where it stopped.")
     if own_active is False or (own_active is None and status["account"]["state"] == "closed"):
         say("Opening spending for this person and agent.")
         try:
