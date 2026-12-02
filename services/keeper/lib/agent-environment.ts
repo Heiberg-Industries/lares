@@ -34,7 +34,7 @@ const fits = (value: string): EnvironmentCheck => value.length > 2048 ? bad('Tha
         : { value };
 const stringArray = (parsed: unknown): string[] | null => Array.isArray(parsed) && parsed.every(item => typeof item === 'string') ? parsed as string[] : null;
 
-// The rules below are the ones the agent applies when it reads the value (lib/crm-brands.ts,
+// The rules below are the ones the agent applies when it reads the value (packages/crm/src/twenty/brands.ts,
 // agent/tools/commercial_who_to_contact.ts, lib/brief-content.ts): a value that passes here is
 // one the agent will actually use rather than warn about.
 function crmBrands(raw: string): EnvironmentCheck {

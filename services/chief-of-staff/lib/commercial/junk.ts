@@ -21,7 +21,7 @@
  * their name or email looks generic.
  */
 import { isJunkEmail } from "@lares/junk";
-import type { TwentyPerson } from "../twenty-people.js";
+import type { CrmListedPerson } from "@lares/crm";
 
 const JUNK_NAME_WORD =
   /^(reservation|resepsjon|office|contact|kontakt|info|booking|reception|resepsjonist|support|admin|team|sales|salg|hr|newsletter|nyhetsbrev)$/i;
@@ -36,8 +36,8 @@ function isJunkName(name: string | null | undefined): boolean {
   return false;
 }
 
-/** The subset of TwentyPerson fields the classifier reads. */
-export type JunkCandidate = Pick<TwentyPerson, "name" | "email" | "source" | "hasLinkedin" | "hasPhone">;
+/** The subset of CrmListedPerson fields the classifier reads. */
+export type JunkCandidate = Pick<CrmListedPerson, "name" | "email" | "source" | "hasLinkedin" | "hasPhone">;
 
 export function isJunkContact(p: JunkCandidate): boolean {
   const emailJunky = isJunkEmail(p.email);

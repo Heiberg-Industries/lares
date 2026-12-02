@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { TwentyTracksHome, parseTwentyOpportunitySchema, type TwentyTracksClient } from '../lib/twenty-tracks.js';
+import { TwentyTracksHome, parseTwentyOpportunitySchema, type TwentyTracksClient } from '../src/twenty/tracks.js';
 
 // Synthetic API-shaped fixtures exercise the adapter contract; they are not live Twenty evidence.
 const fields = {

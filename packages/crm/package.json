@@ -1,0 +1,27 @@
+{
+  "name": "@lares/crm",
+  "version": "0.1.0",
+  "description": "The CRM contract (tracks and contacts) and one adapter per CRM. Callers ask the connected CRM; only an adapter knows a vendor's paths and field names.",
+  "private": true,
+  "type": "module",
+  "main": "./src/index.ts",
+  "exports": {
+    ".": "./src/index.ts",
+    "./read-only": "./src/read-only.ts",
+    "./enums": "./src/twenty/enums.ts"
+  },
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@lares/agent-kit": "workspace:*",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "24.x",
+    "typescript": "7.0.2",
+    "vitest": "^5.0.3"
+  },
+  "license": "AGPL-3.0-only"
+}

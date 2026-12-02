@@ -1,13 +1,11 @@
 // Move an opportunity to a pipeline stage. GATED WRITE: requires the owner to tap Approve on the card on every call.
 //
-// PATCH /opportunities/{id} { stage }.
 import { defineTool } from "eve/tools";
 import { z } from "zod";
 
 import { assertApproval } from "../lib/approvals.js";
-import { opportunityStageSchema } from "../lib/twenty-enums.js";
+import { opportunityStageSchema, connectedCrm } from "@lares/crm";
 import { approvalFor } from "../lib/board.js";
-import { TwentyTracksHome } from "../lib/twenty-tracks.js";
 
 export default defineTool({
   description: "Move an opportunity to a pipeline stage (tick-initiated; requires tapping Approve on the card)",
@@ -16,7 +14,9 @@ export default defineTool({
   async execute(input, ctx) {
     await assertApproval(ctx, "twenty_set_stage", input);
     const { opportunityId, stage } = input;
-    await new TwentyTracksHome().setOpportunityStage(opportunityId, stage);
+    const deals = connectedCrm().extras.deals;
+    if (!deals) throw new Error("The connected CRM has no deals to move");
+    await deals.setStage(opportunityId, stage);
     return { ok: true } as const;
   },
 });

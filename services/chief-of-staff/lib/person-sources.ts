@@ -21,12 +21,8 @@ import { configuredOwnerId, listAliases } from "./identity-client.js";
 import { googleClients } from "./google.js";
 import type { MailMessage, CalendarEvent } from "./google.js";
 import { searchNotes, readNote, storeRoot } from "@lares/agent-kit/notes-store";
-import { twentyLookup as twentyLookupFn } from "../catalogue/twenty_lookup.js";
-import {
-  twentyCompanyForPerson as twentyCompanyForPersonFn,
-  twentyCompanyByDomain as twentyCompanyByDomainFn,
-} from "../catalogue/twenty_company_for_person.js";
-import type { TwentyLookupResult, TwentyPersonLite } from "../catalogue/twenty_lookup.js";
+import { connectedCrm } from "@lares/crm";
+import type { CrmLookupResult as TwentyLookupResult, CrmPersonLite as TwentyPersonLite } from "@lares/crm";
 
 import { SEARCH_WINDOW_DAYS } from "./person/types.js";
 import { orgSearchTerms, rankOrgHits } from "./person/org.js";
@@ -37,8 +33,8 @@ import type { CompanyFacts, MailItem, MeetingItem, PersonSources, TranscriptItem
 export interface PersonWiring {
   myAddresses(): Promise<string[]>;
   /** chief-of-staff's `TwentyLookupResult` (catalogue/twenty_lookup.ts) has no `warnings` field,
-   *  because `lib/twenty-client.ts`'s `twentyGet` never
-   *  swallows a sub-query failure into a warning string; it throws `TwentyUnavailableError`
+   *  because `the CRM client`'s `twentyGet` never
+   *  swallows a sub-query failure into a warning string; it throws `CrmUnavailableError`
    *  directly. */
   twentyLookup(args: { query: string }): Promise<TwentyLookupResult>;
   /** Twenty's own person record carries only companyId, never a company name (TwentyPersonLite)
@@ -158,7 +154,7 @@ export function makePersonSources(w: PersonWiring): PersonSources {
       // the partial read is still a find.
       if (candidates.length === 0 && errors.length > 0) {
         // The single-term case (still the common path — a plain email/name query) rethrows
-        // the original error UNWRAPPED, so its message and type (e.g. `TwentyUnavailableError`)
+        // the original error UNWRAPPED, so its message and type (e.g. `CrmUnavailableError`)
         // reach gather.ts's attempt() exactly as they did before this fix. Only a genuine
         // multi-address fan-out needs to say which addresses were tried.
         if (errors.length === 1) throw errors[0]!.reason;
@@ -357,10 +353,10 @@ export function eveSagaPersonWiring(): PersonWiring {
   return {
     myAddresses: () => listAliases(getPool(), configuredOwnerId(), "email"),
 
-    twentyLookup: ({ query }) => twentyLookupFn(query),
+    twentyLookup: ({ query }) => connectedCrm().contacts.search(query),
 
     twentyCompanyForPerson: async (recordId) => {
-      const result = await twentyCompanyForPersonFn(recordId);
+      const result = await connectedCrm().contacts.companyFor(recordId);
       if ("ok" in result) return null;
       return result.name;
     },
@@ -384,6 +380,6 @@ export function eveSagaPersonWiring(): PersonWiring {
     // construction (matching the laziness discipline this whole function keeps).
     atlasSearch: async (q) => searchNotes(q, storeRoot("atlas")).hits,
 
-    crmCompanyByDomain: (domain) => twentyCompanyByDomainFn(domain),
+    crmCompanyByDomain: (domain) => connectedCrm().contacts.companyByDomain(domain),
   };
 }

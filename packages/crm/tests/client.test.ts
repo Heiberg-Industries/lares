@@ -5,7 +5,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AddressInfo } from "node:net";
 
-import { twentyGet, twentyPatch, twentyPost, setTwentySleep, TwentyNotFoundError, TwentyRateLimitedError, TwentyUnavailableError } from "../lib/twenty-client.js";
+import { twentyGet, twentyPatch, twentyPost, setTwentySleep } from "../src/twenty/client.js";
+import { CrmNotFoundError, CrmRateLimitedError, CrmUnavailableError } from "../src/errors.js";
 
 /**
  * Against a REAL local HTTP server, not a fetch
@@ -62,17 +63,17 @@ describe("twentyGet", () => {
     expect(body).toEqual({ data: { people: [{ id: "abc" }] } });
   });
 
-  it("throws TwentyNotFoundError, not TwentyUnavailableError, on a 404", async () => {
+  it("throws CrmNotFoundError, not CrmUnavailableError, on a 404", async () => {
     const port = await listen((_req, res) => {
       res.writeHead(404, { "content-type": "application/json" });
       res.end(JSON.stringify({ error: "no such record" }));
     });
     process.env["TWENTY_BASE_URL"] = `http://127.0.0.1:${port}`;
 
-    await expect(twentyGet("/people/nope")).rejects.toThrow(TwentyNotFoundError);
+    await expect(twentyGet("/people/nope")).rejects.toThrow(CrmNotFoundError);
   });
 
-  it("throws TwentyUnavailableError, not TwentyNotFoundError, when the connection is refused", async () => {
+  it("throws CrmUnavailableError, not CrmNotFoundError, when the connection is refused", async () => {
     // Bind to get a free port, then close it — nothing listens there, so the connection
     // is genuinely refused (a real network failure, not a stubbed one).
     const port = await listen((_req, res) => res.end());
@@ -80,27 +81,27 @@ describe("twentyGet", () => {
     server = undefined;
     process.env["TWENTY_BASE_URL"] = `http://127.0.0.1:${port}`;
 
-    await expect(twentyGet("/people")).rejects.toThrow(TwentyUnavailableError);
+    await expect(twentyGet("/people")).rejects.toThrow(CrmUnavailableError);
   });
 
-  it("throws TwentyUnavailableError on a non-404 non-2xx response", async () => {
+  it("throws CrmUnavailableError on a non-404 non-2xx response", async () => {
     const port = await listen((_req, res) => {
       res.writeHead(503, { "content-type": "application/json" });
       res.end(JSON.stringify({ error: "down for maintenance" }));
     });
     process.env["TWENTY_BASE_URL"] = `http://127.0.0.1:${port}`;
 
-    await expect(twentyGet("/people")).rejects.toThrow(TwentyUnavailableError);
+    await expect(twentyGet("/people")).rejects.toThrow(CrmUnavailableError);
   });
 
-  it("throws TwentyUnavailableError when TWENTY_BASE_URL is unset", async () => {
-    await expect(twentyGet("/people")).rejects.toThrow(TwentyUnavailableError);
+  it("throws CrmUnavailableError when TWENTY_BASE_URL is unset", async () => {
+    await expect(twentyGet("/people")).rejects.toThrow(CrmUnavailableError);
   });
 
-  it("throws TwentyUnavailableError when the key file isn't readable", async () => {
+  it("throws CrmUnavailableError when the key file isn't readable", async () => {
     process.env["TWENTY_KEY_FILE"] = join(keyDir, "does-not-exist");
     process.env["TWENTY_BASE_URL"] = "http://127.0.0.1:1"; // never reached
-    await expect(twentyGet("/people")).rejects.toThrow(TwentyUnavailableError);
+    await expect(twentyGet("/people")).rejects.toThrow(CrmUnavailableError);
   });
 });
 
@@ -154,7 +155,7 @@ describe("twentyPatch", () => {
 });
 
 describe("request timeout", () => {
-  it("rejects with TwentyUnavailableError within the timeout, rather than hanging forever", async () => {
+  it("rejects with CrmUnavailableError within the timeout, rather than hanging forever", async () => {
     // A server that accepts the connection and then never writes a response — the shape a
     // genuinely hung Twenty takes. `TWENTY_REQUEST_TIMEOUT_MS` overrides the 15s production
     // default purely so this test proves the behaviour in milliseconds, not minutes; every
@@ -165,7 +166,7 @@ describe("request timeout", () => {
     process.env["TWENTY_BASE_URL"] = `http://127.0.0.1:${port}`;
     process.env["TWENTY_REQUEST_TIMEOUT_MS"] = "50";
 
-    await expect(twentyGet("/people")).rejects.toThrow(TwentyUnavailableError);
+    await expect(twentyGet("/people")).rejects.toThrow(CrmUnavailableError);
   });
 });
 
@@ -189,15 +190,15 @@ describe("429 rate limit", () => {
     expect(waits).toEqual([2000]);
   });
 
-  it("gives up after the retry budget with a TwentyRateLimitedError (still a TwentyUnavailableError)", async () => {
+  it("gives up after the retry budget with a CrmRateLimitedError (still a CrmUnavailableError)", async () => {
     setTwentySleep(async () => {});
     let calls = 0;
     const port = await listen((_req, res) => { calls += 1; res.writeHead(429); res.end("limited"); });
     process.env["TWENTY_BASE_URL"] = `http://127.0.0.1:${port}`;
 
     const err = await twentyGet("/people/abc").catch((e) => e);
-    expect(err).toBeInstanceOf(TwentyRateLimitedError);
-    expect(err).toBeInstanceOf(TwentyUnavailableError);
+    expect(err).toBeInstanceOf(CrmRateLimitedError);
+    expect(err).toBeInstanceOf(CrmUnavailableError);
     expect(calls).toBe(3);
   });
 });

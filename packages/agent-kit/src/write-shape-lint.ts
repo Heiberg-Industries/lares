@@ -185,7 +185,13 @@ export const WRITE_HELPERS: readonly string[] = [
   "removeNote",
   // packages/agent-kit/src/vault-raw.ts — uncommitted vault write.
   "writeRawNote",
-  // services/chief-of-staff/lib/twenty-client.ts:106 — the CRM's REST write verbs. `request()` takes
+  // packages/crm/src/write.ts — the ONE neutral CRM write helper every adapter sends mutations through,
+  // and the contract's write methods the tools call (packages/crm/src/contract.ts).
+  "crmWrite",
+  "addNote",
+  "flagDoNotContact",
+  "setOutreachState",
+  // packages/crm/src/twenty/client.ts — the CRM's REST write verbs. `request()` takes
   // the method as a parameter, so `method: "POST"` never appears as a literal.
   "twentyPost",
   "twentyPatch",
