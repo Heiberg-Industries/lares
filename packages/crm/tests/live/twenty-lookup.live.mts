@@ -28,8 +28,8 @@
  *
  * Read-only: GET requests only (a few per sample term, plus one for the additional-emails filter).
  */
-import { twentyGet } from "../../lib/twenty-client.js";
-import { buildLookupQueries, twentyLookup } from "../../catalogue/twenty_lookup.js";
+import { twentyGet } from "../../src/twenty/client.js";
+import { buildLookupQueries, twentyLookup } from "../../src/twenty/contacts.js";
 
 const terms = process.argv.slice(2).slice(0, 3);
 if (terms.length === 0) {

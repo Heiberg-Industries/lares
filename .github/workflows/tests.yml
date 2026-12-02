@@ -59,6 +59,7 @@ jobs:
           - { name: agent-kit, dir: packages/agent-kit, timeout: 15 }
           - { name: compose-contract, dir: packages/compose-contract, timeout: 10 }
           - { name: junk, dir: packages/junk, timeout: 10 }
+          - { name: crm, dir: packages/crm, timeout: 10 }
           - { name: memory-evals, dir: packages/memory-evals, timeout: 10 }
           - { name: taste, dir: packages/taste, timeout: 10 }
           - { name: vault-format, dir: packages/vault-format, timeout: 10 }

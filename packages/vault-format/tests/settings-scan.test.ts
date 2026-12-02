@@ -6,7 +6,7 @@ import { scanEnvNames, settingsDrift, READ_INDIRECTLY } from "../src/settings-sc
 import { SETTING_NAMES } from "../src/settings.js";
 
 const ROOTS = [
-  "packages/agent-kit/src", "packages/vault-format/src",
+  "packages/agent-kit/src", "packages/vault-format/src", "packages/crm/src",
   "services/chief-of-staff/lib", "services/chief-of-staff/agent",
   "services/chief-of-staff/catalogue",
   "services/creative/lib", "services/creative/agent",

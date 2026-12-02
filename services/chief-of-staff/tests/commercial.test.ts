@@ -9,8 +9,8 @@ import { surfaceCommercial, type SurfaceDeps, type SurfacedContact } from "../li
 import { isJunkContact } from "../lib/commercial/junk.js";
 import { scoreContact } from "../lib/commercial/score.js";
 import { icpFor } from "../lib/commercial/icp.js";
-import { listPeopleCapped, type TwentyPerson } from "../lib/twenty-people.js";
-import { TwentyUnavailableError } from "../lib/twenty-client.js";
+import { connectedCrm, CrmUnavailableError as TwentyUnavailableError, type CrmListedPerson as TwentyPerson } from "@lares/crm";
+const listPeopleCapped = (opts?: { cap?: number; pageSize?: number }) => connectedCrm().contacts.listPeople(opts);
 
 // The one lookup the private console check makes against the database: whether this console
 // conversation is bound to this member. Replaced so section 6 can say "bound" or "refused"; no
@@ -126,10 +126,10 @@ function person(overrides: Partial<TwentyPerson> = {}): TwentyPerson {
     name: "Warm Co",
     email: "a@x.no",
     companyName: null,
-    strength: "VERY_STRONG",
+    warmth: "VERY_STRONG",
     lastContactedAt: "2026-06-01T00:00:00Z",
     brand: "alpha",
-    commState: null,
+    outreachState: null,
     doNotContact: false,
     companyId: "c1",
     source: null,
@@ -148,7 +148,7 @@ describe("surfaceCommercial", () => {
     const people: TwentyPerson[] = [
       person({ id: "p1", name: "Warm" }),
       person({ id: "p2", name: "DNC", doNotContact: true }),
-      person({ id: "p3", name: "Cold Old", strength: "VERY_WEAK", lastContactedAt: "2024-01-01T00:00:00Z" }),
+      person({ id: "p3", name: "Cold Old", warmth: "VERY_WEAK", lastContactedAt: "2024-01-01T00:00:00Z" }),
     ];
     const out = await surfaceCommercial({
       listPeople: async () => people,
@@ -194,7 +194,7 @@ describe("surfaceCommercial", () => {
   });
 
   it("annotates in-pipeline contacts (case-insensitive brand match) and boosts their score", async () => {
-    const people: TwentyPerson[] = [person({ id: "p1", strength: "GOOD", brand: null })];
+    const people: TwentyPerson[] = [person({ id: "p1", warmth: "GOOD", brand: null })];
     const out = await surfaceCommercial({
       listPeople: async () => people,
       icpFor: async () => "ICP",
@@ -565,7 +565,7 @@ describe("commercial_who_to_contact (live wiring)", () => {
     // than the one imported statically at this file's top — assert by name/message instead
     // of `instanceof` (same reasoning as the fresh-module pattern above).
     const tool = await freshCommercialTool();
-    await expect(tool.execute({}, READ_CTX)).rejects.toMatchObject({ name: "TwentyUnavailableError" });
+    await expect(tool.execute({}, READ_CTX)).rejects.toMatchObject({ name: "CrmUnavailableError" });
   });
 });
 

@@ -24,7 +24,11 @@ import { triageOneMessage } from "../lib/email-triage.js";
 import type { GmailClient, MailMessage, ThreadMessage } from "../lib/google.js";
 
 vi.mock("../lib/llm-complete.js", () => ({ gatewayComplete: vi.fn() }));
-vi.mock("../catalogue/twenty_lookup.js", () => ({ twentyLookup: vi.fn(async () => ({ people: [], companies: [] })) }));
+const { searchMock } = vi.hoisted(() => ({ searchMock: vi.fn(async (_term: string) => ({ people: [], companies: [] })) }));
+vi.mock("@lares/crm", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@lares/crm")>()),
+  connectedCrm: () => ({ contacts: { search: searchMock } }),
+}));
 import { gatewayComplete } from "../lib/llm-complete.js";
 
 const corpus = loadInjectionCorpus();

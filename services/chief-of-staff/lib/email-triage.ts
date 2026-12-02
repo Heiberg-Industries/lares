@@ -29,7 +29,7 @@ import { buildReplyPrompt, type ReplyExample } from "./reply-prompt.js";
 import { selectExemplars } from "./voice-learn.js";
 import { replyRecipients, ownerRecipientPosition, otherToNames, PRIVATE_REPLY_NOTE } from "./reply-recipients.js";
 import { labeledContext } from "@lares/compose-contract";
-import { twentyLookup } from "../catalogue/twenty_lookup.js";
+import { connectedCrm } from "@lares/crm";
 import { detectProposedWindow, type ProposedWindow } from "./proposed-time.js";
 import { replyHeaders, replySubject as threadedSubject } from "./reply-threading.js";
 import type { VoiceAccess } from "./voice-store.js";
@@ -336,7 +336,7 @@ export async function triageOneMessage(
     // twentyLookup needs the bare address — `from` is the raw "Name <email>" header, and a
     // CRM email-equality match against the whole header string never matches anything,
     // leaving grounding silently empty in every draft.
-    tryOrNull(() => twentyLookup(addr), failing("CRM record")),
+    tryOrNull(() => connectedCrm().contacts.search(addr), failing("CRM record")),
     // Small cap (3), 30-day window — enough to catch a recently-sent artefact without turning
     // into a full mailbox scan. Excludes the CURRENT thread — that's already rendered in full
     // by the thread block above, so a match there would just duplicate content and tokens.

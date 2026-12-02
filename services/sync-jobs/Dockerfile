@@ -33,6 +33,11 @@ COPY services/notion-sync/package.json     services/notion-sync/package.json
 COPY services/atlas/package.json           services/atlas/package.json
 COPY services/box/package.json       services/box/package.json
 COPY packages/vault-format/package.json    packages/vault-format/package.json
+COPY packages/crm/package.json             packages/crm/package.json
+# @lares/crm (the People source) depends on @lares/agent-kit, whose `prepare` script needs its full
+# source (and vault-format's) present at install time — the same reason the console image copies both.
+COPY packages/agent-kit                    packages/agent-kit
+COPY packages/vault-format                 packages/vault-format
 
 # Full install (not --prod): tsx is needed to run the entrypoints.
 RUN pnpm install --frozen-lockfile --filter @lares/notion-sync... --filter @lares/atlas...
@@ -41,6 +46,7 @@ COPY services/notion-sync     services/notion-sync
 COPY services/atlas           services/atlas
 COPY services/box       services/box
 COPY packages/vault-format    packages/vault-format
+COPY packages/crm             packages/crm
 
 # ---- runtime: slim, non-root --------------------------------------------------------------
 FROM node:24-bookworm-slim AS runtime

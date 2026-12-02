@@ -38,7 +38,7 @@ import { runArchiveExcluded, type ArchiveExcludedResult } from "./archive-exclud
 import { runTranscriptSync, type TranscriptSyncResult } from "./transcript-sync.js";
 import { runNotionBornSync, type NotionBornSyncResult } from "./notion-born-sync.js";
 import { runPeopleSync, type PeopleSyncResult } from "./people-sync.js";
-import { makeTwentyPeopleSource } from "./adapters/twenty-people.js";
+import { makeCrmPeopleSource } from "@lares/crm/read-only";
 import { runAdoptionReport, type AdoptionReportResult } from "./adoption-report.js";
 import { parseNotionPage, assertPullSafe, normalizeForFidelity } from "./translate-pull.js";
 import { renderWikiPage, assertPushSafe, type ResolvedWikiLink } from "./translate.js";
@@ -980,7 +980,7 @@ export async function syncPeopleOnce(opts: { dryRun: boolean }): Promise<PeopleS
     return null;
   }
   const notion = makeNotionClient({ token: readSecret("NOTION_TOKEN"), version: cfg.notionVersion });
-  const source = makeTwentyPeopleSource({
+  const source = makeCrmPeopleSource({
     baseUrl: requireEnv("TWENTY_BASE_URL"),
     apiKey: readSecret("TWENTY_KEY"),
   });

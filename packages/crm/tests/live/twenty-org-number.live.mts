@@ -27,8 +27,8 @@
  *
  * Read-only: one GET of up to five companies.
  */
-import { twentyGet } from "../../lib/twenty-client.js";
-import { orgNumberField } from "../../catalogue/twenty_company_for_person.js";
+import { twentyGet } from "../../src/twenty/client.js";
+import { orgNumberField } from "../../src/twenty/contacts.js";
 
 const field = orgNumberField();
 const body = await twentyGet<{ data?: { companies?: Array<Record<string, unknown>> } }>("/companies?limit=5");

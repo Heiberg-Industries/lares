@@ -9,7 +9,7 @@
  * Requires `TWENTY_BASE_URL`, `TWENTY_KEY_FILE`, and `CRM_BRANDS` entries with exact live
  * `closingSteps` values. Performs GET requests only.
  */
-import { TwentyTracksHome } from '../../lib/twenty-tracks.js';
+import { TwentyTracksHome } from '../../src/twenty/tracks.js';
 
 const home = new TwentyTracksHome();
 const tracks = await home.listTracks();
