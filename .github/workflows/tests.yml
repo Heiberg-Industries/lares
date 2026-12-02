@@ -76,7 +76,7 @@ jobs:
           if [ "$EVENT" = pull_request ]; then base="$PR_BASE"; head="$PR_HEAD"; fi
           if [ "$EVENT" = merge_group ]; then base="$MQ_BASE"; head="$MQ_HEAD"; fi
           if [ -n "$base" ] && [ -n "$head" ]; then
-            if files="$(gh api "repos/${GITHUB_REPOSITORY}/compare/${base}...${head}" --jq '[.files[].filename] | if length >= 300 then empty else .[] end')" && [ -n "$files" ]; then
+            if files="$(gh api "repos/${GITHUB_REPOSITORY}/compare/${base}...${head}" --jq '[.files[] | .filename, .previous_filename // empty] | if length >= 300 then empty else .[] end')" && [ -n "$files" ]; then
               echo "Changed files:"; echo "$files"
               if ! printf '%s\n' "$files" | grep -qvE '^docs/.*\.md$'; then docs_only=true; fi
             fi
