@@ -1005,11 +1005,11 @@ def agent_import(installation: Installation, options: argparse.Namespace) -> int
         capacity = installation.host_action("definition.capacity", {})
         limit, active = capacity.get("ceiling"), capacity.get("activeCount", 0)
         if limit is None:
-            raise Stop("This server's agent limit has not been set yet. Set it in Settings > Agents in the console, then run this again. Nothing was imported.")
+            raise Stop("This server's agent limit has not been set yet. Set it in Settings → Advanced → Models and keys in the console, then run this again. Nothing was imported.")
         needed = active + len(ready)
         if needed > limit:
             raise Stop(f"This server's agent limit is {limit} and it already has {active}. To import {len(ready)} more, "
-                       f"raise the agent limit to {needed} in Settings > Agents in the console, then run this again. Nothing was imported.")
+                       f"raise the agent limit to {needed} in Settings → Advanced → Models and keys in the console, then run this again. Nothing was imported.")
     say(f"Found {len(folders)} agent folder{'s' if len(folders) != 1 else ''} in {options.directory}.")
     for folder in ready:
         say(f"  will create  {folder.name}  ({folder.role or 'no role'}, model {folder.model or 'none'})")
