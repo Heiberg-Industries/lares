@@ -52,7 +52,7 @@ import { homeTzFromEnv } from "@lares/agent-kit/owner-clock";
 import type { BriefRender } from "../../lib/brief-strings.js";
 import { googleClients, googleConnectionStatus, listEnrolledMailboxes } from "../../lib/google.js";
 import { listEventsEverywhere, sourceGapLine } from "../../lib/calendar-fanout.js";
-import { briefSlotIn, dateIn } from "../../lib/recurrence.js";
+import { briefNominalTime, briefSlotIn, dateIn } from "../../lib/recurrence.js";
 import { labeledContext } from "@lares/compose-contract";
 import {
   buildEveningBrief,
@@ -444,7 +444,7 @@ export default defineSchedule({
       let initiation: InitiationOutcome;
       try {
         initiation = await routed.gate(
-          { cls: "scheduled", itemKey: `evening-brief/${slot}`, now, tz },
+          { cls: "scheduled", itemKey: `evening-brief/${slot}`, now: briefNominalTime(now, tz), tz },
           () => sendTurn(routed, { to, waitUntil, appAuth, telegram, slack }, prompt, {
             lane: "evening-brief", itemKey: `evening-brief/${slot}`, title: "Evening brief",
           }),

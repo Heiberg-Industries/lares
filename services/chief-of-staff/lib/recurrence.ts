@@ -76,6 +76,14 @@ export function briefSlotIn(now: Date, tz: string, hour: number): string | null 
   return slotKeyWithin(now, tz, hour, BRIEF_CATCH_UP_MINUTES);
 }
 
+/** The brief's nominal time: minute 0 of its hour, for a tick that arrived up to the catch-up window late.
+ *  The proactivity gate checks quiet hours against this, so a brief nominally inside quiet hours is
+ *  dropped, not caught up once the window ends (ADR 0014). */
+export function briefNominalTime(now: Date, tz: string): Date {
+  const { minute } = partsIn(now, tz);
+  return new Date(now.getTime() - minute * 60_000 - now.getUTCSeconds() * 1000 - now.getUTCMilliseconds());
+}
+
 /**
  * 0=Sun … 6=Sat for `d`, read in `tz` — derived from `partsIn`'s own date string rather than from
  * a second `Intl` call with a `weekday` option, so the day-of-week and the slot hour can never

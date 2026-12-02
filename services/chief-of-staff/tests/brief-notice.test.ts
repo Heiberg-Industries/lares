@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from "vitest";
 import { briefBlock, tellOwnerOnce, briefNoticeItemKey, BRIEF_CHECK_TIMEOUT_MS } from "../lib/brief-notice.js";
-import { briefSlotIn } from "../lib/recurrence.js";
+import { briefNominalTime, briefSlotIn } from "../lib/recurrence.js";
 
 vi.mock("../lib/delivery-send.js", () => ({ sendText: vi.fn(async () => undefined) }));
 import { sendText } from "../lib/delivery-send.js";
@@ -77,5 +77,10 @@ describe("a brief survives a missed minute", () => {
   it("is still due ten minutes after its minute, and not an hour later", () => {
     expect(briefSlotIn(new Date("2026-09-08T08:10:00Z"), "UTC", 8)).toBe("2026-09-08T8");
     expect(briefSlotIn(new Date("2026-09-08T09:00:00Z"), "UTC", 8)).toBeNull();
+  });
+
+  it("is gated at its nominal minute, so a late tick cannot slip out of quiet hours", () => {
+    expect(briefNominalTime(new Date("2026-09-08T08:10:42.500Z"), "UTC").toISOString()).toBe("2026-09-08T08:00:00.000Z");
+    expect(briefNominalTime(new Date("2026-09-08T08:00:00Z"), "UTC").toISOString()).toBe("2026-09-08T08:00:00.000Z");
   });
 });

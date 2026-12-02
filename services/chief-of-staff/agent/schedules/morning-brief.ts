@@ -62,7 +62,7 @@ import { chosenMailbox, noMailbox } from "../../lib/chosen-mailbox.js";
 import { mailboxRefusalSentence } from "../../lib/agent-mailbox.js";
 import { listEventsEverywhere, sourceGapLine } from "../../lib/calendar-fanout.js";
 import { resolveConflicts } from "../../lib/conflict-resolution.js";
-import { briefSlotIn, dateIn } from "../../lib/recurrence.js";
+import { briefNominalTime, briefSlotIn, dateIn } from "../../lib/recurrence.js";
 import {
   buildMorningBrief,
   heldBackLine,
@@ -1155,7 +1155,7 @@ async function briefPass(mode: PassMode, c: PassContext): Promise<TestPassResult
   let initiation: InitiationOutcome;
   try {
     initiation = await routed.gate(
-      { cls: "scheduled", itemKey: `morning-brief/${slot}`, now, tz },
+      { cls: "scheduled", itemKey: `morning-brief/${slot}`, now: briefNominalTime(now, tz), tz },
       () => sendTurn(routed, { to, waitUntil, appAuth, telegram, slack }, prompt, {
         lane: "morning-brief", itemKey: `morning-brief/${slot}`, title: "Morning brief",
       }),
