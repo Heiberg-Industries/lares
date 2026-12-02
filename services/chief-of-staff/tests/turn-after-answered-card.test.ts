@@ -11,7 +11,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const durable = vi.hoisted(() => ({ values: new Map<string, unknown>(), readable: true }));
+const durable = vi.hoisted(() => ({ values: new Map<string, unknown>(), readable: true, writable: true }));
 vi.mock("eve/context", () => ({
   defineState: (key: string, initial: () => unknown) => ({
     get: () => {
@@ -19,6 +19,7 @@ vi.mock("eve/context", () => ({
       return durable.values.has(key) ? durable.values.get(key) : initial();
     },
     update: (fn: (value: unknown) => unknown) => {
+      if (!durable.writable) throw new Error("no active eve context");
       durable.values.set(key, fn(durable.values.has(key) ? durable.values.get(key) : initial()));
     },
   }),
@@ -96,6 +97,7 @@ beforeEach(async () => {
   vi.resetModules();
   durable.values.clear();
   durable.readable = true;
+  durable.writable = true;
   db.queries.length = 0;
   requestMock.mockReset();
   requestMock.mockImplementation(async (op: string) => op === "turn.open"
@@ -476,20 +478,24 @@ describe("nothing that reaches other people in the reply to an answered request 
     expect(await m.approvals.catalogueApprovalRequest("gmail_send", call("gmail_send", sessionOf(session.id, owner, "turn_10")), () => "user-approval")).toBe("user-approval");
   });
 
-  // KNOWN GAP (Slack and Telegram). The answer mark is written only by the settle hook. If the agent
-  // stops after eve wrote the settle line but before that hook's state was saved, eve does not run the
-  // hook again, so the mark is lost and the continued turn is not recognised. Web chat is covered
-  // another way: after any restart the continuation's model call is refused (next test), so no new
-  // action can be proposed. On these doors a native turn needs no model capability, so the rule does
-  // not fire. This test says what should happen; it fails today, which `it.fails` records.
-  it.fails("Slack, a crash before the settle hook's mark was saved: a new gmail_send card in the continued turn is refused", async () => {
-    const owner = DOORS.Slack.owner, session = sessionOf("sess_out_lost", owner), ctx = { session, agent: { name: "chief-of-staff" } };
-    await m.hook.events["interaction.opened"]!(opened("turn_2", "int_lost"), ctx);
-    expect(m.approvals.nativeAnswerDecision(nativeAnswer("int_lost", session.id, owner, "approve"))).toEqual({ status: "allowed" });
-    // The settle hook never ran (lost to the crash); the restarted process continues the turn.
-    vi.resetModules();
-    m = await load();
-    expect(await m.approvals.catalogueApprovalRequest("gmail_send", call("gmail_send", session), () => "user-approval")).toEqual(refusal);
+  // A crash between the answer and the settle hook (Slack and Telegram). eve does not rerun the
+  // settle hook, so the answer mark is also written when the answer is accepted.
+  for (const door of ["Slack", "Telegram"] as const) {
+    it(`${door}, a crash before the settle hook's mark was saved: a new gmail_send card in the continued turn is refused`, async () => {
+      const owner = DOORS[door].owner, session = sessionOf(`sess_out_lost_${door}`, owner), ctx = { session, agent: { name: "chief-of-staff" } };
+      await m.hook.events["interaction.opened"]!(opened("turn_2", "int_lost"), ctx);
+      expect(m.approvals.nativeAnswerDecision(nativeAnswer("int_lost", session.id, owner, "approve"))).toEqual({ status: "allowed" });
+      // The settle hook never ran (lost to the crash); the restarted process continues the turn.
+      vi.resetModules();
+      m = await load();
+      expect(await m.approvals.catalogueApprovalRequest("gmail_send", call("gmail_send", session), () => "user-approval")).toEqual(refusal);
+    });
+  }
+
+  it("an answer whose mark cannot be written is not accepted (the card stays pending)", async () => {
+    const owner = DOORS.Slack.owner, session = sessionOf("sess_out_nomark", owner);
+    durable.writable = false;
+    expect(m.approvals.nativeAnswerDecision(nativeAnswer("int_nomark", session.id, owner, "approve"))).toMatchObject({ status: "rejected" });
   });
 
   it("web chat, a crash before the settle hook's mark was saved: the continued turn's model call is refused, so nothing new can be proposed", async () => {
