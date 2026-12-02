@@ -65,6 +65,13 @@ describe("telling the owner once", () => {
     expect(sendText).toHaveBeenCalledWith(routed, block.text, expect.objectContaining({ itemKey: "brief-notice/shared-agent" }));
   });
 
+  it("gates the notice at the brief's nominal minute, not the late tick", async () => {
+    const gate = vi.fn(async () => ({ sent: true }) as never);
+    const block = (await briefBlock({ ownerAlone: alone, googleStatus: noGoogle }))!;
+    await tellOwnerOnce({ gate, door: "web", target: "o", inbox: vi.fn() } as never, block, { now: new Date("2026-09-08T06:20:30Z"), tz: "UTC" }, "morning-brief");
+    expect((gate.mock.calls[0] as unknown[])[0]).toMatchObject({ now: new Date("2026-09-08T06:00:00Z") });
+  });
+
   it("does not throw when the send fails", async () => {
     const gate = vi.fn(async () => { throw new Error("door down"); });
     const block = (await briefBlock({ ownerAlone: alone, googleStatus: noGoogle }))!;

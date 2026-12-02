@@ -14,6 +14,7 @@
 import type { InitiationOutcome } from "./initiation.js";
 import type { Routed } from "./delivery.js";
 import { sendText } from "./delivery-send.js";
+import { briefNominalTime } from "./recurrence.js";
 import { withTimeout } from "./timeout.js";
 
 /** A check that stalls (a cold mailbox cache, a slow database) must not hold the brief: it counts as unknown. */
@@ -58,7 +59,8 @@ export async function briefBlock(deps: {
   return null;
 }
 
-/** Send the notice through the gate (so once, and never into quiet hours). Never throws. */
+/** Send the notice through the gate (so once, and never into quiet hours). The gate sees the brief's
+ *  nominal minute, so a notice due inside quiet hours is dropped, not sent late. Never throws. */
 export async function tellOwnerOnce(
   routed: Pick<Routed, "gate" | "door" | "target" | "inbox">,
   block: BriefBlock,
@@ -68,7 +70,7 @@ export async function tellOwnerOnce(
   const itemKey = briefNoticeItemKey(block.key);
   try {
     return await routed.gate(
-      { cls: "scheduled", itemKey, now: at.now, tz: at.tz },
+      { cls: "scheduled", itemKey, now: briefNominalTime(at.now, at.tz), tz: at.tz },
       () => sendText(routed as Routed, block.text, { itemKey, title: "Briefs not sent" }),
     );
   } catch (e) {
