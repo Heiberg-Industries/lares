@@ -1,13 +1,12 @@
+import { redirects } from "./lib/old-addresses.mjs";
+
 /** @type {import('next').NextConfig} */
 export default {
   output: "standalone",
   reactStrictMode: true,
-  // The old outside-tool screens are gone; their addresses lead to the new pages.
+  // The Settings page moved most pages; every old address forwards to its new one (lib/old-addresses.mjs).
   async redirects() {
-    return [
-      { source: "/integrations/connect-outside-tool", destination: "/outside-tools/new", permanent: true },
-      { source: "/agents/:name/outside-tools", destination: "/outside-tools", permanent: true },
-    ];
+    return redirects();
   },
   experimental: { cpus: 1, serverActions: { bodySizeLimit: "3mb" } },
   outputFileTracingIncludes: {

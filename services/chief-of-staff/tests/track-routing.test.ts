@@ -6,7 +6,7 @@ import { getPool, closePool } from "@lares/agent-kit/db";
 import { quiet } from "./helpers/quiet-pool.js";
 import { ensureRouteTables, makeRouteStore, type RouteProposalInput } from "../lib/route-store.js";
 import { makeRouteClassifier as buildRouteClassifier, type RouteActivity, type OpenOpportunity } from "../lib/route-classify.js";
-import { TwentyRateLimitedError } from "../lib/twenty-client.js";
+import { CrmRateLimitedError } from "@lares/crm";
 import { SEND_UNGATED } from "../lib/initiation.js";
 import { makeRouteEngine, decideProposalMode, LOW_CONFIDENCE, type RouteProposal } from "../lib/route-engine.js";
 import {
@@ -847,7 +847,7 @@ describe("CRM rate limit", () => {
       "m-3": { subject: "3", text: "b", receivedAt: "2026-06-20T10:10:00.000Z" },
     },
   };
-  const limited = () => new TwentyRateLimitedError("Twenty GET /messages/m-2 -> 429", 1);
+  const limited = () => new CrmRateLimitedError("Twenty GET /messages/m-2 -> 429", 1);
   const decision = { home: "twenty", trackId: "ALPHA", stage: "NEW", action: "create", confidence: 0.8, reasoning: "x" };
 
   // A fake Twenty that honours the cursor like the real `createdAt[gt]` filter does.

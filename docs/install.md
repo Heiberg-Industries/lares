@@ -63,7 +63,7 @@ Nothing is built on your server, and you do not clone the code. Images are built
 by digest. A release is a small file that lists the digest of every image. It lives in the
 [`releases/`](https://github.com/Heiberg-Industries/lares/tree/main/releases) folder of this
 repository. A release is named by its full file name without `.json`, for example
-`2026-11-10-rc.14`: the date, then `rc.` and a number. Use the whole name; a short name such as
+`2026-12-02-rc.15`: the date, then `rc.` and a number. Use the whole name; a short name such as
 `rc.12` or the word `latest` is refused. Use rc.12 or a later one (see the note at the top).
 
 On the server, as root, download the one script and read it before you run it:
@@ -288,7 +288,7 @@ The exception is the first few seconds, while it creates the two ledgers. That s
 repeated and has no reset, so the command stops and says so. Nothing has been spent at that point;
 on a new server the fix is to wipe it and install again.
 
-**Create and start your first agent.** Create it on `/agents/new`, adopt it on its **Access** tab,
+**Create and start your first agent.** Create it on `/settings/personality/new`, adopt it on its **Access** tab,
 then start it on the server:
 
 ```bash

@@ -88,7 +88,7 @@ const connectionCallWith = (sessionToken: string, name: string, expectedDefiniti
     runAction('outside.connections.save', { sessionToken, name, expectedDefinitionHash, expectedAccessRevision, connections, ...extra }, ctx());
 const connectionApplyCall = (sessionToken: string, name: string, expectedDefinitionHash: string, expectedAccessRevision: number) =>
     runAction('outside.connections.apply', { sessionToken, name, expectedDefinitionHash, expectedAccessRevision }, ctx());
-function register(ceiling = 2, storage = true) {
+function register(ceiling = 2, storage = true, spendingKeys?: { retire: AnyMock }) {
     resetActions();
     // The application role may not read custody tables: only the custody store, over its own pool, answers.
     const appRole = new Proxy(pool, { get: (target, key) => key === 'query'
@@ -97,7 +97,7 @@ function register(ceiling = 2, storage = true) {
             : (target.query as any)(sql, ...rest)
         : Reflect.get(target, key).bind?.(target) ?? Reflect.get(target, key) }) as Pool;
     const custody = new OutsideCustodyStore(pool as never, Buffer.alloc(32, 7));
-    registerDefinitionActions({ designatedOwnerId: 'connection-owner', pool: appRole, outsideCustodyHeld: name => custody.heldConnections(name), agentsDir, retiredDir, secretsDir, providerKeys: new ProviderKeyFiles(secretsDir, { uid: process.getuid!(), gid: process.getgid!() }), ceiling: async () => ceiling, memory: () => 0, compose, backup,
+    registerDefinitionActions({ designatedOwnerId: 'connection-owner', pool: appRole, outsideCustodyHeld: name => custody.heldConnections(name), agentsDir, retiredDir, secretsDir, providerKeys: new ProviderKeyFiles(secretsDir, { uid: process.getuid!(), gid: process.getgid!() }), ceiling: async () => ceiling, memory: () => 0, compose, backup, spendingKeys: spendingKeys as never,
         roleInfo: (r) => ({ roleMd: readFileSync(join(repo, 'packages/agent-kit/templates', r, 'role.md'), 'utf8'), deployedTools: deployedToolsFor(join(repo, 'services', r)) }),
         storage: storage ? { prepareDelete: async (name) => ({ delete: async () => { await pool.query('DELETE FROM owned_memory WHERE agent=$1', [name]); } }) } : undefined,
     });
@@ -648,6 +648,47 @@ it('retirement preserves seeded owned/shared rows; deletion removes only owned m
     await create();
     await runAction('definition.retire', { name: 'bookkeeper' }, ctx());
     expect((await pool.query('SELECT retired_folder FROM agent_definitions')).rows[0].retired_folder).not.toBe(row.retired_folder);
+});
+it('deleting an agent switches off its spending keys for that incarnation first, and says when the gateway is still pending', async () => {
+    await create();
+    const incarnation = '55555555-5555-4555-8555-555555555555';
+    await pool.query(`INSERT INTO agent_resources(name,address,workflow_database,ownership,ownership_token,runtime_control_token,state,pending)
+        VALUES('bookkeeper','172.18.0.26','lares_retire_keys','owned',$1,$1,'ready',false)`, [incarnation]);
+    await pool.query("INSERT INTO owned_memory VALUES ('bookkeeper','mine')");
+    await runAction('definition.retire', { name: 'bookkeeper' }, ctx());
+    const seen: string[] = [];
+    const retire: AnyMock = vi.fn(async () => {
+        seen.push(`memory:${(await pool.query("SELECT 1 FROM owned_memory WHERE agent='bookkeeper'")).rows.length}`);
+        return { revoked: 2, gateway: { status: 'pending', remaining: 2 } };
+    });
+    register(2, true, { retire });
+    const result: any = await runAction('definition.delete', { name: 'bookkeeper', confirm: true }, ctx());
+    expect(retire).toHaveBeenCalledExactlyOnceWith('bookkeeper', incarnation);
+    expect(seen).toEqual(['memory:1']);
+    expect(result).toMatchObject({ name: 'bookkeeper', deleted: true });
+    expect(result.spendingKeys).toMatch(/2 spending key\(s\) switched off; 2 gateway clean-up item\(s\) still pending/);
+    expect((await pool.query("SELECT 1 FROM agent_definitions WHERE name='bookkeeper'")).rows).toEqual([]);
+    // The ledger cannot be written: the delete is refused and nothing is removed.
+    await create();
+    await pool.query(`INSERT INTO agent_resources(name,address,workflow_database,ownership,ownership_token,runtime_control_token,state,pending)
+        VALUES('bookkeeper','172.18.0.26','lares_retire_keys','owned',$1,$1,'ready',false) ON CONFLICT (name) DO NOTHING`, [incarnation]);
+    await pool.query("INSERT INTO owned_memory VALUES ('bookkeeper','mine')");
+    await runAction('definition.retire', { name: 'bookkeeper' }, ctx());
+    register(2, true, { retire: vi.fn(async () => { throw new Error('ledger unavailable'); }) });
+    await expect(runAction('definition.delete', { name: 'bookkeeper', confirm: true }, ctx())).rejects.toThrow('spending keys could not be switched off');
+    expect((await pool.query("SELECT 1 FROM owned_memory WHERE agent='bookkeeper'")).rows).toHaveLength(1);
+    expect((await pool.query("SELECT status FROM agent_definitions WHERE name='bookkeeper'")).rows).toEqual([{ status: 'retired' }]);
+});
+it('switches off spending keys on delete even when runtime control was cleared', async () => {
+    await create();
+    const incarnation = '66666666-6666-4666-8666-666666666666';
+    await pool.query(`INSERT INTO agent_resources(name,address,workflow_database,ownership,ownership_token,runtime_control_token,state,pending)
+        VALUES('bookkeeper','172.18.0.27','lares_retire_cleared','owned',$1,NULL,'ready',false)`, [incarnation]);
+    await runAction('definition.retire', { name: 'bookkeeper' }, ctx());
+    const retire: AnyMock = vi.fn(async () => ({ revoked: 1, gateway: { status: 'complete' } }));
+    register(2, true, { retire });
+    await runAction('definition.delete', { name: 'bookkeeper', confirm: true }, ctx());
+    expect(retire).toHaveBeenCalledExactlyOnceWith('bookkeeper', incarnation);
 });
 it('creates, saves and retires locally when optional Git backup is disabled', async () => {
     backup.commit.mockResolvedValue('disabled');

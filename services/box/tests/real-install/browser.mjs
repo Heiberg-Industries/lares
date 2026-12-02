@@ -35,7 +35,7 @@ const steps = {
     const NAME = "Vendor lookups";
     const shot = (name, width = 1280) => page.setViewportSize({ width, height: 900 })
       .then(() => page.screenshot({ path: `${settings.screenshotDir}/outside-${name}-${width}.png`, fullPage: true })).catch(() => {});
-    await page.goto(`${origin}/outside-tools`);
+    await page.goto(`${origin}/settings/connections/outside-tools`);
     // A retry finds the connector from an earlier attempt and carries on from its page.
     const existing = page.getByRole("link", { name: NAME });
     if (await existing.count()) {
@@ -67,7 +67,7 @@ const steps = {
     if ((await free.getAttribute("aria-checked")) !== "true") throw new Error("lookup-company does not run without asking on the connector page");
     console.log("the page shows the lookup runs without asking");
     await shot("connector"); await shot("connector", 390);
-    await page.goto(`${origin}/outside-tools`);
+    await page.goto(`${origin}/settings/connections/outside-tools`);
     await page.getByRole("link", { name: NAME }).first().waitFor({ timeout: 30_000 });
     await shot("directory"); await shot("directory", 390);
     await page.setViewportSize({ width: 1280, height: 900 });
@@ -86,22 +86,22 @@ const steps = {
     await reply.waitFor({ timeout: 240_000 });
   },
   async "create-agent"(page) {
-    await page.goto(`${origin}/agents/new`);
+    await page.goto(`${origin}/settings/personality/new`);
     await page.getByRole("radio", { name: "Chief of staff" }).check({ timeout: 30_000 });
     await page.getByRole("button", { name: "Continue →" }).click();
     await page.getByLabel("Permanent name").fill(settings.agent);
     await page.getByRole("button", { name: "Continue →" }).click();
     await page.getByRole("button", { name: "Create agent" }).click();
-    await page.waitForURL((url) => url.pathname !== "/agents/new", { timeout: STEP_MS });
+    await page.waitForURL((url) => url.pathname !== "/settings/personality/new", { timeout: STEP_MS });
   },
   async adopt(page) {
-    await page.goto(`${origin}/agents/${settings.agent}`);
+    await page.goto(`${origin}/settings/personality/${settings.agent}`);
     await page.getByRole("tab", { name: "Access" }).click({ timeout: 30_000 });
     await page.getByRole("button", { name: "Adopt under my identity" }).click();
     await page.getByText("Agent access saved.").waitFor({ timeout: 60_000 });
   },
   async "member-limit"(page) {
-    await page.goto(`${origin}/members`);
+    await page.goto(`${origin}/settings/members`);
     await page.locator('input[name="monthlyLimit"]').fill(settings.memberLimit, { timeout: 30_000 });
     await page.getByRole("button", { name: "Save first limit" }).click();
     await page.getByText("First monthly limit saved.").waitFor({ timeout: 60_000 });
@@ -144,7 +144,7 @@ const steps = {
     await page.getByRole("button", { name: "Send message" }).click();
     await page.locator(".lares-message-agent", { hasText: settings.afterUpdateReply }).first().waitFor({ timeout: STEP_MS });
     await page.getByText("The agent is still answering").waitFor({ state: "hidden", timeout: STEP_MS });
-    await page.goto(`${origin}/agents/${settings.agent}/edit`);
+    await page.goto(`${origin}/settings/personality/${settings.agent}/edit`);
     await page.getByText(settings.saveWarning).first().waitFor({ timeout: 30_000 });
     await page.getByLabel("Description").fill(settings.editedDescription);
     await page.getByRole("button", { name: "Save definition" }).click();
@@ -195,7 +195,7 @@ const DOOR_MS = 240_000;
 
 // Both doors have a "Bot token" field and a "Connect" button, so everything is found inside the door's own fieldset.
 async function doorGroup(page, kind) {
-  await page.goto(`${origin}/agents/${settings.agent}/edit`);
+  await page.goto(`${origin}/settings/personality/${settings.agent}/edit`);
   const group = page.getByRole("group", { name: DOOR_LABEL[kind], exact: true });
   await group.waitFor({ timeout: 60_000 });
   // The door's state is fetched after the page renders.
@@ -366,8 +366,8 @@ async function testBrief(page, kind) {
   console.log(`the ${DOOR_LABEL[kind]} test brief ended as: ${seen.final ?? `(still "${last}" after ${BRIEF_MS / 1000} seconds)`}`);
   save();
   // What the console's overview says about the agent's work afterwards.
-  await page.goto(`${origin}/agents`);
-  const cell = page.locator("li.lares-row", { has: page.locator(`a[href="/agents/${settings.agent}"]`) }).locator('.lares-row-control [data-slot="badge"]');
+  await page.goto(`${origin}/`);
+  const cell = page.locator("li.lares-row", { has: page.locator(`a[href="/settings/personality/${settings.agent}"]`) }).locator('.lares-row-control [data-slot="badge"]');
   seen.overview = (await cell.first().innerText({ timeout: 30_000 }).catch(() => "")).trim() || null;
   save();
 }

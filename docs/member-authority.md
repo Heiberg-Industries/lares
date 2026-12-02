@@ -65,18 +65,18 @@ The browser receives an opaque 256-bit session token. Its database hash, expiry,
 current active membership are checked in Node at every member entry point. Edge middleware
 checks mutation origins and offers navigation based on cookie syntax only; it cannot authorise
 a request. Old signed-email cookies are refused. Sign-out revokes the current server session;
-any active member can sign out all their own sessions from `/your-membership`. The designated
-owner can revoke invitations, remove another member or revoke their sessions in `/members`.
+any active member can sign out all their own sessions from `/settings/account`. The designated
+owner can revoke invitations, remove another member or revoke their sessions in `/settings/members`.
 Owner-only directory reads return same-organisation member and invitation metadata, with no
 provider credentials, token values or hashes.
 
 **The console has three levels: owner, admin and member (ADR-0030).** The owner is the active
 session whose stable member id equals `AGENT_OWNER_USER_ID` and whose current role is `owner`. An
-admin is an active member whose role is `admin`; the owner sets it per person in `/members`. An
+admin is an active member whose role is `admin`; the owner sets it per person in `/settings/members`. An
 admin may see the agents and use the shared screens, but may not create or edit an agent, open
 members and roles, backups or the general settings, or delete the installation's data. Every other member, including a different owner, a
 restricted member and a role the console does not know, has chat with the agents shared with
-them, their own accounts and their own `/your-membership` view. Giving a second member the owner
+them, their own accounts and their own `/settings/account` view. Giving a second member the owner
 role does not open the owner's screens. One function, `mayUse` in `services/console/lib/auth.ts`,
 decides; every page, server action and API names the level it needs. Removal or a role change
 takes effect on the next protected request. This is a staged admission boundary, not a claim that shared console,
@@ -125,7 +125,7 @@ database is no longer fresh, the command and callback refuse; do not hand-edit
 separately reviewed recovery procedure. `CONSOLE_ALLOWED_EMAILS` is not admission authority;
 existing installer settings may retain it until their separate configuration update.
 
-New members use owner-created invitations. `/members` returns the bearer link once; deliver
+New members use owner-created invitations. `/settings/members` returns the bearer link once; deliver
 it privately to the intended person. Anyone holding the link can bind their verified identity
 to the invited member, regardless of the record's contact email. The signed OAuth transaction
 binds provider, PKCE verifier, state, nonce, invitation and return path; changing callback query

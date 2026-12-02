@@ -50,7 +50,7 @@ import { ownerTz } from "../../lib/owner-clock.js";
 import { scheduleHours } from "../../lib/schedule-hours.js";
 import { configuredOwnerId, listAliases, listOrgDomains } from "../../lib/identity-client.js";
 import { ensureRouteTables, makeRouteStore, type RouteProposalInput } from "../../lib/route-store.js";
-import { makeRouteTwentyClient, makeRouteVaultClient } from "../../lib/route-twenty.js";
+import { makeRouteCrmClient, makeRouteVaultClient } from "../../lib/route-crm.js";
 import { makeRouteClassifier } from "../../lib/route-classify.js";
 import { makeRouteEngine, type RouteProposal, type ScanResult } from "../../lib/route-engine.js";
 import { gatewayComplete } from "../../lib/llm-complete.js";
@@ -517,7 +517,7 @@ export default defineSchedule({
         llm: (prompt) => gatewayComplete(prompt, { model: process.env["ROUTE_MODEL"], maxOutputTokens: 512 }),
       });
       const engine = makeRouteEngine({
-        twenty: makeRouteTwentyClient(),
+        twenty: makeRouteCrmClient(),
         vault: makeRouteVaultClient(ownerId),
         classifier: routeClassifier,
         store: routeStore,

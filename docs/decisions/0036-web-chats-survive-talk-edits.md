@@ -37,19 +37,25 @@ this record is that ruling.
    definition with only the talk parts removed (see rule 2). Web-chat conversations and their
    waiting approvals bind to the access fingerprint. Every other guard is unchanged: member, policy,
    use grants, note-area grants and their revisions, expiry, and agent ready.
+1a. **A revision counter for the access fingerprint.** Each agent keeps a counter that goes up only
+   when its access fingerprint changes, never on a talk-only save. A web-chat conversation binds to
+   the counter as well as to the fingerprint. So an edit that goes A to B to A moves the counter
+   twice, and a chat bound to the first A no longer matches, even though the fingerprint is the same
+   again. The counter is not the full fingerprint and is not moved by talk edits.
 2. **The remove-list.** The access fingerprint is computed with these parts removed, and nothing
    else: the display name; the description; the gender; the language; the duties file name; the
    schedules; the delivery settings; the duties text; and the personality text. Everything else
    stays in the access fingerprint, including the name, model, role, scope, channels, doors,
-   framework tools, grants, autonomy, skills, egress, persona, and outside tools (without the
-   run-without-asking switches). The list is written as things removed, so **a new part is "may
+   framework tools, grants, autonomy, skills, egress, persona, outside tools, and the
+   run-without-asking switches (`trusted` and `danger`). Turning one of those switches on or off
+   is a "may use" edit and ends the agent's open web chats. The list is written as things removed, so **a new part is "may
    use" by default** until someone adds it to the remove-list in a later record.
 3. **What keeps a web chat open.** A save that changes only parts on the remove-list keeps open
    web chats and their waiting approvals. A save that changes any part on the access fingerprint
    ends them, as ADR-0027 rule 6 does today.
 4. **What still ends a web chat.**
    - an edit to any "may use" part (notes it may read, permissions and their levels, outside tools,
-     skills, personal accounts, doors, role, the model);
+     the run-without-asking switches, skills, personal accounts, doors, role, the model);
    - a change to who may use the agent (the Access page) or a member's role;
    - a model change. Model reaching running conversations is a separate piece of work.
 5. **Old wording is accepted.** A surviving chat keeps the duties, personality and language it began
@@ -76,8 +82,9 @@ this record is that ruling.
 ## Attack ruled out
 
 A "may use" edit that widens what the agent can do still ends every open web chat. Every grant,
-level, skill, outside tool and door is in the access fingerprint. A new field is in by default and
-old rows fail closed. The warning on the page is never the guard.
+level, skill, outside tool, run-without-asking switch and door is in the access fingerprint, and an
+A to B to A edit is caught by the revision counter (rule 1a). A new field is in by default and old
+rows fail closed. The warning on the page is never the guard.
 
 ## Consequences
 
@@ -95,7 +102,7 @@ old rows fail closed. The warning on the page is never the guard.
 **Proof required before the change ships** (in the build ticket, not this record): a talk edit keeps
 the next message, a waiting note write, a waiting outside card, a note read and a model call working;
 a "may use" edit ends the chat for each kept part, and a note-area widening ends it too; an edit that
-goes A to B to A ends the chat; rows and captures from before the upgrade fail closed; a table test
+goes A to B to A ends the chat (rule 1a); a switch edit ends the chat; rows and captures from before the upgrade fail closed; a table test
 covers every field in the definition schema; and the migration runs on an empty database in the image
 probe.
 

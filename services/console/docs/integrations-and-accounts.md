@@ -1,8 +1,8 @@
 # Connections and accounts (console)
 
-The **Your accounts** page (`/your-accounts`) lets every admitted member connect, reconnect
+The **Your accounts** page (`/settings/your-accounts`) lets every admitted member connect, reconnect
 and disconnect their own personal Google or Microsoft work accounts. The installation-wide **Integrations** page
-(`/integrations`) remains owner-only. The owner's older mailbox list on **Your accounts** includes only the
+(`/settings/connections`) remains owner-only. The owner's older mailbox list on **Your accounts** includes only the
 configured owner principal's unassociated credentials, never other members' associated personal accounts.
 
 ## Personal Google consent

@@ -88,7 +88,7 @@ describe("the guards every page, action and route goes through", () => {
     expect(mocks.query).not.toHaveBeenCalled();
   });
   it("sends a refused person to Your membership with the mark that makes that page say why", () => {
-    expect(REFUSED_PAGE).toBe("/your-membership?refused=1");
+    expect(REFUSED_PAGE).toBe("/settings/account?refused=1");
   });
 });
 
@@ -123,8 +123,8 @@ describe("current database member and session admission", () => {
     expect(await actingAddress("owner")).toBeNull();
     expect(await actingAddress("admin")).toBeNull();
     await expect(requireAction("owner")).rejects.toThrow("owner admission required");
-    await expect(requirePage("owner")).rejects.toThrow("redirect:/your-membership");
-    await expect(requirePage("admin")).rejects.toThrow("redirect:/your-membership");
+    await expect(requirePage("owner")).rejects.toThrow("redirect:/settings/account");
+    await expect(requirePage("admin")).rejects.toThrow("redirect:/settings/account");
     expect(mocks.query).not.toHaveBeenCalled();
   });
   it("derives a non-owner audit address from an active member row without making it authority",async()=>{

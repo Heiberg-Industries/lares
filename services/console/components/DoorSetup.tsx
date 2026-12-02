@@ -151,6 +151,6 @@ export function DoorSetup(p:{name:string;display:string;description?:string;role
  {touchedPending&&<Button variant="outline" type="button" disabled={busy||unknown} onClick={()=>void run(()=>applyNow('Applying (restarts the agent, about a minute)…'))}>Apply connection changes (restarts agent)</Button>}
  {follows&&<Notice>{follows}</Notice>}
  {message&&<Notice tone="success">{message}</Notice>}{error&&<Notice error>{error}{unknown?' Some changes may already have taken effect. Reload and check before trying again.':''}</Notice>}
- {unknown&&<p><a href={`/agents/${encodeURIComponent(p.name)}/edit`}>Reload this agent’s current state</a> before trying again.</p>}
+ {unknown&&<p><a href={`/settings/personality/${encodeURIComponent(p.name)}/edit`}>Reload this agent’s current state</a> before trying again.</p>}
  </section>;
 }

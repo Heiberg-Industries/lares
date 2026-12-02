@@ -51,7 +51,7 @@ export async function signedInMember(): Promise<Member | null> {
   return sessionMember((await cookies()).get("lares_session")?.value);
 }
 /** Where someone is sent who opens a page above their level by its address. The page says why. */
-export const REFUSED_PAGE = "/your-membership?refused=1";
+export const REFUSED_PAGE = "/settings/account?refused=1";
 /** For a page. Signed out: to sign-in. Signed in below the level: to Your membership, which says
  * why. The page's data is never read for them. */
 export async function requirePage(level: ConsoleLevel): Promise<Member> {

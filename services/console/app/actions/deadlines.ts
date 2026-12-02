@@ -39,7 +39,7 @@ async function requireUser(): Promise<string> {
   return email;
 }
 
-/** The owner's calendar day, on the same clock `/deadlines` renders days-to-due with — never the
+/** The owner's calendar day, on the same clock `/settings/deadlines` renders days-to-due with — never the
  *  server's `now()`, which is how /128/204 got bitten before. */
 function ownerToday(): string {
   const clock = resolveConsoleOwnerClock(new Date(), { homeTz: homeTz() });
@@ -93,7 +93,7 @@ export async function saveLadderEnabled(input: { enabled: boolean }): Promise<Ac
      ON CONFLICT (owner) DO UPDATE SET ladder_enabled = EXCLUDED.ladder_enabled, updated_by = EXCLUDED.updated_by, updated_at = now()`,
     [owner, input.enabled, email],
   );
-  revalidatePath("/deadlines");
+  revalidatePath("/settings/deadlines");
   return { ok: true };
 }
 
@@ -124,7 +124,7 @@ export async function addDeadline(input: {
      VALUES ($1,$2,$3,$4,$5,$6,$7,'owner confirms',$8,$9,$10,$11)`,
     [owner, input.entity.trim(), input.title.trim(), input.source, input.dueDate, recurrence, input.consequence?.trim() || null, email, vac.vendor, vac.amount, vac.currency],
   );
-  revalidatePath("/deadlines");
+  revalidatePath("/settings/deadlines");
   return { ok: true };
 }
 
@@ -176,7 +176,7 @@ export async function mintStatutoryYear(input: { entity: string; fiscalYear: num
     );
     inserted += 1;
   }
-  revalidatePath("/deadlines");
+  revalidatePath("/settings/deadlines");
   return { ok: true, inserted, skipped, skippedPast };
 }
 
@@ -233,7 +233,7 @@ export async function markDone(input: { id: string; evidence: string }): Promise
       }
     }
     await client.query("COMMIT");
-    revalidatePath("/deadlines");
+    revalidatePath("/settings/deadlines");
     return { ok: true };
   } catch (err) {
     await client.query("ROLLBACK");
@@ -253,7 +253,7 @@ export async function dismiss(input: { id: string; reason: string }): Promise<Ac
     [input.id, owner, input.reason.trim()],
   );
   if ((rowCount ?? 0) === 0) return { ok: false, message: "That deadline is not open." };
-  revalidatePath("/deadlines");
+  revalidatePath("/settings/deadlines");
   return { ok: true };
 }
 
@@ -267,7 +267,7 @@ export async function resetRung(input: { id: string }): Promise<ActionResult> {
     [input.id, owner],
   );
   if ((rowCount ?? 0) === 0) return { ok: false, message: "Deadline not found." };
-  revalidatePath("/deadlines");
+  revalidatePath("/settings/deadlines");
   return { ok: true };
 }
 
@@ -292,7 +292,7 @@ export async function ignoreCandidate(input: { threadId: string; resolution: "ig
     [owner, input.threadId],
   );
   if ((rowCount ?? 0) === 0) return { ok: false, message: "Candidate not found." };
-  revalidatePath("/deadlines");
+  revalidatePath("/settings/deadlines");
   return { ok: true };
 }
 
@@ -331,6 +331,6 @@ export async function addFromCandidate(input: {
     `UPDATE deadline_candidates SET resolution = 'added' WHERE owner = $1 AND thread_id = $2`,
     [owner, input.threadId],
   );
-  revalidatePath("/deadlines");
+  revalidatePath("/settings/deadlines");
   return { ok: true };
 }

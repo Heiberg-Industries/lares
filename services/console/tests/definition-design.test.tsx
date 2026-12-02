@@ -98,5 +98,5 @@ it("keeps edited values until navigation is explicitly discarded", async () => {
   await userEvent.click(
     screen.getByRole("button", { name: "Discard changes and leave" }),
   );
-  expect(calls.push).toHaveBeenCalledWith("/agents");
+  expect(calls.push).toHaveBeenCalledWith("/settings/personality");
 });

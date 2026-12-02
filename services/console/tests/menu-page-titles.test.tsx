@@ -4,7 +4,8 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it, vi } from "vitest";
 vi.mock("next/navigation", () => ({ usePathname: () => "/" }));
 vi.mock("next/link", () => ({ default: () => null }));
-import { MEMBERSHIP, OWNER_MENU } from "../components/Nav";
+import { MAIN_MENU, SETTINGS_MENU, type MenuPage } from "../components/Nav";
+import { ACTIVITY_TABS } from "../components/ActivityTabs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const TITLE = /<PageHeader\s[^>]*?\btitle="([^"]+)"/;
@@ -27,9 +28,21 @@ function pageTitle(href: string): string | null {
 /** Pages whose title does not say what the menu says yet, with the title they show today. The slices that
     restyle these pages rename them and delete their line. Nothing may be added here. */
 const NOT_YET: Record<string, string> = {
+  // Personality lists the agents when there is more than one; Connections opens today's Integrations page.
+  "/settings/personality": "Agents",
+  "/settings/connections": "Integrations",
 };
 
-const pages = [...OWNER_MENU.flatMap((group) => group.pages), MEMBERSHIP];
+/** Activity opens on its first tab; each tab is a page with its own title, checked below. */
+const FORWARDS = ["/activity"];
+const pages = [...MAIN_MENU, ...SETTINGS_MENU.flatMap((group) => group.items).filter((item): item is MenuPage => "href" in item)]
+  .filter((page) => !FORWARDS.includes(page.href));
+
+describe("each Activity tab is titled with its tab words", () => {
+  it("matches", () => {
+    for (const tab of ACTIVITY_TABS) expect(pageTitle(tab.href), tab.href).toBe(tab.label);
+  });
+});
 
 describe("each menu page is titled with its menu words", () => {
   it("finds a title on every menu page", () => {

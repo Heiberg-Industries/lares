@@ -22,7 +22,7 @@ import { driveAnswer } from './helpers/answer-check.js';
 import { eveSession } from '../../../packages/agent-kit/tests/helpers/eve-session.js';
 import { runDynamic, type MemoStore } from '../../../packages/agent-kit/tests/helpers/eve-dynamic.js';
 import { assertApproval, catalogueApprovalRequest, catalogueApprovalResponse, guardCatalogueExecution, humanTurnRefusal, runApprovedTwentyTrackOnce } from '../lib/approvals.js';
-import { TwentyTracksHome } from '../lib/twenty-tracks.js';
+import { TwentyTracksHome } from '../../../packages/crm/src/twenty/tracks.js';
 
 const inc='11111111-1111-4111-8111-111111111111';
 const env={LARES_AGENT_NAME:'helper',LARES_AGENT_INCARNATION:inc,AGENT_OWNER_USER_ID:'member-a'};

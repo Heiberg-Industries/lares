@@ -22,21 +22,27 @@ const REGENERATE = "Run `pnpm -C services/console run actions:inventory`, read t
  * either direction. Anything new that is not placed here fails too: the default is owner, and opening
  * something to an admin or a member is a line somebody adds here and the owner can read.
  */
-/** A member is exactly as before this change: Chat, Your accounts, Your membership. */
-const MEMBER_PAGES = ["/chat", "/chat/[name]", "/your-accounts", "/your-membership"];
+/** A member is exactly as before the Settings page: Chat, Your accounts, Account. (Settings itself opens on one of them.) */
+const MEMBER_PAGES = ["/chat", "/chat/[name]", "/settings", "/settings/your-accounts", "/settings/account"];
 /** An admin may also open these. */
 const ADMIN_PAGES = [
-  "/", "/reviews",
-  "/agents", "/agents/[name]", "/writing-style",
-  "/integrations", "/integrations/[id]", "/outside-tools", "/outside-tools/[id]", "/outside-tools/new",
-  "/deadlines", "/meetings", "/saved-preferences",
-  "/permission-checks", "/alerts",
-  "/quiet-hours-and-delivery", "/alert-routing", "/alert-routing/catalogue",
+  "/", "/reviews", "/activity",
+  "/settings/profile",
+  "/settings/personality", "/settings/personality/[name]", "/settings/writing-style", "/settings/memory",
+  "/settings/connections", "/settings/connections/[id]",
+  "/settings/connections/outside-tools", "/settings/connections/outside-tools/[id]", "/settings/connections/outside-tools/new",
+  "/settings/deadlines", "/settings/meetings",
+  "/activity/permission-checks", "/activity/alerts",
+  "/settings/business-data-and-crm",
+  "/settings/quiet-hours-and-delivery", "/settings/alert-routing", "/settings/alert-routing/catalogue",
 ];
-/** Only the owner: members and roles, backups, the installation's general settings. And creating or editing an
+/** Only the owner: members and roles, backups, the installation's general settings, models and keys, updates. And creating or editing an
  * agent: the keeper saves whatever the console sends, so until it checks for itself an admin could use the form to
  * give an agent more access or to speak to it as the owner (see OWNER_ACTIONS). An admin sees agents, not the form. */
-const OWNER_PAGES = ["/backups", "/general", "/members", "/agents/new", "/agents/[name]/edit"];
+const OWNER_PAGES = [
+  "/settings/backups", "/settings/general", "/settings/members", "/settings/models-and-keys", "/settings/updates",
+  "/settings/personality/new", "/settings/personality/[name]/edit",
+];
 
 /** Actions any signed-in member may call. Each acts on the caller's own things only. Unchanged by the admin role. */
 const MEMBER_ACTIONS = [
@@ -204,7 +210,7 @@ describe("console action inventory", () => {
   });
 
   it("keeps Members, Backups and General away from an admin, and everything but chat, accounts and membership away from a member", () => {
-    for (const id of ["/members", "/backups", "/general"]) expect(pages.find(p => p.id === id)?.see, id).toBe("owner");
+    for (const id of ["/settings/members", "/settings/backups", "/settings/general"]) expect(pages.find(p => p.id === id)?.see, id).toBe("owner");
     for (const page of pages) if (!MEMBER_PAGES.includes(page.id) && !(page.id in overrides.publicByDesign)) expect(["admin", "owner"], `${page.id} is open to a member`).toContain(page.see);
   });
 
@@ -267,7 +273,7 @@ describe("console action inventory", () => {
   it("marks where a page or action an admin or member passes holds something stricter inside", () => {
     // Not a gate by itself: it says where to look. The owner-only parts on admin pages are hidden by the page and refused by the action.
     const withOwnerParts = rows.filter(r => r.ownerExtras).map(r => r.id).sort();
-    expect(withOwnerParts).toEqual(["/agents/[name]", "/integrations/[id]", "/outside-tools/[id]", "/reviews", "/sign-in", "/your-accounts", "GET /api/auth/[...route]", "accounts.removeAccount",
+    expect(withOwnerParts).toEqual(["/reviews", "/settings/connections/[id]", "/settings/connections/outside-tools/[id]", "/settings/personality", "/settings/personality/[name]", "/settings/your-accounts", "/sign-in", "GET /api/auth/[...route]", "accounts.removeAccount",
       "outside-connect.connectSetTools"].sort()); // an admin sets tools; a new run-without-asking switch inside the same save is refused
     // An agent's picture: an admin sees every agent's; a member only an agent they may chat with, checked inside.
     expect(rows.filter(r => r.adminExtras).map(r => r.id)).toEqual(["GET /api/agents/[name]/avatar"]);
@@ -334,7 +340,7 @@ describe("the guards the inventory relies on really refuse a person below the le
         await expect(requirePage(level)).resolves.toMatchObject({ id: person.id });
         await expect(requireAction(level)).resolves.toMatchObject({ id: person.id });
       } else {
-        await expect(requirePage(level)).rejects.toThrow("redirect:/your-membership?refused=1");
+        await expect(requirePage(level)).rejects.toThrow("redirect:/settings/account?refused=1");
         await expect(requireAction(level)).rejects.toThrow(`${level} admission required`);
       }
       // nullable: actingAddress returns the person's own address or null

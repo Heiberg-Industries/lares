@@ -21,8 +21,7 @@
 import { defineTool } from "eve/tools";
 import { z } from "zod";
 
-import { twentyGet, twentyPatch, TwentyNotFoundError } from "../lib/twenty-client.js";
-import { commStateSchema } from "../lib/twenty-enums.js";
+import { connectedCrm, commStateSchema } from "@lares/crm";
 import { assertApproval } from "../lib/approvals.js";
 import { approvalFor } from "../lib/board.js";
 
@@ -44,22 +43,8 @@ export default defineTool({
     await assertApproval(ctx, "twenty_comm_state", input);
     const { recordId, state, expectedPrevious } = input;
 
-    let body: { data?: { person?: any } };
-    try {
-      body = await twentyGet<{ data?: { person?: any } }>(`/people/${recordId}`);
-    } catch (err) {
-      if (err instanceof TwentyNotFoundError) return { ok: false, reason: "not_found" } as const;
-      throw err;
-    }
-    const person = body?.data?.person;
-    if (!person) return { ok: false, reason: "not_found" } as const;
-
-    if (expectedPrevious !== undefined) {
-      const current = (person.commState ?? null) as string | null;
-      if (current !== expectedPrevious) return { ok: true, skipped: true, reason: "rep_edit_detected" } as const;
-    }
-
-    await twentyPatch(`/people/${recordId}`, { commState: state });
-    return { ok: true } as const;
+    const outreach = connectedCrm().extras.outreachState;
+    if (!outreach) return { ok: false, reason: "not_supported" } as const;
+    return outreach.set(recordId, state, expectedPrevious);
   },
 });

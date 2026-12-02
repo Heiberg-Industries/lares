@@ -118,5 +118,5 @@ it("requires the exact name before permanent deletion", async () => {
       confirm: true,
     }),
   );
-  expect(mocks.push).toHaveBeenCalledWith("/agents");
+  expect(mocks.push).toHaveBeenCalledWith("/settings/personality");
 });

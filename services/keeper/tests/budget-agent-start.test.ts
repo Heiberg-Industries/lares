@@ -10,6 +10,7 @@ import {platformTestJournalLock,testJournalUid} from './helpers/financial-journa
 import {resetActions,runAction} from '../lib/actions.js';
 import {auditor} from '../lib/audit.js';
 import {provisionBudgetAccounts} from '../lib/budget-account-provisioning.js';
+import {NativeCustodyBusy} from '../lib/budget-native-custody.js';
 import {readAgentStartStatus,registerBudgetAgentStartActions,type AgentStartStatus} from '../lib/budget-agent-start.js';
 import {HostFinancialJournal} from '../lib/financial-journal.js';
 import {prepareFinancialCustody} from '../lib/financial-continuity.js';
@@ -148,6 +149,12 @@ it('sees access, the account and the binding once they exist',async()=>{
     .toEqual([['lares-brain',true],['lares-gate',null],['lares-writer',false]]);
   expect((await read(undefined)).bindings.map(row=>row.active)).toEqual([null,null,null]);
   expect((await readAgentStartStatus(financial,{agent},owner,async()=>{throw new Error('custody unavailable');})).bindings.map(row=>row.active)).toEqual([null,null,null]);
+  // A busy store is told apart from a fault: only the busy one sets the flag.
+  const busy=await readAgentStartStatus(financial,{agent},owner,async()=>{throw new NativeCustodyBusy();});
+  expect(busy.bindings.map(row=>row.active)).toEqual([null,null,null]);
+  expect(busy.keyStoreBusy).toBe(true);
+  expect((await read(undefined)).keyStoreBusy).toBeUndefined();
+  expect((await readAgentStartStatus(financial,{agent},owner,async()=>{throw new Error('custody unavailable');})).keyStoreBusy).toBeUndefined();
   // A limit is part of the account once it exists: the default must not touch it.
   await expect(runAction('budget.apply-default-member-limit',{memberId:owner,monthlyLimit:'99'},context(),{host:true})).resolves.toEqual({saved:false});
   expect(await limitOf(owner)).toBe('15');

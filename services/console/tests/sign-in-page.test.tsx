@@ -28,7 +28,7 @@ describe("sign-in page", () => {
     expect(html).toContain("Sign-in does not connect your mailbox or calendar.");
   });
   it("keeps a safe return path and refuses external or auth paths", async () => {
-    expect(await render({ next: "/agents?tab=1" })).toContain("next=%2Fagents%3Ftab%3D1");
+    expect(await render({ next: "/settings/personality?tab=1" })).toContain("next=%2Fsettings%2Fpersonality%3Ftab%3D1");
     for (const next of ["https://attacker.test", "//attacker.test", "/api/auth/logout", "/%09/attacker.test"]) {
       const html = await render({ next }); expect(html).not.toContain("next=https");
     }
@@ -39,9 +39,9 @@ describe("sign-in page", () => {
   });
   it("rechecks Node admission before redirecting an existing member", async () => {
     mocks.member.mockResolvedValue({ id: "second" });
-    await expect(render({ next: "/agents" })).rejects.toThrow("redirect:/your-membership");
+    await expect(render({ next: "/settings/personality" })).rejects.toThrow("redirect:/settings/account");
     mocks.member.mockResolvedValue({ id: "private-owner-record-id", role: "owner", status: "active" });
-    await expect(render({ next: "/agents" })).rejects.toThrow("redirect:/agents");
+    await expect(render({ next: "/settings/personality" })).rejects.toThrow("redirect:/settings/personality");
     await expect(render({ next: "https://attacker.test" })).rejects.toThrow("redirect:/");
   });
   it("shows only the verified tuple and public installation origin, never internal owner or organisation ids", async () => {

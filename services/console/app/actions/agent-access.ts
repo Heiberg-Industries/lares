@@ -14,7 +14,7 @@ function failure(error:unknown):AccessResult {
 export async function adoptAgent(_previous:AccessResult,form:FormData):Promise<AccessResult> {
   const actor=await requireAction('owner'),agentName=text(form,'agentName'),expectedDefinitionHash=text(form,'definitionHash');
   if(!agentName||!expectedDefinitionHash)return {error:'Reload the current agent definition before adopting.'};
-  try {await agentAccess.adoptAgent(actor.id,{agentName,expectedDefinitionHash},{designatedOwnerMemberId:process.env.AGENT_OWNER_USER_ID?.trim()??'',sessionToken:(await cookies()).get('lares_session')?.value??''});revalidatePath(`/agents/${agentName}`);return {saved:true};}
+  try {await agentAccess.adoptAgent(actor.id,{agentName,expectedDefinitionHash},{designatedOwnerMemberId:process.env.AGENT_OWNER_USER_ID?.trim()??'',sessionToken:(await cookies()).get('lares_session')?.value??''});revalidatePath(`/settings/personality/${agentName}`);return {saved:true};}
   catch(error){return failure(error);}
 }
 export async function saveAgentAccess(_previous:AccessResult,form:FormData):Promise<AccessResult> {
@@ -30,6 +30,6 @@ export async function saveAgentAccess(_previous:AccessResult,form:FormData):Prom
   const grants=[...(use==='organisation'?[{principal:{kind:'organisation' as const,id:actor.organisationId},permission:'use' as const}]:use==='named'?readers.map(value=>({principal:{kind:'member' as const,id:value as string},permission:'use' as const})):[]),...editors.map(value=>({principal:{kind:'member' as const,id:value as string},permission:'edit' as const}))].map(g=>({...g,expiresAt:expiresAt?.toISOString()??null}));
   const parsed=agentAccessUpdateSchema.safeParse({agentName,expectedRevision:Number(rawRevision),grants});
   if(!parsed.success)return {error:'Check the members, access revision and expiry.'};
-  try {await agentAccess.updateAgentAccess(actor.id,parsed.data,{sessionToken:(await cookies()).get('lares_session')?.value??''});revalidatePath(`/agents/${agentName}`);return {saved:true};}
+  try {await agentAccess.updateAgentAccess(actor.id,parsed.data,{sessionToken:(await cookies()).get('lares_session')?.value??''});revalidatePath(`/settings/personality/${agentName}`);return {saved:true};}
   catch(error){return failure(error);}
 }

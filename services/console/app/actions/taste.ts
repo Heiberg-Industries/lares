@@ -216,7 +216,7 @@ export async function commitTakeout(input: { lists: UploadedList[] }): Promise<C
     results.push({ ...applied, geocoded, approximate, unresolved });
   }
 
-  revalidatePath("/saved-preferences");
+  revalidatePath("/settings/memory");
   return results;
 }
 
@@ -273,7 +273,7 @@ export async function commitPaste(input: {
       : [{ type: PASTE_TYPE[domain], name, items }];
 
   const result = writeEntries(entries);
-  revalidatePath("/saved-preferences");
+  revalidatePath("/settings/memory");
   return result;
 }
 
@@ -318,14 +318,14 @@ export async function setListCountry(input: { listName: string; country: string 
     changed++;
   }
 
-  revalidatePath("/saved-preferences");
+  revalidatePath("/settings/memory");
   return { listName, changed, alreadySet };
 }
 
 export async function removeEntry(input: { domain: string; file: string }): Promise<void> {
   await requireUser();
   deleteEntry(assertDomain(input.domain), input.file);
-  revalidatePath("/saved-preferences");
+  revalidatePath("/settings/memory");
 }
 
 export interface PinRepairRow {
@@ -446,7 +446,7 @@ export async function repairContradictedPins(input?: { dryRun?: boolean }): Prom
       `${exact} re-matched exactly, ${kept} left untouched, ${searches} searches`,
   );
 
-  if (!dryRun) revalidatePath("/saved-preferences");
+  if (!dryRun) revalidatePath("/settings/memory");
   return { found: suspects.length, exact, kept, searches, rows };
 }
 
@@ -501,6 +501,6 @@ export async function deriveMissingPlaceNames(): Promise<PlaceNameBackfill> {
   }
 
   console.log(`[taste] place names derived: ${named} named, ${alreadyNamed} already, ${noPin} without a pin`);
-  revalidatePath("/saved-preferences");
+  revalidatePath("/settings/memory");
   return { named, alreadyNamed, noPin };
 }

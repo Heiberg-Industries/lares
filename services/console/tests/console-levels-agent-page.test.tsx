@@ -37,7 +37,7 @@ vi.mock("../components/AgentAccess", () => ({ AgentAccess: (p: { access: unknown
 vi.mock("../components/AgentProviderKey", () => ({ AgentProviderKey: () => <div>Key for this agent</div> }));
 vi.mock("../components/AgentMailbox", () => ({ AgentMailbox: () => null }));
 
-import AgentPage from "../app/agents/[name]/page";
+import AgentPage from "../app/settings/personality/[name]/page";
 const show = async () => render(await AgentPage({ params: Promise.resolve({ name: "example" }) }));
 const as = (id: string, role: string) => { m.person = { ...m.person, id, role }; };
 
@@ -72,6 +72,6 @@ it("shows an admin the agent without sharing or the model key, and reads neither
 });
 it("sends a member away before anything is read", async () => {
   as("member-1", "member");
-  await expect(AgentPage({ params: Promise.resolve({ name: "example" }) })).rejects.toThrow("redirect:/your-membership?refused=1");
+  await expect(AgentPage({ params: Promise.resolve({ name: "example" }) })).rejects.toThrow("redirect:/settings/account?refused=1");
   expect(m.access).not.toHaveBeenCalled();
 });
