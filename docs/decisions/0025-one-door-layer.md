@@ -343,3 +343,7 @@ console's `claimAnswer`.
 - ADR-0022 — web chat first; what the console's identity claim is worth.
 - ADR-0023 — members, owners, and who may answer a card in a private conversation.
 - [Adding a door](../adding-a-door.md) — the contributor guide for this record.
+
+## Amendment 2 Dec 2026 — others may start a turn in a shared room
+
+ADR-0037 lets a person who is not on the allow-list start a turn by mentioning the agent in a shared room (never in a direct message, never a bot). The room id and name travel with the verified sender identity, as "private or shared" does. Room switches and the "someone else spoke" mark live in a Keeper table. The placement rule in ADR-0037 is the one place that decides what a room may use.
