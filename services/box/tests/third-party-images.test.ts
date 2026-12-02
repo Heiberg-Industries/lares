@@ -43,8 +43,9 @@ describe("third-party-images.json", () => {
     const HISTORIC = new Set(["maintenance-fence-image.probe.py"]);
     const literal = /docker\.io\/pgvector\/pgvector@sha256:[a-f0-9]{64}/g;
     const drift: string[] = [];
-    for (const name of readdirSync(KEEPER_TESTS)) {
-      if (HISTORIC.has(name)) continue;
+    for (const entry of readdirSync(KEEPER_TESTS, { withFileTypes: true })) {
+      if (!entry.isFile() || HISTORIC.has(entry.name)) continue;
+      const name = entry.name;
       const text = readFileSync(join(KEEPER_TESTS, name), "utf8");
       for (const found of text.match(literal) ?? []) if (found !== db) drift.push(`${name}: ${found}`);
     }
