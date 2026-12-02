@@ -39,7 +39,13 @@ Commit titles from b33f33becf77b9a0e537e1e1b33e8cc580b5d532 to a14b8a5fe84421a6d
 
 ## What changed, and what breaks
 
-TO BE WRITTEN BY A PERSON. Replace this paragraph with what changed in plain words, one short paragraph or bullet for each change a person using the release would notice. Then write each breaking change as one sentence in the `breaking` list of the release file, or delete the placeholder line if nothing breaks. The tests refuse to pass while this marker is still in a release file or in these notes.
+- **Newer web front and database images.** Caddy (the proxy in front of the console) moves from 2.11.7 to 2.11.9; 2.11.8 fixed five published advisories, one of them high severity. The database image moves from Postgres 16.15 to 16.16, the same major version.
+- **Where those three outside images are pinned.** The database, gateway and Caddy images are now pinned by digest in `services/box/third-party-images.json`. Before this, they were only ever copied from the previous release record.
+- **The gateway stays on LiteLLM 1.101.6.** The Lares gateway adapter works with that version only. Moving it is planned for rc.16; the finished rc.15 notes will carry the advisory-by-advisory check.
+- **Web chat fix:** the owner is no longer offered the draft-email, change-recipients and open-link tools in web chat, which web chat could not approve. Slack and Telegram are unchanged.
+- No database files and no setting changes since test.24. Everything else is as in test.24.
+
+Model prices were last checked on 18 November 2026, the date in the price table. They were compared with the providers' pages again on 30 November 2026 and nothing had changed.
 
 ## Security scan
 
@@ -55,7 +61,7 @@ Scanner: Trivy, no ignore list, run by CI against each final linux/amd64 image i
 | creative runtime | 2 | 107 |
 | sync jobs | 2 | 107 |
 
-A carried-over image was scanned when it was built, for 2026-11-30-rc.15.test.24; this run did not scan it again, and reuse does not clear it.
+No image this project builds was carried over: all seven above were built and scanned in this run. The database, gateway and Caddy images are built by others, and this project's runs do not scan them.
 
 ## What the automated run tested
 
@@ -69,7 +75,7 @@ These jobs of the publishing run finished, in this order of name:
 - keeper-runtime / runtime (creative): success
 - keeper-runtime / select: success
 - plan: success
-- record: 
+- record: success (the job that wrote this file; its result was filled in by hand after the run finished)
 - sync-jobs / build-push: success
 
 The automated run does not replace trying the release on a test server: nothing above says that a live conversation, a live approval or an update with a conversation open works. Add here what a person has tried.

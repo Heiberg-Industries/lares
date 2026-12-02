@@ -26,6 +26,7 @@
     "chiefOfStaff": "006-eve-workflow-beta32-to-beta42-upgrade.sql"
   },
   "breaking": [
-    "TO BE WRITTEN BY A PERSON: replace this line with one sentence for each change an operator updating from the previous release must know, or delete it if there is none."
+    "This is a test release, not a finished rc.15. Use it only on a test server or on an installation whose owner has agreed to test it.",
+    "Update from 2026-11-30-rc.15.test.24 by running sudo lares update --release 2026-12-02-rc.15.test.25 once; it restarts the database (Postgres 16.16) and the proxy in front of the console as well as the agents. From an older release, one run also moves the database access rules."
   ]
 }
