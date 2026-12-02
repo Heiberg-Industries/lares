@@ -17,7 +17,7 @@ import { existsSync } from "node:fs";
 import { storeRoot } from "@lares/agent-kit/notes-store";
 
 import { googleConnectionStatus } from "./google.js";
-import { allowedSlackUserIds } from "@lares/agent-kit/principals";
+import { allowedPrincipalIds, allowedSlackUserIds } from "@lares/agent-kit/principals";
 import { withTimeout } from "./timeout.js";
 
 export type ConnectionKey = "google" | "crm" | "notion" | "vault" | "atlas" | "slack";
@@ -95,11 +95,11 @@ export function sharedRoomContactsLine(probes: Pick<ConnectionProbes, "env" | "f
 }
 
 /** The chat doors this installation talks through, worked out from its own state: web chat is always
- *  there, Slack when people are allowed on it, Telegram when an owner id is set for it. */
+ *  there, Slack when people are allowed on it, Telegram when the channel's own allow-list parser finds an id (so ",," counts as none). */
 export function connectedDoors(state: Pick<ConnectionState, "slack">, env: NodeJS.ProcessEnv = process.env): string[] {
   return [
     ...(state.slack === true ? ["Slack"] : []),
-    ...(env["TELEGRAM_PRINCIPAL_ID"]?.trim() ? ["Telegram"] : []),
+    ...(allowedPrincipalIds("telegram", env).length > 0 ? ["Telegram"] : []),
     "web chat",
   ];
 }

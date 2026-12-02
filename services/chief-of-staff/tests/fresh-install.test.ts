@@ -99,6 +99,7 @@ describe("what is connected", () => {
     expect(text).not.toContain("Telegram");
     const both = connectionsMarkdown(slackOnly, connectedDoors(slackOnly, { TELEGRAM_PRINCIPAL_ID: "1" }));
     expect(both).toContain("Slack, Telegram and web chat are how I talk");
+    expect(connectedDoors(slackOnly, { TELEGRAM_PRINCIPAL_ID: ",," })).not.toContain("Telegram");
     const fresh = await readConnections(none);
     expect(connectionsMarkdown(fresh, connectedDoors(fresh, {}))).toContain("Web chat is how I talk");
   });
