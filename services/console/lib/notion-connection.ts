@@ -45,10 +45,15 @@ export function isSwitching(status: CredentialStatus): boolean {
     status.phase === "applying" || status.phase === "disconnecting" || status.phase === "rolling-back";
 }
 
-/** The last switch failed and the previous key was put back: the keeper keeps that run's rollback
- *  list until the next switch starts. */
+/** The last switch failed and the previous key was put back. The keeper keeps that run's rollback
+ *  list until the next switch starts, so the list alone is not enough: it counts only while the key in
+ *  use is still the one the rollback put back. If the active key is a different one, the failure is
+ *  old and is not the current outcome. */
 export function switchWasUndone(status: CredentialStatus): boolean {
-  return !isSwitching(status) && status.rollback.length > 0;
+  return !isSwitching(status) && status.rollback.length > 0
+    // A rolled-back grant for an agent with no installation binding records no revision for it (its mount
+    // was removed), so a null entry belongs to the same undone switch.
+    && status.rollback.every((p) => p.revision === null || p.revision === status.activeRevision);
 }
 
 /** Step 1 is done: a key is in use and nothing is half-way. */
