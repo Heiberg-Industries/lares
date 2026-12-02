@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from "vitest";
-import { briefBlock, tellOwnerOnce, briefNoticeItemKey } from "../lib/brief-notice.js";
+import { briefBlock, tellOwnerOnce, briefNoticeItemKey, BRIEF_CHECK_TIMEOUT_MS } from "../lib/brief-notice.js";
 import { briefSlotIn } from "../lib/recurrence.js";
 
 vi.mock("../lib/delivery-send.js", () => ({ sendText: vi.fn(async () => undefined) }));
@@ -40,6 +40,18 @@ describe("what stops a scheduled brief", () => {
   it("never silences a brief because a check itself failed", async () => {
     const boom = () => Promise.reject(new Error("db down"));
     expect(await briefBlock({ ownerAlone: boom, googleStatus: boom })).toBeNull();
+  });
+
+  it("does not wait on a check that stalls: it counts as unknown and the brief goes on", async () => {
+    vi.useFakeTimers();
+    try {
+      const stall = () => new Promise<never>(() => undefined);
+      const p = briefBlock({ ownerAlone: alone, googleStatus: stall });
+      await vi.advanceTimersByTimeAsync(BRIEF_CHECK_TIMEOUT_MS + 1);
+      expect(await p).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

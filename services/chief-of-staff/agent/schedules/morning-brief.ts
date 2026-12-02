@@ -819,8 +819,9 @@ async function briefPass(mode: PassMode, c: PassContext): Promise<TestPassResult
     });
     if (blocked) {
       console.log(`morning-brief: not sending (${blocked.key}) — telling the owner once`);
-      await tellOwnerOnce(routed, blocked, { now, tz }, "morning-brief");
-      await recordSchedulePass(pool, HEARTBEAT_KEY);
+      const told = await tellOwnerOnce(routed, blocked, { now, tz }, "morning-brief");
+      // A notice whose send threw is a failed delivery, not a completed pass: leave the heartbeat unstamped.
+      if (told !== null) await recordSchedulePass(pool, HEARTBEAT_KEY);
       return;
     }
   }

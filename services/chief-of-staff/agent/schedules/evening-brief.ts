@@ -301,8 +301,9 @@ export default defineSchedule({
         });
         if (blocked) {
           console.log(`evening-brief: not sending (${blocked.key}) — telling the owner once`);
-          await tellOwnerOnce(routed, blocked, { now, tz }, "evening-brief");
-          await recordSchedulePass(pool, HEARTBEAT_KEY);
+          const told = await tellOwnerOnce(routed, blocked, { now, tz }, "evening-brief");
+          // A notice whose send threw is a failed delivery, not a completed pass: leave the heartbeat unstamped.
+          if (told !== null) await recordSchedulePass(pool, HEARTBEAT_KEY);
           return;
         }
       }

@@ -14,6 +14,10 @@
 import type { InitiationOutcome } from "./initiation.js";
 import type { Routed } from "./delivery.js";
 import { sendText } from "./delivery-send.js";
+import { withTimeout } from "./timeout.js";
+
+/** A check that stalls (a cold mailbox cache, a slow database) must not hold the brief: it counts as unknown. */
+export const BRIEF_CHECK_TIMEOUT_MS = 10_000;
 
 export type BriefBlockKey = "shared-agent" | "no-google";
 export interface BriefBlock { key: BriefBlockKey; text: string }
@@ -42,12 +46,12 @@ export async function briefBlock(deps: {
   googleStatus: () => Promise<"connected" | "none" | "unknown">;
 }): Promise<BriefBlock | null> {
   try {
-    if (!(await deps.ownerAlone())) return { key: "shared-agent", text: TEXT["shared-agent"] };
+    if (!(await withTimeout(deps.ownerAlone(), BRIEF_CHECK_TIMEOUT_MS, "brief-notice: shared-agent check"))) return { key: "shared-agent", text: TEXT["shared-agent"] };
   } catch (e) {
     console.warn("brief-notice: could not check whether this agent is shared — treating it as not shared", e);
   }
   try {
-    if ((await deps.googleStatus()) === "none") return { key: "no-google", text: TEXT["no-google"] };
+    if ((await withTimeout(deps.googleStatus(), BRIEF_CHECK_TIMEOUT_MS, "brief-notice: Google status check")) === "none") return { key: "no-google", text: TEXT["no-google"] };
   } catch (e) {
     console.warn("brief-notice: could not check for a connected Google account — treating it as connected", e);
   }
