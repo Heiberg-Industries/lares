@@ -17,14 +17,14 @@
  * staff runs. Run it there, by hand, passing the sample terms on the command line (a name with an
  * accent, a name with an extra middle name, an email address):
  *
- *   cat services/chief-of-staff/tests/live/twenty-lookup.live.mts | \
+ *   cat packages/crm/tests/live/twenty-lookup.live.mts | \
  *     ssh <user>@<server-address> 'docker exec -i <chief-of-staff-container> sh -c \
- *       "cat > /app/services/chief-of-staff/node_modules/.cache/twenty-lookup.live.mts"'
+ *       "mkdir -p /app/packages/crm/node_modules/.cache && cat > /app/packages/crm/node_modules/.cache/twenty-lookup.live.mts"'
  *   ssh <user>@<server-address> 'docker exec <chief-of-staff-container> sh -c \
- *     "cd /app/services/chief-of-staff && \
+ *     "cd /app/packages/crm && \
  *      export \$(tr \"\\0\" \"\\n\" < /proc/1/environ | grep -E \"^(TWENTY_|EGRESS_PROXY_URL)\" | xargs) && \
  *      /app/node_modules/.bin/tsx node_modules/.cache/twenty-lookup.live.mts \"First Middle Last\" \"Müller\" \"someone@example.com\""'
- *   ssh <user>@<server-address> 'docker exec <chief-of-staff-container> rm -f /app/services/chief-of-staff/node_modules/.cache/twenty-lookup.live.mts'
+ *   ssh <user>@<server-address> 'docker exec <chief-of-staff-container> rm -f /app/packages/crm/node_modules/.cache/twenty-lookup.live.mts'
  *
  * Read-only: GET requests only (a few per sample term, plus one for the additional-emails filter).
  */

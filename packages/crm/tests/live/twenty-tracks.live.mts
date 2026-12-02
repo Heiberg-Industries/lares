@@ -4,7 +4,7 @@
  * contract evidence only. Do not run this from a builder session. Run it manually where the
  * connected Twenty credentials are available, then review the returned option values privately.
  *
- *   pnpm -C services/chief-of-staff exec tsx tests/live/twenty-tracks.live.mts
+ *   pnpm -C packages/crm exec tsx tests/live/twenty-tracks.live.mts
  *
  * Requires `TWENTY_BASE_URL`, `TWENTY_KEY_FILE`, and `CRM_BRANDS` entries with exact live
  * `closingSteps` values. Performs GET requests only.

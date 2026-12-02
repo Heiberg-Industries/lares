@@ -16,14 +16,14 @@
  * company name or value. NOT part of `pnpm test`: it needs the CRM key, which exists only where the
  * chief of staff runs. Run it there, by hand, whenever the field or its reading changes:
  *
- *   cat services/chief-of-staff/tests/live/twenty-org-number.live.mts | \
+ *   cat packages/crm/tests/live/twenty-org-number.live.mts | \
  *     ssh <user>@<server-address> 'docker exec -i <chief-of-staff-container> sh -c \
- *       "cat > /app/services/chief-of-staff/node_modules/.cache/twenty-org-number.live.mts"'
+ *       "mkdir -p /app/packages/crm/node_modules/.cache && cat > /app/packages/crm/node_modules/.cache/twenty-org-number.live.mts"'
  *   ssh <user>@<server-address> 'docker exec <chief-of-staff-container> sh -c \
- *     "cd /app/services/chief-of-staff && \
+ *     "cd /app/packages/crm && \
  *      export \$(tr \"\\0\" \"\\n\" < /proc/1/environ | grep -E \"^(TWENTY_|EGRESS_PROXY_URL)\" | xargs) && \
  *      /app/node_modules/.bin/tsx node_modules/.cache/twenty-org-number.live.mts"'
- *   ssh <user>@<server-address> 'docker exec <chief-of-staff-container> rm -f /app/services/chief-of-staff/node_modules/.cache/twenty-org-number.live.mts'
+ *   ssh <user>@<server-address> 'docker exec <chief-of-staff-container> rm -f /app/packages/crm/node_modules/.cache/twenty-org-number.live.mts'
  *
  * Read-only: one GET of up to five companies.
  */
