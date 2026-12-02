@@ -810,6 +810,8 @@ def start_extra_keys(installation: Installation, state: dict[str, Any], name: st
                 if alias not in have:
                     return f"The key for {alias} is not on record."
             elif have[alias].get("active") is None:
+                if status.get("keyStoreBusy") is True:
+                    return f"{KEY_STORE_BUSY}, so it could not check how far the key for {alias} got. Nothing from this try needs repair."
                 return f"The keeper cannot tell how far the key for {alias} got."
             else:
                 say(f"Opening the key for {alias}.")

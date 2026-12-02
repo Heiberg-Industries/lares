@@ -7,6 +7,7 @@ import {canonicalBudgetMoney} from '@lares/agent-kit/budget-admission-store';
 import {consoleSourceTransaction,gateConsoleOrganisation,type SourceDatabase,type SourcePool} from '@lares/agent-kit/console-source-transaction';
 import {PgGrantStore} from '@lares/agent-kit/grant-store';
 import {KeeperRefusedError,registerAction} from './actions.js';
+import {NativeCustodyBusy} from './budget-native-custody.js';
 
 const memberText=z.string().min(1).max(254).refine(value=>!/[\u0000-\u001f\u007f]/.test(value));
 const memberId=z.string().min(1).max(128).refine(value=>!/[\u0000-\u001f\u007f]/.test(value));
@@ -23,6 +24,9 @@ export type AgentStartStatus={
   bindings:{id:string;credentialGeneration:string;alias:string;active:boolean|null}[];
   /** Whether this person is the installation's configured owner, the only one who may hold extra keys. */
   owner:boolean;
+  /** True only when the spending-key store stayed busy past the status wait, so the keys' progress is unknown for now.
+   * Any other failure to read it leaves this unset: that one is a fault, not a busy moment. */
+  keyStoreBusy?:true;
 };
 /** How far each key has got, by binding id, read from the keeper's own custody records; undefined when they cannot be read. */
 export type NativeKeyPhases=(bindingIds:readonly string[])=>Promise<ReadonlyMap<string,string>|undefined>;
@@ -43,7 +47,7 @@ async function findMember(db:SourceDatabase,member:string|undefined,ownerId:stri
 }
 
 export async function readAgentStartStatus(pool:Pool,input:z.infer<typeof agentStartStatusInput>,designatedOwnerId:string,keyPhases?:NativeKeyPhases):Promise<AgentStartStatus>{
-  const status=await consoleSourceTransaction(pool as unknown as SourcePool,async db=>{
+  const status:AgentStartStatus=await consoleSourceTransaction(pool as unknown as SourcePool,async db=>{
     const agentRow=(await rows(db,`SELECT d.status,d.definition->>'model' AS model,r.ownership,r.ownership_token,r.runtime_control_token,r.state,r.pending,r.pending_reason
       FROM agent_definitions d LEFT JOIN agent_resources r ON r.name=d.name WHERE d.name=$1`,[input.agent]))[0];
     const agent=agentRow?{status:String(agentRow.status),model:agentRow.model??null,
@@ -74,7 +78,7 @@ export async function readAgentStartStatus(pool:Pool,input:z.infer<typeof agentS
   },undefined,{deadlineAtMs:Date.now()+5_000});
   if(status.bindings.length){
     let phases:ReadonlyMap<string,string>|undefined;
-    try{phases=await keyPhases?.(status.bindings.map(row=>row.id));}catch{phases=undefined;}
+    try{phases=await keyPhases?.(status.bindings.map(row=>row.id));}catch(error){phases=undefined;if(error instanceof NativeCustodyBusy)status.keyStoreBusy=true;}
     if(phases)for(const row of status.bindings)row.active=phases.has(row.id)?phases.get(row.id)==='active':null;
   }
   return status;

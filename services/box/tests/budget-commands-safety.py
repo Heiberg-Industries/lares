@@ -609,7 +609,7 @@ class BudgetCommandTests(unittest.TestCase):
             listed = [{"id": key["id"], "credentialGeneration": "0", "alias": alias, "active": key["active"]}
                       for alias, key in sorted(keys.items(), key=lambda item: aliases.index(item[0]))]
             brain = keys.get("lares-brain")
-            return ok(status(owner=owner, bindings=listed, account=None if brain is None and world["account"] == "closed" and not listed else {"state": world["account"]},
+            return ok(status(owner=owner, bindings=listed, **({"keyStoreBusy": True} if any(key.get("busy") for key in keys.values()) else {}), account=None if brain is None and world["account"] == "closed" and not listed else {"state": world["account"]},
                              binding={"id": brain["id"], "credentialGeneration": "0"} if brain else None))
 
         def provision(request: dict) -> dict:
@@ -741,6 +741,16 @@ class BudgetCommandTests(unittest.TestCase):
         self.assertIn("cannot tell how far the key for lares-writer got", output)
         self.assertEqual(self.native_calls(), [])
         self.assertEqual(self.keeper.actions()[-1], "definition.reconcile")
+
+    def test_a_busy_key_store_says_busy_and_a_real_fault_keeps_its_own_words(self) -> None:
+        self.owner_flow(existing={"lares-brain": {"id": "key-1", "active": True}, "lares-writer": {"id": "key-2", "active": None, "busy": True}})
+        code, output = self.run_command("agent-start", "my-agent")
+        self.assertEqual(code, budget.EX_REFUSED, output)
+        self.assertIn("The spending-key store was busy with other work", output)
+        self.assertIn("Nothing from this try needs repair", output)
+        self.assertIn("again in a minute", output)
+        self.assertNotIn("cannot tell how far", output)
+        self.assertEqual(self.native_calls(), [])
 
     def test_nobody_but_the_owner_gets_more_than_the_agents_own_key(self) -> None:
         self.owner_flow(owner=False)
