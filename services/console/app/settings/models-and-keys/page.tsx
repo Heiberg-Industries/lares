@@ -20,7 +20,7 @@ export default async function ModelsAndKeysPage() {
   const [gateway, limit, agentList] = await Promise.all([
     getGatewayStatusView(),
     getAgentLimitView(),
-    Promise.all([listAgents({ strict: true }), listSavedAgentsNotStarted()]).then(([running, saved]) => [...running, ...saved], () => null),
+    Promise.all([listAgents({ strict: true }), listSavedAgentsNotStarted({ strict: true })]).then(([running, saved]) => [...running, ...saved], () => null),
   ]);
   const agents = agentList ?? [];
   const keys = await Promise.all(agents.map(async (a) => ({
