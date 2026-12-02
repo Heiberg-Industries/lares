@@ -874,7 +874,11 @@ def agent_start(installation: Installation, options: argparse.Namespace) -> int:
         if not status["binding"]:
             raise Stop("The keeper reported the key but it is not on record. Nothing else was changed. Run this command again.")
 
-    if status["account"]["state"] == "closed":
+    # The account is shared by all of this person's agents, so it may be open while this agent's new key is still
+    # blocked. Go by this agent's own key when the keeper reports it; otherwise by the account.
+    own_key = next((entry for entry in status.get("bindings") or [] if entry.get("id") == status["binding"]["id"]), None)
+    own_active = own_key.get("active") if own_key else None
+    if own_active is False or (own_active is None and status["account"]["state"] == "closed"):
         say("Opening spending for this person and agent.")
         try:
             installation.host_action("budget.activate-native", {"bindingId": status["binding"]["id"],
