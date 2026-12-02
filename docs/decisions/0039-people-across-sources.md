@@ -28,11 +28,11 @@
 1. **Each source stays the truth for its own role.** The CRM for deals and customer state. Address books for contact details. Mail and calendar for history. Notes and transcripts for what was said. Lares does not hold a master contacts database, a copy of every contact, or a two-way sync. If something seems to need one, it is an open question (see below), not a table.
 2. **Lares keeps two things about people, both in tables:**
    - **(a) Confirmed links** between records in different sources that are the same person.
-   - **(b) What Lares itself learned** about a person, as facts. These are rows with the full set of columns in ADR-0017 §2 (`valid_from`, `valid_to`, `recorded_at`, `source`, `superseded_by`, `origin`), in the same shape as the existing standing facts. ADR-0017 §2 still holds for these facts.
+   - **(b) What Lares itself learned** about a person, as facts. These are rows with the full set of columns in ADR-0017 §2 (`valid_from`, `valid_to`, `recorded_at`, `source`, `superseded_by`, `origin`), in the same shape as the existing standing facts. ADR-0017 §2 still holds for these facts. Today a standing fact belongs only to a member (`user_id`); it has no way to say which outside person it is about. A fact about an outside person therefore needs a **subject reference** to a person in Lares's own link list, so that lookup can find the fact and erasure can find the rows to delete. The reference, and the schema change it needs, are defined in follow-up work (items 1 and 4 below), not here.
 3. **A context source is an integration kind.** It amends ADR-0019 rule 5, which names mailbox, calendar, accounting and Tracks as typed core concepts. A context source says three things:
    - **What it can tell:** who someone is, what was exchanged with them, facts about them.
    - **What it can be asked by:** email address, phone number, chat handle, name, organisation. A source declares which of these it accepts.
-   - **What it answers with:** one of the four states `found | empty | failed | not-applicable`, each with when the answer was fresh. This is the shape the lookup uses today, kept for every source. A failed source never reads as "no such person".
+   - **What it answers with:** one of the four states `found | empty | failed | not-applicable`, each with when the answer was fresh. The four states are the shape the lookup uses today, kept for every source. The freshness time is new: today's result has no such field, so adding it is a contract change in follow-up work (item 2 below), with tests. A failed source never reads as "no such person".
 4. **Built-in sources are typed:** mail, calendar, CRM, notes and transcripts. Anything else comes in through MCP, under the same rule as every owner-added tool (ADR-0019 rule 5 of the unreviewed-tools list): outside the engine, sandboxed, and never running as engine code. There is no plug-in folder.
 5. **How links are made.**
    - Automatically, only on an exact email address or an exact phone number.
@@ -53,17 +53,17 @@ The ownership row "People, relationships | Postgres tables (existing identity/ne
 
 Each is its own change. None is part of this record.
 
-1. **The link table**, and saving the owner's "same person" answer, which today is forgotten after one lookup.
-2. **Lookup resolves identity from every source**, not just the CRM.
+1. **The link table**, and saving the owner's "same person" answer, which today is forgotten after one lookup. It also defines the subject reference that ties a fact about an outside person to that person.
+2. **Lookup resolves identity from every source**, not just the CRM. It also adds the freshness time to each source's result, and tests it.
 3. **Sources registered from the agent's definition** (ADR-0015), with the Mac contacts and messages helper as the first MCP source.
-4. **Erasing an outside person**, with the report of which sources still hold them.
+4. **Erasing an outside person**, with the report of which sources still hold them. It uses the subject reference to find and delete Lares's own facts about them.
 
 Cases these changes must test: a person linked across two sources; two different people with the same name; a chat handle not linked to anyone; a person only in the CRM; a missing or stale import; a member denied another member's private sources. Later, an organisation can be matched to a project from meetings, notes and colleagues at the same domain; that builds on this and is not decided here.
 
 ## Consequences
 
 - No new people store, no sync job and no "master" choice for the owner to make.
-- The lookup and its four states stay as they are; what changes is that identity is no longer taken from the CRM alone.
+- The lookup keeps its four states. What changes is that identity is no longer taken from the CRM alone, and each result gains a freshness time.
 - A source can be added without changing the engine's fixed list, as long as it is typed or comes through MCP.
 - A link can be wrong. That is why only exact matches are automatic, and why the owner can undo any link.
 - Lares cannot remove a person from the sources it reads, so erasure is partly a report, not a deletion.
