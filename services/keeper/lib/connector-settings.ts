@@ -61,6 +61,8 @@ export interface ConnectorDeps {
 
 export class ConnectorSettings {
   private readonly busy = new Map<string, Promise<void>>();
+  /** One save at a time across all connectors: they share the state file, the journal and the egress rebuild. */
+  private anyBusy() { return this.busy.size > 0; }
   private readonly rows = new Map<string, { state: RowState; note?: string }>();
   constructor(private readonly deps: ConnectorDeps) {}
   private get statePath() { return join(this.deps.stateDir, STATE_FILE); }
@@ -167,7 +169,7 @@ export class ConnectorSettings {
    * Resolves when the change has been ACCEPTED (the row now reads "Restarting"); `settled(id)` resolves when it is done. */
   async save(id: string, input: { address: string; key?: string }, actor: string): Promise<{ state: 'restarting'; private: boolean }> {
     const c = this.connector(id);
-    if (this.busy.has(id)) throw new KeeperRefusedError('Another change to this service is still in progress.');
+    if (this.anyBusy()) throw new KeeperRefusedError('Another connector change is still in progress.');
     const answer = await this.check(id, input);
     if (answer.result !== 'ok') throw new KeeperRefusedError(answer.message);
     const target = await classifyAddress(input.address, this.deps.resolve);
@@ -178,7 +180,7 @@ export class ConnectorSettings {
   async disconnect(id: string, actor: string): Promise<{ state: 'restarting' }> {
     const c = this.connector(id);
     if (!c.disconnectable) throw new KeeperRefusedError('This service cannot be disconnected from here; it does not run without its key.');
-    if (this.busy.has(id)) throw new KeeperRefusedError('Another change to this service is still in progress.');
+    if (this.anyBusy()) throw new KeeperRefusedError('Another connector change is still in progress.');
     const done = this.apply(c, { address: null, key: null, disconnect: true }, actor, 'disconnected').finally(() => this.busy.delete(id));
     this.busy.set(id, done);
     return { state: 'restarting' };
@@ -204,7 +206,8 @@ export class ConnectorSettings {
       this.writeKey(c, j.previousKey);
       this.writeState(j.before);
       await this.deps.reseal();
-      await this.deps.restartConsumers(c);
+      const { failed } = await this.deps.restartConsumers(c);
+      if (failed.length) throw new Error('restart failed after put-back');
       this.clearJournal();
       this.log(`keeper: connector ${j.id}: an unfinished change was put back at start`);
     } catch (error) { this.log(`keeper: a connector change left unfinished could not be put back (${(error as Error).name}); the journal is kept`); }
