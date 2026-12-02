@@ -9,7 +9,7 @@
 1. An owner's contacts live in many places. The CRM holds customers and deals. The mailbox and calendar hold history. Address books hold phone numbers and addresses. Messages and imports hold more. A partner, a supplier or a friend is often in no CRM at all.
 2. Lares does not build a master contacts database. It does not copy everyone into its own tables and it does not sync two ways. Each source stays the truth for its own role.
 3. When the agent needs to know who someone is, it asks every source at that moment and merges the answers when it reads them.
-4. Lares keeps two small things only: **links** saying that records in different sources are the same person, and **facts** Lares itself learned about a person.
+4. Lares keeps two small things only: **links** saying that two identities are the same person, and **facts** Lares itself learned about a person.
 5. A link is made on its own only when an email address or phone number matches exactly. Otherwise it is made only when the owner confirms. It is never made from a name. The owner can undo a link.
 6. A person found only in the mailbox is a real person. An installation with no CRM still knows who people are.
 7. A change is written to the source that owns that kind of information.
@@ -27,7 +27,7 @@
 
 1. **Each source stays the truth for its own role.** The CRM for deals and customer state. Address books for contact details. Mail and calendar for history. Notes and transcripts for what was said. Lares does not hold a master contacts database, a copy of every contact, or a two-way sync. If something seems to need one, it is an open question (see below), not a table.
 2. **Lares keeps two things about people, both in tables:**
-   - **(a) Confirmed links** between records in different sources that are the same person.
+   - **(a) Confirmed links** between identities that are the same person. An identity is a source record, or just an address, phone number or chat handle seen in a source. A link may join identities in different sources or in the same one, such as two addresses of one supplier who is only in the mailbox.
    - **(b) What Lares itself learned** about a person, as facts. These are rows with the full set of columns in ADR-0017 §2 (`valid_from`, `valid_to`, `recorded_at`, `source`, `superseded_by`, `origin`), in the same shape as the existing standing facts. ADR-0017 §2 still holds for these facts. Today a standing fact belongs only to a member (`user_id`); it has no way to say which outside person it is about. A fact about an outside person therefore needs a **subject reference**, so that lookup can find the fact and erasure can find the rows to delete. The reference must work for a person who is in only one source and has no link, such as a supplier who is only in the mailbox. So it names a source record (the source and that source's own identifier for the person), not a link. When the owner or an exact match later links that record to others, the facts follow the person. The exact form of the reference, and the schema change it needs, are defined in follow-up work (items 1 and 4 below), not here.
 3. **A context source is an integration kind.** It amends ADR-0019 rule 5, which names mailbox, calendar, accounting and Tracks as typed core concepts. A context source says three things:
    - **What it can tell:** who someone is, what was exchanged with them, facts about them.
@@ -36,7 +36,7 @@
 4. **Built-in sources are typed:** mail, calendar, CRM, notes and transcripts. Anything else comes in through MCP, under the same rule as every owner-added tool (ADR-0019 rule 5 of the unreviewed-tools list): outside the engine, sandboxed, and never running as engine code. There is no plug-in folder.
 5. **How links are made.**
    - Automatically, only on an exact email address or an exact phone number.
-   - Otherwise, only when the owner confirms, for example "these two addresses are the same person" or "that chat handle is her".
+   - Otherwise, only when the owner confirms, for example "these two addresses are the same person", even when both are in one mailbox, or "that chat handle is her".
    - Never from a name. Two different people with the same name stay two people.
    - A saved link can be undone by the owner. Undoing it removes the link and nothing else.
 6. **Identity does not depend on the CRM.** A person found only in mail, contacts or another source is a real person to the lookup. An installation with no CRM still resolves people. Each field in an answer says which source supports it.
