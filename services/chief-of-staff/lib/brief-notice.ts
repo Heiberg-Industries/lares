@@ -38,7 +38,8 @@ export const briefNoticeItemKey = (key: BriefBlockKey): string => `brief-notice/
  */
 export async function briefBlock(deps: {
   ownerAlone: () => Promise<boolean>;
-  mailboxes: () => Promise<readonly string[]>;
+  /** The three-state answer of `googleConnectionStatus()`: only a definite "none" blocks. */
+  googleStatus: () => Promise<"connected" | "none" | "unknown">;
 }): Promise<BriefBlock | null> {
   try {
     if (!(await deps.ownerAlone())) return { key: "shared-agent", text: TEXT["shared-agent"] };
@@ -46,7 +47,7 @@ export async function briefBlock(deps: {
     console.warn("brief-notice: could not check whether this agent is shared — treating it as not shared", e);
   }
   try {
-    if ((await deps.mailboxes()).length === 0) return { key: "no-google", text: TEXT["no-google"] };
+    if ((await deps.googleStatus()) === "none") return { key: "no-google", text: TEXT["no-google"] };
   } catch (e) {
     console.warn("brief-notice: could not check for a connected Google account — treating it as connected", e);
   }

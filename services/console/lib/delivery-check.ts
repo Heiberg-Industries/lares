@@ -166,9 +166,14 @@ export function knownKind(kind: string): kind is DeliveryKind {
  * to that door). Only the kinds whose door actually changes are looked at, so an old, unrelated clash
  * never blocks an unrelated edit. Empty = fine, or the check could not see (`data` is null: the save then goes ahead).
  */
-export function routingConflicts(data: ConflictData | null, before: RoutingFact, after: RoutingFact): string[] {
+export function routingConflicts(
+  data: ConflictData | null, before: RoutingFact, after: RoutingFact,
+  /** The agent's `schedules` map when it has one: a schedule switched off cannot be held back, so it is not checked. */
+  schedules?: Record<string, { on?: boolean } | undefined>,
+): string[] {
   if (!data) return [];
   const changed = Object.entries(HOURLY_KINDS)
+    .filter(([schedule]) => !schedules || schedules[schedule]?.on === true)
     .filter(([, kind]) => doorFor(before, kind) !== doorFor(after, kind))
     .map(([schedule]) => schedule);
   if (changed.length === 0) return [];

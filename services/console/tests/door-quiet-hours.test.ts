@@ -19,8 +19,9 @@ vi.mock("../lib/delivery-check", async (importOriginal) => ({
 import { setDoorEnabled } from "../app/actions/definition";
 
 // A new chief of staff: nothing connected yet, every kind going to web chat only.
-const stored = () => ({
+const stored = (extra: Record<string, unknown> = {}) => ({
   definition: JSON.stringify({
+    ...extra,
     role: "chief-of-staff", doors: [], channels: [],
     delivery: Object.fromEntries(DELIVERY_KIND_LIST.map((k) => [k, ["web"]])),
   }),
@@ -51,6 +52,19 @@ describe("switching a chat door on runs the quiet-hours check that saving Where 
     mocks.inputs.mockResolvedValue(data({ "morning-brief": [8] }));
     expect(await setDoorEnabled("example", "telegram", true)).toMatchObject({ ok: true });
     expect(saved()).toBe(true);
+  });
+
+  it("ignores a brief that is switched off in the definition", async () => {
+    mocks.keeper.mockImplementation(async (a: string) => (a === "definition.get" ? stored({ schedules: { "morning-brief": { on: false } } }) : { hash: "h" }));
+    mocks.inputs.mockResolvedValue(data({ "morning-brief": [6] }));
+    expect(await setDoorEnabled("example", "telegram", true)).toMatchObject({ ok: true });
+    expect(saved()).toBe(true);
+  });
+
+  it("still refuses when the clashing brief is switched on", async () => {
+    mocks.keeper.mockImplementation(async (a: string) => (a === "definition.get" ? stored({ schedules: { "morning-brief": { on: true } } }) : { hash: "h" }));
+    mocks.inputs.mockResolvedValue(data({ "morning-brief": [6] }));
+    expect(await setDoorEnabled("example", "telegram", true)).toMatchObject({ ok: false });
   });
 
   it("saves anyway when the check cannot read what it needs", async () => {

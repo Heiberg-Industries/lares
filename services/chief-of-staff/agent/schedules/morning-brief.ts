@@ -57,7 +57,7 @@ import { scheduleHours } from "../../lib/schedule-hours.js";
 import { ownerTz } from "../../lib/owner-clock.js";
 import { homeTzFromEnv } from "@lares/agent-kit/owner-clock";
 import { deferredSince } from "@lares/agent-kit/proactivity";
-import { googleClients, listEnrolledMailboxes } from "../../lib/google.js";
+import { googleClients, googleConnectionStatus, listEnrolledMailboxes } from "../../lib/google.js";
 import { chosenMailbox, noMailbox } from "../../lib/chosen-mailbox.js";
 import { mailboxRefusalSentence } from "../../lib/agent-mailbox.js";
 import { listEventsEverywhere, sourceGapLine } from "../../lib/calendar-fanout.js";
@@ -815,7 +815,7 @@ async function briefPass(mode: PassMode, c: PassContext): Promise<TestPassResult
   if (mode.kind === "slot") {
     const blocked = await briefBlock({
       ownerAlone: () => ownerJobsMayRun(pool, ownerId(), agentName()),
-      mailboxes: () => listEnrolledMailboxes(),
+      googleStatus: () => googleConnectionStatus(),
     });
     if (blocked) {
       console.log(`morning-brief: not sending (${blocked.key}) — telling the owner once`);

@@ -135,7 +135,7 @@ export async function setDoorEnabled(name:string,kind:'slack'|'telegram',enabled
   definition.doors=[...doors.filter((d:{kind:string})=>d.kind!==kind),{kind,enabled,settings:doors.find((d:{kind:string})=>d.kind===kind)?.settings??{}}];
   definition.channels=definition.doors.filter((d:{enabled:boolean})=>d.enabled).map((d:{kind:string})=>d.kind);
   // The same quiet-hours check saving "Where messages go" runs: a door switched on can move a brief to a door whose quiet hours cover it.
-  const conflicts=routingConflicts(await loadConflictInputs(ownerId(),email),routingBefore,{agent:name,delivery:definition.delivery,doors:definition.doors.map((d:{kind:string;enabled:boolean})=>({kind:d.kind,enabled:d.enabled}))});
+  const conflicts=routingConflicts(await loadConflictInputs(ownerId(),email),routingBefore,{agent:name,delivery:definition.delivery,doors:definition.doors.map((d:{kind:string;enabled:boolean})=>({kind:d.kind,enabled:d.enabled}))},definition.schedules);
   if(conflicts.length>0)return {ok:false,error:{message:conflicts.join(' '),outcomeMayBeUnknown:false}};
   const result=await call<DefinitionResult>('definition.save',{name,definition,duties:saved.duties,voice:saved.voice},email,SAVE_TIMEOUT_MS);
   return result.ok&&followed?{ok:true,result:{...result.result,messagesFollow:kind}}:result;

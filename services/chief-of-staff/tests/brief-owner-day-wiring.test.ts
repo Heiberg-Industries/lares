@@ -99,6 +99,7 @@ vi.mock("../lib/google.js", () => ({
     calendar: async () => ({}),
   }),
   listEnrolledMailboxes: async () => ["owner@example.com"],
+  googleConnectionStatus: async () => "connected",
 }));
 
 // ─── the calendar: one meeting a day, each at 10:00 on the clock named in its title ─────────

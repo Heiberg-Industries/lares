@@ -70,6 +70,7 @@ vi.mock("../lib/google.js", () => ({
   GoogleUnenrolledError: class GoogleUnenrolledError extends Error {},
   googleClients: () => ({ gmail: async () => ({ searchThreadIds: async () => [], readThread: async () => [] }), calendar: async () => ({}) }),
   listEnrolledMailboxes: async () => ["owner@example.com"],
+  googleConnectionStatus: async () => "connected",
 }));
 vi.mock("../lib/calendar-fanout.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../lib/calendar-fanout.js")>()),

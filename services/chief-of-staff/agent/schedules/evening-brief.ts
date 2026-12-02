@@ -50,7 +50,7 @@ import { scheduleHours } from "../../lib/schedule-hours.js";
 import { ownerTz } from "../../lib/owner-clock.js";
 import { homeTzFromEnv } from "@lares/agent-kit/owner-clock";
 import type { BriefRender } from "../../lib/brief-strings.js";
-import { googleClients, listEnrolledMailboxes } from "../../lib/google.js";
+import { googleClients, googleConnectionStatus, listEnrolledMailboxes } from "../../lib/google.js";
 import { listEventsEverywhere, sourceGapLine } from "../../lib/calendar-fanout.js";
 import { briefSlotIn, dateIn } from "../../lib/recurrence.js";
 import { labeledContext } from "@lares/compose-contract";
@@ -297,7 +297,7 @@ export default defineSchedule({
       {
         const blocked = await briefBlock({
           ownerAlone: () => ownerJobsMayRun(pool, ownerId(), agentName()),
-          mailboxes: () => listEnrolledMailboxes(),
+          googleStatus: () => googleConnectionStatus(),
         });
         if (blocked) {
           console.log(`evening-brief: not sending (${blocked.key}) — telling the owner once`);

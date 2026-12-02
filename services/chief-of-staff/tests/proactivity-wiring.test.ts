@@ -256,6 +256,7 @@ vi.mock("../lib/google.js", () => ({
     calendar: async () => ({}),
   }),
   listEnrolledMailboxes: async () => ["owner@owner.example"],
+  googleConnectionStatus: async () => "connected",
 }));
 
 vi.mock("../lib/calendar-fanout.js", () => ({ listEventsEverywhere: async () => [] }));
