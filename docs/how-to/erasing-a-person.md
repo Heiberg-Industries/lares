@@ -156,3 +156,5 @@ of erasing someone. It exists for the rarer case where a person specifically nee
 content gone from history itself, and it is only ever done as its own deliberate,
 coordinated step — dry run an ordinary erase first, look at what it would remove, and
 only reach for the history rewrite if that genuinely is not enough.
+
+If you send traces to Langfuse, they hold conversation text too, and whether this erase reaches them has not been checked. See [tracing with Langfuse](tracing-with-langfuse.md).
