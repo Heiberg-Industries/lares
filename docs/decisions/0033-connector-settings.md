@@ -70,7 +70,7 @@ Anti-goals:
 
 10. **Private addresses are open to the whole server, on that one address and port only.** A private destination can only be reached today through a directly listed exception in the firewall. This is accepted because there is one chief of staff with its helpers (ADR-0032). Per-agent private rules are a later decision if one is ever needed.
 11. **Two egress paths.** A public address uses the existing host rule (https, port 443, dotted DNS name). A private address uses a keeper-owned direct-destination entry for its port. Plain http is allowed only on that path.
-12. **The keeper's check route is temporary.** A check that must reach a new address uses a rule that is removed when the keeper starts, before anything else runs. It never leaves a widened rule behind.
+12. **The keeper's check route is temporary.** A check that must reach a new address uses a rule that is removed by a cleanup that always runs after that Check, whether it passed, failed or timed out (the equivalent of a `finally` block). Removal at keeper startup is only a backstop for a rule stranded by a crash. A Check never leaves a widened rule behind.
 
 ### Shape of the solution
 
@@ -79,6 +79,12 @@ Anti-goals:
 15. **Addresses move into a keeper-owned state file** in the keeper's data directory. It survives upgrades and is readable before the database is. The install-time values are the starting point until the first save from the console. The egress list and the compose render read the five address settings from this file.
 16. **Consumers.** The Readability and CRM connectors are used by agents that hold the matching capability, plus the CRM sync service. Karakeep and the signal tokens are used by agents whose definition binds their key file. Each save reuses the keeper's existing per-agent restart, and adds a service restart where none exists.
 17. **Save steps,** in order: owner check; validation (an https address, or http only if private; no credentials in the URL; length limits; a key that is non-empty, has a length limit and contains no line breaks); Check with the new values; keep the previous key and address beside the new ones; write, rebuild egress and restart consumers; on success, delete the previous values and log the change. On any failure, restore the previous values, rebuild, restart and log "put back". If the restore itself fails, the connector shows "Not working" with one line, and that does not block other connectors. Only one save per connector runs at a time.
+
+   **Crash recovery.** Before the first write, the keeper records a durable phase marker for that connector in its state file (written to a temporary file and renamed into place, so a half-written file is never read). The marker moves from `saving` to `committed` once the new values are written, and is cleared only after the cleanup in the last step finishes. On startup, before any consumer restarts, the keeper reads each marker:
+   - `saving` means the save was interrupted. The keeper restores the previous key and address, rebuilds, restarts consumers and logs "put back".
+   - `committed` means only the cleanup was interrupted. The keeper finishes the cleanup, keeps the new values and logs the change.
+
+   Any other state is reported as "Not working" for that connector, and the other connectors start as normal.
 18. **Disconnect** removes the key file and the address, rebuilds egress, restarts consumers, and the capability reports "not connected".
 19. **Logging** uses the keeper's existing owner-action trail. A new trail is added only if none exists.
 
