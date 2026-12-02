@@ -1,5 +1,5 @@
 import { randomUUID, createHash, randomBytes } from 'node:crypto';
-import { lstatSync, readFileSync, writeFileSync, renameSync, openSync, fsyncSync, closeSync } from 'node:fs';
+import { lstatSync, readFileSync, writeFileSync, renameSync, openSync, fsyncSync, closeSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { isIP } from 'node:net';
 import { isDeepStrictEqual } from 'node:util';
@@ -9,6 +9,8 @@ import { outsideHttpsHosts, outsideToolsInEffect } from '@lares/agent-kit/outsid
 import { connectorRouteHosts } from './outside-connectors.js';
 import { CAPABILITY_DOCS } from '@lares/agent-kit/persona';
 import { generateEgress, KEEPER_CHECK_ALLOW } from './egress.js';
+import { CONNECTORS, type ClassifiedAddress, type ConnectorDeclaration } from './connectors.js';
+import type { ConnectorSettings } from './connector-settings.js';
 import { renderAgentsCompose, nextAddress, DOOR_FILES, ROLE_DOORS, type AgentContainer } from './compose-agents.js';
 import { AgentNotHealthyError, NoOwnedContainerError, type DockerBoundary } from './docker.js';
 import type { LifecycleConfig } from './lifecycle-config.js';
@@ -100,6 +102,71 @@ export class AgentLifecycle {
     }
     /** Re-installs the firewall and proxy rules from the current inventory. */
     async resealNow(): Promise<void> { await this.seal(); }
+    // ---- console-set connectors (ADR-0033) ----
+    private connectors?: ConnectorSettings;
+    private checkRoute?: { hosts: string[]; direct: { ip: string; port: number }[] };
+    private checking: Promise<unknown> = Promise.resolve();
+    /** Keeper-owned state that survives upgrades and is readable before the database. */
+    get stateDir(): string { return this.config.egressDir; }
+    attachConnectors(settings: ConnectorSettings): void { this.connectors = settings; }
+    /** The connector addresses agents are given and the firewall opens. A saved console value replaces the
+     * installation file's starting value (null: disconnected). Public: the proxy's host rule. Private: one
+     * address and port in the firewall, never the proxy. */
+    private connectorEndpoints(): { all: Record<string, string>; publicOnly: Record<string, string>; direct: { ip: string; port: number }[] } {
+        const all: Record<string, string> = { ...this.config.egress.endpoints };
+        const publicOnly: Record<string, string> = { ...this.config.egress.endpoints };
+        const direct: { ip: string; port: number }[] = [];
+        for (const c of CONNECTORS) {
+            const entry = this.connectors?.saved(c.id);
+            if (!entry) continue;
+            delete all[c.addressEnv]; delete publicOnly[c.addressEnv];
+            if (!entry.address) continue;
+            all[c.addressEnv] = entry.address.address;
+            if (entry.address.kind === 'public') publicOnly[c.addressEnv] = entry.address.address;
+            else if (entry.address.ip) direct.push({ ip: entry.address.ip, port: entry.address.port });
+        }
+        return { all, publicOnly, direct };
+    }
+    /** Names of the agents that hold a capability: the consumers of a connector. */
+    async agentsHolding(capability: string): Promise<string[]> {
+        const { agents, defs } = await this.render();
+        return agents.map(a => a.name).filter(n => defs.get(n)?.grants.some(g => g.capability === capability && g.scope !== 'none'));
+    }
+    /** Rebuilds the compose file and the firewall from the current settings, then restarts the connector's
+     * consumers one at a time. Returns the agents that could not be brought back. */
+    async restartConnectorConsumers(connector: ConnectorDeclaration): Promise<{ failed: string[] }> {
+        const failed: string[] = [];
+        for (const name of await this.agentsHolding(connector.capability)) {
+            try { await this.applyInstallationSettings(name); } catch { failed.push(name); }
+        }
+        return { failed };
+    }
+    private get checkMarker(): string { return join(this.config.egressDir, 'connector-check.pending'); }
+    /** Opens the keeper's way to a candidate address for ONE Check and always closes it again. A crash in between
+     * leaves a marker; the next start removes the rule before anything else is done. */
+    withCheckRoute<T>(target: ClassifiedAddress, run: () => Promise<T>): Promise<T> {
+        const turn = this.checking.then(async () => {
+            this.checkRoute = target.kind === 'public' ? { hosts: [target.host], direct: [] } : { hosts: [], direct: target.ip ? [{ ip: target.ip, port: target.port }] : [] };
+            try {
+                writeFileSync(this.checkMarker, `${Date.now()}\n`, { mode: 0o600 });
+                await this.seal();
+                return await run();
+            } finally {
+                this.checkRoute = undefined;
+                await this.seal().then(() => { try { unlinkSync(this.checkMarker); } catch { /* already gone */ } }, error => {
+                    console.error(`keeper: could not remove the temporary check route (${(error as Error).message}); it is removed at the next start`);
+                });
+            }
+        });
+        this.checking = turn.catch(() => undefined);
+        return turn;
+    }
+    /** At start: a marker means a Check was cut short. Seal again from the settings alone. Never throws. */
+    async clearStrandedCheckRoute(): Promise<void> {
+        try { lstatSync(this.checkMarker); } catch { return; }
+        try { await this.seal(); unlinkSync(this.checkMarker); console.log('keeper: removed a temporary check route left by an earlier run'); }
+        catch (error) { console.error(`keeper: could not remove a stranded check route (${(error as Error).message})`); }
+    }
     private async notionRevision(): Promise<string | null | undefined> {
         const credential = await this.credentialState?.();
         return credential ? credential.effectiveRevision === undefined ? credential.activeRevision : credential.effectiveRevision : undefined;
@@ -342,7 +409,7 @@ export class AgentLifecycle {
             const { NOTION_TOKEN_FILE: _, ...secrets } = binding.secrets;
             binding = { ...binding, secrets };
         }
-        return { name: row.name, incarnation: row.ownership_token, role, notionRevision: managedRevision, bindings: bindingsFor(role, binding), address: String(row.address).split('/')[0], doors: doorsOf(d), ...(personalGoogle ? { personalGoogle } : {}), ...(personalMicrosoft ? { personalMicrosoft } : {}), runtime: { databaseUrl: r.databaseUrl, workflowUrl: url.toString(), gatewayUrl: r.gatewayUrl, proxyUrl: r.proxyUrl, schedulesLive: r.schedulesLive, ...(gatewayKeyFile ? { gatewayKeyFile } : {}), passwordFile: r.passwordFile, workflowPasswordFile: r.workflowPasswordFile, endpoints: c.egress.endpoints } };
+        return { name: row.name, incarnation: row.ownership_token, role, notionRevision: managedRevision, bindings: bindingsFor(role, binding), address: String(row.address).split('/')[0], doors: doorsOf(d), ...(personalGoogle ? { personalGoogle } : {}), ...(personalMicrosoft ? { personalMicrosoft } : {}), runtime: { databaseUrl: r.databaseUrl, workflowUrl: url.toString(), gatewayUrl: r.gatewayUrl, proxyUrl: r.proxyUrl, schedulesLive: r.schedulesLive, ...(gatewayKeyFile ? { gatewayKeyFile } : {}), passwordFile: r.passwordFile, workflowPasswordFile: r.workflowPasswordFile, endpoints: this.connectorEndpoints().all } };
     }
     private async render(override?: {
         name: string;
@@ -407,12 +474,12 @@ export class AgentLifecycle {
                 kind: 'slack' | 'telegram';
                 enabled: boolean;
             }[], infrastructureHosts: c.egress.infrastructureHosts, outsideHosts: outsideHttpsHosts(outsideToolsInEffect(defs.get(a.name)!)) })),
-            { ...c.egress, legacyConsumers: c.egress.legacyConsumers.map(x => outsideRoute && x.name === outsideRoute.name ? outsideRoute : x),
+            { ...c.egress, endpoints: this.connectorEndpoints().publicOnly, directEndpoints: [...this.connectorEndpoints().direct, ...(this.checkRoute?.direct ?? [])], legacyConsumers: c.egress.legacyConsumers.map(x => outsideRoute && x.name === outsideRoute.name ? outsideRoute : x),
                 managedServices: await this.managedServices?.egress(), tolerateUnknownGrantsFor: new Set(agents.map(a => a.name).filter(n => n !== override?.name)),
                 // The keeper's own checks (the Notion key test) leave from the outside route's
                 // address, which is the keeper container's pinned address. Present in EVERY seal,
                 // with or without agents, so a fresh install's first key test can reach Notion.
-                ...(selectedRoute ? { keeper: { address: selectedRoute.address } } : {}) });
+                ...(selectedRoute ? { keeper: { address: selectedRoute.address, ...(this.checkRoute?.hosts.length ? { checkHosts: this.checkRoute.hosts } : {}) } } : {}) });
         for (const s of e.skipped)
             console.warn(`keeper: agent ${s.agent} still grants ${s.capability}; it opens no network hosts until the agent is saved in the new style`);
         return Object.assign(e, { outsideRoute });

@@ -1,0 +1,60 @@
+import { describe, expect, it } from 'vitest';
+import { classifyAddress, AddressRefused, CONNECTORS, keyProblem } from '../lib/connectors.js';
+import { generateEgress } from '../lib/egress.js';
+
+const resolve = async (name: string) => (name === 'worker.lan' || name === 'worker' ? '192.168.1.20' : name === 'sneaky.lan' ? '8.8.8.8' : undefined);
+
+describe('connector addresses', () => {
+  it('accepts a public https name with no port', async () => {
+    expect(await classifyAddress('https://reader.example.com/', resolve)).toMatchObject({ kind: 'public', address: 'https://reader.example.com', port: 443 });
+  });
+  it.each(['http://reader.example.com', 'https://reader.example.com:8443', 'https://user:pw@reader.example.com', 'https://reader.example.com/x', 'https://8.8.8.8', 'ftp://reader.example.com', 'not a url', 'https://[::1]'])('refuses %s', async value => {
+    await expect(classifyAddress(value, resolve)).rejects.toBeInstanceOf(AddressRefused);
+  });
+  it('allows http on a private number, with its own port', async () => {
+    expect(await classifyAddress('http://10.0.0.5:8080', resolve)).toMatchObject({ kind: 'private', ip: '10.0.0.5', port: 8080, address: 'http://10.0.0.5:8080' });
+  });
+  it('resolves private names and refuses a private-looking name that resolves publicly', async () => {
+    expect(await classifyAddress('http://worker.lan:3000', resolve)).toMatchObject({ kind: 'private', ip: '192.168.1.20', port: 3000 });
+    expect(await classifyAddress('http://worker', resolve)).toMatchObject({ kind: 'private', ip: '192.168.1.20', port: 80 });
+    await expect(classifyAddress('http://sneaky.lan', resolve)).rejects.toBeInstanceOf(AddressRefused);
+  });
+  it('checks keys', () => {
+    expect(keyProblem('')).toBeTruthy(); expect(keyProblem('a b')).toBeTruthy(); expect(keyProblem('a\nb')).toBeTruthy(); expect(keyProblem('abc123')).toBeUndefined();
+  });
+});
+
+describe('the Readability check', () => {
+  const readability = CONNECTORS.find(c => c.id === 'readability')!;
+  const run = (status: number, body: string) => readability.check({ address: 'https://r.example.com', key: 'k', kind: 'public', send: async () => ({ status, body }) });
+  it('maps answers', async () => {
+    expect(await run(400, '{"error":"bad json"}')).toBe('ok');
+    expect(await run(401, '{"error":"unauthorized"}')).toBe('refused');
+    expect(await run(200, '{}')).toBe('unexpected');
+    expect(await run(400, 'html')).toBe('unexpected');
+    expect(await readability.check({ address: 'https://r.example.com', key: 'k', kind: 'public', send: async () => { throw new Error('down'); } })).toBe('unreachable');
+  });
+  it('sends the key only in the header and never a page to fetch', async () => {
+    let seen: { url: string; headers: Record<string, string>; body: string } | undefined;
+    await readability.check({ address: 'http://10.0.0.5:8080', key: 'secret-key', kind: 'private', send: async (url, init) => { seen = { url, headers: init.headers, body: init.body }; return { status: 400, body: '{"error":"bad json"}' }; } });
+    expect(seen).toEqual({ url: 'http://10.0.0.5:8080/extract', headers: { 'content-type': 'application/json', 'x-readability-token': 'secret-key' }, body: '{' });
+  });
+});
+
+describe('egress for connector addresses', () => {
+  const agent = { name: 'chief', address: '10.9.0.2', grants: [{ capability: 'read_url', scope: 'read' }] };
+  it('opens one private address and port in the firewall, and nothing else', () => {
+    const e = generateEgress([agent], { directEndpoints: [{ ip: '192.168.1.20', port: 3000 }] });
+    expect(e.nft).toContain('ip daddr 192.168.1.20 tcp dport 3000 accept');
+    expect(e.nft).not.toContain('ip daddr 192.168.1.20 accept');
+  });
+  it('gives the keeper a temporary check host only when asked', () => {
+    const plain = generateEgress([agent], { keeper: { address: '10.9.0.9' } });
+    const checking = generateEgress([agent], { keeper: { address: '10.9.0.9', checkHosts: ['reader.example.com'] } });
+    expect(plain.squid).not.toContain('reader.example.com');
+    expect(checking.squid).toContain('acl keeper_check_dst dstdomain api.notion.com reader.example.com');
+  });
+  it('refuses a bad port', () => {
+    expect(() => generateEgress([agent], { directEndpoints: [{ ip: '192.168.1.20', port: 0 }] })).toThrow();
+  });
+});

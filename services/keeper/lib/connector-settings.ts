@@ -1,0 +1,213 @@
+// The shared keeper path for a console-set connector (ADR-0033): validate, Check with the new
+// values, keep the previous values, write, rebuild egress, restart the consumers, and put the
+// previous values back on any failure. One save per connector at a time. Never logs a key.
+import { closeSync, constants, fchmodSync, fchownSync, fstatSync, fsyncSync, openSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import { join } from 'node:path';
+import { z } from 'zod';
+import { KeeperRefusedError } from './actions.js';
+import { classifyAddress, connectorById, keyProblem, AddressRefused, CONNECTORS, type CheckOutcome, type ClassifiedAddress, type ConnectorDeclaration } from './connectors.js';
+
+export const STATE_FILE = 'connectors.json';
+const entrySchema = z.strictObject({
+  /** null: disconnected on purpose; the starting value from keeper.json no longer applies. */
+  address: z.strictObject({ kind: z.enum(['public', 'private']), address: z.string(), host: z.string(), port: z.number().int(), ip: z.string().optional() }).nullable(),
+  changedAt: z.string(), changedBy: z.string().max(200),
+});
+const stateSchema = z.strictObject({ version: z.literal(1), connectors: z.record(z.string(), entrySchema) });
+export type ConnectorEntry = z.infer<typeof entrySchema>;
+type State = z.infer<typeof stateSchema>;
+
+/** What the console says about one row. */
+export type RowState = 'connected' | 'not-connected' | 'restarting' | 'put-back' | 'not-working';
+export interface ConnectorStatus {
+  id: string; label: string; state: RowState;
+  address: string | null; addressKind: 'public' | 'private' | null; hasKey: boolean;
+  changedAt: string | null; changedBy: string | null;
+  /** One plain line for put-back / not-working. */
+  note?: string;
+}
+export type CheckAnswer = { result: CheckOutcome | 'invalid'; private?: boolean; message: string };
+
+const CHECK_TEXT: Record<CheckOutcome, string> = {
+  ok: 'The check passed.',
+  unreachable: 'Could not reach the service at that address.',
+  refused: 'Reached the service, but the key was refused.',
+  unexpected: 'Reached something at that address, but it did not answer like this service.',
+};
+export const PRIVATE_NOTE = 'This address is on your own network. It will be open to the whole server (that address and port only).';
+
+export interface ConnectorDeps {
+  /** The keeper-owned state directory (writable, survives upgrades, readable before the database). */
+  stateDir: string;
+  secretsDir: string;
+  /** The starting address from keeper.json, until the first console save. */
+  startingAddress(id: string): string | undefined;
+  resolve(name: string): Promise<string | undefined>;
+  proxyUrl?: string;
+  /** Opens the keeper's way to a candidate address for one Check, and ALWAYS closes it again (finally). */
+  withCheckRoute<T>(target: ClassifiedAddress, run: () => Promise<T>): Promise<T>;
+  /** Rebuilds the egress rules and the agents' settings from the state file. */
+  reseal(): Promise<void>;
+  /** Restarts the consumers; names that could not be brought back. */
+  restartConsumers(connector: ConnectorDeclaration): Promise<{ failed: string[] }>;
+  now?(): Date;
+  /** Test seam for a Check. */
+  check?: ConnectorDeclaration['check'];
+  /** Ownership of a key file that does not exist yet. */
+  newKeyFile?: { uid: number; gid: number; mode: number };
+  log?(line: string): void;
+}
+
+export class ConnectorSettings {
+  private readonly busy = new Map<string, Promise<void>>();
+  private readonly rows = new Map<string, { state: RowState; note?: string }>();
+  constructor(private readonly deps: ConnectorDeps) {}
+  private get statePath() { return join(this.deps.stateDir, STATE_FILE); }
+  private keyPath(c: ConnectorDeclaration) { return join(this.deps.secretsDir, c.keyFile); }
+  private log(line: string) { (this.deps.log ?? console.log)(line); }
+
+  readState(): State {
+    try { return stateSchema.parse(JSON.parse(readFileSync(this.statePath, 'utf8'))); }
+    catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { version: 1, connectors: {} };
+      // An unreadable file is never silently treated as "nothing set": the starting values apply and the keeper says so.
+      this.log('keeper: the connector settings file is unreadable; the starting values from the installation file apply');
+      return { version: 1, connectors: {} };
+    }
+  }
+  private writeState(state: State) {
+    const temp = `${this.statePath}.${randomUUID()}.partial`;
+    const fd = openSync(temp, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
+    try { writeFileSync(fd, JSON.stringify(state)); fsyncSync(fd); } finally { closeSync(fd); }
+    renameSync(temp, this.statePath);
+  }
+
+  /** The address agents and the firewall use now: the console's value if one was saved, else the starting value. */
+  async effective(id: string): Promise<ClassifiedAddress | null> {
+    const entry = this.readState().connectors[id];
+    if (entry) return entry.address;
+    const start = this.deps.startingAddress(id);
+    if (!start) return null;
+    try { return await classifyAddress(start, this.deps.resolve); } catch { return null; }
+  }
+  /** Synchronous view for the firewall rebuild: only what the console saved. The starting value is the caller's. */
+  saved(id: string): ConnectorEntry | undefined { return this.readState().connectors[id]; }
+
+  private readKey(c: ConnectorDeclaration): string | null {
+    try { return readFileSync(this.keyPath(c), 'utf8').replace(/\r?\n$/, '') || null; }
+    catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null; throw error; }
+  }
+  /** Replaces the key file in one rename; keeps the existing owner and mode. `null` removes it. */
+  private writeKey(c: ConnectorDeclaration, key: string | null) {
+    const path = this.keyPath(c);
+    if (key === null) { try { unlinkSync(path); } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; } return; }
+    let owner = this.deps.newKeyFile ?? { uid: 0, gid: 10001, mode: 0o440 };
+    try {
+      const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+      try { const st = fstatSync(fd); owner = { uid: st.uid, gid: st.gid, mode: st.mode & 0o777 }; } finally { closeSync(fd); }
+    } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
+    const temp = `${path}.${randomUUID()}.partial`;
+    const fd = openSync(temp, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
+    try {
+      try { fchownSync(fd, owner.uid, owner.gid); } catch (error) { if (owner.uid === 0 && process.getuid?.() !== 0) { /* a test run, not root */ } else throw error; }
+      fchmodSync(fd, owner.mode);
+      writeFileSync(fd, key + '\n'); fsyncSync(fd);
+    } finally { closeSync(fd); }
+    renameSync(temp, path);
+  }
+
+  status(actorNames: (id: string) => string | null = id => this.readState().connectors[id]?.changedBy ?? null): ConnectorStatus[] {
+    const state = this.readState();
+    return CONNECTORS.map(c => {
+      const entry = state.connectors[c.id];
+      const row = this.rows.get(c.id);
+      const start = entry ? undefined : this.deps.startingAddress(c.id);
+      const address = entry ? entry.address?.address ?? null : start ?? null;
+      const addressKind = entry ? entry.address?.kind ?? null : null;
+      let hasKey = false;
+      try { hasKey = this.readKey(c) !== null; } catch { /* reported as no key */ }
+      return { id: c.id, label: c.label, state: row?.state ?? (address && hasKey ? 'connected' : 'not-connected'),
+        address, addressKind, hasKey, changedAt: entry?.changedAt ?? null, changedBy: entry ? actorNames(c.id) : null,
+        ...(row?.note ? { note: row.note } : {}) } satisfies ConnectorStatus;
+    });
+  }
+
+  private connector(id: string): ConnectorDeclaration {
+    const c = connectorById(id);
+    if (!c) throw new KeeperRefusedError('There is no such connector.');
+    return c;
+  }
+
+  /** Validation and one harmless call with the candidate values. Changes nothing but the temporary check route. */
+  async check(id: string, input: { address: string; key?: string }): Promise<CheckAnswer> {
+    const c = this.connector(id);
+    let target: ClassifiedAddress;
+    try { target = await classifyAddress(input.address, this.deps.resolve); }
+    catch (error) { if (error instanceof AddressRefused) return { result: 'invalid', message: error.message }; throw error; }
+    const key = input.key ?? this.readKey(c);
+    if (key === null) return { result: 'invalid', message: 'Enter the key.' };
+    const problem = keyProblem(key);
+    if (problem) return { result: 'invalid', message: problem };
+    const run = this.deps.check ?? c.check;
+    let outcome: CheckOutcome;
+    try {
+      outcome = await this.deps.withCheckRoute(target, () => run({ address: target.address, key, kind: target.kind, ...(this.deps.proxyUrl ? { proxyUrl: this.deps.proxyUrl } : {}) }));
+    } catch { outcome = 'unreachable'; }
+    return { result: outcome, ...(target.kind === 'private' ? { private: true } : {}), message: CHECK_TEXT[outcome] };
+  }
+
+  /** Validates and Checks, then applies in the background so the console is not left waiting through restarts.
+   * Resolves when the change has been ACCEPTED (the row now reads "Restarting"); `settled(id)` resolves when it is done. */
+  async save(id: string, input: { address: string; key?: string }, actor: string): Promise<{ state: 'restarting'; private: boolean }> {
+    const c = this.connector(id);
+    if (this.busy.has(id)) throw new KeeperRefusedError('Another change to this service is still in progress.');
+    const answer = await this.check(id, input);
+    if (answer.result !== 'ok') throw new KeeperRefusedError(answer.message);
+    const target = await classifyAddress(input.address, this.deps.resolve);
+    const done = this.apply(c, { address: target, key: input.key ?? null }, actor, 'saved').finally(() => this.busy.delete(id));
+    this.busy.set(id, done);
+    return { state: 'restarting', private: target.kind === 'private' };
+  }
+  async disconnect(id: string, actor: string): Promise<{ state: 'restarting' }> {
+    const c = this.connector(id);
+    if (this.busy.has(id)) throw new KeeperRefusedError('Another change to this service is still in progress.');
+    const done = this.apply(c, { address: null, key: null, disconnect: true }, actor, 'disconnected').finally(() => this.busy.delete(id));
+    this.busy.set(id, done);
+    return { state: 'restarting' };
+  }
+  /** Resolves when the change running for this connector (if any) has finished. Never rejects. */
+  settled(id: string): Promise<void> { return this.busy.get(id) ?? Promise.resolve(); }
+
+  private async apply(c: ConnectorDeclaration, next: { address: ClassifiedAddress | null; key: string | null; disconnect?: boolean }, actor: string, word: string): Promise<void> {
+    this.rows.set(c.id, { state: 'restarting' });
+    const before = this.readState();
+    let previousKey: string | null = null;
+    const fields = [next.disconnect ? 'disconnect' : 'address', ...(next.key !== null ? ['key'] : [])].join('+');
+    try {
+      previousKey = this.readKey(c);
+      if (next.key !== null) this.writeKey(c, next.key);
+      if (next.disconnect) this.writeKey(c, null);
+      const state: State = { version: 1, connectors: { ...before.connectors, [c.id]: { address: next.address, changedAt: (this.deps.now?.() ?? new Date()).toISOString(), changedBy: actor } } };
+      this.writeState(state);
+      await this.deps.reseal();
+      const { failed } = await this.deps.restartConsumers(c);
+      if (failed.length) throw new Error(`restart failed for ${failed.length} consumer(s)`);
+      this.rows.delete(c.id);
+      this.log(`keeper: connector ${c.id} ${word} (${fields}) by ${actor}: ok`);
+    } catch (cause) {
+      try {
+        if (next.key !== null || next.disconnect) this.writeKey(c, previousKey);
+        this.writeState(before);
+        await this.deps.reseal();
+        const again = await this.deps.restartConsumers(c);
+        if (again.failed.length) throw new Error('restart failed after put-back');
+        this.rows.set(c.id, { state: 'put-back', note: 'The change did not work, so the previous setting was put back.' });
+        this.log(`keeper: connector ${c.id} change (${fields}) by ${actor}: put back (${(cause as Error).name})`);
+      } catch {
+        this.rows.set(c.id, { state: 'not-working', note: 'This service is not working and the previous setting could not be put back. Other services are not affected.' });
+        this.log(`keeper: connector ${c.id} change (${fields}) by ${actor}: NOT working, put-back failed (${(cause as Error).name})`);
+      }
+    }
+  }
+}

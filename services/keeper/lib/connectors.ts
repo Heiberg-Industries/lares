@@ -1,0 +1,135 @@
+// Connector declarations: the ONE place that says what a console-settable connector is.
+//
+// A connector names its address setting, its key file, the capability whose holders consume it,
+// and its Check. Adding the next connector is one more entry here and one Check function: the
+// form, the keeper actions, the state file, the egress rules and the restarts are shared.
+// (ADR-0033; the first entry is the Readability worker.)
+import { isIP } from 'node:net';
+import { request, ProxyAgent, type Dispatcher } from 'undici';
+import { endpointHost } from './egress.js';
+
+/** What a Check can say. It never carries a key or a response body. */
+export type CheckOutcome = 'ok' | 'unreachable' | 'refused' | 'unexpected';
+
+export interface CheckInput {
+  /** The normalized base address, no trailing slash. */
+  address: string;
+  /** The key to test. Never logged. */
+  key: string;
+  /** The proxy a PUBLIC address is reached through; a private address is reached directly. */
+  proxyUrl?: string;
+  kind: 'public' | 'private';
+  /** Test seam. Production uses undici. */
+  send?: CheckSender;
+}
+export type CheckSender = (url: string, init: { headers: Record<string, string>; body: string; dispatcher?: Dispatcher; timeoutMs: number })
+  => Promise<{ status: number; body: string }>;
+
+export interface ConnectorDeclaration {
+  id: string;
+  label: string;
+  /** The setting an address is stored under; the same name the agents' environment carries. */
+  addressEnv: 'READABILITY_URL';
+  /** The key's file name under the host secrets directory. */
+  keyFile: string;
+  /** Agents holding this capability (scope other than none) consume the connector. */
+  capability: string;
+  /** One harmless call with the candidate values. */
+  check(input: CheckInput): Promise<CheckOutcome>;
+}
+
+export const CHECK_TIMEOUT_MS = 5_000;
+const BODY_LIMIT = 4096;
+
+const undiciSend: CheckSender = async (url, init) => {
+  const response = await request(url, { method: 'POST', headers: init.headers, body: init.body,
+    ...(init.dispatcher ? { dispatcher: init.dispatcher } : {}), signal: AbortSignal.timeout(init.timeoutMs) });
+  let text = '';
+  for await (const chunk of response.body) {
+    text += Buffer.from(chunk).toString('utf8');
+    if (text.length > BODY_LIMIT) { response.body.destroy(); break; }
+  }
+  return { status: response.statusCode, body: text };
+};
+
+/** The Readability worker answers `POST /extract` with 401 before it reads anything when the key
+ * is wrong, and with 400 `{"error":"bad json"}` when the key is right and the body is not JSON. A
+ * deliberately broken body therefore tests the address and the key without the worker fetching a page. */
+async function checkReadability(input: CheckInput): Promise<CheckOutcome> {
+  const send = input.send ?? undiciSend;
+  const dispatcher = input.kind === 'public' && input.proxyUrl ? new ProxyAgent(input.proxyUrl) : undefined;
+  try {
+    const answer = await send(`${input.address}/extract`, {
+      headers: { 'content-type': 'application/json', 'x-readability-token': input.key }, body: '{',
+      ...(dispatcher ? { dispatcher } : {}), timeoutMs: CHECK_TIMEOUT_MS });
+    if (answer.status === 401) return 'refused';
+    if (answer.status === 400) {
+      try { return (JSON.parse(answer.body) as { error?: unknown }).error === 'bad json' ? 'ok' : 'unexpected'; }
+      catch { return 'unexpected'; }
+    }
+    return 'unexpected';
+  } catch { return 'unreachable'; }
+  finally { await dispatcher?.close().catch(() => undefined); }
+}
+
+export const CONNECTORS: readonly ConnectorDeclaration[] = [
+  { id: 'readability', label: 'Readability', addressEnv: 'READABILITY_URL', keyFile: 'readability-token', capability: 'read_url', check: checkReadability },
+];
+export function connectorById(id: string): ConnectorDeclaration | undefined { return CONNECTORS.find(c => c.id === id); }
+
+/** A key is one line of printable characters. */
+export function keyProblem(key: string): string | undefined {
+  if (key.length < 1) return 'The key is empty.';
+  if (key.length > 4096) return 'The key is too long.';
+  if (!/^[\x21-\x7e]+$/.test(key)) return 'The key must be one line of printable characters with no spaces.';
+  return undefined;
+}
+
+export interface ClassifiedAddress {
+  kind: 'public' | 'private';
+  /** `https://name` or `http(s)://host:port`, no path, no trailing slash. */
+  address: string;
+  host: string;
+  port: number;
+  /** Private only: the IPv4 the firewall opens for this address and port. */
+  ip?: string;
+}
+export class AddressRefused extends Error {}
+
+const isPrivateIpv4 = (ip: string): boolean => {
+  const [a, b] = ip.split('.').map(Number) as [number, number];
+  return a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 169 && b === 254);
+};
+
+/** Validates an address typed in the console. Public: https, port 443, a dotted DNS name (the existing
+ * proxy host rule). Private (RFC 1918, link-local, `.local`/`.lan`, a bare name): http or https on its own
+ * port. Anything else is refused with one plain line. `resolve` turns a private NAME into the IPv4 the
+ * firewall opens; it must land on a private address. */
+export async function classifyAddress(value: string, resolve: (name: string) => Promise<string | undefined>): Promise<ClassifiedAddress> {
+  const text = value.trim();
+  if (!text || text.length > 200 || /[\s\\]/.test(text)) throw new AddressRefused('The address is not valid.');
+  let url: URL;
+  try { url = new URL(text); } catch { throw new AddressRefused('The address is not valid. Start it with https://'); }
+  if (url.protocol !== 'https:' && url.protocol !== 'http:') throw new AddressRefused('The address must start with https:// (or http:// on your own network).');
+  if (url.username || url.password) throw new AddressRefused('The address must not contain a user name or password.');
+  if (url.search || url.hash || (url.pathname !== '/' && url.pathname !== '')) throw new AddressRefused('Give only the address of the service, with no path.');
+  const host = url.hostname.toLowerCase();
+  if (host.startsWith('[') || isIP(host) === 6) throw new AddressRefused('IPv6 addresses are not supported here.');
+  const ipv4 = isIP(host) === 4;
+  const dotted = host.includes('.');
+  const privateName = !ipv4 && (!dotted || host.endsWith('.local') || host.endsWith('.lan') || host.endsWith('.internal'));
+  if (ipv4 && !isPrivateIpv4(host)) throw new AddressRefused('A public address must be a web name, not a number.');
+  if (ipv4 || privateName) {
+    const port = url.port ? Number(url.port) : url.protocol === 'https:' ? 443 : 80;
+    let ip = host;
+    if (!ipv4) {
+      const resolved = await resolve(host).catch(() => undefined);
+      if (!resolved || isIP(resolved) !== 4 || !isPrivateIpv4(resolved)) throw new AddressRefused('That name did not resolve to an address on your own network.');
+      ip = resolved;
+    }
+    return { kind: 'private', address: `${url.protocol}//${host}${url.port ? `:${url.port}` : ''}`, host, port, ip };
+  }
+  if (url.protocol !== 'https:' || url.port) throw new AddressRefused('A public address must use https on the standard port (no port number).');
+  try { endpointHost(`https://${host}`); } catch { throw new AddressRefused('That is not a valid public web name.'); }
+  return { kind: 'public', address: `https://${host}`, host, port: 443 };
+}

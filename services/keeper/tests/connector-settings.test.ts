@@ -1,0 +1,105 @@
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync, existsSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { ConnectorSettings, type ConnectorDeps } from '../lib/connector-settings.js';
+
+let dir: string, stateDir: string, secrets: string, logs: string[];
+beforeEach(() => { dir = mkdtempSync(join(tmpdir(), 'conn-')); stateDir = join(dir, 'state'); secrets = join(dir, 'secrets'); logs = [];
+  mkdirSync(stateDir, { recursive: true }); mkdirSync(secrets, { recursive: true }); });
+afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+function make(over: Partial<ConnectorDeps> & { restart?: () => Promise<{ failed: string[] }> } = {}) {
+  const calls: string[] = [];
+  const settings = new ConnectorSettings({
+    stateDir, secretsDir: secrets, startingAddress: () => 'https://start.example.com',
+    resolve: async () => '192.168.1.20', newKeyFile: { uid: process.getuid!(), gid: process.getgid!(), mode: 0o600 },
+    withCheckRoute: async (target, run) => { calls.push(`open:${target.host}`); try { return await run(); } finally { calls.push('close'); } },
+    reseal: async () => { calls.push('reseal'); },
+    restartConsumers: over.restart ? async () => over.restart!() : async () => { calls.push('restart'); return { failed: [] }; },
+    check: async ({ key }) => (key === 'good' ? 'ok' : key === 'bad' ? 'refused' : 'unreachable'),
+    log: line => logs.push(line), ...over });
+  return { settings, calls };
+}
+const keyFile = () => join(secrets, 'readability-token');
+
+describe('saving a connector', () => {
+  it('checks, writes, rebuilds, restarts, and logs without the key', async () => {
+    const { settings, calls } = make();
+    expect(await settings.save('readability', { address: 'https://r.example.com', key: 'good' }, 'Ada')).toMatchObject({ state: 'restarting' });
+    await settings.settled('readability');
+    expect(readFileSync(keyFile(), 'utf8')).toBe('good\n');
+    expect(settings.saved('readability')?.address?.address).toBe('https://r.example.com');
+    expect(calls).toEqual(['open:r.example.com', 'close', 'reseal', 'restart']);
+    expect(settings.status()[0]).toMatchObject({ state: 'connected', hasKey: true, changedBy: 'Ada' });
+    expect(logs.join('\n')).toContain('connector readability saved (address+key) by Ada: ok');
+    expect(logs.join('\n')).not.toContain('good');
+  });
+  it('changes nothing when the check fails, and closes the check route', async () => {
+    const { settings, calls } = make();
+    writeFileSync(keyFile(), 'old\n');
+    await expect(settings.save('readability', { address: 'https://r.example.com', key: 'bad' }, 'Ada')).rejects.toThrow(/key was refused/);
+    expect(readFileSync(keyFile(), 'utf8')).toBe('old\n');
+    expect(settings.saved('readability')).toBeUndefined();
+    expect(calls).toEqual(['open:r.example.com', 'close']);
+  });
+  it('puts the previous key and address back when a restart fails', async () => {
+    let n = 0;
+    const { settings, calls } = make({ restart: async () => (++n === 1 ? { failed: ['chief'] } : { failed: [] }) });
+    writeFileSync(keyFile(), 'old\n');
+    await settings.save('readability', { address: 'https://r.example.com', key: 'good' }, 'Ada');
+    await settings.settled('readability');
+    expect(readFileSync(keyFile(), 'utf8')).toBe('old\n');
+    expect(settings.saved('readability')).toBeUndefined();
+    expect(settings.status()[0]).toMatchObject({ state: 'put-back' });
+    expect(calls.filter(c => c === 'reseal')).toHaveLength(2);
+    expect(logs.join('\n')).toContain('put back');
+  });
+  it('says not working when the put-back also fails, and stays out of other connectors', async () => {
+    const { settings } = make({ restart: async () => ({ failed: ['chief'] }) });
+    await settings.save('readability', { address: 'https://r.example.com', key: 'good' }, 'Ada');
+    await settings.settled('readability');
+    expect(settings.status()[0]).toMatchObject({ state: 'not-working' });
+  });
+  it('allows one save at a time', async () => {
+    let release!: () => void;
+    const { settings } = make({ restart: () => new Promise(r => { release = () => r({ failed: [] }); }) });
+    await settings.save('readability', { address: 'https://r.example.com', key: 'good' }, 'Ada');
+    await expect(settings.save('readability', { address: 'https://r.example.com', key: 'good' }, 'Ada')).rejects.toThrow(/in progress/);
+    release(); await settings.settled('readability');
+  });
+  it('keeps the saved key when only the address changes', async () => {
+    const { settings } = make();
+    writeFileSync(keyFile(), 'good\n');
+    await settings.save('readability', { address: 'http://10.0.0.5:8080' }, 'Ada');
+    await settings.settled('readability');
+    expect(readFileSync(keyFile(), 'utf8')).toBe('good\n');
+    expect(settings.saved('readability')?.address).toMatchObject({ kind: 'private', port: 8080, ip: '10.0.0.5' });
+  });
+  it('refuses an invalid address before any check route opens', async () => {
+    const { settings, calls } = make();
+    await expect(settings.save('readability', { address: 'http://reader.example.com', key: 'good' }, 'Ada')).rejects.toThrow(/https/);
+    expect(calls).toEqual([]);
+  });
+});
+
+describe('disconnecting', () => {
+  it('removes the key and the address, and a later start does not bring the starting value back', async () => {
+    const { settings } = make();
+    writeFileSync(keyFile(), 'good\n');
+    await settings.disconnect('readability', 'Ada');
+    await settings.settled('readability');
+    expect(existsSync(keyFile())).toBe(false);
+    expect(settings.saved('readability')).toMatchObject({ address: null });
+    expect(await settings.effective('readability')).toBeNull();
+    expect(settings.status()[0]).toMatchObject({ state: 'not-connected', address: null });
+  });
+});
+
+describe('the starting value', () => {
+  it('applies until the first console save', async () => {
+    const { settings } = make({ resolve: async () => undefined });
+    expect(await settings.effective('readability')).toMatchObject({ address: 'https://start.example.com' });
+    expect(settings.status()[0]).toMatchObject({ address: 'https://start.example.com' });
+  });
+});

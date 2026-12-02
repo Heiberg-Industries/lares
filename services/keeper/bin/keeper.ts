@@ -25,6 +25,10 @@ import { GitBackup } from "../lib/git-backup.js";
 import { readSetting } from "../lib/settings.js";
 import { ownedDocker } from "../lib/docker.js";
 import { AgentLifecycle } from "../lib/lifecycle.js";
+import { lookup } from "node:dns/promises";
+import { ConnectorSettings } from "../lib/connector-settings.js";
+import { registerConnectorActions } from "../lib/connector-actions.js";
+import { CONNECTORS } from "../lib/connectors.js";
 import { NotionSyncService, registerSyncActions } from "../lib/sync-service.js";
 import { keeperFinancialPool, keeperOutsideCustodyPool, keeperPool, loadKeeperConfig } from "../lib/config.js";
 import { loadBoundOutsideCustodyKey, OutsideCustodyStore } from "../lib/outside-custody.js";
@@ -229,6 +233,15 @@ async function main(): Promise<void> {
                     return lifecycle!.withAppliedOutsideRoute(url, review.policyHash, deadlineAtMs,
                         lease => routeProbe(url, review.proxyUrl, deadlineAtMs, () => lease.assertCurrent()));
                 } } : {}) });
+        if (lifecycle) {
+            const settings = new ConnectorSettings({ stateDir: lifecycle.stateDir, secretsDir: config.secretsDir,
+                startingAddress: id => CONNECTORS.find(c => c.id === id) ? config.lifecycle?.egress.endpoints[CONNECTORS.find(c => c.id === id)!.addressEnv] : undefined,
+                resolve: async name => (await lookup(name, { family: 4 })).address, proxyUrl: config.lifecycle?.runtime.proxyUrl,
+                withCheckRoute: (target, run) => lifecycle.withCheckRoute(target, run), reseal: () => lifecycle.resealNow(),
+                restartConsumers: connector => lifecycle.restartConnectorConsumers(connector) });
+            lifecycle.attachConnectors(settings);
+            registerConnectorActions({ pool, settings, designatedOwnerId: config.designatedOwnerId });
+        }
         stops.push(await serve({ socket: "/run/lares/keeper.sock", host: false, context }));
         stops.push(await serve({ socket: "/run/lares-host/keeper.sock", host: true, context }));
         if(financialPool&&financialJournal?.prepared)stops.push(scheduleNightlyLedgerCheck(financialJournal,financialPool));
@@ -262,7 +275,7 @@ async function main(): Promise<void> {
         }
         // After a reboot the kernel holds no firewall. Not awaited: the sockets serve meanwhile,
         // and any seal an action starts waits for this one. It logs its own outcome and never throws.
-        void lifecycle?.resealAtStart();
+        void lifecycle?.resealAtStart().then(() => lifecycle.clearStrandedCheckRoute());
         // Then bring back the agents that were running before the reboot: their runtime folders exist now.
         void lifecycle?.startAgentsAtBoot();
         // The sync is only ever STOPPED here, never started: a keeper that has just come up (perhaps on a restored
