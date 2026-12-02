@@ -60,7 +60,7 @@ Anti-goals:
 5. **A change takes effect at once.** Saving writes the values, updates the egress rules, and restarts only the parts that use the connector. The row shows "Restarting…".
 6. **If a restart fails, the keeper restores the previous key and address by itself** and tells the owner that it did so. No recovery command is needed.
 7. **An agent in the middle of a reply finishes that reply first** (up to two minutes), then restarts.
-8. **Main AI key:** the same form. Before saving, the form warns: "Your agents pause for about a minute while this changes." The keeper cannot write the root-owned key file or restart the gateway itself, so a small host-side helper does that swap and restart, following the same put-back rule. The existing terminal command stays available.
+8. **Main AI key:** the same form. Before saving, the form warns: "Your agents pause for about a minute while this changes." The keeper cannot write the root-owned key file or restart the gateway itself, so a small host-side helper does that swap and restart, following the same put-back rule. The same helper runs the Check for this key: one call to the provider's fixed base URL, made with the candidate before the swap. The keeper's allow-list has no route to the provider, so the keeper does not run this Check, and the keeper's egress rules do not change for this key. The existing terminal command stays available.
 
 ### Logging
 
@@ -74,7 +74,7 @@ Anti-goals:
 
 ### Shape of the solution
 
-13. **One declaration per connector.** Each one names its fields (an address with its setting name, and one or more keys, each with its secret file), its consumers, and a keeper-side Check, one call per key, that returns one of: ok, unreachable, refused or unexpected. Each call has a timeout and one fixed path.
+13. **One declaration per connector.** Each one names its fields (an address with its setting name, and one or more keys, each with its secret file), its consumers, and a Check, one call per key, run by the keeper (the main AI key's Check is run by the host helper, item 8), that returns one of: ok, unreachable, refused or unexpected. Each call has a timeout and one fixed path.
 14. **Keys stay files** under the host secrets directory. Their mounts do not change.
 15. **Addresses move into a keeper-owned state file** in the keeper's data directory. It survives upgrades and is readable before the database is. The install-time values are the starting point until the first save from the console. The egress list and the compose render read the four address settings (Karakeep, Readability, the CRM and Alerts) from this file. The main AI key has no address setting: its gateway address is not editable from the console.
 16. **Consumers.** The Readability connector is used by agents that hold the matching capability, and by the Readability worker itself, which reads its token at startup. The CRM connector is used by agents that hold the matching capability, plus the CRM sync service. Karakeep is used by agents whose definition binds its key file. The Alerts tokens are used by every agent whose definition binds them, by the Atlas daemon and Notion sync (which read the publishing token once, at startup), and by the console for the reading and admin tokens. Each declaration lists all of its consumers. A save restarts every consumer that reads a changed value; agents reuse the keeper's existing per-agent restart, and services without one get a restart added.
