@@ -17,12 +17,11 @@ export const dynamic = "force-dynamic";
 export default async function HomePage() {
   const person = await requirePage("admin");
   const member = await actingAddress("admin");
-  if (!member) throw new Error("unauthenticated");
   const [snapshot, chatAgents, registry, waiting] = await Promise.all([
     getFleetSnapshot(),
     listPrivateChatAgents(person).catch(() => null),
     listAgents().catch(() => []),
-    listWaiting(member, waitingDeps).catch(() => null),
+    (member ? listWaiting(member, waitingDeps) : Promise.reject(new Error("no address"))).catch(() => null),
   ]);
   const failures = snapshot.workflows.available
     ? snapshot.workflows.value.filter((r) => r.status === "failed" && r.n > 0)

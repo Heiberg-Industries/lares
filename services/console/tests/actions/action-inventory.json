@@ -8,7 +8,7 @@
       "file": "app/page.tsx",
       "see": "admin",
       "act": "none",
-      "guards": ["actingAddress", "requirePage"],
+      "guards": ["requirePage"],
       "source": "derived",
       "actions": [],
       "routes": ["GET /api/agents/[name]/avatar"]

@@ -360,9 +360,12 @@ function ChatSession({
   }
 
   // A message typed on Home arrives in this tab's storage. It is read once, removed, and sent
-  // after the first paint; the timer is cleared if the effect is torn down first, so a repeated
-  // mount sends it once.
+  // after the first paint, and only once a saved conversation has finished resuming (the
+  // composer is disabled until then and a send would be lost). The timer is cleared if the
+  // effect is torn down first, so a repeated mount sends it once.
+  const resuming = agent.status === "resuming";
   useEffect(() => {
+    if (resuming) return;
     const timer = setTimeout(() => {
       let message: string | null = null;
       try {
@@ -374,7 +377,7 @@ function ChatSession({
     }, 0);
     return () => clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [resuming]);
 
   return (
     <div className="lares-stack lares-chat">
