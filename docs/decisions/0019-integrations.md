@@ -129,7 +129,7 @@ the ratchet and the approval cards need to know exactly what a write does.
 | Field | Purpose |
 | --- | --- |
 | `name` | folder name = integration id |
-| `concept` | the neutral Lares contract it implements, if any (`mailbox`, `calendar`, `accounting`, `tracks`) — absent for a vendor-specific integration with no shared contract |
+| `concept` | the neutral Lares contract(s) it implements, if any — one or more of (`mailbox`, `calendar`, `accounting`, `tracks`, `contacts`), as a list; absent for a vendor-specific integration with no shared contract |
 | `capability` | the capability id(s) it backs, matching `packages/agent-kit/src/persona/capability-docs.ts` |
 | `region` | ISO 3166-1 alpha-3 countries + reason, or `"global"` — the existing `AdapterRegion` shape, unchanged |
 | `data_path` | `self_hosted \| eu_cloud \| non_eu_cloud \| owner_chosen` — where the vendor actually processes data |
