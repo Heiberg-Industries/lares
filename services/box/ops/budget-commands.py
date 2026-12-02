@@ -725,9 +725,6 @@ def describe_blocker(name: str, status: dict[str, Any], owner_asked: bool, alias
     if not member["canUse"]:
         return (f"You have not adopted {name} yet. Adopt it on its Access tab in the console, then run this again." if owner_asked else
                 f"That person has no access to {name}. Give them access on its Access tab in the console, then run this again.")
-    if status.get("account") and status["account"]["state"] != "closed" and not status.get("binding"):
-        return ("This person is already connected to another agent. Today one person can be connected to one agent only, "
-                "because their budget account can be opened once.")
     return None
 
 

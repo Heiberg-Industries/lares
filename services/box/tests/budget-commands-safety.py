@@ -472,6 +472,15 @@ class BudgetCommandTests(unittest.TestCase):
         self.assertEqual(requests["budget.activate-native"], {"bindingId": "b1", "credentialGeneration": "0"})
         self.assertEqual(requests["definition.reconcile"], {"name": "my-agent", "hash": "d" * 64})
 
+    def test_a_person_with_an_open_account_gets_a_key_for_a_further_agent(self) -> None:
+        self.mark_setup_done()
+        bound = status(account={"state": "open"}, binding={"id": "b2", "credentialGeneration": "0"})
+        self.start_flow(status(account={"state": "open"}), bound)
+        code, output = self.run_command("agent-start", "my-agent")
+        self.assertEqual(code, 0, output)
+        self.assertNotIn("already connected", output)
+        self.assertIn("budget.provision-native", self.keeper.actions())
+
     def test_a_second_person_gets_the_default_limit_and_the_running_agent_is_not_restarted(self) -> None:
         self.mark_setup_done()
         second = {"id": "second-person", "active": True, "verified": True, "limit": None, "canUse": True}
@@ -767,7 +776,6 @@ class BudgetCommandTests(unittest.TestCase):
             (status(member={"id": OWNER, "active": True, "verified": False, "limit": None, "canUse": True}), "sign in"),
             (status(member={"id": OWNER, "active": True, "verified": True, "limit": None, "canUse": False}), "adopted"),
             (status(agent={"status": "valid", "model": "other-brain", "incarnation": INCARNATION, "state": "ready", "pending": False, "pendingReason": None, "owned": True}), "covers only"),
-            (status(account={"state": "open"}), "one agent only"),
             (status(agent={"status": "valid", "model": "lares-brain", "incarnation": INCARNATION, "state": "ready", "pending": True, "pendingReason": "Apply failed", "owned": True}),
              "choose Edit agent and press Apply connection changes"),
         ]
