@@ -115,6 +115,7 @@ const ROUTE_LEVELS: Record<string, "member" | "admin" | "owner"> = {
   "GET /api/meetings/source": "admin", "POST /api/meetings/source": "owner",
   "GET /api/inbox": "owner",
   "POST /api/provider-key": "owner",
+  "POST /api/connectors": "owner",
 };
 
 const overrides = JSON.parse(readFileSync(overridesPath, "utf8")) as Overrides;
