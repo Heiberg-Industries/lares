@@ -6,7 +6,7 @@
 
 ## In plain language
 
-1. Saving an edit to how an agent **talks** keeps its open web chats going. Those are: its name shown, description, duties, personality, language, schedules, and where its messages go.
+1. Saving an edit to how an agent **talks** keeps its open web chats going. Those are: its name shown, description, gender, duties, personality, language, schedules, and where its messages go.
 2. An approval waiting in an open web chat can still be answered after a talk edit.
 3. A chat that survives a talk edit keeps the wording it began with. A new chat uses the edit. The page says so before Save: "Open chats keep going; new chats use this change."
 4. Saving an edit to what the agent **may use** still ends its open web chats, as today. So does changing who may use the agent, a member's role, or the agent's model. The page says so before Save: "Saving ends this agent's open web chats."
