@@ -11,6 +11,8 @@ import { DEADLINE_SCAN_SKIPS } from "@lares/agent-kit/deadline-scan-outcome";
  * answers nothing), with the outcome calls and the chosen mailbox as spies.
  */
 
+// The brief checks, before anything else, that the agent is the owner's alone (lib/brief-notice.ts).
+vi.mock("@lares/agent-kit/owner-only-agent", () => ({ ownerJobsMayRun: async () => true }));
 vi.mock("../lib/owner-clock.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../lib/owner-clock.js")>()),
   ownerTz: async () => "Europe/Berlin",
@@ -68,6 +70,7 @@ vi.mock("../lib/google.js", () => ({
   GoogleUnenrolledError: class GoogleUnenrolledError extends Error {},
   googleClients: () => ({ gmail: async () => ({ searchThreadIds: async () => [], readThread: async () => [] }), calendar: async () => ({}) }),
   listEnrolledMailboxes: async () => ["owner@example.com"],
+  googleConnectionStatus: async () => "connected",
 }));
 vi.mock("../lib/calendar-fanout.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../lib/calendar-fanout.js")>()),

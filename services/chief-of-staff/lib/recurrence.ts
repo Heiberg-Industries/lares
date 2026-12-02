@@ -16,7 +16,7 @@
  * fast-ticking loop can never re-fire the same minute twice.
  */
 
-import { clockParts, homeTzFromEnv, slotKey } from "@lares/agent-kit/owner-clock";
+import { clockParts, homeTzFromEnv, slotKey, slotKeyWithin } from "@lares/agent-kit/owner-clock";
 
 /**
  * The HOME clock, and now only a default.
@@ -65,6 +65,23 @@ export function dateIn(d: Date, tz: string): string {
  */
 export function slotIn(now: Date, tz: string, hour: number): string | null {
   return slotKey(now, tz, hour);
+}
+
+/** How long after its minute a brief may still be sent. A scheduler that hangs across minute 0 used
+ *  to lose the whole day's brief; the once-a-day checks stop the extra minutes sending twice. */
+export const BRIEF_CATCH_UP_MINUTES = 30;
+
+/** `slotIn` with the brief catch-up window: the same key, true from minute 0 to minute 29. */
+export function briefSlotIn(now: Date, tz: string, hour: number): string | null {
+  return slotKeyWithin(now, tz, hour, BRIEF_CATCH_UP_MINUTES);
+}
+
+/** The brief's nominal time: minute 0 of its hour, for a tick that arrived up to the catch-up window late.
+ *  The proactivity gate checks quiet hours against this, so a brief nominally inside quiet hours is
+ *  dropped, not caught up once the window ends (ADR 0014). */
+export function briefNominalTime(now: Date, tz: string): Date {
+  const { minute } = partsIn(now, tz);
+  return new Date(now.getTime() - minute * 60_000 - now.getUTCSeconds() * 1000 - now.getUTCMilliseconds());
 }
 
 /**

@@ -23,6 +23,8 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 // ─── the owner clock, movable ───────────────────────────────────────────────────────────────
 
 let ownerTzNow = "Europe/Berlin";
+// The brief checks, before anything else, that the agent is the owner's alone (lib/brief-notice.ts).
+vi.mock("@lares/agent-kit/owner-only-agent", () => ({ ownerJobsMayRun: async () => true }));
 vi.mock("../lib/owner-clock.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../lib/owner-clock.js")>()),
   ownerTz: async () => ownerTzNow,
@@ -97,6 +99,7 @@ vi.mock("../lib/google.js", () => ({
     calendar: async () => ({}),
   }),
   listEnrolledMailboxes: async () => ["owner@example.com"],
+  googleConnectionStatus: async () => "connected",
 }));
 
 // ─── the calendar: one meeting a day, each at 10:00 on the clock named in its title ─────────
