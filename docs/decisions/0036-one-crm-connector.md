@@ -20,7 +20,7 @@ Before this record, Twenty was wired directly into many places: its own tool set
 
 ## Decision
 
-1. **Contacts are a typed core concept.** ADR-0019 rule 5 now lists mailbox, calendar, accounting, Tracks and contacts. Tracks remains the concept for owner-defined workflows (ADR-0024). "CRM" in this record names the connector, which implements the Tracks contract and the contacts contract. It is not a second core concept. A CRM's manifest declares both contracts: the manifest's `concept` field takes a list (ADR-0019, manifest table).
+1. **Contacts are a typed core concept.** ADR-0019 rule 5 now lists mailbox, calendar, accounting, Tracks and contacts. Tracks remains the concept for owner-defined workflows (ADR-0024). "CRM" in this record names the connector, which implements the Tracks contract and the contacts contract. It is not a second core concept. A CRM's manifest declares both contracts: the manifest's `concept` field takes a list (ADR-0019, manifest table). A CRM's manifest declares both contracts: the manifest's `concept` field takes a list (ADR-0019, manifest table).
 
 2. **One CRM per installation.** Each installation connects at most one CRM. Each vendor has one adapter behind one neutral contract. Features that only some CRMs have are extras. An extra is offered only where the connected CRM supports it, and a feature without its extra is switched off with a plain line on the CRM page.
 
