@@ -20,7 +20,7 @@ import uuid
 import stat
 from unittest.mock import patch
 
-DB_IMAGE = "docker.io/pgvector/pgvector@sha256:484e838076e04939d27d3e176e91c86eea96236126023be8d3059761122e579f"
+DB_IMAGE = json.loads((pathlib.Path(__file__).resolve().parents[3] / "services/box/third-party-images.json").read_text())["db"]  # the one pin: services/box/third-party-images.json
 repo = pathlib.Path(__file__).resolve().parents[3]
 self_test_mode = sys.argv[1:] == ["--self-test"]
 image_store_mode = sys.argv[1:] == ["--prepare-image-store"]
