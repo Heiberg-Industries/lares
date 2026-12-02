@@ -1,50 +1,85 @@
-import { requirePage } from "../lib/auth";
+import { actingAddress, requirePage } from "../lib/auth";
 import Link from "next/link";
-import { AgentsList } from "../components/AgentsList";
 import { Col, Notice, Page, PageHeader, Row, Rows } from "@lares/ui/patterns";
 import { Badge } from "@lares/ui/primitives/badge";
 import { Button } from "@lares/ui/primitives/button";
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@lares/ui/primitives/card";
-import { getFleetSnapshot, getPermissionEvents } from "../lib/console-overview";
-import { PermissionEvents } from "../components/PermissionEvents";
+import { getFleetSnapshot } from "../lib/console-overview";
+import { listAgents, listPrivateChatAgents } from "../lib/agents";
+import { listWaiting } from "../lib/waiting";
+import { waitingDeps } from "../lib/waiting-deps";
+import { agentLine } from "../lib/home-line";
+import { HomeAsk } from "../components/HomeAsk";
+import { ComingSoonTiles } from "../components/ComingSoonTiles";
 export const dynamic = "force-dynamic";
+
 export default async function HomePage() {
-  await requirePage("admin");
-  const [snapshot, events] = await Promise.all([
+  const person = await requirePage("admin");
+  const member = await actingAddress("admin");
+  if (!member) throw new Error("unauthenticated");
+  const [snapshot, chatAgents, registry, waiting] = await Promise.all([
     getFleetSnapshot(),
-    getPermissionEvents({ limit: 5 }),
+    listPrivateChatAgents(person).catch(() => []),
+    listAgents().catch(() => []),
+    listWaiting(member, waitingDeps).catch(() => null),
   ]);
   const failures = snapshot.workflows.available
     ? snapshot.workflows.value.filter((r) => r.status === "failed" && r.n > 0)
     : [];
+  const agent = chatAgents[0];
+  const doors = agent ? registry.find((a) => a.name === agent.name)?.doors.filter((d) => d.enabled).map((d) => d.kind) ?? [] : [];
+  const items = waiting?.items ?? [];
+  const shown = items.slice(0, 5);
   return (
     <Page>
-      <PageHeader
-        title="Home"
-        description="What is waiting for you, what needs a look, and your agents."
-        actions={
-          <Button asChild>
-            <Link href="/chat">Open chat →</Link>
-          </Button>
-        }
-      />
+      <PageHeader title="Home" description="Your agent, what is waiting for you, and what needs a look." />
+      {agent ? (
+        <HomeAsk
+          name={agent.name}
+          displayName={agent.displayName}
+          role={agent.role}
+          line={agentLine(agent.role, doors)}
+          memberId={person.id}
+          {...(agent.avatarVersion ? { avatarVersion: agent.avatarVersion } : {})}
+        />
+      ) : (
+        <Notice>No agent is available to chat with yet.</Notice>
+      )}
       <Col span={6}>
         <Card>
           <CardHeader>
             <CardTitle role="heading" aria-level={2}>Waiting for you</CardTitle>
-            <CardDescription>What your agents have asked you to decide.</CardDescription>
+            <CardDescription>What your agent has asked you to decide.</CardDescription>
+            <CardAction>
+              <Button variant="ghost" size="sm" asChild>
+                <Link href="/reviews">All reviews →</Link>
+              </Button>
+            </CardAction>
           </CardHeader>
-          <Rows label="Waiting for you">
-            <Row
-              title="Approval requests"
-              description="Requests from every conversation are in Reviews."
-              control={
-                <Button variant="outline" size="sm" asChild>
-                  <Link href="/reviews">Open Reviews →</Link>
-                </Button>
-              }
-            />
-          </Rows>
+          {waiting === null ? (
+            <CardContent className="lares-stack">
+              <Notice error>Reviews could not be loaded. Reload this page to try again.</Notice>
+            </CardContent>
+          ) : shown.length ? (
+            <Rows label="Waiting for you">
+              {shown.map((item) => (
+                <Row
+                  key={item.id}
+                  title={item.title}
+                  control={
+                    <Button variant="outline" size="sm" asChild>
+                      <Link href={`/reviews?request=${encodeURIComponent(item.ref)}`}>Review</Link>
+                    </Button>
+                  }
+                />
+              ))}
+            </Rows>
+          ) : (
+            <CardContent className="lares-muted">Nothing is waiting for you.</CardContent>
+          )}
+          {items.length > shown.length && (
+            <CardContent className="lares-muted">And {items.length - shown.length} more in Reviews.</CardContent>
+          )}
         </Card>
       </Col>
       <Col span={6}>
@@ -67,7 +102,7 @@ export default async function HomePage() {
               {failures.map((r) => (
                 <Row
                   key={r.agent}
-                  title={<Link href={`/settings/personality/${encodeURIComponent(r.agent)}`}>{r.agent}</Link>}
+                  title={<Link href="/activity/alerts">{r.agent}</Link>}
                   control={
                     <Badge variant="error">
                       {r.n} failed {r.n === 1 ? "workflow" : "workflows"}
@@ -77,25 +112,11 @@ export default async function HomePage() {
               ))}
             </Rows>
           ) : (
-            <CardContent className="lares-muted">No failed workflows recorded.</CardContent>
+            <CardContent className="lares-muted">No failed work.</CardContent>
           )}
         </Card>
       </Col>
-      <section className="lares-stack" aria-labelledby="overview-agents">
-        <h2 id="overview-agents" className="lares-section-title">Agents</h2>
-        <AgentsList snapshot={snapshot} compact />
-        <Button variant="outline" asChild>
-          <Link href="/settings/personality?list=1">Manage agents →</Link>
-        </Button>
-      </section>
-      <section className="lares-stack" aria-labelledby="overview-checks">
-        <h2 id="overview-checks" className="lares-section-title">Recent permission checks</h2>
-        <p className="lares-muted">Recent decisions about what your agents may do.</p>
-        <PermissionEvents events={events} />
-        <Button variant="outline" asChild>
-          <Link href="/activity/permission-checks">All permission checks →</Link>
-        </Button>
-      </section>
+      <ComingSoonTiles />
     </Page>
   );
 }

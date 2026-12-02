@@ -29,6 +29,7 @@ import { conversationTooLongOf, limitReplyOf } from "../lib/limit-reply";
 import { CARD_NO_LONGER_WAITING, CARD_UNCHECKED } from "@lares/agent-kit/card-sentences";
 import {
   chatSessionKey,
+  homeHandoffKey,
   CONSOLE_REFUSAL_HEADER,
   ENDED_SAY,
   CONVERSATION_GONE,
@@ -357,6 +358,23 @@ function ChatSession({
       // a message here or tell the user that it was not dispatched.
     }
   }
+
+  // A message typed on Home arrives in this tab's storage. It is read once, removed, and sent
+  // after the first paint; the timer is cleared if the effect is torn down first, so a repeated
+  // mount sends it once.
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      let message: string | null = null;
+      try {
+        const storage = tabStorage();
+        message = storage?.getItem(homeHandoffKey(storageKey)) ?? null;
+        storage?.removeItem(homeHandoffKey(storageKey));
+      } catch {}
+      if (message && message.trim()) void sendMessage(message);
+    }, 0);
+    return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   return (
     <div className="lares-stack lares-chat">
