@@ -324,7 +324,7 @@ cmd_doctor() {
     ledger_args=(--ledger-password-file "$operator_password_file")
   fi
   # The agent stores' permissions are checked as the agents' own login, from its root-only file.
-  local workflow_password_file="$PREFIX/etc/lares/secrets/workflow-database-password"
+  local workflow_password_file="$PREFIX/etc/lares/secrets/workflow-password"
   if [ -r "$operator_password_file" ] && [ -f "$workflow_password_file" ] && [ ! -L "$workflow_password_file" ]; then
     read_only_files+=(--ro "$workflow_password_file")
     ledger_args+=(--workflow-password-file "$workflow_password_file")
