@@ -7,7 +7,7 @@ import { ModelsSection } from "../../../components/ModelsSection";
 import { AgentLimitControl } from "../../../components/AgentLimitControl";
 import { getAgentLimitView } from "../../../lib/agent-limit";
 import { getGatewayStatusView } from "../../../lib/gateway-status";
-import { listAgents } from "../../../lib/agents";
+import { listAgents, listSavedAgentsNotStarted } from "../../../lib/agents";
 import { providerKeyStatusFor } from "../../../lib/provider-key";
 export const dynamic = "force-dynamic";
 
@@ -17,7 +17,12 @@ export default async function ModelsAndKeysPage() {
   const actor = await requirePage("owner");
   const sessionToken = (await cookies()).get("lares_session")?.value;
   const auditAddress = await memberAuditAddress(actor.id);
-  const [gateway, limit, agents] = await Promise.all([getGatewayStatusView(), getAgentLimitView(), listAgents()]);
+  const [gateway, limit, agentList] = await Promise.all([
+    getGatewayStatusView(),
+    getAgentLimitView(),
+    Promise.all([listAgents({ strict: true }), listSavedAgentsNotStarted()]).then(([running, saved]) => [...running, ...saved], () => null),
+  ]);
+  const agents = agentList ?? [];
   const keys = await Promise.all(agents.map(async (a) => ({
     agent: a,
     view: sessionToken && auditAddress ? await providerKeyStatusFor(sessionToken, a.name, auditAddress) : ({ kind: "unavailable" } as const),
@@ -31,7 +36,7 @@ export default async function ModelsAndKeysPage() {
           <CardTitle role="heading" aria-level={2}>Agent keys</CardTitle>
           <CardDescription>Whether each agent uses its own key or the installation's key. A key is changed on the agent's page and is never shown. The installation's main AI key is replaced on the server with <span className="mono">lares provider-key set</span>.</CardDescription>
         </CardHeader>
-        {keys.length === 0 ? <CardContent><p>No agents are running yet.</p></CardContent> : (
+        {agentList === null ? <CardContent><Notice error>The list of agents could not be loaded. Reload this page to try again.</Notice></CardContent> : keys.length === 0 ? <CardContent><p>No agents are running yet.</p></CardContent> : (
           <Rows label="Agent keys">
             {keys.map(({ agent, view }) => (
               <Row
