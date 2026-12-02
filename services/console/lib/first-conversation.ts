@@ -18,7 +18,7 @@ export function creationNotices(search: { created?: string; backup?: string }): 
     backup: search.backup === "failed"
       ? "The agent's definition is saved, but the optional Git copy of its definition did not complete. This is not about backing up the server or your data. You can chat now; check backup status separately."
       : search.backup === "disabled"
-        ? "Git backup of agent definitions is not enabled. This is separate from backing up the server and your data: the agent is saved on this server, and server backup is set up and tested elsewhere."
+        ? "Git backup of agent definitions is not enabled. This is separate from backing up the server and your data: the agent is saved on this server. Backing up the server and your data is a separate matter."
         : null,
   };
 }
