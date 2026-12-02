@@ -896,6 +896,15 @@ PYIMAGE
     || die "the agents' workflow credential named in keeper.json is missing or unsafe, so upgraded agent stores could not be given their permissions. Nothing has been changed." "$EX_REFUSED"
 fi
 
+# A restored store already in this release's format is still checked, and given this release's
+# permissions when a backup from an older release left it with fewer. That needs the agents' login
+# file; it is read here without refusing, because most restores never need it to repair anything. A
+# store that fails its check with no usable credential stops the restore (fail closed) before the
+# main database is replaced, the same way the final check would.
+if [ "${#WORKFLOW_OLD_STORES[@]}" -eq 0 ]; then
+  WORKFLOW_PASSWORD_FILE=$(read_workflow_password_file 2>/dev/null) || WORKFLOW_PASSWORD_FILE=""
+fi
+
 # The agents' token folder must have arrived with the secrets, or every door and outside tool
 # would have to be reconnected by hand.
 AGENT_NAMES=()
@@ -1157,6 +1166,16 @@ workflow_apply_one() { # KIND DATABASE ERRFILE
       --runtime-password-file "$WORKFLOW_PASSWORD_FILE" </dev/null >/dev/null 2> "$3"
   fi
 }
+# The agents' own login checking one restored store, changing nothing (the same fixed job and
+# program the final check uses). Returns 1 when the store does not pass.
+restored_store_permissions_ok() { # DATABASE
+  if [ "$ENGINE_MODE" = image ]; then
+    engine_restore_keeper_client workflow-database "$1" "${PGPORT:-5432}" </dev/null >/dev/null 2>&1
+  else
+    pnpm -C "$BOX_DIR" exec tsx bin/workflow-template.ts verify-database --host 127.0.0.1 --port "${PGPORT:-5432}" \
+      --database "$1" --runtime-password-file "$WORKFLOW_PASSWORD_FILE" </dev/null >/dev/null 2>&1
+  fi
+}
 # The agent stores are restored (and upgraded) before the main database, the gateway database
 # and the Vault stores are touched. A failed upgrade therefore leaves this server a fresh install
 # with its services stopped, and the same restore can simply be run again: it drops and restores
@@ -1187,9 +1206,21 @@ for db in "${DUMPS[@]}"; do
   restore_database "$db" 0
   upgrade=0
   for old_store in ${WORKFLOW_OLD_STORES[@]+"${WORKFLOW_OLD_STORES[@]}"}; do [ "$old_store" != "$db" ] || upgrade=1; done
-  [ "$upgrade" = 1 ] || continue
   label="the agent store $db"
   printf '%s\n' "$db" >> "$WORKFLOW_UPGRADE_LIST" || { WORKFLOW_REASON="$label: I could not write down that this run restored it"; store_upgrade_stopped; }
+  if [ "$upgrade" != 1 ]; then
+    # Already in this release's format, but a backup can carry older permissions than this release
+    # names. Check it as the agents' own login; only one that fails gets this release's list.
+    if ! restored_store_permissions_ok "$db"; then
+      say "$label has permissions from an older release; applying this release's list."
+      if ! workflow_apply_one store "$db" "$SCRATCH/.workflow-apply.err"; then
+        WORKFLOW_REASON="$label: its permissions could not be brought up to this release's list ($(workflow_reason_from "$SCRATCH/.workflow-apply.err"))"
+        store_upgrade_stopped
+      fi
+      CHANGED="$CHANGED; agent store $db permissions repaired"
+    fi
+    continue
+  fi
   if ! state=$(workflow_store_state "$ROLE_IMAGE" "$db" 127.0.0.1 "${PGPORT:-5432}" "$WORKFLOW_PROVISIONER_PASSWORD_FILE" "$SCRATCH/.workflow-check.err"); then
     WORKFLOW_REASON="$label: $(workflow_reason_from "$SCRATCH/.workflow-check.err")"
     store_upgrade_stopped
