@@ -2610,7 +2610,7 @@ def main(argv: list[str]) -> int:
             second = f"proof/second-{key}:local"
             second_build(work, local, second)
             second_images[key] = publish_locally(second, name)
-        second_images["lares-gateway"] = third_party_images()["lares-gateway"]
+        second_images["lares-gateway"] = release["images"]["lares-gateway"]
         update_file = write_release(work, second_images, tls, name="real.install.proof.update")
         update = json.loads(update_file.read_text())
         shutil.copy(update_file, home / "update-release.json")
