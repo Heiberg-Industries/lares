@@ -1,0 +1,97 @@
+# ADR 0033 — One console form for connector keys and addresses
+
+**Date:** 2026-11-30
+**Status:** Accepted
+**Supersedes:** —
+**Amends / reconciles:** ADR-0019 (typed connectors, test before saving) and ADR-0032 (one chief of staff). Neither is withdrawn. This record adds one shared way for the console to set a connector's key and address, and says which connectors use it.
+
+## In plain language
+
+1. On a fresh install the owner cannot connect some services from the console. Karakeep (bookmarks), the Readability worker (clean text for the digest), the CRM and Alerts show only a status. Their address and key are server files the owner edits by hand.
+2. The main AI key is changed with a server command.
+3. This record gives all of them one shared way. Each connector declares which fields it needs and how its Check works. Adding a connector then means a small piece of configuration, not a new page or a new kind of secrets handling.
+4. Before any key is saved, the console checks it. A key that fails the check is never stored.
+5. If a change cannot be completed, the previous working key and address are put back automatically.
+
+## Context
+
+Connectors are declared as host-custody in the integration manifest (ADR-0019). The console already sets one key, Notion's, through its own machinery: apply, disconnect, grant and revoke, with a journal, a roll-back to the previous key and a recovery command. That machinery is Notion-only.
+
+Addresses are written once at install. Changing one means editing server files and changing the outside-network rules the egress firewall builds from them. The main AI key is a root-owned file that a host command replaces and then restarts the gateway for. The console has no host access by design, so it cannot do that swap itself.
+
+Five connectors need the same thing: Karakeep, Readability, the CRM, Alerts (once the signals work ships) and the main AI key. The owner agreed one shared design for all five, so that each later connector is a small change rather than a new page.
+
+## Scope
+
+Exactly five connectors use this form:
+
+- Karakeep
+- Readability
+- the CRM
+- Alerts
+- the main AI key
+
+Out of scope:
+
+- Notion. Its existing machinery stays unchanged. Folding it in is a later decision.
+- Slack, Telegram, per-agent shared-gateway keys, Google and Microsoft clients, and outside (MCP) tools.
+- The connections layout and the models and keys page, which host this form but are decided elsewhere.
+
+Anti-goals:
+
+- A key that can be read from the console or appears in any log.
+- A failed save that leaves a connector, or every agent, broken until someone runs a server command.
+- A new page or a new secrets mechanism for each connector.
+
+## Decision
+
+### Who and what
+
+1. **Only the owner sets or changes keys and addresses.** The check is the same in the console and in the keeper. Admins and members see the status only (ADR-0030).
+2. **Any address may be set from the console.** A private-network address (RFC 1918, link-local, `.local` or `.lan` names, or a bare host name) is accepted with a visible warning that says the address is on the owner's own network.
+3. **The form has the same parts for every connector:** an address (if the connector has one), a key (if it has one), a **Check** button, a **Save** button, and a line "Last changed <date> by <person>". A saved key is never shown again. The owner can only **Replace** or **Disconnect** it.
+
+### Check before save
+
+4. **Save is disabled until Check passes** with the values in the form. Check makes one harmless call, such as a who-am-I or health request. It never sends the owner's data. A failed check changes nothing and shows one plain line: either "could not reach the service" or "reached the service, but the key was refused".
+
+### Taking effect
+
+5. **A change takes effect at once.** Saving writes the values, updates the egress rules, and restarts only the parts that use the connector. The row shows "Restarting…".
+6. **If a restart fails, the keeper restores the previous key and address by itself** and tells the owner that it did so. No recovery command is needed.
+7. **An agent in the middle of a reply finishes that reply first** (up to two minutes), then restarts.
+8. **Main AI key:** the same form. Before saving, the form warns: "Your agents pause for about a minute while this changes." The keeper cannot write the root-owned key file or restart the gateway itself, so a small host-side helper does that swap and restart, following the same put-back rule. The existing terminal command stays available.
+
+### Logging
+
+9. **Each change is logged** with who, when, which connector, which field (address, key or disconnect) and the result. A key value is never logged. An address host may be logged.
+
+### Network
+
+10. **Private addresses are open to the whole server, on that one address and port only.** A private destination can only be reached today through a directly listed exception in the firewall. This is accepted because there is one chief of staff with its helpers (ADR-0032). Per-agent private rules are a later decision if one is ever needed.
+11. **Two egress paths.** A public address uses the existing host rule (https, port 443, dotted DNS name). A private address uses a keeper-owned direct-destination entry for its port. Plain http is allowed only on that path.
+12. **The keeper's check route is temporary.** A check that must reach a new address uses a rule that is removed when the keeper starts, before anything else runs. It never leaves a widened rule behind.
+
+### Shape of the solution
+
+13. **One declaration per connector.** Each one names its fields (an address with its setting name, a key with its secret file), its consumers, and a keeper-side Check that returns one of: ok, unreachable, refused or unexpected. Each Check has a timeout and one fixed path.
+14. **Keys stay files** under the host secrets directory. Their mounts do not change.
+15. **Addresses move into a keeper-owned state file** in the keeper's data directory. It survives upgrades and is readable before the database is. The install-time values are the starting point until the first save from the console. The egress list and the compose render read the five address settings from this file.
+16. **Consumers.** The Readability and CRM connectors are used by agents that hold the matching capability, plus the CRM sync service. Karakeep and the signal tokens are used by agents whose definition binds their key file. Each save reuses the keeper's existing per-agent restart, and adds a service restart where none exists.
+17. **Save steps,** in order: owner check; validation (an https address, or http only if private; no credentials in the URL; length limits; a key that is non-empty, has a length limit and contains no line breaks); Check with the new values; keep the previous key and address beside the new ones; write, rebuild egress and restart consumers; on success, delete the previous values and log the change. On any failure, restore the previous values, rebuild, restart and log "put back". If the restore itself fails, the connector shows "Not working" with one line, and that does not block other connectors. Only one save per connector runs at a time.
+18. **Disconnect** removes the key file and the address, rebuilds egress, restarts consumers, and the capability reports "not connected".
+19. **Logging** uses the keeper's existing owner-action trail. A new trail is added only if none exists.
+
+## Approaches considered
+
+1. **A new, simple keeper setting for these five connectors; Notion unchanged. Chosen.** It is the smallest change, and it does not touch the working Notion form.
+2. **Generalise Notion's journal and recovery machinery for everything.** Rejected for now. It reworks working code, and it would bring the journal and recovery command to connectors that have no per-agent grants.
+3. **The console writes the files itself.** Rejected. The console has no host access by design, and this would give it that access.
+
+## Consequences
+
+- Each later connector (Karakeep, Readability, the CRM, the main AI key, Alerts once signals ships) becomes a declaration plus its Check, not a new page.
+- The install guide gains a section on connecting optional services once this form exists.
+- Any Check that calls a third-party API ships with a live probe, `tests/live/<api>.live.mts`, that is run by hand. A fixture alone does not prove what the API does.
+- The private-address exception widens what the whole server can reach, on one address and port. It is recorded here so that it is a known choice, not an accident.
+- Notion's machinery stays as it is. Two key-handling paths will exist until a later decision folds them together.
