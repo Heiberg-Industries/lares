@@ -373,7 +373,15 @@ function ChatSession({
         message = storage?.getItem(homeHandoffKey(storageKey)) ?? null;
         storage?.removeItem(homeHandoffKey(storageKey));
       } catch {}
-      if (message && message.trim()) void sendMessage(message, draftRevision.current);
+      if (!message || !message.trim()) return;
+      if (broken) {
+        // The saved conversation could not be resumed. Keep the message as the draft for the
+        // fresh conversation the member is offered, rather than sending it into a closed one.
+        preserveFailedDraft.current = true;
+        try { tabStorage()?.setItem(`${storageKey}:draft`, message); } catch {}
+        return;
+      }
+      void sendMessage(message, draftRevision.current);
     }, 0);
     return () => clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
