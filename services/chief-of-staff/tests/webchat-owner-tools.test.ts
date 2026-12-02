@@ -1,4 +1,4 @@
-// Web chat: the agent's owner (and only the owner) gets reply drafts, Google Docs links and the
+// Web chat: the agent's owner (and only the owner) gets the
 // chosen mailbox's calendar reads. Every other member keeps the bounded private surface.
 import { beforeEach, afterEach, describe, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
@@ -19,7 +19,7 @@ import { runDynamic } from "../../../packages/agent-kit/tests/helpers/eve-dynami
 import { guardCatalogueExecution, catalogueApprovalRequest } from "../lib/approvals.js";
 import { callerIsAgentOwner } from "../lib/webchat-owner.js";
 
-const OWNER_TOOLS = ["gmail_draft", "gmail_draft_recipients", "read_url", "calendar_list_events", "calendar_list_calendars", "calendar_free_busy", "calendar_conflicts"];
+const OWNER_TOOLS = ["calendar_list_events", "calendar_list_calendars", "calendar_free_busy", "calendar_conflicts"];
 const EVENT_WRITES = ["calendar_create_event", "calendar_update_event", "calendar_delete_event"];
 const mk = (member: string) => ({ authenticator: "lares-console", principalType: "user", principalId: member,
   attributes: { lares_member_id: member, lares_admission_nonce: "a".repeat(43), lares_purpose: "human" } });
@@ -87,9 +87,9 @@ describe("the execution guard", () => {
   });
 
   it("asks again at the call: ownership that changed after the session began is refused", async () => {
-    await expect(guardCatalogueExecution(ctxFor("member-owner"), "gmail_draft", {})).resolves.toBeUndefined();
+    await expect(guardCatalogueExecution(ctxFor("member-owner"), "calendar_list_events", {})).resolves.toBeUndefined();
     fake.owner.mockResolvedValue("member-new-owner");
-    await expect(guardCatalogueExecution(ctxFor("member-owner"), "gmail_draft", {})).rejects.toThrow("Conversation authority");
+    await expect(guardCatalogueExecution(ctxFor("member-owner"), "calendar_list_events", {})).rejects.toThrow("Conversation authority");
   });
 
   it("passes the owner's ownership check but runs an event write only on an exact approved card", async () => {

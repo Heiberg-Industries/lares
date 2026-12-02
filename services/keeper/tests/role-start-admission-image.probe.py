@@ -25,7 +25,7 @@ ROLE, IMAGE, SOURCE_SHA, PROOF_PATH = sys.argv[1:]
 if ROLE not in ("chief-of-staff", "creative") or len(SOURCE_SHA) != 40:
     raise SystemExit("invalid role startup admission proof identity")
 REPO = pathlib.Path(__file__).resolve().parents[3]
-DB_IMAGE = "docker.io/pgvector/pgvector@sha256:ccc6e83d6e35e931dc7c5def2022729d5a6c370318d099181995567ff1fb4d6b"
+DB_IMAGE = json.loads((pathlib.Path(__file__).resolve().parents[3] / "services/box/third-party-images.json").read_text())["db"]  # the one pin: services/box/third-party-images.json
 spec = importlib.util.spec_from_file_location("maintenance_custody", REPO / "services/box/ops/maintenance-custody.py")
 custody = importlib.util.module_from_spec(spec)
 assert spec and spec.loader

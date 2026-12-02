@@ -36,6 +36,8 @@ IMAGE, CREATIVE_IMAGE, SOURCE_SHA, PROOF_PATH = sys.argv[1:]
 if not re.fullmatch(r"[a-z0-9][a-z0-9./_-]*@sha256:[a-f0-9]{64}", CREATIVE_IMAGE):
     raise SystemExit("Maintenance proof needs the creative role image named by digest")
 REPO = pathlib.Path(__file__).resolve().parents[3]
+# The database image of the rc.12 record this proof replays (releases/2026-10-21-rc.12.json); the proof checks
+# the record names it. It stays on that historic digest on purpose and does not follow third-party-images.json.
 PINNED_DB_IMAGE = "docker.io/pgvector/pgvector@sha256:ccc6e83d6e35e931dc7c5def2022729d5a6c370318d099181995567ff1fb4d6b"
 if len(SOURCE_SHA) != 40 or any(char not in "0123456789abcdef" for char in SOURCE_SHA.lower()):
     raise SystemExit("Maintenance proof needs the checked-out source identity")

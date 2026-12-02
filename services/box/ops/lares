@@ -433,7 +433,7 @@ cmd_import_preview() {
   BOX_DIR="$CUR/services/box"
   # Copied from releases/2026-10-21-rc.12.json; keep the accepted helper fixed in this
   # installed script so archive content and caller input can never select an image.
-  helper_image='docker.io/pgvector/pgvector@sha256:ccc6e83d6e35e931dc7c5def2022729d5a6c370318d099181995567ff1fb4d6b'
+  helper_image='docker.io/pgvector/pgvector@sha256:484e838076e04939d27d3e176e91c86eea96236126023be8d3059761122e579f'
 
   . "$OPS/engine-run.sh"
   engine_resolve_image "$CUR/release.json" || die "this release has no pinned Keeper image for the inspection command." "$EX_USAGE"

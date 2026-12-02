@@ -109,7 +109,7 @@ export type OutsideToolDeclaration = z.infer<typeof outsideToolSchema>;
 export const definitionSchema = manifestSchema.extend({
   /** How the console and other agents speak of this agent. Never inferred from a name. */
   gender: z.enum(GENDERS).optional(),
-  /** One line, the owner's words, shown on the Fleet page. */
+  /** One line, the owner's words, edited as "Description" in the console and used as the Slack app's profile text. */
   description: z.string().optional(),
   /** This agent's default conversation language. ABSENT means "no instruction — follow the
    *  counterpart", which is exactly today's behaviour and is what keeps the byte-identical gate

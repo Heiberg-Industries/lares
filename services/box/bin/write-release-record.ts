@@ -62,6 +62,7 @@ async function main(): Promise<void> {
   const record = await import(pathToFileURL(join(here, "..", "lib", "release-record.ts")).href);
   const planLib = await import(pathToFileURL(join(here, "..", "lib", "release-plan.ts")).href);
   const manifestLib = await import(pathToFileURL(join(here, "..", "lib", "release-manifest.ts")).href);
+  const thirdPartyLib = await import(pathToFileURL(join(here, "..", "lib", "third-party-images.ts")).href);
 
   const release = values.get("--release")!;
   const head = values.get("--head")!;
@@ -85,15 +86,22 @@ async function main(): Promise<void> {
     }
   }
 
+  let thirdParty: Record<string, string>;
+  try {
+    thirdParty = thirdPartyLib.readThirdPartyImages(join(root, "services", "box", "third-party-images.json"));
+  } catch (error) {
+    fail(error instanceof Error ? error.message : String(error));
+  }
+
   let assembled: { images: Record<string, string>; sources: Record<string, string> };
   if (dryRun) {
     // No digests exist in a run that publishes nothing: check what can be checked, with placeholders
     // that are never written anywhere.
     const fake = plan.rows.filter((row) => row.action === "build").map((row) => ({ key: row.key, reference: `ghcr.io/example/${row.key}@sha256:${"0".repeat(64)}`, sourceCommit: head }));
-    assembled = planLib.assembleImages(previous, plan.rows, fake, head);
+    assembled = planLib.assembleImages(previous, plan.rows, fake, head, thirdParty);
   } else {
     try {
-      assembled = planLib.assembleImages(previous, plan.rows, digests, head);
+      assembled = planLib.assembleImages(previous, plan.rows, digests, head, thirdParty);
     } catch (error) {
       fail(error instanceof Error ? error.message : String(error));
     }

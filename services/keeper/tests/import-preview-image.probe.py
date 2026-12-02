@@ -15,7 +15,7 @@ import time
 import uuid
 
 
-PINNED_DB_IMAGE = "docker.io/pgvector/pgvector@sha256:ccc6e83d6e35e931dc7c5def2022729d5a6c370318d099181995567ff1fb4d6b"
+PINNED_DB_IMAGE = json.loads((pathlib.Path(__file__).resolve().parents[3] / "services/box/third-party-images.json").read_text())["db"]  # the one pin: services/box/third-party-images.json
 CATEGORIES = [
     "members", "identities", "grants", "agents", "accounts", "resource-bindings",
     "conversations", "vault", "facts", "taste", "archives", "jobs", "approvals",
@@ -516,7 +516,7 @@ if "--pull=never" in args:
     if not all(flag in args for flag in ("--network", "none", "--read-only", "--cap-drop", "ALL", "--security-opt", "no-new-privileges")):
         reject()
     if "-d" in args or any("docker.sock" in arg or "DATABASE_PASSWORD" in arg for arg in args): reject()
-    if "docker.io/pgvector/pgvector@sha256:ccc6e83d6e35e931dc7c5def2022729d5a6c370318d099181995567ff1fb4d6b" not in args:
+    if "docker.io/pgvector/pgvector@sha256:484e838076e04939d27d3e176e91c86eea96236126023be8d3059761122e579f" not in args:
         reject()
     if not any(arg.endswith(":/input.tar:ro") for arg in args): reject()
     if not any(arg.endswith(":/output:rw") for arg in args): reject()

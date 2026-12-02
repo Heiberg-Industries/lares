@@ -35,7 +35,7 @@ it('private tools are an intersection and native/source-free controls keep their
  expect(privateConsoleTracePolicy({channel:{kind:'telegram'}})).toEqual({emit:true,recordInputs:true,recordOutputs:true});
 });
 it('owner-only tools are offered to a chief of staff only when the caller is the owner',()=>{
- const owner=['gmail_draft','gmail_draft_recipients','read_url','calendar_list_events','calendar_list_calendars','calendar_free_busy','calendar_conflicts','calendar_create_event','calendar_update_event','calendar_delete_event',
+ const owner=['calendar_list_events','calendar_list_calendars','calendar_free_busy','calendar_conflicts','calendar_create_event','calendar_update_event','calendar_delete_event',
   'deadline_list','deadline_add','deadline_reset','deadline_dismiss','remind_list'];
  for(const n of owner){
   expect(privateOwnerTool(n),n).toBe(true);
@@ -53,13 +53,16 @@ it('owner-only tools are offered to a chief of staff only when the caller is the
   expect(()=>assertPrivateConsoleTool(priv,'chief-of-staff',n,{callerIsOwner:true})).not.toThrow();
   expect(()=>assertPrivateConsoleTool(priv,'creative',n,{callerIsOwner:true})).toThrow('Conversation authority');
  }
+ // Reply drafts and links have no exact card in web chat, so they are not offered there, even to the owner.
+ for(const n of ['gmail_draft','gmail_draft_recipients','read_url']){expect(privateOwnerTool(n),n).toBe(false);expect(privateToolAllowed('chief-of-staff',n,{callerIsOwner:true}),n).toBe(false);}
  // Nothing else widens, not even for the owner: no send, no other tool. Event writes are owner-only and ask an exact card first.
  // Setting or cancelling a reminder, closing a deadline and minting a year of them ask a card that has no exact
  // adapter in web chat, so they are not offered; nor is `remember` (web chat has no owner memory).
  for(const n of ['gmail_send','gmail_signature','remember','remind_set','remind_cancel','deadline_done','deadline_mint_statutory'])expect(privateToolAllowed('chief-of-staff',n,{callerIsOwner:true}),n).toBe(false);
  expect(privateToolAllowed('chief-of-staff','gmail_read',{callerIsOwner:false})).toBe(true);
  expect(privateToolAllowed('chief-of-staff','personal_mailbox_send',{callerIsOwner:false})).toBe(true);
- expect(privateRoleInstructions('chief-of-staff')).toContain('never send them');
+  expect(privateRoleInstructions('chief-of-staff')).not.toContain('reply drafts');
+  expect(privateRoleInstructions('chief-of-staff')).not.toContain('Google Docs links');
  expect(privateRoleInstructions('chief-of-staff')).toContain('add, move and delete events');
  // Deadlines can be listed and added in web chat; reminders only listed.
  expect(privateRoleInstructions('chief-of-staff')).toContain("list the owner's deadlines to institutions, add a deadline");
