@@ -11,7 +11,8 @@
 2. Most changes take effect when they are saved. A few need the agent restarted, which **Apply**
    does in about a minute.
 3. Saving a change ends the agent's open web-chat conversations, and any approval waiting in
-   them. The page says so before Save.
+   them. The exception is a save that only changes how the agent talks, which keeps them open
+   (ADR-0036). The page says so before Save.
 4. Spending stays bound by what already bound it: the agent's model name, the prices reviewed at
    budget setup, and the monthly limits.
 

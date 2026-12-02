@@ -44,7 +44,7 @@ this record is that ruling.
    framework tools, grants, autonomy, skills, egress, persona, and outside tools (without the
    run-without-asking switches). The list is written as things removed, so **a new part is "may
    use" by default** until someone adds it to the remove-list in a later record.
-3. **What keeps a web chat open.** A save that changes only parts off the remove-list keeps open
+3. **What keeps a web chat open.** A save that changes only parts on the remove-list keeps open
    web chats and their waiting approvals. A save that changes any part on the access fingerprint
    ends them, as ADR-0027 rule 6 does today.
 4. **What still ends a web chat.**
