@@ -58,7 +58,7 @@ async function handlePOST(req: Request): Promise<Response> {
   if (!parsed.success) return failed('invalid-request', 400);
   const { operation, ...command } = parsed.data;
   try {
-    const result = await keeper(`credential.${operation}`, command, actor, ...(RESTARTING_OPERATIONS.has(operation) ? [{ timeoutMs: restartTimeoutMs(view.status.consumers.length) }] as const : []));
+    const result = await keeper(`credential.${operation}`, command, actor, ...(RESTARTING_OPERATIONS.has(operation) ? [{ timeoutMs: restartTimeoutMs(operation === 'grant' || operation === 'revoke' ? 1 : view.status.consumers.length) }] as const : []));
     const status = credentialStatusSchema.safeParse(result);
     if (!status.success) return failed('outcome-unknown', 503);
     return response({ ok: true, status: status.data });

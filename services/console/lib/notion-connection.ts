@@ -51,7 +51,9 @@ export function isSwitching(status: CredentialStatus): boolean {
  *  old and is not the current outcome. */
 export function switchWasUndone(status: CredentialStatus): boolean {
   return !isSwitching(status) && status.rollback.length > 0
-    && status.rollback.every((p) => p.revision === status.activeRevision);
+    // A rolled-back grant for an agent with no installation binding records no revision for it (its mount
+    // was removed), so a null entry belongs to the same undone switch.
+    && status.rollback.every((p) => p.revision === null || p.revision === status.activeRevision);
 }
 
 /** Step 1 is done: a key is in use and nothing is half-way. */
