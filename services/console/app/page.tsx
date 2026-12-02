@@ -8,6 +8,7 @@ import { getFleetSnapshot } from "../lib/console-overview";
 import { listAgents, listPrivateChatAgents } from "../lib/agents";
 import { listWaiting } from "../lib/waiting";
 import { waitingDeps } from "../lib/waiting-deps";
+import { unreadableGroups } from "../components/WaitingList";
 import { agentLine } from "../lib/home-line";
 import { HomeAsk } from "../components/HomeAsk";
 import { ComingSoonTiles } from "../components/ComingSoonTiles";
@@ -30,6 +31,7 @@ export default async function HomePage() {
   const doors = agent ? registry.find((a) => a.name === agent.name)?.doors.filter((d) => d.enabled).map((d) => d.kind) ?? [] : [];
   const items = waiting?.items ?? [];
   const shown = items.slice(0, 5);
+  const unreadable = unreadableGroups(waiting?.unreadable ?? []);
   return (
     <Page>
       <PageHeader title="Home" description="Your agent, what is waiting for you, and what needs a look." />
@@ -75,8 +77,16 @@ export default async function HomePage() {
               ))}
             </Rows>
           ) : (
-            <CardContent className="lares-muted">Nothing is waiting for you.</CardContent>
+            unreadable.length === 0 ? <CardContent className="lares-muted">Nothing is waiting for you.</CardContent> : null
           )}
+          {unreadable.map((group) => (
+            <CardContent key={group.reason} className="lares-stack">
+              <Notice error>
+                Could not read what {group.agents.join(", ")} {group.agents.length === 1 ? "is" : "are"} waiting on: {group.agents.length === 1 ? "it" : "they"}{" "}
+                {group.reason}. This list may be incomplete. Reload this page to try again.
+              </Notice>
+            </CardContent>
+          ))}
           {items.length > shown.length && (
             <CardContent className="lares-muted">And {items.length - shown.length} more in Reviews.</CardContent>
           )}

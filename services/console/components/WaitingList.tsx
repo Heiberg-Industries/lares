@@ -43,7 +43,7 @@ const REASON: Record<UnreadableKind, string> = {
 };
 
 /** Agents grouped by the owner-language reason, in a fixed order; an agent is named once. */
-function unreadableGroups(unreadable: readonly Unreadable[]): { reason: string; agents: string[] }[] {
+export function unreadableGroups(unreadable: readonly Unreadable[]): { reason: string; agents: string[] }[] {
   const groups = new Map<string, string[]>();
   for (const { agent, kind } of unreadable) {
     const list = groups.get(REASON[kind]) ?? [];

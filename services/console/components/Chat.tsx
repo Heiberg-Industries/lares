@@ -370,7 +370,7 @@ function ChatSession({
         message = storage?.getItem(homeHandoffKey(storageKey)) ?? null;
         storage?.removeItem(homeHandoffKey(storageKey));
       } catch {}
-      if (message && message.trim()) void sendMessage(message);
+      if (message && message.trim()) void sendMessage(message, draftRevision.current);
     }, 0);
     return () => clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
