@@ -34,6 +34,8 @@ export interface ConnectorDeclaration {
   keyFile: string;
   /** Agents holding this capability (scope other than none) consume the connector. */
   capability: string;
+  /** False when the service cannot run without its key (its worker refuses to start), so the console offers no Disconnect. */
+  disconnectable: boolean;
   /** One harmless call with the candidate values. */
   check(input: CheckInput): Promise<CheckOutcome>;
 }
@@ -73,7 +75,7 @@ async function checkReadability(input: CheckInput): Promise<CheckOutcome> {
 }
 
 export const CONNECTORS: readonly ConnectorDeclaration[] = [
-  { id: 'readability', label: 'Readability', addressEnv: 'READABILITY_URL', keyFile: 'readability-token', capability: 'read_url', check: checkReadability },
+  { id: 'readability', label: 'Readability', addressEnv: 'READABILITY_URL', keyFile: 'readability-token', capability: 'read_url', disconnectable: false, check: checkReadability },
 ];
 export function connectorById(id: string): ConnectorDeclaration | undefined { return CONNECTORS.find(c => c.id === id); }
 

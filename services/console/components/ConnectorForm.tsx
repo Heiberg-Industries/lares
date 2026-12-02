@@ -106,7 +106,7 @@ export function ConnectorForm({ connector, initial, privateNote }: { connector: 
         <div className="lares-actions">
           <Button type="button" variant="outline" disabled={busy || restarting || !address.trim()} onClick={() => void check()}>Check</Button>
           <Button type="submit" disabled={busy || restarting || checked !== stamp(field.current?.value ?? '')}>Save</Button>
-          {status.address && <Button type="button" variant="destructive" disabled={busy || restarting} onClick={() => void disconnect()}>Disconnect</Button>}
+          {status.address && status.disconnectable && <Button type="button" variant="destructive" disabled={busy || restarting} onClick={() => void disconnect()}>Disconnect</Button>}
         </div>
       </form>
       {message && <Notice tone={failed ? 'error' : 'success'}>{message}</Notice>}

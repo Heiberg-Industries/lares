@@ -39,8 +39,8 @@ async function handlePOST(req: Request): Promise<Response> {
   const actor = await memberAuditAddress(member.id);
   if (!actor) return failed('sign-in-required', 401);
   let parsed;
-  try { parsed = connectorRequest.safeParse(await input(req)); } catch { return failed('invalid-request', 400); }
-  if (!parsed.success) return failed('invalid-request', 400);
+  try { parsed = connectorRequest.safeParse(await input(req)); } catch { return mayUse(member, 'owner') ? failed('invalid-request', 400) : failed('owner-required', 403); }
+  if (!parsed.success) return mayUse(member, 'owner') ? failed('invalid-request', 400) : failed('owner-required', 403);
   const command = parsed.data;
   // Only the owner changes or tests a connection; the keeper repeats the check. Anyone signed in may read the status.
   if (command.operation !== 'status' && !mayUse(member, 'owner')) return failed('owner-required', 403);

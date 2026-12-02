@@ -111,6 +111,7 @@ async function main(): Promise<void> {
     }):undefined;
     // Lifecycle construction precedes journal preparation; the reader above resolves custody,
     // journal and transport state on every check instead of capturing startup-time absence.
+    let connectorSettings:ConnectorSettings|undefined;
     const lifecycle=config.lifecycle&&admin&&docker?new AgentLifecycle(pool,admin,config.lifecycle,{...config,vaultRuntimeDir,modelPurposeRuntimeDir},docker,
         undefined,undefined,undefined,undefined,undefined,nativeRuntimeReader):undefined;
     if(lifecycle)await lifecycle.storage.verifyReadyDatabases();
@@ -234,7 +235,7 @@ async function main(): Promise<void> {
                         lease => routeProbe(url, review.proxyUrl, deadlineAtMs, () => lease.assertCurrent()));
                 } } : {}) });
         if (lifecycle) {
-            const settings = new ConnectorSettings({ stateDir: lifecycle.stateDir, secretsDir: config.secretsDir,
+            const settings = connectorSettings = new ConnectorSettings({ stateDir: lifecycle.stateDir, secretsDir: config.secretsDir,
                 startingAddress: id => CONNECTORS.find(c => c.id === id) ? config.lifecycle?.egress.endpoints[CONNECTORS.find(c => c.id === id)!.addressEnv] : undefined,
                 resolve: async name => (await lookup(name, { family: 4 })).address, proxyUrl: config.lifecycle?.runtime.proxyUrl,
                 withCheckRoute: (target, run) => lifecycle.withCheckRoute(target, run), reseal: () => lifecycle.resealNow(),
@@ -275,7 +276,7 @@ async function main(): Promise<void> {
         }
         // After a reboot the kernel holds no firewall. Not awaited: the sockets serve meanwhile,
         // and any seal an action starts waits for this one. It logs its own outcome and never throws.
-        void lifecycle?.resealAtStart().then(() => lifecycle.clearStrandedCheckRoute());
+        void lifecycle?.resealAtStart().then(() => lifecycle.clearStrandedCheckRoute()).then(() => connectorSettings?.recover());
         // Then bring back the agents that were running before the reboot: their runtime folders exist now.
         void lifecycle?.startAgentsAtBoot();
         // The sync is only ever STOPPED here, never started: a keeper that has just come up (perhaps on a restored

@@ -137,7 +137,10 @@ export class AgentLifecycle {
     async restartConnectorConsumers(connector: ConnectorDeclaration): Promise<{ failed: string[] }> {
         const failed: string[] = [];
         for (const name of await this.agentsHolding(connector.capability)) {
-            try { await this.applyInstallationSettings(name); } catch { failed.push(name); }
+            try {
+                // 'waiting': the agent still runs on its old settings, so the change has not reached it.
+                if (await this.applyInstallationSettings(name) === 'waiting') failed.push(name);
+            } catch { failed.push(name); }
         }
         return { failed };
     }

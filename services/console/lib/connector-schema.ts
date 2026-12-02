@@ -8,6 +8,7 @@ export const connectorStatusSchema = z.strictObject({
   address: z.string().max(200).nullable(),
   addressKind: z.enum(['public', 'private']).nullable(),
   hasKey: z.boolean(),
+  disconnectable: z.boolean(),
   changedAt: z.string().max(40).nullable(),
   changedBy: z.string().max(200).nullable(),
   note: z.string().max(300).optional(),

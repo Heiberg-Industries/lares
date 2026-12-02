@@ -2,6 +2,7 @@ import { mkdirSync, mkdtempSync, readFileSync, writeFileSync, existsSync, rmSync
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { CONNECTORS } from '../lib/connectors.js';
 import { ConnectorSettings, type ConnectorDeps } from '../lib/connector-settings.js';
 
 let dir: string, stateDir: string, secrets: string, logs: string[];
@@ -37,9 +38,8 @@ describe('saving a connector', () => {
   });
   it('changes nothing when the check fails, and closes the check route', async () => {
     const { settings, calls } = make();
-    writeFileSync(keyFile(), 'old\n');
     await expect(settings.save('readability', { address: 'https://r.example.com', key: 'bad' }, 'Ada')).rejects.toThrow(/key was refused/);
-    expect(readFileSync(keyFile(), 'utf8')).toBe('old\n');
+    expect(existsSync(keyFile())).toBe(false);
     expect(settings.saved('readability')).toBeUndefined();
     expect(calls).toEqual(['open:r.example.com', 'close']);
   });
@@ -84,15 +84,59 @@ describe('saving a connector', () => {
 });
 
 describe('disconnecting', () => {
-  it('removes the key and the address, and a later start does not bring the starting value back', async () => {
+  it('is refused for a service that cannot run without its key', async () => {
     const { settings } = make();
     writeFileSync(keyFile(), 'good\n');
-    await settings.disconnect('readability', 'Ada');
+    await expect(settings.disconnect('readability', 'Ada')).rejects.toThrow(/cannot be disconnected/);
+    expect(readFileSync(keyFile(), 'utf8')).toBe('good\n');
+    expect(settings.status()[0]).toMatchObject({ disconnectable: false });
+  });
+  it('removes the key and the address when the service allows it', async () => {
+    const decl = CONNECTORS[0]! as { disconnectable: boolean };
+    decl.disconnectable = true;
+    try {
+      const { settings } = make();
+      writeFileSync(keyFile(), 'good\n');
+      await settings.disconnect('readability', 'Ada');
+      await settings.settled('readability');
+      expect(existsSync(keyFile())).toBe(false);
+      expect(settings.saved('readability')).toMatchObject({ address: null });
+      expect(await settings.effective('readability')).toBeNull();
+      expect(settings.status()[0]).toMatchObject({ state: 'not-connected', address: null });
+    } finally { decl.disconnectable = false; }
+  });
+});
+
+describe('replacing a key', () => {
+  it('passes the check when the running service still refuses the new key', async () => {
+    const { settings } = make();
+    writeFileSync(keyFile(), 'old\n');
+    expect(await settings.check('readability', { address: 'https://r.example.com', key: 'bad' })).toMatchObject({ result: 'ok' });
+  });
+  it('still refuses a first key that the service refuses', async () => {
+    const { settings } = make();
+    expect(await settings.check('readability', { address: 'https://r.example.com', key: 'bad' })).toMatchObject({ result: 'refused' });
+  });
+  it('treats a consumer that kept its old settings as a failed save and puts the previous values back', async () => {
+    let n = 0;
+    const { settings } = make({ restart: async () => (++n === 1 ? { failed: ['chief'] } : { failed: [] }) });
+    writeFileSync(keyFile(), 'old\n');
+    await settings.save('readability', { address: 'https://r.example.com', key: 'good' }, 'Ada');
     await settings.settled('readability');
-    expect(existsSync(keyFile())).toBe(false);
-    expect(settings.saved('readability')).toMatchObject({ address: null });
-    expect(await settings.effective('readability')).toBeNull();
-    expect(settings.status()[0]).toMatchObject({ state: 'not-connected', address: null });
+    expect(readFileSync(keyFile(), 'utf8')).toBe('old\n');
+  });
+});
+
+describe('a save cut short by a keeper stop', () => {
+  it('is undone at the next start from the journal', async () => {
+    const { settings } = make();
+    writeFileSync(keyFile(), 'old\n');
+    // The state a keeper stop leaves behind: new key written, journal still there.
+    writeFileSync(join(stateDir, 'connector-journal.json'), JSON.stringify({ id: 'readability', previousKey: 'old', before: { version: 1, connectors: {} } }));
+    writeFileSync(keyFile(), 'new\n');
+    await settings.recover();
+    expect(readFileSync(keyFile(), 'utf8')).toBe('old\n');
+    expect(existsSync(join(stateDir, 'connector-journal.json'))).toBe(false);
   });
 });
 
