@@ -17,7 +17,7 @@
 
 # ---- deps: install the two jobs' workspace closure ---------------------------------------
 FROM node:24-bookworm AS deps
-ENV PNPM_HOME=/pnpm PATH=/pnpm:$PATH
+ENV PNPM_HOME=/pnpm PATH=/pnpm:$PATH EVE_TELEMETRY_DISABLED=1
 RUN corepack enable && corepack prepare pnpm@9.15.0 --activate
 WORKDIR /app
 

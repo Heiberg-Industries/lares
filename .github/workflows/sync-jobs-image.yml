@@ -15,6 +15,8 @@ on:
       # this image copies, so it must not retrigger a rebuild.
       - "!services/box/compose.yaml"
       - "packages/vault-format/**"
+      - "packages/crm/**"
+      - "packages/agent-kit/**"
       - "patches/**"
       - "pnpm-workspace.yaml"
       - "pnpm-lock.yaml"

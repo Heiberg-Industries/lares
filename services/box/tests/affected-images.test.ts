@@ -108,7 +108,7 @@ describe("real changes against this repository", () => {
       rebuild: INSTALLING,
       because: {
         "creative-runtime": /copied into the image by services\/creative\/Dockerfile \("COPY packages\/agent-kit packages\/agent-kit"\)/,
-        "sync-jobs": /@lares\/notion-sync -> @lares\/agent-box -> @lares\/agent-kit/,
+        "sync-jobs": /copied into the image by services\/sync-jobs\/Dockerfile \("COPY packages\/agent-kit\s+packages\/agent-kit"\)/,
       },
     },
     {
