@@ -5,7 +5,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { connectionsMarkdown, readConnections, type ConnectionProbes } from "../lib/connections.js";
+import { connectedDoors, connectionsMarkdown, readConnections, type ConnectionProbes } from "../lib/connections.js";
 import { logSlackNotConnected } from "../lib/slack-allowlist.js";
 
 vi.mock("../lib/definition.js", () => ({
@@ -90,6 +90,17 @@ describe("what is connected", () => {
     const text = connectionsMarkdown(state);
     expect(text).toMatch(/Connected: Google[^.]*; the CRM/);
     expect(text).toMatch(/Not connected: the shared business vault/);
+  });
+
+  it("names the doors the installation really has, not a fixed pair", async () => {
+    const slackOnly = await readConnections({ ...none, slackUsers: () => ["U1"] });
+    const text = connectionsMarkdown(slackOnly, connectedDoors(slackOnly, {}));
+    expect(text).toContain("Slack and web chat are how I talk");
+    expect(text).not.toContain("Telegram");
+    const both = connectionsMarkdown(slackOnly, connectedDoors(slackOnly, { TELEGRAM_PRINCIPAL_ID: "1" }));
+    expect(both).toContain("Slack, Telegram and web chat are how I talk");
+    const fresh = await readConnections(none);
+    expect(connectionsMarkdown(fresh, connectedDoors(fresh, {}))).toContain("Web chat is how I talk");
   });
 
   it("a CRM address without its key counts as not connected", async () => {

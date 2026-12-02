@@ -14,7 +14,7 @@ import { verifyPrivateConsoleSession } from "@lares/agent-kit/private-console-su
 import { startedIn } from "@lares/agent-kit/shared-room";
 import { defineDynamic, defineInstructions } from "eve/instructions";
 
-import { connectionsMarkdown, readConnections, sharedRoomContactsLine } from "../../lib/connections.js";
+import { connectedDoors, connectionsMarkdown, readConnections, sharedRoomContactsLine } from "../../lib/connections.js";
 
 export default defineDynamic(async (ctx) => {
   if (await ctx.memo(["private-console", ctx.turn?.id ?? null], () => verifyPrivateConsoleSession(ctx))) return null;
@@ -26,7 +26,8 @@ export default defineDynamic(async (ctx) => {
   }
   const content = await ctx.memo(["connections", ctx.session.id], async () => {
     try {
-      return connectionsMarkdown(await readConnections());
+      const state = await readConnections();
+      return connectionsMarkdown(state, connectedDoors(state));
     } catch (err) {
       console.error("chief-of-staff: connections resolver failed; this session has no connected-services block", err);
       return "";

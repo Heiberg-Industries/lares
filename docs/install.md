@@ -528,6 +528,10 @@ on Slack, add the bot permission `app_mentions:read` under OAuth & Permissions a
 `app_mention` under Event Subscriptions, then install the app to your workspace again, then invite
 the app to a channel.
 
+A Slack app you made before file permissions were added needs two more bot permissions for files a
+person sends and for long replies sent as a snippet: under OAuth & Permissions add `files:read` and
+`files:write`, then install the app to your workspace again.
+
 Slack shows an app as an agent, not just an app, when its manifest has the `agent_view` setting
 and the bot permission `assistant:write`. The console's manifest has both. A Slack app you made
 earlier shows as an app until you open it at api.slack.com/apps, choose App Manifest, paste the
