@@ -63,9 +63,9 @@ function rememberNativeAnswer(requestId: unknown, sessionId: unknown, principal:
   // hook runs: a crash between eve's settle line and that hook would otherwise lose it (eve does not
   // rerun the hook), and the continued turn could raise a new send card. A mark that cannot be
   // written refuses the answer; the card stays pending.
-  if (typeof turnId === "string" && turnId) {
-    try { noteAnswerApplied(turnId); } catch { return "this answer could not be recorded; please answer again in a moment"; }
-  }
+  // An answer with no turn to mark cannot be made crash-safe, so it is refused the same way.
+  if (typeof turnId !== "string" || !turnId) return "this answer could not be recorded; please answer again in a moment";
+  try { noteAnswerApplied(turnId); } catch { return "this answer could not be recorded; please answer again in a moment"; }
   nativeAnswers.set(requestId, { sessionId, principal, expiresAt: now + NATIVE_ANSWER_MS });
   return null;
 }
