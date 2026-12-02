@@ -5,10 +5,13 @@ import { requireConsoleAgentUse } from "@lares/agent-kit/console-turn-authority"
 import { pool } from "../../../lib/db";
 import { Chat } from "../../../components/Chat";
 import { notFound } from "next/navigation";
+import { creationNotices } from "../../../lib/first-conversation";
+import { CreationNotices } from "../../../components/CreationNotices";
 export const dynamic = "force-dynamic";
-export default async function ChatAgentPage({ params }: { params: Promise<{ name: string }> }) {
+export default async function ChatAgentPage({ params, searchParams }: { params: Promise<{ name: string }>; searchParams?: Promise<{ created?: string; backup?: string }> }) {
   const member = await requirePage("member");
   const { name } = await params;
+  const notices = creationNotices((await searchParams) ?? {});
   try { await requireConsoleAgentUse(name, member.id, pool); } catch { notFound(); }
   const agents = await listPrivateChatAgents(member);
   // Creating an agent lands here before anyone has started it: say what comes next, not "not found".
@@ -19,6 +22,7 @@ export default async function ChatAgentPage({ params }: { params: Promise<{ name
     </EmptyState>
   </Page>;
   return <Page width="narrow" className="lares-stack">
+    <CreationNotices ready={notices.ready} backup={notices.backup} />
     <Chat name={name} memberId={member.id} agents={agents} />
   </Page>;
 }

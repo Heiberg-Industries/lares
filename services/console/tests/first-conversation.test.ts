@@ -13,13 +13,13 @@ it("keeps an optional backup failure visible without blocking the healthy local 
   expect(firstChatPath("my-helper", "failed")).toBe("/chat/my-helper?created=1&backup=failed");
   expect(creationNotices({ created: "1", backup: "failed" })).toEqual({
     ready: "Agent created and healthy. Send its first message below.",
-    backup: "The definition is saved, but its Git backup did not complete. You can chat now; inspect backup status separately.",
+    backup: "The agent's definition is saved, but the optional Git copy of its definition did not complete. This is not about backing up the server or your data. You can chat now; check backup status separately.",
   });
 });
 
 it("reports an intentionally disabled Git backup accurately", () => {
   expect(firstChatPath("my-helper", "disabled")).toBe("/chat/my-helper?created=1&backup=disabled");
-  expect(creationNotices({ created: "1", backup: "disabled" }).backup).toMatch(/not enabled/);
+  expect(creationNotices({ created: "1", backup: "disabled" }).backup).toMatch(/not enabled.*separate from backing up the server/);
 });
 
 it("sends a new agent held for budget activation to its page, not to a chat it does not have yet", () => {
