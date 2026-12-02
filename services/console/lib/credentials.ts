@@ -20,6 +20,7 @@ export async function getCredentialView(): Promise<CredentialView> {
   return actor ? credentialViewFor(actor) : { kind: 'sign-in-required' };
 }
 
-/** Three minutes at least, then a minute for every agent the change touches (each stop and start is
- *  sequential and waits for health). Not capped: the largest supported fleet must still fit. */
-export const restartTimeoutMs = (consumers: number) => Math.max(180_000, 60_000 * consumers);
+/** Five minutes of fixed work (final fleet check, snapshots, Compose), then two minutes for every agent
+ *  the change touches: each is quiesced, stopped and started in turn, and a start alone can wait about a
+ *  minute for health. Not capped: the largest supported fleet must still fit. */
+export const restartTimeoutMs = (consumers: number) => 300_000 + 120_000 * Math.max(1, consumers);
