@@ -45,10 +45,12 @@ export function isSwitching(status: CredentialStatus): boolean {
     status.phase === "applying" || status.phase === "disconnecting" || status.phase === "rolling-back";
 }
 
-/** The last switch failed and the previous key was put back: the keeper keeps that run's rollback
- *  list until the next switch starts. */
+/** The last switch failed and the previous key was put back. The keeper keeps that run's rollback
+ *  list until the next switch starts, so the list alone is not enough: a switch that was finished
+ *  later (every agent in its activation list done) is the current outcome, and the old failure is not. */
 export function switchWasUndone(status: CredentialStatus): boolean {
-  return !isSwitching(status) && status.rollback.length > 0;
+  return !isSwitching(status) && status.rollback.length > 0
+    && !(status.activation.length > 0 && status.activation.every((p) => p.state === "complete"));
 }
 
 /** Step 1 is done: a key is in use and nothing is half-way. */

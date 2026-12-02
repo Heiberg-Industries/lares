@@ -57,6 +57,12 @@ it.each(['test_current', 'test_pending', 'discard', 'apply', 'disconnect'])('for
     ...(['apply', 'disconnect'].includes(operation) ? { expectedActiveRevision: null, inventoryRevision: 'a'.repeat(64), confirmRestart: true } : {}) };
   expect((await post(body)).status).toBe(200); expect(mocks.keeper.mock.calls[1]![0]).toBe(`credential.${operation}`);
 });
+it.each(['apply', 'disconnect', 'grant', 'revoke'])('%s waits as long as an agent restart takes, so a slow restart is not reported as unknown', async operation => {
+  const body = { operation, slot: 'notion:shared', expectedRevision: 0, expectedActiveRevision: null, inventoryRevision: 'a'.repeat(64), confirmRestart: true,
+    ...(['grant', 'revoke'].includes(operation) ? { agent: 'chief', purpose: 'clipping' } : {}) };
+  expect((await post(body)).status).toBe(200);
+  expect(mocks.keeper.mock.calls[1]![3]).toEqual({ timeoutMs: 180_000 });
+});
 it('requires restart confirmation for Apply and Disconnect', async () => {
   for (const operation of ['apply', 'disconnect']) expect((await post({ operation, slot: 'notion:shared', expectedRevision: 0, expectedActiveRevision: null, inventoryRevision: 'a'.repeat(64), confirmRestart: false })).status).toBe(400);
   expect(mocks.keeper.mock.calls.every(call => call[0] === 'credential.status')).toBe(true);
