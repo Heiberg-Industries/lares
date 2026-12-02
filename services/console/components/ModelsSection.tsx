@@ -46,7 +46,7 @@ export function ModelsSection({ view }: { view: GatewayStatusView }) {
         <CardDescription>Where Lares sends its model requests, and whether the gateway is answering. Nothing here can be changed.</CardDescription>
         <CardAction>
           <Button variant="outline" size="sm" asChild>
-            <Link href="/general">Check again</Link>
+            <Link href="/settings/general">Check again</Link>
           </Button>
         </CardAction>
       </CardHeader>

@@ -60,7 +60,7 @@ export function integrationCard(id: string, input: CardInput): IntegrationCard |
   const e = ENTRIES.find(x => x.id === id);
   if (!e || (e.id !== "outside" && (PERSONAL.has(e.id) || !input.rows.some(r => r.connectionId === e.id)))) return null;
   // Outside tools is a page of its own in the menu; every other card opens its page under Integrations.
-  return { ...e, status: statusOf(e.id, input), href: e.id === "outside" ? "/outside-tools" : `/integrations/${e.id}` };
+  return { ...e, status: statusOf(e.id, input), href: e.id === "outside" ? "/settings/connections/outside-tools" : `/settings/connections/${e.id}` };
 }
 
 export function buildIntegrationCards(input: CardInput): IntegrationCard[] {

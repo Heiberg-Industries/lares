@@ -30,13 +30,13 @@ describe("the Deadlines page tells an empty list from a scan that did not happen
     const view = deadlineScanStatus({ agents: [{ ...agent, briefOn: false }], runs: [run({ counts: { found: 0 } })] }, now, tz);
     expect(view.state).toBe("skipped");
     expect(view.why).toBe("The morning brief is switched off for Example, and the mail scan for due notices runs inside it.");
-    expect(view.fix).toEqual({ href: "/agents/chief-of-staff/edit", label: "Switch it on in Edit agent" });
+    expect(view.fix).toEqual({ href: "/settings/personality/chief-of-staff/edit", label: "Switch it on in Edit agent" });
     expect(view.scanned).toBe(false);
   });
 
   it("no mailbox and an unusable mailbox are skips with their reason and where to fix them", () => {
     const skip = (reason: string) => deadlineScanStatus({ agents: [agent], runs: [run({ state: "skipped", reason, detail: "the schedule's sentence", startedAt: null })] }, now, tz);
-    expect(skip(DEADLINE_SCAN_SKIPS.noMailbox)).toMatchObject({ state: "skipped", when: "today at 07:01", why: "No mailbox chosen for Example, so there was no mail to scan.", fix: { href: "/agents/chief-of-staff", label: "Choose one on its Access tab" } });
+    expect(skip(DEADLINE_SCAN_SKIPS.noMailbox)).toMatchObject({ state: "skipped", when: "today at 07:01", why: "No mailbox chosen for Example, so there was no mail to scan.", fix: { href: "/settings/personality/chief-of-staff", label: "Choose one on its Access tab" } });
     expect(skip(DEADLINE_SCAN_SKIPS.mailboxUnusable)).toMatchObject({ why: "The mailbox chosen for Example cannot be used right now." });
     expect(skip("something-new")).toMatchObject({ why: "the schedule's sentence" });
   });

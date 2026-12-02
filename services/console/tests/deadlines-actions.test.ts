@@ -80,7 +80,7 @@ beforeEach(() => {
 const inserts = (table: string) => queries.filter((q) => new RegExp(`INSERT INTO ${table}`, "i").test(q.sql));
 
 describe("saveLadderEnabled", () => {
-  it("upserts ladder_enabled and revalidates /deadlines", async () => {
+  it("upserts ladder_enabled and revalidates /settings/deadlines", async () => {
     expect(await saveLadderEnabled({ enabled: true })).toEqual({ ok: true });
     const w = inserts("deadline_settings")[0]!;
     expect(w.sql).toMatch(/ON CONFLICT \(owner\)/i);

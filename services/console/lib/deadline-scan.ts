@@ -39,7 +39,7 @@ export interface DeadlineScanFacts {
 /** A scan that has said nothing for this long did not finish. The brief's whole mail pass is bounded to minutes. */
 export const DEADLINE_SCAN_STALE_MS = 30 * 60_000;
 
-const agentPage = (a: ScanAgent) => `/agents/${encodeURIComponent(a.name)}`;
+const agentPage = (a: ScanAgent) => `/settings/personality/${encodeURIComponent(a.name)}`;
 const recordAgent = (r: ScheduleRunRow): string => r.job.slice(0, r.job.indexOf("/"));
 
 /** "A", "A and B", "A, B and C". */

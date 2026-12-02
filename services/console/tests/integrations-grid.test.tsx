@@ -11,7 +11,7 @@ vi.mock("../lib/credentials", () => ({ getCredentialView: m.credential }));
 vi.mock("../lib/outside-tools", () => ({ anyOutsideToolsInUse: m.outside }));
 vi.mock("../lib/gateway-status", () => ({ getGatewayStatusView: m.gateway }));
 vi.mock("next/link", () => ({ default: ({ href, children, ...p }: React.ComponentProps<"a">) => <a href={href} {...p}>{children}</a> }));
-import IntegrationsPage from "../app/integrations/page";
+import IntegrationsPage from "../app/settings/connections/page";
 import { buildIntegrationCards } from "../lib/integrations-grid";
 import type { ConnectionRowDTO } from "../lib/contracts";
 import type { GatewayStatusView } from "../lib/gateway-status";
@@ -37,7 +37,7 @@ it("makes one card per shared service, none for the personal accounts, with stat
   const cards = buildIntegrationCards({ rows: rows(["gateway", "telegram"]), credential: { kind: "unavailable" }, outsideToolsInUse: false, gateway: setUp("not-configured") });
   expect(cards.map(c => c.name)).toEqual(["Notion", "Twenty CRM", "Slack (bot)", "Telegram (bot)", "Karakeep", "Readability worker", "Model gateway", "Alerts", "Outside tools (MCP)"]);
   expect(cards.filter(c => c.status === "enabled").map(c => c.id)).toEqual(["telegram"]);
-  expect(cards.find(c => c.id === "twenty")!.href).toBe("/integrations/twenty");
+  expect(cards.find(c => c.id === "twenty")!.href).toBe("/settings/connections/twenty");
 });
 
 it("counts an applied Notion key, agent access and outside tools in use as enabled, and an unreadable status as unavailable", () => {
@@ -64,11 +64,11 @@ it("renders the header, Enabled before Available, and each row's own status word
   expect(within(enabled).getAllByRole("listitem").map(li => li.textContent)).toEqual([
     expect.stringContaining("Telegram (bot)"), expect.stringContaining("Model gateway")]);
   expect(within(enabled).getAllByRole("link").map(a => [a.getAttribute("aria-label"), a.getAttribute("href")])).toEqual([
-    ["Open Telegram (bot)", "/integrations/telegram"], ["Open Model gateway", "/integrations/gateway"]]);
+    ["Open Telegram (bot)", "/settings/connections/telegram"], ["Open Model gateway", "/settings/connections/gateway"]]);
   expect([...enabled.querySelectorAll('[data-slot="badge"]')].map(e => e.textContent)).toEqual(["Enabled", "Enabled"]);
   expect(within(available).getAllByText("Not in use")).toHaveLength(7);
   expect(within(available).getAllByRole("link")).toHaveLength(7);
-  expect(within(available).getByRole("link", { name: /Outside tools/ }).getAttribute("href")).toBe("/outside-tools");
+  expect(within(available).getByRole("link", { name: /Outside tools/ }).getAttribute("href")).toBe("/settings/connections/outside-tools");
   expect(document.querySelector(".lares-card-link")).toBeNull();
 });
 

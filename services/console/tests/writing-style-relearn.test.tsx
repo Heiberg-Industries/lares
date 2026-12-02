@@ -56,7 +56,7 @@ const run = (state: string, extra: Row = {}): Row => ({
 });
 
 async function render(): Promise<string> {
-  const { default: Page } = await import("../app/writing-style/page");
+  const { default: Page } = await import("../app/settings/writing-style/page");
   return renderToStaticMarkup(await Page());
 }
 const button = (html: string) => html.match(/<button[^>]*>[^<]*<\/button>/)?.[0] ?? "";
@@ -107,14 +107,14 @@ describe("the status line says what is happening, in words", () => {
     const html = await render();
     expect(html).toContain('data-state="skipped"');
     expect(html).toContain("Voice Learn is switched off for Example Agent");
-    expect(html).toContain('href="/agents/example-agent/edit"');
+    expect(html).toContain('href="/settings/personality/example-agent/edit"');
   });
 
   it("no mailbox chosen: links to the agent's page, where it is chosen", async () => {
     db.runs = [run("skipped", { reason: "no-mailbox", detail: "No mailbox.", started_at: null })];
     const html = await render();
     expect(html).toContain("No mailbox chosen for Example Agent.");
-    expect(html).toContain('href="/agents/example-agent"');
+    expect(html).toContain('href="/settings/personality/example-agent"');
   });
 
   it("finished: when, and the counts", async () => {

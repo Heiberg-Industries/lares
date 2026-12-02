@@ -107,7 +107,7 @@ export async function getNotionSyncStatus(): Promise<NotionSyncDTO> {
     return toNotionSyncDTO(await countByState(pool), await getLastRunAt(pool));
   } catch {
     // Degrade like every other query below — a DB hiccup here must not take the
-    // whole /integrations page down with it.
+    // whole /settings/connections page down with it.
     return { lastRunAt: null, synced: 0, needsYou: 0, retrying: 0, unmatched: 0, unavailable: true };
   }
 }

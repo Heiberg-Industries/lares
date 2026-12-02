@@ -20,7 +20,7 @@ export default async function HomePage() {
   return (
     <Page>
       <PageHeader
-        title="Overview"
+        title="Home"
         description="What is waiting for you, what needs a look, and your agents."
         actions={
           <Button asChild>
@@ -54,7 +54,7 @@ export default async function HomePage() {
             <CardDescription>Work that failed and needs a look.</CardDescription>
             <CardAction>
               <Button variant="ghost" size="sm" asChild>
-                <Link href="/alerts">All alerts →</Link>
+                <Link href="/activity/alerts">All alerts →</Link>
               </Button>
             </CardAction>
           </CardHeader>
@@ -67,7 +67,7 @@ export default async function HomePage() {
               {failures.map((r) => (
                 <Row
                   key={r.agent}
-                  title={<Link href={`/agents/${encodeURIComponent(r.agent)}`}>{r.agent}</Link>}
+                  title={<Link href={`/settings/personality/${encodeURIComponent(r.agent)}`}>{r.agent}</Link>}
                   control={
                     <Badge variant="error">
                       {r.n} failed {r.n === 1 ? "workflow" : "workflows"}
@@ -85,7 +85,7 @@ export default async function HomePage() {
         <h2 id="overview-agents" className="lares-section-title">Agents</h2>
         <AgentsList snapshot={snapshot} compact />
         <Button variant="outline" asChild>
-          <Link href="/agents">Manage agents →</Link>
+          <Link href="/settings/personality?list=1">Manage agents →</Link>
         </Button>
       </section>
       <section className="lares-stack" aria-labelledby="overview-checks">
@@ -93,7 +93,7 @@ export default async function HomePage() {
         <p className="lares-muted">Recent decisions about what your agents may do.</p>
         <PermissionEvents events={events} />
         <Button variant="outline" asChild>
-          <Link href="/permission-checks">All permission checks →</Link>
+          <Link href="/activity/permission-checks">All permission checks →</Link>
         </Button>
       </section>
     </Page>

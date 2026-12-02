@@ -36,12 +36,12 @@ describe("OIDC client against a local simulated provider response", () => {
     expect((await finishSignIn(callback(), flow(provider))).identity).toEqual({ issuer: provider === "google" ? google : microsoft, subject: "stable-subject", ...(provider === "microsoft" ? { tenantId: tenant } : {}) });
   });
   it("uses PKCE, state, nonce, sign-in-only scopes and an account picker", async () => {
-    const started = await startSignIn("google", "/agents");
+    const started = await startSignIn("google", "/settings/personality");
     for (const parameter of ["state", "nonce", "code_challenge"]) expect(started.url.searchParams.get(parameter)).toBeTruthy();
     expect(started.url.searchParams.get("code_challenge_method")).toBe("S256");
     expect(started.url.searchParams.get("scope")).toBe("openid email");
     expect(started.url.searchParams.get("prompt")).toBe("select_account");
-    expect(await openFlow(started.cookie)).toMatchObject({ provider: "google", next: "/agents" });
+    expect(await openFlow(started.cookie)).toMatchObject({ provider: "google", next: "/settings/personality" });
     expect(await openFlow(started.cookie + "x")).toBeNull();
     const parts = started.cookie.split(".");
     const payload = JSON.parse(Buffer.from(parts[1], "base64url").toString());

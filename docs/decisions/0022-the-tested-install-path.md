@@ -89,7 +89,7 @@ display name later. Membership and the default owner policy are written together
 preserves a matching organisation and refuses conflicting people, membership or policy for
 manual review. It never adopts an unrelated organisation or guesses another owner's identity.
 
-The installer also cannot guess the name or role chosen on `/agents/new`. Fresh keeper configs
+The installer also cannot guess the name or role chosen on `/settings/personality/new`. Fresh keeper configs
 therefore bind the real owner and the shared route-password source by role, with an exact per-name
 binding taking precedence on existing installations. Keeper-created runtime, door and per-agent
 key files live under its writable root; the installer-owned database and route-password files stay
@@ -109,7 +109,7 @@ or removes an exact installation-supplied key.
 Creation is not successful merely because Compose accepted `up -d`. Keeper waits for the new
 runtime's unauthenticated Eve health response on its keeper-owned private address and leaves the
 resource pending for explicit reconciliation if the process does not become ready. Only that health-gated
-success sends the owner from `/agents/new` directly to the named agent's chat page. A failed optional
+success sends the owner from `/settings/personality/new` directly to the named agent's chat page. A failed optional
 Git definition backup remains visible there but does not falsely mark the healthy local runtime as
 failed.
 

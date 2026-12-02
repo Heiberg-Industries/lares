@@ -23,6 +23,6 @@ it("reports an intentionally disabled Git backup accurately", () => {
 });
 
 it("sends a new agent held for budget activation to its page, not to a chat it does not have yet", () => {
-  expect(afterCreationPath("my-helper", "saved", "Native budget activation required")).toBe("/agents/my-helper");
+  expect(afterCreationPath("my-helper", "saved", "Native budget activation required")).toBe("/settings/personality/my-helper");
   expect(afterCreationPath("my-helper", "saved", null)).toBe("/chat/my-helper?created=1");
 });

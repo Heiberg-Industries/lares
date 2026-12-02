@@ -134,7 +134,7 @@ export function MeetingsSourceControl({ view, initialLookup, notion, names = {},
         <div className="lares-stack" role="group" aria-label="Source">
           <p><strong>Notion meetings database</strong>{" "}
             {notion === "connected" ? "· Notion is connected." : notion === "not-connected" ? "· Notion is not connected yet." : ""}</p>
-          {notion === "not-connected" && <p><Link href="/integrations/notion">Connect Notion in Integrations</Link></p>}
+          {notion === "not-connected" && <p><Link href="/settings/connections/notion">Connect Notion in Integrations</Link></p>}
         </div>
         {view && <p data-testid="meetings-source">
           {current === null
@@ -155,11 +155,11 @@ export function MeetingsSourceControl({ view, initialLookup, notion, names = {},
           <p className="lares-muted">In Notion, open the database, choose Share, then Copy link, and paste it here. The chief of staff looks it up with the Notion key; nothing is saved until you choose it.</p>
           {nobodyMayUse && <Notice tone="needs-you">
             No agent may use Notion yet, so nobody can look the database up.{" "}
-            <Link href="/integrations/notion">Switch one on on the Notion page</Link>
+            <Link href="/settings/connections/notion">Switch one on on the Notion page</Link>
           </Notice>}
           {requestsOff && requestsOff.length > 0 && <Notice tone="needs-you">
             Finding a database needs the Clipping requests schedule, which is switched off for {requestsOff.map((a) => a.displayName).join(", ")}.{" "}
-            <Link href={`/agents/${encodeURIComponent(requestsOff[0]!.name)}/edit`}>Switch it on in Edit agent</Link>
+            <Link href={`/settings/personality/${encodeURIComponent(requestsOff[0]!.name)}/edit`}>Switch it on in Edit agent</Link>
           </Notice>}
           {line && <Notice tone={line.tone === "error" ? "needs-you" : "info"}>{line.text}</Notice>}
           {offer && picked && <div className="lares-stack" role="group" aria-label="What was found">
@@ -187,7 +187,7 @@ export function MeetingsSourceControl({ view, initialLookup, notion, names = {},
             {result.stopped.length > 0 && ` ${list(result.stopped)} is stopped and picks this up when it next starts.`}
           </Notice>
         )}
-        <p><Link href="/integrations">Connect another in Integrations</Link></p>
+        <p><Link href="/settings/connections">Connect another in Integrations</Link></p>
       </CardContent>
     </Card>
   );

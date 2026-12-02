@@ -13,7 +13,7 @@ import { ownerBootstrapDigest, ownerDiscoveryDigest } from "../lib/owner-bootstr
 const owner = { id: "owner-1", role: "owner", status: "active" };
 const identity = { issuer: "https://accounts.google.com", subject: "exact-subject" };
 const proof = { identity, verifiedAt: new Date() };
-const flow = { provider: "google", state: "state", nonce: "nonce", verifier: "verifier", next: "/agents" };
+const flow = { provider: "google", state: "state", nonce: "nonce", verifier: "verifier", next: "/settings/personality" };
 const ctx = (...route: string[]) => ({ params: Promise.resolve({ route }) });
 const req = (path = "/api/auth/callback?code=code&state=state") => new NextRequest(`http://internal:3000${path}`, { headers: { cookie: "oauth_flow=signed-cookie; lares_session=old; lares_owner_discovery=old-receipt" } });
 const selection = (selectedIdentity = identity) => ({ ownerId: "owner-1", organisationId: "example.test", installationOrigin: "https://console.example.test", identity: selectedIdentity, digest: ownerBootstrapDigest("owner-1", "example.test", "https://console.example.test", selectedIdentity) });
@@ -33,7 +33,7 @@ describe("trusted console admission callback", () => {
     const res = await GET(req(), ctx("callback"));
     expect(mocks.finish).toHaveBeenCalledWith(new URL("https://console.example.test/api/auth/callback?code=code&state=state"), flow);
     expect(mocks.create).toHaveBeenCalledWith(proof, expect.any(Date));
-    expect(res.headers.get("location")).toBe("https://console.example.test/agents");
+    expect(res.headers.get("location")).toBe("https://console.example.test/settings/personality");
     expect(res.headers.get("set-cookie")).toContain(`lares_session=${"x".repeat(43)}`);
     expect(mocks.link).not.toHaveBeenCalled();
   });
@@ -50,7 +50,7 @@ describe("trusted console admission callback", () => {
   it("pins the exact selected provider identity through the atomic first-owner binder", async () => {
     mocks.lookup.mockResolvedValue(undefined);
     vi.stubEnv("CONSOLE_BOOTSTRAP_IDENTITY", JSON.stringify(selection()));
-    expect((await GET(req(), ctx("callback"))).headers.get("location")).toContain("/agents");
+    expect((await GET(req(), ctx("callback"))).headers.get("location")).toContain("/settings/personality");
     expect(mocks.bootstrap).toHaveBeenCalledWith("owner-1", "example.test", proof);
     expect(mocks.link).not.toHaveBeenCalled();
   });

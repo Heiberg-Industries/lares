@@ -101,7 +101,7 @@ it('shows no control to someone who is not the owner', () => {
 
 it('links to Edit agent when the definition has no Gmail permission', () => {
   render(<AgentMailbox name="writer" initial={view({ state: 'no-gmail-permission', sentence: 'no permission', options: [], chosen: undefined })} />);
-  expect(screen.getByRole('link', { name: /Edit agent/ }).getAttribute('href')).toBe('/agents/writer/edit');
+  expect(screen.getByRole('link', { name: /Edit agent/ }).getAttribute('href')).toBe('/settings/personality/writer/edit');
 });
 
 it('shows the refusal sentence and keeps the old state', async () => {

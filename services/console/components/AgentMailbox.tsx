@@ -57,7 +57,7 @@ export function AgentMailbox({ name, initial }: { name: string; initial: AgentMa
     title={view.title}
     description={view.sentence}
     control={<>
-      {view.state === 'no-gmail-permission' && <Link href={`/agents/${encodeURIComponent(name)}/edit`}>Edit agent →</Link>}
+      {view.state === 'no-gmail-permission' && <Link href={`/settings/personality/${encodeURIComponent(name)}/edit`}>Edit agent →</Link>}
       {view.state === 'no-account' && <Dialog>
         <DialogTrigger asChild><Button>Connect Google <ArrowUpRight aria-hidden="true" /></Button></DialogTrigger>
         <DialogContent>

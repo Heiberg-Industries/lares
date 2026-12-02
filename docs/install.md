@@ -288,7 +288,7 @@ The exception is the first few seconds, while it creates the two ledgers. That s
 repeated and has no reset, so the command stops and says so. Nothing has been spent at that point;
 on a new server the fix is to wipe it and install again.
 
-**Create and start your first agent.** Create it on `/agents/new`, adopt it on its **Access** tab,
+**Create and start your first agent.** Create it on `/settings/personality/new`, adopt it on its **Access** tab,
 then start it on the server:
 
 ```bash

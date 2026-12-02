@@ -31,14 +31,14 @@ it("offers the one source there is, says nothing is chosen yet, and links to Int
   expect(text).toContain("Notion meetings database");
   expect(text).toContain("Notion is connected.");
   expect(text).toContain("No meetings database is chosen yet");
-  expect(screen.getByText("Connect another in Integrations").getAttribute("href")).toBe("/integrations");
+  expect(screen.getByText("Connect another in Integrations").getAttribute("href")).toBe("/settings/connections");
   expect(screen.getByLabelText(/Link to your meetings database/)).toBeTruthy();
 });
 
 it("when Notion is not connected, points to the Notion page and asks for no key", () => {
   show({ notion: "not-connected" });
   expect(document.body.textContent).toContain("Notion is not connected yet.");
-  expect(screen.getByText("Connect Notion in Integrations").getAttribute("href")).toBe("/integrations/notion");
+  expect(screen.getByText("Connect Notion in Integrations").getAttribute("href")).toBe("/settings/connections/notion");
   expect(document.querySelector('input[type="password"]')).toBeNull();
 });
 
@@ -120,13 +120,13 @@ it("keeps Stop reading meeting notes while a lookup found another database that 
 it("says when no agent may use Notion yet, and links to the Notion page", () => {
   show({ nobodyMayUse: true });
   expect(document.body.textContent).toContain("No agent may use Notion yet, so nobody can look the database up.");
-  expect(screen.getByText("Switch one on on the Notion page").getAttribute("href")).toBe("/integrations/notion");
+  expect(screen.getByText("Switch one on on the Notion page").getAttribute("href")).toBe("/settings/connections/notion");
 });
 
 it("says when no chief of staff answers Notion requests, and links to where that is switched on", () => {
   show({ requestsOff: [{ name: "chief", displayName: "Ada" }] });
   expect(document.body.textContent).toContain("Finding a database needs the Clipping requests schedule, which is switched off for Ada.");
-  expect(screen.getByText("Switch it on in Edit agent").getAttribute("href")).toBe("/agents/chief/edit");
+  expect(screen.getByText("Switch it on in Edit agent").getAttribute("href")).toBe("/settings/personality/chief/edit");
 });
 
 it("shows the keeper's refusal word for word", async () => {
