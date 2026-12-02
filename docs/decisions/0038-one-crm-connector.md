@@ -1,8 +1,8 @@
-# ADR 0036 — One CRM connector: contacts as a typed core concept, Twenty and Pipedrive by key
+# ADR 0038 — One CRM connector: contacts as a typed core concept, Twenty and Pipedrive by key
 
 **Date:** 2026-12-02
 **Status:** Accepted
-**Amends:** ADR-0019 rule 5 (adds contacts to the typed core concepts), ADR-0017 (the ownership row for people, see Decision 8) and ADR-0024 (the MCP track-home lines, see Decision 7). Reconciles with ADR-0024 (Tracks replaced `crm` as the core concept)
+**Amends:** ADR-0019 rule 5 (adds contacts to the typed core concepts) and ADR-0024 (the MCP track-home lines, see Decision 7). Reconciles with ADR-0024 (Tracks replaced `crm` as the core concept)
 **Builds on:** ADR-0035 (the contract package and the Twenty adapter, which this record does not change)
 **Depends on:** ADR-0033 (the shared console form for connector keys and addresses), which lands separately
 
@@ -20,21 +20,21 @@ Before this record, Twenty was wired directly into many places: its own tool set
 
 ## Decision
 
-1. **Contacts are a typed core concept.** ADR-0019 rule 5 now lists mailbox, calendar, accounting, Tracks and contacts. Tracks remains the concept for owner-defined workflows (ADR-0024). "CRM" in this record names the connector, which implements the Tracks contract and the contacts contract. It is not a second core concept. A CRM's manifest declares both contracts: the manifest's `concept` field takes a list (ADR-0019, manifest table). A CRM's manifest declares both contracts: the manifest's `concept` field takes a list (ADR-0019, manifest table).
+1. **Contacts are a typed core concept.** ADR-0019 rule 5 now lists mailbox, calendar, accounting, Tracks and contacts. Tracks remains the concept for owner-defined workflows (ADR-0024). "CRM" in this record names the connector, which implements the Tracks contract and the contacts contract. It is not a second core concept. A CRM's manifest declares both contracts: the manifest's `concept` field takes a list (ADR-0019, manifest table).
 
-2. **One CRM per installation.** Each installation connects at most one CRM. Each vendor has one adapter behind one neutral contract. Features that only some CRMs have are extras. An extra is offered only where the connected CRM supports it, and a feature without its extra is switched off with a plain line on the CRM page.
+2. **One CRM per installation.** Each installation connects at most one CRM. Each vendor has one adapter behind one neutral contract. Features that only some CRMs have are extras. An extra is offered only where the connected CRM supports it, and a feature without its extra is switched off with a plain line on the CRM page. Writes for what the CRM owns (a note on a CRM person, deals, outreach state and do-not-contact) go to the CRM, as today. `ContactsHome` is the contract a CRM adapter offers. It is not the home of all people.
 
 3. **Connection by pasted key.** Twenty and Pipedrive connect through the shared connector form (ADR-0033): the adapter declares its address and key fields, and the form runs one harmless read as its Check before saving. A CRM that needs a sign-in page is not offered until a later record covers sign-in for connectors.
 
-4. **Field mapping on the CRM page.** The owner maps three things to the CRM's real fields, each chosen from a drop-down of those fields: the organisation number, the do-not-contact flag, and the outreach state. An empty mapping switches its feature off. Pipelines and stages are never mapped; they are read live from the CRM every time.
+4. **Field mapping on the CRM page.** The owner maps three things to the CRM's real fields, each chosen from a drop-down of those fields: the organisation number, the do-not-contact flag, and the outreach state. An empty mapping switches its feature off. Pipelines and stages are read live from the CRM every time and are never mapped by the owner, with one exception: the won and lost choice in Decision 5.
 
-5. **Won and lost are closing steps.** Every pipeline's closing steps include won and lost. Lares may propose closing a deal in any CRM. Every close is a gated write and waits for an approval card.
+5. **Won and lost are closing steps, and the owner picks them once.** When a CRM is connected, the console lists that CRM's live closing stages. The owner picks which stage means won and which means lost. The choice is saved and checked live against the CRM on every Check. If a picked stage no longer exists, closing a deal is refused with a message that names the stage to pick again. Every other stage is used as the CRM names it, never mapped. Lares may propose closing a deal in any CRM. Every close is a gated write and waits for an approval card.
 
 6. **Switching CRM.** Switching is disconnect, then connect. Record ids from the old CRM become stale: proposals and standing facts that point at them are marked stale and refused. Notion People pages created from the old CRM are kept and marked as coming from the previous CRM. A contact in the new CRM that matches an existing page by email address takes over that page: the page's source and record id become the new CRM's, so no one is listed twice. Only pages with no match stay frozen as coming from the previous CRM and are no longer updated.
 
 7. **Outside tools for look-ups only.** A CRM's own MCP server may be added under Outside tools (ADR-0019) for extra look-ups. Core reads and writes never go through an MCP server. This replaces the per-connection MCP mapping as a Track home with approval-gated writes that ADR-0024 allowed; ADR-0024 says so in its own amendment.
 
-8. **One master for contacts.** The owner chooses one master for contacts per installation: either the connected CRM or Lares's own People tables. The other store is a read copy and is never edited in place. There is no two-way sync. With no CRM connected, the Postgres tables are the master, as today. This amends the ADR-0017 ownership row for people ("Postgres tables (existing identity/network stores)"): that row now holds only while the Postgres tables are the chosen master. ADR-0017 §2 (database tables are the truth for dated facts and people) is otherwise unchanged.
+8. **People across sources are out of scope here.** How Lares knows who someone is across mail, calendars, contacts, messages and imports is a separate design, settled in its own record. This record does not decide it, and it does not change the ownership rules for people in ADR-0017.
 
 ## Consequences
 

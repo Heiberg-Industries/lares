@@ -61,7 +61,7 @@ without introducing a new identity or permission system.
    canonical profile for the person or organisation it references.
 
    A track may instead live in a typed CRM adapter, with that CRM's own steps read live. An
-   owner's CRM reached only through a per-connection MCP mapping is not a track home: ADR-0036
+   owner's CRM reached only through a per-connection MCP mapping is not a track home: ADR-0038
    withdraws that allowance, and core reads and writes never go through an MCP server. An
    installation needs no CRM to use tracks. Until a
    Notion home exists, a Vault track can appear through the existing Vault-to-Notion sync; a
@@ -127,7 +127,7 @@ without introducing a new identity or permission system.
 1. **Concurrent Vault edits.** The Vault writer locks against Lares's own writers. Does it
    detect an Obsidian edit between read and write? If not, it must re-read and refuse when the
    file hash has changed, as the Notion apply step does.
-2. **MCP mapping shape.** Withdrawn by ADR-0036: a CRM is no longer a track home through an MCP mapping.
+2. **MCP mapping shape.** Withdrawn by ADR-0038: a CRM is no longer a track home through an MCP mapping.
 3. **Owner view.** What console view should show tracks to owners who use neither Obsidian nor
    Notion? Settle it in the console slice.
 
@@ -140,4 +140,4 @@ without introducing a new identity or permission system.
 
 ## Amendment 2026-12-02 — the CRM connector implements Tracks and contacts
 
-ADR-0036 sets how a connected CRM supplies Tracks (pipelines and deals, read live) alongside the contacts contract. It replaces the per-connection MCP track home this record used to allow, with approval-gated writes. Pipelines and stages are never mapped by the owner. Switching CRM and closing deals (won and lost are gated closing steps) are also set there.
+ADR-0038 sets how a connected CRM supplies Tracks (pipelines and deals, read live) alongside the contacts contract. It replaces the per-connection MCP track home this record used to allow, with approval-gated writes. Pipelines and stages are never mapped by the owner. Switching CRM and closing deals (won and lost are gated closing steps, with the owner's one choice of stage) are also set there.

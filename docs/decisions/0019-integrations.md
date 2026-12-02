@@ -248,4 +248,4 @@ Many servers offer their own sign-in page and also accept a token, usually an AP
 
 ## Amendment 2026-12-02 — contacts join the typed core concepts
 
-ADR-0036 adds contacts to rule 5's list of typed core concepts: mailbox, calendar, accounting, Tracks and contacts. The CRM is the connector that implements the Tracks and contacts contracts; it is not a separate core concept. Connection, field mapping and the one-CRM rule are in ADR-0036.
+ADR-0038 adds contacts to rule 5's list of typed core concepts: mailbox, calendar, accounting, Tracks and contacts. The CRM is the connector that implements the Tracks and contacts contracts; it is not a separate core concept. Connection, field mapping and the one-CRM rule are in ADR-0038.
