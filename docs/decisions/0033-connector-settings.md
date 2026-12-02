@@ -19,7 +19,7 @@ Connectors are declared as host-custody in the integration manifest (ADR-0019). 
 
 Addresses are written once at install. Changing one means editing server files and changing the outside-network rules the egress firewall builds from them. The main AI key is a root-owned file that a host command replaces and then restarts the gateway for. The console has no host access by design, so it cannot do that swap itself.
 
-Five connectors need the same thing: Karakeep, Readability, the CRM, Alerts (once the signals work ships) and the main AI key. The owner agreed one shared design for all five, so that each later connector is a small change rather than a new page.
+Five connectors need the same thing: Karakeep, Readability, the CRM, Alerts (once the signals work ships) and the main AI key. Alerts has two keys, a publishing token and a reading token, and the form saves, checks, puts back and disconnects them together. The owner agreed one shared design for all five, so that each later connector is a small change rather than a new page.
 
 ## Scope
 
@@ -48,8 +48,8 @@ Anti-goals:
 ### Who and what
 
 1. **Only the owner sets or changes keys and addresses.** The check is the same in the console and in the keeper. Admins and members see the status only (ADR-0030).
-2. **Any address may be set from the console.** A private-network address (RFC 1918, link-local, `.local` or `.lan` names, or a bare host name) is accepted with a visible warning that says the address is on the owner's own network.
-3. **The form has the same parts for every connector:** an address (if the connector has one), a key (if it has one), a **Check** button, a **Save** button, and a line "Last changed <date> by <person>". A saved key is never shown again. The owner can only **Replace** or **Disconnect** it.
+2. **Only addresses on a route the egress firewall can reach may be set from the console.** A public address must be https, on port 443, with a dotted DNS name (item 11). A private-network address (RFC 1918, link-local, `.local` or `.lan` names, or a bare host name) may use http or https on its own port, and is accepted with a visible warning that says the address is on the owner's own network. Any other shape is rejected at validation, before Check, with a plain line that says why.
+3. **The form has the same parts for every connector:** an address (if the connector has one), one or more keys (if it has any), a **Check** button, a **Save** button, and a line "Last changed <date> by <person>". A saved key is never shown again. The owner can only **Replace** or **Disconnect** it.
 
 ### Check before save
 
@@ -74,18 +74,18 @@ Anti-goals:
 
 ### Shape of the solution
 
-13. **One declaration per connector.** Each one names its fields (an address with its setting name, a key with its secret file), its consumers, and a keeper-side Check that returns one of: ok, unreachable, refused or unexpected. Each Check has a timeout and one fixed path.
+13. **One declaration per connector.** Each one names its fields (an address with its setting name, and one or more keys, each with its secret file), its consumers, and a keeper-side Check that returns one of: ok, unreachable, refused or unexpected. Each Check has a timeout and one fixed path.
 14. **Keys stay files** under the host secrets directory. Their mounts do not change.
 15. **Addresses move into a keeper-owned state file** in the keeper's data directory. It survives upgrades and is readable before the database is. The install-time values are the starting point until the first save from the console. The egress list and the compose render read the five address settings from this file.
 16. **Consumers.** The Readability and CRM connectors are used by agents that hold the matching capability, plus the CRM sync service. Karakeep and the signal tokens are used by agents whose definition binds their key file. Each save reuses the keeper's existing per-agent restart, and adds a service restart where none exists.
-17. **Save steps,** in order: owner check; validation (an https address, or http only if private; no credentials in the URL; length limits; a key that is non-empty, has a length limit and contains no line breaks); Check with the new values; keep the previous key and address beside the new ones; write, rebuild egress and restart consumers; on success, delete the previous values and log the change. On any failure, restore the previous values, rebuild, restart and log "put back". If the restore itself fails, the connector shows "Not working" with one line, and that does not block other connectors. Only one save per connector runs at a time.
+17. **Save steps,** in order: owner check; validation (the address shapes in item 2; no credentials in the URL; length limits; each key that is non-empty, has a length limit and contains no line breaks); Check with the new values; keep the previous key and address beside the new ones; write, rebuild egress and restart consumers; on success, delete the previous values and log the change. On any failure, restore the previous values, rebuild, restart and log "put back". If the restore itself fails, the connector shows "Not working" with one line, and that does not block other connectors. Only one save per connector runs at a time.
 
-   **Crash recovery.** Before the first write, the keeper records a durable phase marker for that connector in its state file (written to a temporary file and renamed into place, so a half-written file is never read). The marker moves from `saving` to `committed` once the new values are written, and is cleared only after the cleanup in the last step finishes. On startup, before any consumer restarts, the keeper reads each marker:
+   **Crash recovery.** Before the first write, the keeper records a durable phase marker for that connector in its state file (written to a temporary file and renamed into place, so a half-written file is never read). The marker moves from `saving` to `committed` only after the new values are written, the egress rules are rebuilt and every consumer has restarted successfully. It is cleared only after the cleanup in the last step finishes. On startup, before any consumer restarts, the keeper reads each marker:
    - `saving` means the save was interrupted. The keeper restores the previous key and address, rebuilds, restarts consumers and logs "put back".
    - `committed` means only the cleanup was interrupted. The keeper finishes the cleanup, keeps the new values and logs the change.
 
    Any other state is reported as "Not working" for that connector, and the other connectors start as normal.
-18. **Disconnect** removes the key file and the address, rebuilds egress, restarts consumers, and the capability reports "not connected".
+18. **Disconnect** is the same journaled transaction as a save, with empty new values. It writes the same phase marker, removes every key file and the address, rebuilds egress and restarts consumers. Any failure puts the previous values back, and startup reconciliation (above) applies the same rules. The previous values are deleted only after the cleanup, and then the capability reports "not connected".
 19. **Logging** uses the keeper's existing owner-action trail. A new trail is added only if none exists.
 
 ## Approaches considered
