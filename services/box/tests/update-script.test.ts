@@ -385,7 +385,7 @@ describe("updating this installation", { timeout: 30_000 }, () => {
     expect(tooOld.code).toBe(78);
     expect(tooOld.stderr).toContain("looks older than the earliest release that can be updated in place");
     expect(tooOld.stderr).toContain("fresh install");
-    expect(tooOld.stderr).toContain("lares restore");
+    expect(tooOld.stderr).toContain("lares agent import");
     expect(calls()).toBe("");
     writeFileSync(operatorPasswordFile, "test-only-operator-password\n", { mode: 0o600 });
     chownSync(operatorPasswordFile, process.getuid!(), process.getgid!());
