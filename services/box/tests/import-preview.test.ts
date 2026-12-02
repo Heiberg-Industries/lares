@@ -718,7 +718,7 @@ describe("installed import-preview command boundary", () => {
     const cli = readFileSync(path, "utf8");
     expect(cli).toContain("lares import-preview <archive.tar>");
     expect(cli).toContain("--pull=never --network none --read-only --tmpfs /tmp");
-    expect(cli).toContain("docker.io/pgvector/pgvector@sha256:ccc6e83d6e35e931dc7c5def2022729d5a6c370318d099181995567ff1fb4d6b");
+    expect(cli).toContain(JSON.parse(readFileSync(join(dirname(fileURLToPath(import.meta.url)), "..", "third-party-images.json"), "utf8")).db);
     expect(cli).toContain("./lares_state.dump");
     expect(cli).toContain("-v \"$archive:/input.tar:ro\"");
     expect(cli).toContain("pg_restore --data-only --table=schema_migrations -f -");
