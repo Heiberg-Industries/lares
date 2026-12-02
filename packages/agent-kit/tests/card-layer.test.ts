@@ -70,9 +70,9 @@ describe.each(ownerDoors)("the rules on %s", (door) => {
     expect(await decideTap({ door, tapper: owner, cards: [lookup("a")] }, { ownerOf, db: fakeRecord([card({ request_id: "a", door })]) })).toEqual({ deliver: true });
   });
 
-  it("a member's tap on an approval is refused with the kit's sentence", async () => {
+  it("a member's tap on an approval is refused with the kit's sentence, which says only the owner can answer", async () => {
     expect(await decideTap({ door, tapper: member, cards: [lookup("a")] }, { ownerOf, db: fakeRecord([card({ request_id: "a", door })]) }))
-      .toEqual({ deliver: false, why: "refused", sentence: sentences.CARD_REFUSED });
+      .toEqual({ deliver: false, why: "refused", sentence: sentences.CARD_REFUSED_OWNER_ONLY });
   });
 
   it("a question takes the answer of the person it was put to, and refuses everybody else, the owner included", async () => {
@@ -248,7 +248,7 @@ describe("a door holds no sentence of its own (ADR-0025 rule 9, check 10)", () =
     "services/console/lib/chat-proxy.ts",
   ];
   const own = [
-    sentences.CARD_REFUSED, sentences.CARD_NO_LONGER_WAITING, sentences.CARD_UNRECOGNISED, sentences.CARD_UNCHECKED,
+    sentences.CARD_REFUSED, sentences.CARD_REFUSED_OWNER_ONLY, sentences.CARD_NO_LONGER_WAITING, sentences.CARD_UNRECOGNISED, sentences.CARD_UNCHECKED,
     sentences.CARD_OUTCOME_TEXT.approved, sentences.CARD_OUTCOME_TEXT.notApproved, sentences.CARD_REVISED_TEXT,
     sentences.CARD_NOTE_CLOSED_TEXT, "The request above is shortened",
   ];

@@ -63,7 +63,7 @@ import {
   tapShape,
 } from "../lib/telegram-tap-gate.js";
 import webhook from "../agent/channels/telegram-webhook.js";
-import { CARD_NO_LONGER_WAITING, CARD_REFUSED, CARD_UNCHECKED, CARD_UNRECOGNISED } from "@lares/agent-kit/card-sentences";
+import { CARD_NO_LONGER_WAITING, CARD_REFUSED, CARD_REFUSED_OWNER_ONLY, CARD_UNCHECKED, CARD_UNRECOGNISED } from "@lares/agent-kit/card-sentences";
 
 // The front door only ACTS on an update Telegram really sent: it compares the request's secret
 // header with the installation's webhook secret, read from a file. Throwaway files stand in.
@@ -690,8 +690,14 @@ describe("the gate hands the tap to the card layer and says only the layer's sen
     expect(db.seen).toEqual([["telegram", String(OWNER), "7"]]);
   });
 
-  it("refuses a second allowed person's tap on an approval, with the kit's sentence", async () => {
-    expect(await refusedTap(tap(SECOND, "eve:1"), both, record({}))).toMatchObject({ sentence: CARD_REFUSED });
+  it("refuses a second allowed person's tap on an approval, saying only the owner can answer", async () => {
+    expect(await refusedTap(tap(SECOND, "eve:1"), both, record({}))).toMatchObject({ reason: "not-allowed", sentence: CARD_REFUSED_OWNER_ONLY });
+  });
+
+  it("lets a second allowed person answer a question put to them, and refuses everyone else's tap on it", async () => {
+    const question = record({ kind: "question", put_to: String(SECOND) });
+    expect(await refusedTap(tap(SECOND, "eve:1"), both, question)).toBeNull();
+    expect(await refusedTap(tap(OWNER, "eve:1"), both, question)).toMatchObject({ sentence: CARD_REFUSED });
   });
 
   it("tells a late or second tap on a settled card the kit's 'no longer waiting' sentence and forwards nothing", async () => {
