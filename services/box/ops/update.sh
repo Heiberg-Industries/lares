@@ -220,7 +220,10 @@ validate_target() {
   fi
 }
 if ! validate_target; then
-  if [ -e "$SECRETS_DIR/database-password" ] && [ ! -e "$OPERATOR_PASSWORD_FILE" ]; then
+  # Old layout: no operator account and no maintenance records either. A newer server that has
+  # only lost its operator password file still has those records and keeps the generic message.
+  if [ -e "$SECRETS_DIR/database-password" ] && [ ! -e "$OPERATOR_PASSWORD_FILE" ] \
+      && [ ! -e "${ADMISSION_PREFIX%/}/var/lib/lares-maintenance/custody" ]; then
     echo "update: this server looks older than the earliest release that can be updated in place (rc.12 or earlier has no operator database account)." >&2
     echo "update: nothing was changed. To move to this release, do a fresh install of it on a new server, then bring your agents and notes across with: sudo lares agent import <dir> and sudo lares vault import <folder>. A backup of the old server cannot be restored onto the new release. The full steps, which include more than these two commands, are in the rc.14 release notes (docs/releases/rc.14-notes.md), section \"Moving from rc.12 or earlier\"." >&2
     exit "$EX_REFUSED"
