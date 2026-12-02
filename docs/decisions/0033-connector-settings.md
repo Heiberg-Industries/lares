@@ -85,7 +85,7 @@ Anti-goals:
    - `committed` means only the cleanup was interrupted. The keeper finishes the cleanup, keeps the new values and logs the change.
 
    Any other state is reported as "Not working" for that connector, and the other connectors start as normal.
-18. **Disconnect** is the same journaled transaction as a save, with empty new values. It writes the same phase marker, removes every key file and the address, rebuilds egress and restarts consumers. Any failure puts the previous values back, and startup reconciliation (above) applies the same rules. The previous values are deleted only after the cleanup, and then the capability reports "not connected".
+18. **Disconnect** is the same journaled transaction as a save, with empty new values. It writes the same phase marker, removes every key file and the address, rebuilds egress and restarts consumers. Any failure puts the previous values back, and startup reconciliation (above) applies the same rules. The previous values are deleted only after the cleanup, and then the capability reports "not connected". Disconnect does not apply to the main AI key: the gateway refuses to start without its key file, so that key has no "not connected" state. The console offers only Replace for it.
 19. **Logging** uses the keeper's existing owner-action trail. A new trail is added only if none exists.
 
 ## Approaches considered
