@@ -291,3 +291,7 @@ test. It runs nothing itself. Switching backups on is
 **Your membership** shows your role, what it gives you and the **Sign out** and **Sign out
 everywhere** buttons. **Appearance** switches the console between light, dark and following your
 device. **Sign out** ends this session.
+
+## Tracing
+
+Sending agent traces to Langfuse is described in [tracing with Langfuse](tracing-with-langfuse.md).
