@@ -19,3 +19,7 @@ export async function getCredentialView(): Promise<CredentialView> {
   const actor = await actingAddress("admin");
   return actor ? credentialViewFor(actor) : { kind: 'sign-in-required' };
 }
+
+/** Three minutes at least, then a minute for every agent the change touches (each stop and start is
+ *  sequential and waits for health), up to a quarter of an hour. */
+export const restartTimeoutMs = (consumers: number) => Math.min(900_000, Math.max(180_000, 60_000 * consumers));

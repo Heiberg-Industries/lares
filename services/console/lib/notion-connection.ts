@@ -46,11 +46,12 @@ export function isSwitching(status: CredentialStatus): boolean {
 }
 
 /** The last switch failed and the previous key was put back. The keeper keeps that run's rollback
- *  list until the next switch starts, so the list alone is not enough: a switch that was finished
- *  later (every agent in its activation list done) is the current outcome, and the old failure is not. */
+ *  list until the next switch starts, so the list alone is not enough: it counts only while the key in
+ *  use is still the one the rollback put back. If the active key is a different one, the failure is
+ *  old and is not the current outcome. */
 export function switchWasUndone(status: CredentialStatus): boolean {
   return !isSwitching(status) && status.rollback.length > 0
-    && !(status.activation.length > 0 && status.activation.every((p) => p.state === "complete"));
+    && status.rollback.every((p) => p.revision === status.activeRevision);
 }
 
 /** Step 1 is done: a key is in use and nothing is half-way. */
