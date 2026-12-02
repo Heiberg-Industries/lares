@@ -138,3 +138,7 @@ without introducing a new identity or permission system.
 - ADR-0017 §2 — the one-home rule and the Vault item exception for Tracks.
 - ADR-0019 §5 and its resolved contract question — typed core adapters and the `tracks` contract.
 - ADR-0023 — member, grant, audience, resource and approval authority remain separate.
+
+## Amendment 2026-12-02 — the CRM connector implements Tracks and contacts
+
+ADR-0035 sets how a connected CRM supplies Tracks (pipelines and deals, read live) alongside the contacts contract. Pipelines and stages are never mapped by the owner. Switching CRM and closing deals (won and lost are gated closing steps) are also set there.

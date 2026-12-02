@@ -245,3 +245,7 @@ When the owner accepts a connection's tool descriptions in the console, Keeper r
 ## Addendum 26 Nov 2026: the owner's Token choice stands over a sign-in page
 
 Many servers offer their own sign-in page and also accept a token, usually an API key from the server's maker, sent as a bearer credential. When the owner chooses Token on Add, or presses Use a token instead on a connector recorded as a sign-in server, the keeper records the connector as a token connector, whatever the unauthenticated question got back. From then on it follows the token rules exactly: the token is typed once, sealed in custody, and sent only as the bearer credential. No sign-in material is fetched, stored or used, and sign-in custody is still not built. Without the owner's word, the login check is unchanged for a new connector: a 401 that points at protected-resource metadata is recorded as sign-in and is not usable. A connector already recorded as a token connector stays one when a later check sees a sign-in page, so Check it works cannot undo the owner's choice; a later check can still record that a server needs no login. If the server refuses the token, discovery fails in words as for any token server.
+
+## Amendment 2026-12-02 — contacts join the typed core concepts
+
+ADR-0035 adds contacts to rule 5's list of typed core concepts: mailbox, calendar, accounting, Tracks and contacts. The CRM is the connector that implements the Tracks and contacts contracts; it is not a separate core concept. Connection, field mapping and the one-CRM rule are in ADR-0035.
