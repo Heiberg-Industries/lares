@@ -62,7 +62,7 @@ import { chosenMailbox, noMailbox } from "../../lib/chosen-mailbox.js";
 import { mailboxRefusalSentence } from "../../lib/agent-mailbox.js";
 import { listEventsEverywhere, sourceGapLine } from "../../lib/calendar-fanout.js";
 import { resolveConflicts } from "../../lib/conflict-resolution.js";
-import { dateIn, slotIn } from "../../lib/recurrence.js";
+import { briefSlotIn, dateIn } from "../../lib/recurrence.js";
 import {
   buildMorningBrief,
   heldBackLine,
@@ -127,6 +127,8 @@ import { errorDetail } from "../../lib/error-detail.js";
 import { STANDING_FACTS_TIMEOUT_MS, listActiveFacts, type StandingFact } from "../../lib/standing-facts.js";
 import { makeSignalsClient, SignalsNotConfiguredError, type SignalRow } from "@lares/agent-kit/signals-client";
 import { agentName } from "../../lib/agent-name.js";
+import { briefBlock, tellOwnerOnce } from "../../lib/brief-notice.js";
+import { ownerJobsMayRun } from "@lares/agent-kit/owner-only-agent";
 
 // Logged once per process: the schedule ticks every minute, and a missing principal does not change between ticks.
 let warnedNoPrincipal = false;
@@ -808,6 +810,21 @@ async function briefPass(mode: PassMode, c: PassContext): Promise<TestPassResult
     return;
   }
 
+  // Nothing to brief on, or a brief the owner could not be charged for: send no brief, and tell the
+  // owner once, in plain words, why (lib/brief-notice.ts).
+  if (mode.kind === "slot") {
+    const blocked = await briefBlock({
+      ownerAlone: () => ownerJobsMayRun(pool, ownerId(), agentName()),
+      mailboxes: () => listEnrolledMailboxes(),
+    });
+    if (blocked) {
+      console.log(`morning-brief: not sending (${blocked.key}) — telling the owner once`);
+      await tellOwnerOnce(routed, blocked, { now, tz }, "morning-brief");
+      await recordSchedulePass(pool, HEARTBEAT_KEY);
+      return;
+    }
+  }
+
   await ensureObligationsTableOnce(pool);
   const myAddresses = () => listAliases(pool, configuredOwnerId(), "email");
 
@@ -1292,7 +1309,8 @@ export default defineSchedule({
     // cached in-process for a few minutes (lib/schedule-hours.ts) so this per-minute tick does
     // not query Postgres for an answer that changes only a handful of times a year.
     const [hour] = await scheduleHours("morning-brief");
-    const slot = slotIn(now, tz, hour);
+    // Minute 0 to 29 of the hour: a scheduler that hangs across minute 0 still sends the brief, once.
+    const slot = briefSlotIn(now, tz, hour);
     // Not the brief's minute: the only other work a tick does is a test brief the owner asked for
     // from the console. The real slot is checked first and always wins.
     if (!slot || slot === lastSlot) return testBriefTick({ loaded, now, tz, to, waitUntil, appAuth }, hour);

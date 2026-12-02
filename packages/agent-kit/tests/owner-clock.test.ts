@@ -10,6 +10,7 @@ import { dirname, join } from "node:path";
 import {
   clockParts,
   slotKey,
+  slotKeyWithin,
   homeTzFromEnv,
   resolveOwnerClockFromSources,
   resolveOwnerClock,
@@ -56,6 +57,28 @@ describe("clockParts — wall-clock parts in whatever zone the owner is standing
     // 03:30Z on the 9th is still 23:30 on the 8th in New York.
     expect(clockParts(new Date("2026-09-09T03:30:00Z"), NY).date).toBe("2026-09-08");
     expect(clockParts(new Date("2026-09-09T03:30:00Z"), NY).hhmm).toBe("23:30");
+  });
+});
+
+describe("slotKeyWithin — a slot that survives a missed minute", () => {
+  it("gives the same key as slotKey on minute 0", () => {
+    const at = new Date("2026-09-08T06:00:00Z");
+    expect(slotKeyWithin(at, HOME_TZ, 8, 30)).toBe(slotKey(at, HOME_TZ, 8));
+  });
+
+  it("still gives that key later inside the window, so a hung minute 0 is caught up", () => {
+    expect(slotKeyWithin(new Date("2026-09-08T06:17:00Z"), HOME_TZ, 8, 30)).toBe("2026-09-08T8");
+    expect(slotKeyWithin(new Date("2026-09-08T06:29:00Z"), HOME_TZ, 8, 30)).toBe("2026-09-08T8");
+  });
+
+  it("is null at the end of the window and in any other hour", () => {
+    expect(slotKeyWithin(new Date("2026-09-08T06:30:00Z"), HOME_TZ, 8, 30)).toBeNull();
+    expect(slotKeyWithin(new Date("2026-09-08T05:59:00Z"), HOME_TZ, 8, 30)).toBeNull();
+    expect(slotKeyWithin(new Date("2026-09-08T07:05:00Z"), HOME_TZ, 8, 30)).toBeNull();
+  });
+
+  it("never reaches into the next hour, however wide the window", () => {
+    expect(slotKeyWithin(new Date("2026-09-08T07:00:00Z"), HOME_TZ, 8, 120)).toBeNull();
   });
 });
 
