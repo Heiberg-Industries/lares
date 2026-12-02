@@ -18,4 +18,4 @@ For a proposed change:
 6. Document migration and rollback requirements. Never replay historical migrations or silently move an existing owner's data.
 7. Disclose substantial AI assistance accurately. You remain responsible for understanding and reviewing the contribution.
 
-Maintainers provide review and support on a best-effort basis; there is no response-time commitment. Treat other contributors respectfully, address ideas rather than people, and do not publish personal information or harass participants. Maintainers may remove abusive content or restrict participation.
+Maintainers provide review and support on a best-effort basis; there is no response-time commitment. Treat other contributors respectfully, address ideas rather than people, and do not publish personal information or harass participants. Maintainers may remove abusive content or restrict participation. The expected behaviour is set out in the [Code of Conduct](CODE_OF_CONDUCT.md).
