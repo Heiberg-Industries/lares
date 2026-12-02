@@ -588,3 +588,17 @@ describe('complete trusted personal mail review',()=>{
   expect(buttons.find(b=>b.includes('Approve'))).toContain('disabled=""');expect(buttons.find(b=>b.includes('Deny'))).not.toContain('disabled=""');
  });
 });
+
+describe("housekeeping lines", () => {
+  const tool = (state: string, input?: unknown) => ({ type: "tool", callId: "c", stepIndex: 0, kind: "tool", name: "set_language", label: "x", state, input }) as EveToolPart;
+  it("says a finished language change in plain words, not by tool name", async () => {
+    const { housekeepingLine } = await import("../components/ChatTranscript");
+    expect(housekeepingLine(tool("completed", { language: " Norwegian " }))).toBe("Set language to Norwegian");
+    expect(housekeepingLine(tool("completed"))).toBe("Set language");
+  });
+  it("still says when it failed, and leaves other tools alone", async () => {
+    const { housekeepingLine } = await import("../components/ChatTranscript");
+    expect(housekeepingLine(tool("failed"))).toBe("Setting the language failed");
+    expect(housekeepingLine({ ...tool("completed"), name: "other_tool" } as EveToolPart)).toBeNull();
+  });
+});
