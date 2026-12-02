@@ -8,7 +8,7 @@ import { getFleetSnapshot } from "../lib/console-overview";
 import { listAgents, listPrivateChatAgents } from "../lib/agents";
 import { listWaiting } from "../lib/waiting";
 import { waitingDeps } from "../lib/waiting-deps";
-import { unreadableGroups } from "../components/WaitingList";
+import { unreadableGroups } from "../lib/waiting-groups";
 import { agentLine } from "../lib/home-line";
 import { HomeAsk } from "../components/HomeAsk";
 import { ComingSoonTiles } from "../components/ComingSoonTiles";
@@ -20,14 +20,14 @@ export default async function HomePage() {
   if (!member) throw new Error("unauthenticated");
   const [snapshot, chatAgents, registry, waiting] = await Promise.all([
     getFleetSnapshot(),
-    listPrivateChatAgents(person).catch(() => []),
+    listPrivateChatAgents(person).catch(() => null),
     listAgents().catch(() => []),
     listWaiting(member, waitingDeps).catch(() => null),
   ]);
   const failures = snapshot.workflows.available
     ? snapshot.workflows.value.filter((r) => r.status === "failed" && r.n > 0)
     : [];
-  const agent = chatAgents[0];
+  const agent = chatAgents?.[0];
   const doors = agent ? registry.find((a) => a.name === agent.name)?.doors.filter((d) => d.enabled).map((d) => d.kind) ?? [] : [];
   const items = waiting?.items ?? [];
   const shown = items.slice(0, 5);
@@ -45,7 +45,11 @@ export default async function HomePage() {
           {...(agent.avatarVersion ? { avatarVersion: agent.avatarVersion } : {})}
         />
       ) : (
-        <Notice>No agent is available to chat with yet.</Notice>
+        chatAgents === null ? (
+          <Notice error>Your agent could not be loaded. Reload this page to try again.</Notice>
+        ) : (
+          <Notice>No agent is available to chat with yet.</Notice>
+        )
       )}
       <Col span={6}>
         <Card>

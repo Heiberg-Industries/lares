@@ -18,7 +18,8 @@ import { Badge } from "@lares/ui/primitives/badge";
 import { Button } from "@lares/ui/primitives/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@lares/ui/primitives/card";
 import { Col, EmptyState, Notice, Row, Rows, RunStatus } from "@lares/ui/patterns";
-import type { DecideResult, Unreadable, UnreadableKind, WaitingBody, WaitingItem } from "../lib/waiting";
+import type { DecideResult, Unreadable, WaitingBody, WaitingItem } from "../lib/waiting";
+import { unreadableGroups } from "../lib/waiting-groups";
 
 export interface WaitingListProps {
   readonly items: readonly WaitingItem[];
@@ -32,25 +33,6 @@ export interface WaitingListProps {
   readonly onCheck?: (input: { id: string; callId?: string }) => Promise<DecideResult>;
   /** Said instead of the usual words when nothing is listed. For a person who is not the owner. */
   readonly emptyNote?: string;
-}
-
-const REASON: Record<UnreadableKind, string> = {
-  timeout: "did not answer in time",
-  refused: "refused the console's request",
-  unreachable: "could not be reached",
-  "not-found": "returned an error",
-  error: "returned an error",
-};
-
-/** Agents grouped by the owner-language reason, in a fixed order; an agent is named once. */
-export function unreadableGroups(unreadable: readonly Unreadable[]): { reason: string; agents: string[] }[] {
-  const groups = new Map<string, string[]>();
-  for (const { agent, kind } of unreadable) {
-    const list = groups.get(REASON[kind]) ?? [];
-    if (!list.includes(agent)) list.push(agent);
-    groups.set(REASON[kind], list);
-  }
-  return [...groups].map(([reason, agents]) => ({ reason, agents }));
 }
 
 const KIND_LABEL: Record<WaitingItem["kind"], string> = { approval: "Approval", proposal: "Proposal" };
