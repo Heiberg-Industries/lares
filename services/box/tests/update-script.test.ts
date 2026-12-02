@@ -379,6 +379,23 @@ describe("updating this installation", { timeout: 30_000 }, () => {
     expect(calls()).toBe("");
   });
 
+  it("says a server without the operator database account is too old to update in place", () => {
+    rmSync(operatorPasswordFile);
+    const tooOld = run(["--release", release, "--dry-run"]);
+    expect(tooOld.code).toBe(78);
+    expect(tooOld.stderr).toContain("looks older than the earliest release that can be updated in place");
+    expect(tooOld.stderr).toContain("fresh install");
+    expect(tooOld.stderr).toContain("lares restore");
+    expect(calls()).toBe("");
+    writeFileSync(operatorPasswordFile, "test-only-operator-password\n", { mode: 0o600 });
+    chownSync(operatorPasswordFile, process.getuid!(), process.getgid!());
+    chmodSync(operatorPasswordFile, 0o600);
+    const wrongCompose = run(["--release", release, "--dry-run"], { DB_COMPOSE_DIR: join(dir, "other-compose") });
+    expect(wrongCompose.code).toBe(78);
+    expect(wrongCompose.stderr).toContain("do not match one installed Lares target");
+    expect(wrongCompose.stderr).not.toContain("older than");
+  });
+
   it("rewrites the real script's Keeper fixture image while preserving its guarded launch and identity", () => {
     const keeperCompose = join(composeDir, "keeper.yaml");
     const keeperEnv = join(composeDir, "keeper.env");

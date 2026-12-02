@@ -220,6 +220,11 @@ validate_target() {
   fi
 }
 if ! validate_target; then
+  if [ -e "$SECRETS_DIR/database-password" ] && [ ! -e "$OPERATOR_PASSWORD_FILE" ]; then
+    echo "update: this server looks older than the earliest release that can be updated in place (rc.12 or earlier has no operator database account)." >&2
+    echo "update: nothing was changed. To move to this release, do a fresh install of it on a new server, then restore your backup there: sudo lares restore --snapshot ID" >&2
+    exit "$EX_REFUSED"
+  fi
   echo "update: the requested Compose, credentials, or database do not match one installed Lares target." >&2
   exit "$EX_REFUSED"
 fi
