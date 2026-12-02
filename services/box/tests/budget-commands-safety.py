@@ -1001,7 +1001,7 @@ class BudgetCommandTests(unittest.TestCase):
         self.import_flow(ceiling=3, active=1)
         code, output = self.run_command("agent-import", str(parent), "--yes")
         self.assertEqual(code, budget.EX_REFUSED)
-        self.assertIn("raise the agent limit to 4 in Settings > Agents", output)
+        self.assertIn("raise the agent limit to 4 in Settings → Advanced → Models and keys", output)
         self.assertIn("Nothing was imported", output)
         self.assertEqual(self.imports(), [])
         self.import_flow(ceiling=None)
