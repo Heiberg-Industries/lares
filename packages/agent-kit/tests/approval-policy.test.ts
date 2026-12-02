@@ -3,6 +3,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { UnauthorizedApproverError } from '../src/approval-policy.js';
 
+// eve's durable session state needs a running eve; a plain store stands in for it.
+vi.mock('eve/context', () => {
+  const values = new Map<string, unknown>();
+  return { defineState: (key: string, initial: () => unknown) => ({
+    get: () => (values.has(key) ? values.get(key) : initial()),
+    update: (fn: (v: unknown) => unknown) => { values.set(key, fn(values.has(key) ? values.get(key) : initial())); },
+  }) };
+});
 vi.mock('../src/db.js', () => ({ getPool: () => ({ query: async () => { throw new Error('no database in this test'); } }) }));
 
 const chief = await import(new URL('../../../services/chief-of-staff/lib/approvals.ts', import.meta.url).href);

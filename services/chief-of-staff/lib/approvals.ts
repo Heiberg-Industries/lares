@@ -15,7 +15,7 @@ import { vaultNoteApprovalAdapter } from "./vault-note-write.js";
 import { ensureDoorVaultTurn } from "../agent/lib/door-vault-pass.js";
 import * as principals from "./principals.js";
 import { declaredApprover, isAllowedPrincipal } from "./principals.js";
-import { outwardActionAfterAnswerRefusal, turnAskedACard } from "./approval-card-turns.js";
+import { noteAnswerApplied, outwardActionAfterAnswerRefusal, turnAskedACard } from "./approval-card-turns.js";
 
 const companyHome = (input: unknown) => !!input && typeof input === 'object' && !Array.isArray(input) && (input as Record<string, unknown>).home === 'twenty';
 const adapterFor = (tool: string, input?: unknown) => {
@@ -46,7 +46,7 @@ const EXACT_TOOLS = [deadlineApprovalAdapter, tracksApprovalAdapter, twentyTrack
 const NATIVE_ANSWER_MS = 10 * 60_000, MAX_NATIVE_ANSWERS = 1024, MAX_NATIVE_ANSWERS_PER_SESSION = 16;
 const nativeAnswers = new Map<string, { sessionId: string; principal: unknown; expiresAt: number }>();
 /** Keeps one accepted answer; returns why it cannot, or null once kept. */
-function rememberNativeAnswer(requestId: unknown, sessionId: unknown, principal: unknown, now = Date.now()): string | null {
+function rememberNativeAnswer(requestId: unknown, sessionId: unknown, principal: unknown, turnId?: unknown, now = Date.now()): string | null {
   if (typeof requestId !== "string" || !requestId || typeof sessionId !== "string" || !sessionId) return "this answer is not tied to a card in a conversation";
   for (const [k, v] of nativeAnswers) if (v.expiresAt <= now) nativeAnswers.delete(k);
   const earlier = nativeAnswers.get(requestId);
@@ -59,6 +59,13 @@ function rememberNativeAnswer(requestId: unknown, sessionId: unknown, principal:
     }
   }
   // eve applies the latest answer from the same responder, so a later accepted answer replaces the earlier one.
+  // The durable "answered" mark is written NOW, when the answer is accepted, not only when the settle
+  // hook runs: a crash between eve's settle line and that hook would otherwise lose it (eve does not
+  // rerun the hook), and the continued turn could raise a new send card. A mark that cannot be
+  // written refuses the answer; the card stays pending.
+  if (typeof turnId === "string" && turnId) {
+    try { noteAnswerApplied(turnId); } catch { return "this answer could not be recorded; please answer again in a moment"; }
+  }
   nativeAnswers.set(requestId, { sessionId, principal, expiresAt: now + NATIVE_ANSWER_MS });
   return null;
 }
