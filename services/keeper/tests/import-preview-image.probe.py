@@ -516,7 +516,7 @@ if "--pull=never" in args:
     if not all(flag in args for flag in ("--network", "none", "--read-only", "--cap-drop", "ALL", "--security-opt", "no-new-privileges")):
         reject()
     if "-d" in args or any("docker.sock" in arg or "DATABASE_PASSWORD" in arg for arg in args): reject()
-    if "docker.io/pgvector/pgvector@sha256:484e838076e04939d27d3e176e91c86eea96236126023be8d3059761122e579f" not in args:
+    if os.environ["LARES_PROBE_DB_IMAGE"] not in args:
         reject()
     if not any(arg.endswith(":/input.tar:ro") for arg in args): reject()
     if not any(arg.endswith(":/output:rw") for arg in args): reject()
@@ -770,6 +770,7 @@ def main() -> int:
         env["PATH"] = str(guard_bin) + os.pathsep + env.get("PATH", "")
         env["LARES_PROBE_REAL_DOCKER"] = shutil.which("docker") or ""
         env["LARES_PROBE_KEEPER_REF"] = image
+        env["LARES_PROBE_DB_IMAGE"] = PINNED_DB_IMAGE
         env["LARES_PROBE_EVENTS"] = str(boundary_events)
         releases = root / "prefix/opt/lares/releases"
         releases.mkdir(parents=True)
