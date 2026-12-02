@@ -66,7 +66,7 @@ export interface BudgetGatewaySettlement {
  * `resetsAt` is the UTC calendar date (YYYY-MM-DD) the active window ends. */
 export type BudgetLimitDenial={scope:'member';cap:string;resetsAt:string}|{scope:'installation';resetsAt:string};
 export type BudgetAdmission = {state:'allowed';permit:BudgetDispatchPermit;attemptId:string}|{state:'denied';reason:string;limit?:BudgetLimitDenial}|{state:'unavailable';reason:string};
-export type BudgetFinancialOperation='prepare'|'provision'|'native-activation'|'admit'|'grant'|'unknown'|'settle'|'member-remove'|'erase-person'|'native-cleanup-recovery';
+export type BudgetFinancialOperation='prepare'|'provision'|'native-activation'|'admit'|'grant'|'unknown'|'settle'|'member-remove'|'erase-person'|'native-cleanup-recovery'|'agent-retire';
 export interface BudgetFinancialWriter {
   run<T>(operation:BudgetFinancialOperation,work:(boundary:SourceTransactionBoundary,operationId:string)=>Promise<T>):Promise<T>;
   /** The same writer for one caller with a monotonic deadline (performance.now). */

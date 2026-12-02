@@ -22,14 +22,26 @@ export function openConfiguredNativeCustody(directory:string|undefined):BudgetNa
 export function recordCommittedNativeRetirement(gate:NativeCustodyGate,accountIds:readonly string[],receipt:CommittedFinancialReceipt,erased:boolean):NativeCleanupStatus {
   const operations=new Map<string,NativeOperation>();
   for(const accountId of accountIds)for(const operation of gate.accountOperations(accountId))operations.set(operation.operationId,operation);
-  const fingerprints=new Set([...operations.values()].map(operation=>operation.keyFingerprint));
-  for(const operation of operations.values()){
+  const status=retireOperations(gate,[...operations.values()],receipt,erased);
+  if(erased)for(const accountId of accountIds)gate.eraseAccountAssociation(accountId,receipt);
+  return status;
+}
+
+/** The same local retirement for one agent identity: only the keys whose bindings the receipt revoked. */
+export function recordCommittedAgentRetirement(gate:NativeCustodyGate,identity:{agent:string;incarnation:string;bindingIds:ReadonlySet<string>},receipt:CommittedFinancialReceipt):NativeCleanupStatus {
+  const operations=gate.inventory().operations.filter((row):row is NativeOperation=>row.kind==='operation'&&row.association.agent===identity.agent&&
+    row.association.incarnation===identity.incarnation&&identity.bindingIds.has(row.bindingId)&&!['revoke-pending','revoked'].includes(row.phase));
+  return retireOperations(gate,operations,receipt,false);
+}
+
+function retireOperations(gate:NativeCustodyGate,operations:readonly NativeOperation[],receipt:CommittedFinancialReceipt,erased:boolean):NativeCleanupStatus {
+  const fingerprints=new Set(operations.map(operation=>operation.keyFingerprint));
+  for(const operation of operations){
     if(operation.phase==='revoked'&&operation.nativeDeletion==='verified')continue;
     const priorErasureRevocation=erased&&operation.phase==='revoke-pending'&&operation.revocationReceipt!==null&&operation.revocationReceipt!==undefined&&operation.revocationReceipt.journalId===receipt.journalId;
     if(!priorErasureRevocation)gate.recordRevocation(operation.operationId,receipt);
     gate.removePlaintext(operation.operationId);
   }
-  if(erased)for(const accountId of accountIds)gate.eraseAccountAssociation(accountId,receipt);
   const left=pendingRows(gate).filter(row=>fingerprints.has(row.keyFingerprint)).length;
   return {status:left===0?'complete':'pending',remaining:left};
 }
