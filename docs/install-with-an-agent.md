@@ -176,7 +176,7 @@ the file with the ID line first, so there is only one secret line).
 ## 5. Run the installer
 
 Choose the release. A release is named by its full file name without `.json`, for example
-`2026-11-30-rc.15` (the shape: date, then `rc.` and a number). Use the newest one that is rc.12
+`2026-12-02-rc.15` (the shape: date, then `rc.` and a number). Use the newest one that is rc.12
 or later. List the folder from your own machine, not the server:
 
 ```bash

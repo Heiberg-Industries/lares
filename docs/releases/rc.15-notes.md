@@ -1,7 +1,8 @@
 # rc.15 release notes
 
 rc.15 follows rc.14 (`releases/2026-11-10-rc.14.json`) and is recorded in
-`releases/2026-11-30-rc.15.json`. It was tested as rc.15.test.1 to rc.15.test.22 and rc.15.test.24,
+`releases/2026-12-02-rc.15.json`. It was tested as rc.15.test.1 to rc.15.test.22, rc.15.test.24 and
+rc.15.test.25,
 and these notes gather everything since rc.14 in one place. The test-release notes in this folder
 give the detail and the order things happened in.
 
@@ -10,15 +11,17 @@ changing anything (see [What breaks](#what-breaks)).
 
 ## What it is built from
 
-rc.15 uses exactly the images of rc.15.test.24, by the same digests. The console, keeper, egress
+rc.15 uses exactly the images of rc.15.test.25, by the same digests. The console, keeper, egress
 proxy, firewall helper, both agent images and sync jobs were built from commit
-`b33f33becf77b9a0e537e1e1b33e8cc580b5d532`, by the publishing run
-https://github.com/Heiberg-Industries/lares/actions/runs/46483915681. Between that commit and this
-record, main changed only release records and one decision record (no code). The database image, the gateway image and the proxy in
-front of the console (Caddy) are not built by this project.
+`a14b8a5fe84421a6de78e2425bd337534ce97ed8`, by the publishing run
+https://github.com/Heiberg-Industries/lares/actions/runs/46881360639. Changes merged to main after
+that commit are not in the images: a rewrite of a few characters in source files with no change in
+behaviour, documentation, and release records. The database image, the gateway image and the proxy in
+front of the console (Caddy) are not built by this project; they are pinned by digest in
+`services/box/third-party-images.json`.
 
 Because the images were built for a test release, the public documentation inside the agent images
-identifies itself as `candidate`, not as `2026-11-30-rc.15`. That is the label of the build, not a
+identifies itself as `candidate`, not as `2026-12-02-rc.15`. That is the label of the build, not a
 different build (see [the public documentation corpus](../public-docs-corpus.md)).
 
 A fresh install applies the database files up to `042_notion_meetings_lookup.sql` in
@@ -26,6 +29,14 @@ A fresh install applies the database files up to `042_notion_meetings_lookup.sql
 each only adds, and none changes an existing row.
 
 ## What changed since rc.14
+
+### Added in the last test release (rc.15.test.25)
+
+- **Caddy 2.11.9 and Postgres 16.16.** The proxy in front of the console moves from 2.11.7, whose
+  successor 2.11.8 fixed five published advisories (one high). The database image moves from Postgres
+  16.15, in the same major version. Both are now pinned in `services/box/third-party-images.json`.
+- **Web chat no longer offers the owner the draft-email, change-recipients and open-link tools**,
+  which web chat could not approve. Slack and Telegram are unchanged.
 
 ### The agent framework
 
@@ -251,7 +262,7 @@ test releases `next` and `undici` were upgraded for security fixes.
 
 1. Make sure backups are switched on and verified. The update takes a backup first and refuses while
    none is verified.
-2. Run `sudo lares update --release 2026-11-30-rc.15` **once**. From rc.14 one run is enough: it moves
+2. Run `sudo lares update --release 2026-12-02-rc.15` **once**. From rc.14 one run is enough: it moves
    the database access rules to version 3 after switching releases, then restarts the agents.
 3. If the Slack apps were made before this release, add the permissions listed under What breaks and
    reinstall them.
@@ -263,12 +274,15 @@ test releases `next` and `undici` were upgraded for security fixes.
 `sudo lares doctor` and `sudo lares db -c "SELECT 1"`. If the agent refresh at the end of an update
 stops because a Notion key change is waiting, the update now says so and tells you to do this.
 
-**From a test release.** The same command, `sudo lares update --release 2026-11-30-rc.15`, works from
-an rc.15 test release. From rc.15.test.24 the images are the same, so only the release name changes.
+**The update also restarts the database and the proxy in front of the console**, because their images
+changed.
+
+**From a test release.** The same command, `sudo lares update --release 2026-12-02-rc.15`, works from
+an rc.15 test release. From rc.15.test.25 the images are the same, so only the release name changes.
 
 ## How it was tested
 
-**In CI, in the publishing run for rc.15.test.24** (run 46483915681), these jobs all passed:
+**In CI, in the publishing run for rc.15.test.25** (run 46881360639), these jobs all passed:
 
 - console / build-push
 - console / typecheck
@@ -295,8 +309,8 @@ The automated run does not replace trying the release on a test server.
 - on 16 November 2026, a fake provider key was refused with 401 by Anthropic, OpenAI and an
   OpenAI-compatible provider.
 
-The test notes record nothing tried on a real server for any later test release, including
-rc.15.test.24 and these exact images.
+On 2 December 2026 the owner installed rc.15.test.25, these exact images, on a server and reported the
+install clean. No further hand test of a conversation or an approval is recorded for it.
 
 **Not tested anywhere yet:**
 
@@ -340,24 +354,26 @@ rc.15.test.24 and these exact images.
 
 Scanner: Trivy, no ignore list, run by CI against each final linux/amd64 image immediately before it
 was published. The published digests were not scanned a second time. High and critical findings of the
-images built in the rc.15.test.24 run (the same images as rc.15), with the rc.14 counts for comparison:
+images built in the rc.15.test.25 run (the same images as rc.15), with the rc.14 counts for comparison:
 
 | Image | Critical | High | rc.14 (critical / high) |
 |---|---|---|---|
 | console | 1 | 32 | 1 / 34 |
-| keeper | 3 | 130 | 3 / 129 |
+| keeper | 4 | 130 | 3 / 129 |
 | egress proxy | 0 | 0 | 0 / 0 |
 | firewall helper | 1 | 32 | 1 / 34 |
-| chief-of-staff runtime | 1 | 107 | 1 / 103 |
-| creative runtime | 1 | 107 | 1 / 103 |
-| sync jobs | 1 | 107 | 1 / 103 |
+| chief-of-staff runtime | 2 | 107 | 1 / 103 |
+| creative runtime | 2 | 107 | 1 / 103 |
+| sync jobs | 2 | 107 | 1 / 103 |
 
-All seven images were built and scanned in that run. The database, gateway and Caddy images are built
-by others, and this project's runs do not scan them. The findings were not compared one by one.
+The keeper and the three agent and sync images show one critical finding more than in rc.15.test.24,
+two days earlier. The findings were not read or compared one by one. All seven images were built and
+scanned in that run. The database, gateway and Caddy images are built by others, and this project's
+runs do not scan them.
 
 ## Dependency version check
 
-Run on 30 November 2026 from a clean checkout of main (after `pnpm install`), following `docs/release-dependency-check.md`. It changed nothing except the three fixes below.
+Run on 30 November 2026, with the outside images checked on 1 December and `pnpm audit --prod` run again on 2 December (no known vulnerabilities), from a clean checkout of main (after `pnpm install`), following `docs/release-dependency-check.md`. It changed the three packages below and, later, the Caddy and database images.
 
 **Must update, done before the cut (pull request "Pull in three published security fixes before the rc.15 cut").** The audit of the production packages (`pnpm audit --prod`) listed three packages, each reached only through another package. All three are now pinned by the root overrides, and the audit reports nothing:
 
@@ -389,9 +405,39 @@ minimatch moves up one major version. Its only user, the queue package under the
 | pnpm | 9.15.0 | 12.23.0 | Major; the Dockerfiles and the lockfile are pinned to it. |
 | Trivy (scanner) | 0.75.0 | 0.76.2 | Minor; its checksum is pinned and changes with its own review. |
 
-**Base images.** Node 24 (long-term support line) in every Dockerfile, Debian bookworm for the runtime base, Alpine 3.24.2 and Docker CLI 29.9.0 pinned by digest, Postgres 16 (supported to 2028). None is past end of life. Nothing here was changed in this release.
+**Base images.** Node 24 (long-term support line) in every Dockerfile, Debian bookworm for the runtime base, Alpine 3.24.2 and Docker CLI 29.9.0 pinned by digest, Postgres 16 (supported to 2028). None is past end of life.
 
 **Patches.** The only patch is eve 1.0.1 (`patches/eve.patch`), unchanged because eve stays on 1.0.1.
+
+**The three outside images.**
+
+| Image | Was | Now | Latest | Decision |
+|---|---|---|---|---|
+| Caddy | 2.11.7 | 2.11.9 | 2.11.9 | Updated (must update: 2.11.8 fixed five advisories, one high, GHSA-r766-rf9f-588h) |
+| pgvector / Postgres | 16.15 | 16.16 | 16.16 | Updated |
+| LiteLLM gateway | 1.101.6 | 1.101.6 | 1.111.1 | Waits for rc.16, see below |
+
+**Why the gateway waits.** The Lares gateway adapter refuses to start on any LiteLLM version but 1.101.6
+and relies on that version's internal budget and admission hooks. Moving is a re-derivation of the
+adapter with its own proof, and LiteLLM migrates the gateway database forward when it starts. The
+owner accepted on 1 December 2026 that it waits for rc.16. This is an exception to the rule that a
+published security fix ships before the release.
+
+The published advisories that affect 1.101.6, read against how the gateway is run here
+(reachable only on the host's loopback address and the internal network; no JWT or SSO sign-in, no
+enterprise licence, no Azure model; the adapter forwards a fixed list of routes and refuses any request
+field outside a fixed list):
+
+| Advisory | Severity | Fixed in | How it applies here (from reading the code, not an exploit test) |
+|---|---|---|---|
+| GHSA-w4c7-34wj-hqm8, file read leaks the master key | critical | 1.103.10 | Only with an enterprise licence. Not affected. |
+| GHSA-m8fp-3f3g-j5p7, `api_base`/`api_key` in a request adds a shared deployment | high | 1.103.0 | The adapter refuses these fields before LiteLLM sees the request (covered by a test). |
+| GHSA-w5h5-479w-p5hx, sign-in as another user through JWT/SSO email | high | 1.111.0 | No JWT or SSO sign-in is configured. |
+| GHSA-2rwg-2wh4-7c4f, secret leak through Azure credential fields | high | 1.106.9 | Only with an Azure model; the extra fields are also refused. |
+| GHSA-wpm4-hgr2-xjwr, stored fallbacks reach disallowed models | medium | 1.108.0 | Fallbacks are empty in the configuration and the keeper requires empty key router settings. |
+| GHSA-4xm2-x5g5-wc8q, keys without a user can read each other's records | medium | 1.106.12 | `/key/info` is forwarded. Model calls require a key with a user and a team; whether any userless key can exist was not checked. |
+| GHSA-2364-6whj-g7vx and GHSA-fjxr-j47c-4x2x, spend and tag reads | medium | 1.108.0 | Those routes are not forwarded. |
+| GHSA-p377-4hwj-f3fh, bulk password update stored in plain text | medium | 1.104.0 | The route is not forwarded. |
 
 ## Model prices
 
@@ -401,6 +447,6 @@ changed.
 
 ## How it was published
 
-Nothing was published for rc.15 itself. This record names the same digests as rc.15.test.24, whose
+Nothing was published for rc.15 itself. This record names the same digests as rc.15.test.25, whose
 images were built and published by run
-https://github.com/Heiberg-Industries/lares/actions/runs/46483915681 from commit `b33f33b`.
+https://github.com/Heiberg-Industries/lares/actions/runs/46881360639 from commit `a14b8a5`.
