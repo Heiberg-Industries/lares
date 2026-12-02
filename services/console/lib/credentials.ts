@@ -20,7 +20,8 @@ export async function getCredentialView(): Promise<CredentialView> {
   return actor ? credentialViewFor(actor) : { kind: 'sign-in-required' };
 }
 
-/** Five minutes of fixed work (final fleet check, snapshots, Compose), then two minutes for every agent
- *  the change touches: each is quiesced, stopped and started in turn, and a start alone can wait about a
- *  minute for health. Not capped: the largest supported fleet must still fit. */
-export const restartTimeoutMs = (consumers: number) => 300_000 + 120_000 * Math.max(1, consumers);
+/** Five minutes of fixed work (final fleet check, snapshots, Compose), then six minutes for every agent
+ *  the change touches. Each is quiesced (stop), stopped again, and started, and every Docker command may
+ *  take up to two minutes, plus about a minute of health checking after the start. Not capped: the largest
+ *  supported fleet must still fit. */
+export const restartTimeoutMs = (consumers: number) => 300_000 + 360_000 * Math.max(1, consumers);
