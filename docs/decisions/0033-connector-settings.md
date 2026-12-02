@@ -53,7 +53,7 @@ Anti-goals:
 
 ### Check before save
 
-4. **Save is disabled until Check passes** with the values in the form. Check makes one harmless call, such as a who-am-I or health request. It never sends the owner's data. A failed check changes nothing and shows one plain line: either "could not reach the service" or "reached the service, but the key was refused".
+4. **Save is disabled until Check passes** with the values in the form. Check makes one harmless call for each key, each on the route that key authenticates, such as a who-am-I or health request, and it reaches the address when the connector has one. Save requires every call to pass. No call sends the owner's data. A failed check changes nothing and shows one plain line that names the key or address that failed, either "could not reach the service" or "reached the service, but the key was refused".
 
 ### Taking effect
 
@@ -74,9 +74,9 @@ Anti-goals:
 
 ### Shape of the solution
 
-13. **One declaration per connector.** Each one names its fields (an address with its setting name, and one or more keys, each with its secret file), its consumers, and a keeper-side Check that returns one of: ok, unreachable, refused or unexpected. Each Check has a timeout and one fixed path.
+13. **One declaration per connector.** Each one names its fields (an address with its setting name, and one or more keys, each with its secret file), its consumers, and a keeper-side Check, one call per key, that returns one of: ok, unreachable, refused or unexpected. Each call has a timeout and one fixed path.
 14. **Keys stay files** under the host secrets directory. Their mounts do not change.
-15. **Addresses move into a keeper-owned state file** in the keeper's data directory. It survives upgrades and is readable before the database is. The install-time values are the starting point until the first save from the console. The egress list and the compose render read the five address settings from this file.
+15. **Addresses move into a keeper-owned state file** in the keeper's data directory. It survives upgrades and is readable before the database is. The install-time values are the starting point until the first save from the console. The egress list and the compose render read the four address settings (Karakeep, Readability, the CRM and Alerts) from this file. The main AI key has no address setting: its gateway address is not editable from the console.
 16. **Consumers.** The Readability and CRM connectors are used by agents that hold the matching capability, plus the CRM sync service. Karakeep is used by agents whose definition binds its key file. The Alerts tokens are used by every agent whose definition binds them, by the Atlas daemon and Notion sync (which read the publishing token once, at startup), and by the console for the reading and admin tokens. Each declaration lists all of its consumers. A save restarts every consumer that reads a changed value; agents reuse the keeper's existing per-agent restart, and services without one get a restart added.
 17. **Save steps,** in order: owner check; validation (the address shapes in item 2; no credentials in the URL; length limits; each key that is non-empty, has a length limit and contains no line breaks); Check with the new values; keep the previous key and address beside the new ones; write, rebuild egress and restart consumers; on success, delete the previous values and log the change. On any failure, restore the previous values, rebuild, restart and log "put back". If the restore itself fails, the connector shows "Not working" with one line, and that does not block other connectors. Only one save per connector runs at a time.
 
