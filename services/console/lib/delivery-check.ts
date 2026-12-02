@@ -168,12 +168,12 @@ export function knownKind(kind: string): kind is DeliveryKind {
  */
 export function routingConflicts(
   data: ConflictData | null, before: RoutingFact, after: RoutingFact,
-  /** The agent's `schedules` map when it has one: a schedule switched off cannot be held back, so it is not checked. */
+  /** The agent's `schedules` map when it has one: a schedule switched off cannot be held back, so it is not checked; one the definition does not mention counts as on. */
   schedules?: Record<string, { on?: boolean } | undefined>,
 ): string[] {
   if (!data) return [];
   const changed = Object.entries(HOURLY_KINDS)
-    .filter(([schedule]) => !schedules || schedules[schedule]?.on === true)
+    .filter(([schedule]) => !schedules || schedules[schedule]?.on !== false)
     .filter(([, kind]) => doorFor(before, kind) !== doorFor(after, kind))
     .map(([schedule]) => schedule);
   if (changed.length === 0) return [];

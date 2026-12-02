@@ -67,6 +67,12 @@ describe("switching a chat door on runs the quiet-hours check that saving Where 
     expect(await setDoorEnabled("example", "telegram", true)).toMatchObject({ ok: false });
   });
 
+  it("still refuses when the definition has a schedules map but does not mention the clashing brief", async () => {
+    mocks.keeper.mockImplementation(async (a: string) => (a === "definition.get" ? stored({ schedules: { "evening-brief": { on: true } } }) : { hash: "h" }));
+    mocks.inputs.mockResolvedValue(data({ "morning-brief": [6] }));
+    expect(await setDoorEnabled("example", "telegram", true)).toMatchObject({ ok: false });
+  });
+
   it("saves anyway when the check cannot read what it needs", async () => {
     mocks.inputs.mockResolvedValue(null);
     expect(await setDoorEnabled("example", "telegram", true)).toMatchObject({ ok: true });
