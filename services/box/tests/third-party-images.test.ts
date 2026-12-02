@@ -1,7 +1,7 @@
 // third-party-images.test.ts — services/box/third-party-images.json is the one place the database,
 // gateway and proxy images are pinned: it must be whole, every reference pinned by digest, and the
 // restore helper's literal in ops/lares must be the same database image.
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
@@ -34,5 +34,20 @@ describe("third-party-images.json", () => {
   it("is the database image the restore helper in ops/lares uses", () => {
     const { db } = readThirdPartyImages(FILE);
     expect(readFileSync(join(BOX, "ops", "lares"), "utf8")).toContain(`helper_image='${db}'`);
+  });
+
+  it("is the database image every keeper probe uses, except the maintenance-fence proof's historic record", () => {
+    const { db } = readThirdPartyImages(FILE);
+    const KEEPER_TESTS = join(BOX, "..", "keeper", "tests");
+    // The maintenance-fence proof keeps the rc.12 database digest on purpose: it records what that release ran.
+    const HISTORIC = new Set(["maintenance-fence-image.probe.py"]);
+    const literal = /docker\.io\/pgvector\/pgvector@sha256:[a-f0-9]{64}/g;
+    const drift: string[] = [];
+    for (const name of readdirSync(KEEPER_TESTS)) {
+      if (HISTORIC.has(name)) continue;
+      const text = readFileSync(join(KEEPER_TESTS, name), "utf8");
+      for (const found of text.match(literal) ?? []) if (found !== db) drift.push(`${name}: ${found}`);
+    }
+    expect(drift).toEqual([]);
   });
 });
