@@ -168,6 +168,43 @@ describe('the lock and the journal phase', () => {
     await settings.save('readability', { address: 'https://r.example.com', key: 'good' }, 'Ada'); await settings.settled('readability');
     expect(holds[0]).toBe(true); expect(holds[holds.length - 1]).toBe(false);
   });
+  it('refuses a save, changing nothing, when Docker cannot be kept from starting the consumers by itself', async () => {
+    const holds: boolean[] = [];
+    let holdWorks = false;
+    const { settings, calls } = make({ holdConsumers: async (_c, hold) => { holds.push(hold); if (hold && !holdWorks) throw new Error('docker down'); } });
+    writeFileSync(keyFile(), 'old\n');
+    await expect(settings.save('readability', { address: 'https://r.example.com', key: 'good' }, 'Ada')).rejects.toThrow(/Nothing was changed/);
+    expect(readFileSync(keyFile(), 'utf8')).toBe('old\n');
+    expect(settings.saved('readability')).toBeUndefined();
+    expect(existsSync(join(stateDir, 'connector-journal.json'))).toBe(false);
+    expect(calls).toEqual(['open:r.example.com', 'close']);
+    // Whatever part of the hold took is let go again, and the lock is free for the next try.
+    expect(holds).toEqual([true, false]);
+    expect(logs.join('\n')).toContain('the change was refused and nothing was changed');
+    holdWorks = true;
+    await settings.save('readability', { address: 'https://r.example.com', key: 'good' }, 'Ada');
+    expect(await settings.settled('readability')).toBe('ok');
+  });
+  it('refuses a disconnect, changing nothing, when Docker cannot be kept from starting the consumers by itself', async () => {
+    (CONNECTORS[0] as { disconnectable: boolean }).disconnectable = true;
+    try {
+      const { settings, calls } = make({ holdConsumers: async (_c, hold) => { if (hold) throw new Error('docker down'); } });
+      writeFileSync(keyFile(), 'old\n');
+      await expect(settings.disconnect('readability', 'Ada')).rejects.toThrow(/Nothing was changed/);
+      expect(readFileSync(keyFile(), 'utf8')).toBe('old\n');
+      expect(existsSync(join(stateDir, 'connector-journal.json'))).toBe(false);
+      expect(calls).toEqual([]);
+      expect(await settings.settled('readability')).toBeUndefined();
+    } finally { (CONNECTORS[0] as { disconnectable: boolean }).disconnectable = false; }
+  });
+  it('finishes a change when letting the consumers start by themselves again fails, and says so', async () => {
+    const { settings } = make({ holdConsumers: async (_c, hold) => { if (!hold) throw new Error('docker down'); } });
+    await settings.save('readability', { address: 'https://r.example.com', key: 'good' }, 'Ada');
+    expect(await settings.settled('readability')).toBe('ok');
+    expect(readFileSync(keyFile(), 'utf8')).toBe('good\n');
+    expect(existsSync(join(stateDir, 'connector-journal.json'))).toBe(false);
+    expect(logs.join('\n')).toContain('could not be set to start its consumers by itself again');
+  });
   it('does not roll back a change whose journal says it fully applied', async () => {
     const { settings, calls } = make();
     writeFileSync(keyFile(), 'new\n');

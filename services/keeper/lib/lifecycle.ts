@@ -145,10 +145,15 @@ export class AgentLifecycle {
         return { failed };
     }
     /** Docker's own restart policy would start the consumers at boot, before startup recovery has run. While a
-     * connector change is unfinished the policy is off; it is restored when the change settles. */
+     * connector change is unfinished the policy is off; it is restored when the change settles. Rejects when any
+     * consumer could not be changed (the others are still tried), so a change can be refused before it writes. */
     async holdConnectorConsumers(connector: ConnectorDeclaration, hold: boolean): Promise<void> {
-        try { for (const name of await this.agentsHolding(connector.capability)) await this.docker.setAutoRestart?.(name, !hold).catch(() => undefined); }
-        catch { /* best effort */ }
+        if (!this.docker.setAutoRestart) return;
+        let failure: unknown;
+        for (const name of await this.agentsHolding(connector.capability)) {
+            try { await this.docker.setAutoRestart(name, !hold); } catch (error) { failure ??= error; }
+        }
+        if (failure) throw failure;
     }
     private get checkMarker(): string { return join(this.config.egressDir, 'connector-check.pending'); }
     /** Opens the keeper's way to a candidate address for ONE Check and always closes it again. A crash in between

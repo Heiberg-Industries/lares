@@ -1274,6 +1274,18 @@ it('lets the startup clean-up of a stranded check route wait for a Check already
  }finally{log.mockRestore();}
 });
 
+it('fails a consumer hold when Docker cannot change any one consumer, after still trying the others',async()=>{
+ const tried:string[]=[];
+ const l=new AgentLifecycle(pool,adminPool,config,{mode:'overlay',agentsDir:join(root,'agents'),secretsDir:join(root,'secrets')},
+  {...docker,setAutoRestart:async(name:string,on:boolean)=>{tried.push(`${name}:${on}`);if(name==='alpha')throw new Error('docker down');}},()=>{},()=>{},undefined,testWorkflowConnections,testWorkflowPrivileges);
+ vi.spyOn(l,'agentsHolding').mockResolvedValue(['alpha','beta']);
+ await expect(l.holdConnectorConsumers(CONNECTORS[0]!,true)).rejects.toThrow('docker down');
+ expect(tried).toEqual(['alpha:false','beta:false']);
+ tried.length=0;
+ await expect(l.holdConnectorConsumers(CONNECTORS[0]!,false)).rejects.toThrow('docker down');
+ expect(tried).toEqual(['alpha:true','beta:true']);
+});
+
 // After a reboot Docker leaves agents whose runtime folder was missing at that moment off for good.
 async function bootServer(names:string[]){
  config.runtime.gatewayKeys=Object.fromEntries(names.map(n=>[n,join(root,'secrets','key-'+n)]));

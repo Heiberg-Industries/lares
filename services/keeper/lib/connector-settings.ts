@@ -55,7 +55,8 @@ export interface ConnectorDeps {
   /** Restarts the consumers; names that could not be brought back. */
   restartConsumers(connector: ConnectorDeclaration): Promise<{ failed: string[] }>;
   /** Stops Docker from starting the consumers by itself after a reboot (true) or lets it again (false), so none
-   * starts on a half-applied setting while a change is unfinished. Best effort; never throws. */
+   * starts on a half-applied setting while a change is unfinished. Rejects when any consumer could not be changed:
+   * a change is refused before anything is written if the hold fails; letting them start again is best effort. */
   holdConsumers?(connector: ConnectorDeclaration, hold: boolean): Promise<void>;
   now?(): Date;
   /** Test seam for a Check. */
@@ -212,6 +213,7 @@ export class ConnectorSettings {
       const answer = await this.check(id, input);
       if (answer.result !== 'ok') throw new KeeperRefusedError(answer.message);
       const target = await classifyAddress(input.address, this.deps.resolve);
+      await this.holdBeforeChange(c);
       const done = this.apply(c, { address: target, key: input.key ?? null }, actor, 'saved').finally(() => { this.busy.delete(id); this.locked = false; });
       this.busy.set(id, done);
       return { state: 'restarting', private: target.kind === 'private' };
@@ -224,9 +226,30 @@ export class ConnectorSettings {
     if (this.anyBusy()) throw new KeeperRefusedError('Another connector change is still in progress.');
     this.refuseIfStateUnreadable();
     this.locked = true;
+    try { await this.holdBeforeChange(c); } catch (error) { this.locked = false; throw error; }
     const done = this.apply(c, { address: null, key: null, disconnect: true }, actor, 'disconnected').finally(() => { this.busy.delete(id); this.locked = false; });
     this.busy.set(id, done);
     return { state: 'restarting' };
+  }
+  /** Before anything is written: Docker must no longer start the consumers by itself, or a reboot mid-change could
+   * start one on half-applied settings before startup recovery runs. If that fails the change is refused. */
+  private async holdBeforeChange(c: ConnectorDeclaration) {
+    try { await this.deps.holdConsumers?.(c, true); }
+    catch (error) {
+      this.log(`keeper: connector ${c.id}: Docker could not be stopped from starting its consumers by itself (${(error as Error).name}); the change was refused and nothing was changed`);
+      await this.releaseConsumers(c);
+      throw new KeeperRefusedError('Nothing was changed: the agents that use this service could not be kept from starting by themselves during the change. Try again; if it keeps failing, check that Docker is running.');
+    }
+  }
+  /** Lets Docker start the consumers by itself again. Best effort: the keeper still starts them at its own start. */
+  private async releaseConsumers(c: ConnectorDeclaration) {
+    try { await this.deps.holdConsumers?.(c, false); }
+    catch (error) { this.log(`keeper: connector ${c.id}: Docker could not be set to start its consumers by itself again (${(error as Error).name}); the keeper still starts them when it starts`); }
+  }
+  /** Best effort, for a hold that is not the guard before a change: the change it belongs to goes on either way. */
+  private async holdBestEffort(c: ConnectorDeclaration) {
+    try { await this.deps.holdConsumers?.(c, true); }
+    catch (error) { this.log(`keeper: connector ${c.id}: Docker could not be stopped from starting its consumers by itself (${(error as Error).name})`); }
   }
   /** Resolves when the change running for this connector (if any) has finished, with how it ended (nothing when
    * no change was running). Never rejects. */
@@ -263,7 +286,7 @@ export class ConnectorSettings {
       await this.deps.reseal();
       const { failed } = await this.deps.restartConsumers(c);
       if (failed.length) throw new Error('restart failed after put-back');
-      unlinkSync(path); await this.deps.holdConsumers?.(c, false);
+      unlinkSync(path); await this.releaseConsumers(c);
       this.log(`keeper: connector ${c.id}: a change an earlier run could not put back was put back at start`);
     } catch (error) {
       await this.markNotWorkingAtStart(c, 'This service is not working and its previous setting could not be put back. Restart the keeper to try again. Other services are not affected.');
@@ -297,7 +320,7 @@ export class ConnectorSettings {
       const c = this.connector(j.id);
       if (j.phase === 'committed') {
         // The change had fully applied; only the journal was left. Nothing is put back.
-        this.clearJournal(); await this.deps.holdConsumers?.(c, false);
+        this.clearJournal(); await this.releaseConsumers(c);
         this.log(`keeper: connector ${j.id}: a finished change left its journal; removed, nothing put back`);
         this.locked = false;
         return true;
@@ -307,7 +330,7 @@ export class ConnectorSettings {
       await this.deps.reseal();
       const { failed } = await this.deps.restartConsumers(c);
       if (failed.length) throw new Error('restart failed after put-back');
-      this.clearJournal(); await this.deps.holdConsumers?.(c, false);
+      this.clearJournal(); await this.releaseConsumers(c);
       this.log(`keeper: connector ${j.id}: an unfinished change was put back at start`);
       this.locked = false;
       return true;
@@ -320,8 +343,9 @@ export class ConnectorSettings {
   /** The durable mark that a connector is "Not working" after startup recovery; removed by a save that works. */
   private notWorkingPath(id: string) { return join(this.deps.stateDir, `connector-${id}.not-working`); }
   private async markNotWorkingAtStart(c: ConnectorDeclaration, note = 'An unfinished change left a record this keeper does not recognise, so this service is not working. Save it again to repair it. Other services are not affected.') {
-    // Docker must not start its consumers by itself either, whatever left this record.
-    await this.deps.holdConsumers?.(c, true);
+    // Docker must not start its consumers by itself either, whatever left this record. The keeper itself does not
+    // start them at boot whether or not this works.
+    await this.holdBestEffort(c);
     this.heldAtStart.add(c.id);
     this.rows.set(c.id, { state: 'not-working', note });
   }
@@ -370,8 +394,8 @@ export class ConnectorSettings {
     const fields = [next.disconnect ? 'disconnect' : 'address', ...(next.key !== null ? ['key'] : [])].join('+');
     try {
       previousKey = this.readKey(c);
+      // The consumers were kept from starting by themselves before the change was accepted (holdBeforeChange).
       this.writeJournal(c.id, previousKey, before);
-      await this.deps.holdConsumers?.(c, true);
       if (next.key !== null) this.writeKey(c, next.key);
       if (next.disconnect) this.writeKey(c, null);
       const state: State = { version: 1, connectors: { ...before.connectors, [c.id]: { address: next.address, changedAt: (this.deps.now?.() ?? new Date()).toISOString(), changedBy: actor } } };
@@ -380,10 +404,12 @@ export class ConnectorSettings {
       const { failed } = await this.deps.restartConsumers(c);
       if (failed.length) throw new Error(`restart failed for ${failed.length} consumer(s)`);
       this.rows.delete(c.id);
-      await this.deps.holdConsumers?.(c, true); // a restart may have recreated them with the usual policy
+      // A restart may have recreated them with the usual policy. They now run on the new settings in full, so this is
+      // best effort: nothing half-applied can start, and the journal is marked committed next.
+      await this.holdBestEffort(c);
       // Durable "fully applied" mark first: a stop before the journal is removed must not roll this back.
       this.writeJournal(c.id, previousKey, before, 'committed');
-      this.clearJournal(); await this.deps.holdConsumers?.(c, false);
+      this.clearJournal(); await this.releaseConsumers(c);
       this.heldAtStart.delete(c.id);
       // The change worked, so a "Not working" left by startup recovery no longer applies. If the mark cannot be
       // removed, the next start keeps the connector held (fails closed) and says so here.
@@ -397,7 +423,7 @@ export class ConnectorSettings {
         await this.deps.reseal();
         const again = await this.deps.restartConsumers(c);
         if (again.failed.length) throw new Error('restart failed after put-back');
-        this.clearJournal(); await this.deps.holdConsumers?.(c, false);
+        this.clearJournal(); await this.releaseConsumers(c);
         this.rows.set(c.id, { state: 'put-back', note: 'The change did not work, so the previous setting was put back.' });
         this.log(`keeper: connector ${c.id} change (${fields}) by ${actor}: put back (${(cause as Error).name})`);
         return 'put-back';
