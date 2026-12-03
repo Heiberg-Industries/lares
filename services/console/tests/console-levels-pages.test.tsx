@@ -6,7 +6,7 @@
  */
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 
 const m = vi.hoisted(() => ({
   person: { id: "owner-1", role: "owner", status: "active", organisationId: "org", automationMode: "draft-and-ask" } as { id: string; role: string; status: string; organisationId: string; automationMode: string },
@@ -182,5 +182,37 @@ describe("what a person who is not the owner is shown in place of the owner's bu
     await waitFor(() => expect(screen.getByRole("button", { name: "Show the one-time code" })).toBeTruthy());
     expect(screen.queryByText(OWNER_LAST_STEP)).toBeNull();
     expect(screen.getByRole("button", { name: "Send a test brief to Telegram" })).toBeTruthy();
+  });
+  describe("Send a test brief", () => {
+    const rows = [{ kind: "slack", enabled: true, configured: true, claimed: true, pending: false, applied: true }];
+    const open = async () => {
+      m.doorStatus.mockResolvedValue({ ok: true, result: rows });
+      render(<DoorSetup owner={true} name="example" display="Example" role="chief-of-staff" origin="https://doors.example.test" hash={"a".repeat(64)} />);
+      return await screen.findByRole("button", { name: "Send a test brief to Slack" });
+    };
+    it("asks for a brief on the pressed door, then shows the status line", async () => {
+      m.sendTestBrief.mockResolvedValue({ ok: true, message: "Asked." });
+      const button = await open();
+      m.testBriefStatus.mockResolvedValue({ view: { door: "slack", text: "Test brief asked for; waiting for the agent.", waiting: false }, dnd: false });
+      fireEvent.click(button);
+      await waitFor(() => expect(m.sendTestBrief).toHaveBeenCalledWith({ name: "example", door: "slack" }));
+      await screen.findByText("Test brief asked for; waiting for the agent.");
+    });
+    it("shows the refusal in words and sends nothing more", async () => {
+      m.sendTestBrief.mockResolvedValue({ ok: false, message: "The agent is not running." });
+      fireEvent.click(await open());
+      await screen.findByText("The agent is not running.");
+      expect(m.sendTestBrief).toHaveBeenCalledTimes(1);
+    });
+    it("says nothing was sent when the request itself fails", async () => {
+      m.sendTestBrief.mockRejectedValue(new Error("boom"));
+      fireEvent.click(await open());
+      await screen.findByText(/nothing was sent/);
+    });
+    it("is disabled while an earlier request is still waiting", async () => {
+      m.testBriefStatus.mockResolvedValue({ view: { door: "slack", text: "Waiting.", waiting: true }, dnd: false });
+      const button = await open();
+      await waitFor(() => expect((button as HTMLButtonElement).disabled).toBe(true));
+    });
   });
 });

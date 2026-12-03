@@ -136,6 +136,7 @@ report(
   `every tool call named the one tool offered ("probe_tool")`,
 );
 console.log(`  tool call count: ${toolResult.toolCalls.length}`);
+console.log(`  model that answered behind the alias: ${JSON.stringify(toolResult.response.modelId ?? null)}`);
 
 // ── call 2: a streaming turn ─────────────────────────────────────────────────────────────────
 console.log("\n=== Call 2: a streaming turn ===");
