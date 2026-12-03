@@ -3,7 +3,7 @@
 **Date:** 2026-12-01
 **Status:** Accepted (design agreed with the owner, 1 December 2026); revised 3 December 2026 after the owner's ruling on review ("Not counted" against ADR-0026 and ADR-0027; a model change follows ADR-0040)
 **Supersedes:** —
-**Amends / reconciles:** ADR-0026 §§1–3 and ADR-0027 (the payer's spending limit is checked for every model call; decision 5 below makes one exception). ADR-0013 (agents name purposes; the gateway maps them to models). ADR-0013 stays in force: a job still names a purpose, and the gateway still does the mapping. This record follows ADR-0040 for the spending keys. It says who may change the mapping, from where, and which vendors it may point at. It builds on ADR-0033 (one console form for connector keys and addresses, and the host-side helper that applies a key change) and on ADR-0019 (integrations).
+**Amends / reconciles:** ADR-0033 (an extra vendor key can be removed, decision 8). ADR-0026 §§1–3 and ADR-0027 (the payer's spending limit is checked for every model call; decision 5 below makes one exception). ADR-0013 (agents name purposes; the gateway maps them to models). ADR-0013 stays in force: a job still names a purpose, and the gateway still does the mapping. This record follows ADR-0040 for the spending keys. It says who may change the mapping, from where, and which vendors it may point at. It builds on ADR-0033 (one console form for connector keys and addresses, and the host-side helper that applies a key change) and on ADR-0019 (integrations).
 
 ## In plain language
 
@@ -55,7 +55,7 @@ Three things pushed this to a decision:
 
    Only one change runs at a time. An agent in the middle of a reply finishes first.
 7. **An agent holds one own key per vendor.** An agent may hold its own provider key for each vendor (Anthropic, OpenAI, Mistral). The per-agent key record is keyed by agent and vendor, and admission picks the agent's key for the vendor of the alias being called. If a job would move to a vendor, and the agent has its own keys but none for that vendor, the change is refused before anything is written. The message names the agent and the key to add. There is no fallback to the installation's key. The console's per-agent key field becomes one field per vendor that has an installation key. The test that covers this is required when the change lands.
-8. **Removing a vendor's key is refused while a job uses it.** The message names the job to move first.
+8. **Removing a vendor's key is refused while a job uses it.** The message names the job to move first. Once no job uses the vendor, the connector page can remove its key. This amends ADR-0033.
 9. **Only the owner may make these changes,** and each change is logged as in plain-language point 8.
 
 ## Consequences

@@ -101,3 +101,14 @@ Anti-goals:
 - Any Check that calls a third-party API ships with a live probe, `tests/live/<api>.live.mts`, that is run by hand. A fixture alone does not prove what the API does.
 - The private-address exception widens what the whole server can reach, on one address and port. It is recorded here so that it is a known choice, not an accident.
 - Notion's machinery stays as it is. Two key-handling paths will exist until a later decision folds them together.
+
+## Amendment, 3 December 2026: removing a vendor key
+
+ADR-0034 adds OpenAI and Mistral keys to the form. They are extra keys of the main AI connector, so
+the list of five connectors does not change. This amends items 3 and 18 for those extra keys only:
+
+- The connector page can remove a vendor key once no job uses that vendor. While a job uses it,
+  removal is refused and the message names the job to move first (ADR-0034 decision 8).
+- Removal is the same journaled transaction as Disconnect (item 18): owner only, logged, and the
+  previous value comes back if it fails.
+- The main AI key is unchanged. It can only be replaced.
