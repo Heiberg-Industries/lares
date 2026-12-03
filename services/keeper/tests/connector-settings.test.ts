@@ -25,6 +25,15 @@ function make(over: Partial<ConnectorDeps> & { restart?: () => Promise<{ failed:
 const keyFile = () => join(secrets, 'readability-token');
 
 describe('saving a connector', () => {
+  it('refuses a save or disconnect while the saved settings cannot be read, and leaves them alone', async () => {
+    const { settings, calls } = make();
+    writeFileSync(join(stateDir, 'connectors.json'), '{not json');
+    await expect(settings.save('readability', { address: 'https://r.example.com', key: 'good' }, 'Ada')).rejects.toThrow(/cannot be read/);
+    await expect(settings.disconnect('readability', 'Ada')).rejects.toThrow();
+    expect(readFileSync(join(stateDir, 'connectors.json'), 'utf8')).toBe('{not json');
+    expect(calls).toEqual([]);
+    expect(existsSync(keyFile())).toBe(false);
+  });
   it('checks, writes, rebuilds, restarts, and logs without the key', async () => {
     const { settings, calls } = make();
     expect(await settings.save('readability', { address: 'https://r.example.com', key: 'good' }, 'Ada')).toMatchObject({ state: 'restarting' });

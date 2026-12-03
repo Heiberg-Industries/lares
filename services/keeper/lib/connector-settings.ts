@@ -77,14 +77,24 @@ export class ConnectorSettings {
   private keyPath(c: ConnectorDeclaration) { return join(this.deps.secretsDir, c.keyFile); }
   private log(line: string) { (this.deps.log ?? console.log)(line); }
 
-  readState(): State {
+  /** The saved settings. A missing file is "nothing saved yet"; an unreadable one throws. */
+  private readStateStrict(): State {
     try { return stateSchema.parse(JSON.parse(readFileSync(this.statePath, 'utf8'))); }
     catch (error) {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { version: 1, connectors: {} };
-      // An unreadable file is never silently treated as "nothing set": the starting values apply and the keeper says so.
-      this.log('keeper: the connector settings file is unreadable; the starting values from the installation file apply');
-      return { version: 1, connectors: {} };
+      throw error;
     }
+  }
+  /** For showing and for the firewall rebuild, which must still run: an unreadable file shows the starting
+   * values and says so. Every CHANGE refuses instead (see `refuseIfStateUnreadable`), so the empty answer is
+   * never written back over the owner's saved settings. */
+  readState(): State {
+    try { return this.readStateStrict(); }
+    catch { this.log('keeper: the connector settings file is unreadable; the starting values from the installation file are shown and no change is accepted'); return { version: 1, connectors: {} }; }
+  }
+  private refuseIfStateUnreadable() {
+    try { this.readStateStrict(); }
+    catch { throw new KeeperRefusedError('The saved connection settings cannot be read, so nothing can be changed until they are repaired.'); }
   }
   private writeState(state: State) {
     const temp = `${this.statePath}.${randomUUID()}.partial`;
@@ -178,6 +188,7 @@ export class ConnectorSettings {
   async save(id: string, input: { address: string; key?: string }, actor: string): Promise<{ state: 'restarting'; private: boolean }> {
     const c = this.connector(id);
     if (this.anyBusy()) throw new KeeperRefusedError('Another connector change is still in progress.');
+    this.refuseIfStateUnreadable();
     // Taken before the first await and held through the whole save, so two saves cannot both pass the guard.
     this.locked = true;
     try {
@@ -193,6 +204,7 @@ export class ConnectorSettings {
     const c = this.connector(id);
     if (!c.disconnectable) throw new KeeperRefusedError('This service cannot be disconnected from here; it does not run without its key.');
     if (this.anyBusy()) throw new KeeperRefusedError('Another connector change is still in progress.');
+    this.refuseIfStateUnreadable();
     this.locked = true;
     const done = this.apply(c, { address: null, key: null, disconnect: true }, actor, 'disconnected').finally(() => { this.busy.delete(id); this.locked = false; });
     this.busy.set(id, done);
