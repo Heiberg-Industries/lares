@@ -2130,20 +2130,23 @@ run_keeper() {
   # too (a plain restart does not add mounts). Recreate it only when this run changed the file
   # or the personal mounts, or an earlier run stopped before the recreate it needed;
   # an unchanged file leaves a healthy keeper alone.
+  # The note is never used through a symbolic link, whatever state the keeper is in: refused here, before the
+  # keeper is touched, so a link is never left behind by a run that otherwise succeeds.
+  if [ "$DRY" -eq 0 ] && [ -L "$keeper_recreate_pending" ]; then
+    die "$keeper_recreate_pending is a symbolic link; refusing to use it as the note that the keeper still has to be restarted. $keeper_config has been updated and the keeper has not been touched. Remove that link, then run this again." "$EX_REFUSED"
+  fi
   if [ "$DRY" -eq 0 ] && { { [ -n "$before_sum" ] && [ "$before_sum" != "$after_sum" ]; } || [ "$personal_changed" -eq 1 ] || [ -e "$keeper_recreate_pending" ] || [ -L "$keeper_recreate_pending" ]; }; then
     # A failed question is not "not running": the note then stays, so a later run asks again.
     keeper_running=$("${compose_cmd[@]}" ps -q lares-keeper 2>/dev/null) || { keeper_running=""; keeper_probed=0; }
     # A recreate may be owed and could not be checked: write the note, so the next run asks again even though
     # keeper.json will no longer differ then.
     if [ "$keeper_probed" -eq 0 ]; then
-      [ ! -L "$keeper_recreate_pending" ] || die "docker could not say whether the keeper is running, and $keeper_recreate_pending, the note that it may still have to be restarted, is a symbolic link; refusing to write through it. $keeper_config has been updated and the keeper has not been touched. Remove that link, then run this again." "$EX_REFUSED"
       : > "$keeper_recreate_pending" || die "docker could not say whether the keeper is running, and $keeper_recreate_pending, the note that it may still have to be restarted with its new settings, could not be written. $keeper_config has been updated. Make $(dirname "$keeper_recreate_pending") writable, then run this again." "$EX_REFUSED"
       say "docker could not say whether the keeper is running; the next run of this installer checks again and restarts it if needed."
     fi
   fi
   if [ -n "$keeper_running" ]; then
     say "keeper.json changed and the keeper is running, so it is being restarted to read it."
-    [ ! -L "$keeper_recreate_pending" ] || die "$keeper_recreate_pending is a symbolic link; refusing to use it as the note that the keeper still has to be restarted. Remove it, then run this again. The keeper has not been touched." "$EX_REFUSED"
     [ ! -L "$keeper_log_dir" ] || die "$keeper_log_dir is a symbolic link; refusing to save the keeper's log through it. Replace it with a folder, then run this again. The keeper has not been touched." "$EX_REFUSED"
     : > "$keeper_recreate_pending" || die "could not write $keeper_recreate_pending, the note that the keeper still has to be restarted with its new settings. The keeper has not been touched and keeps running with its old settings; $keeper_config has been updated. Make $(dirname "$keeper_recreate_pending") writable, then run this again." "$EX_REFUSED"
     # Recreating discards the container's log, which is the evidence of what went wrong, so it
