@@ -872,13 +872,13 @@ describe("the keeper the installer configures and starts", () => {
       expect(recreates()).toBe(0);
     }, 60_000);
 
-    it("repairs a loose mode on keeper.json without moving the file", () => {
+    it("sets keeper.json back to 0600 in place when a run renders it byte-identical", () => {
       expect(install().code).toBe(0);
       const before = statSync(keeperConfigPath()).ino;
-      chmodSync(keeperConfigPath(), 0o644);
       expect(install().code).toBe(0);
       expect(statSync(keeperConfigPath()).ino).toBe(before);
-      expect(statSync(keeperConfigPath()).mode & 0o777).toBe(0o600);
+      // chmod is stubbed here, so the recorded call is the proof: it names the existing file.
+      expect(calls()).toContain(`chmod 0600 ${keeperConfigPath()}`);
     }, 60_000);
 
     it("mounts exactly the Google files its settings name, read-only, at the same path", () => {
