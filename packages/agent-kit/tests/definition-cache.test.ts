@@ -18,6 +18,7 @@ beforeAll(async () => {
   c = await new PostgreSqlContainer("pgvector/pgvector:pg16").start();
   pool = quiet(new Pool({ connectionString: c.getConnectionUri() }));
   await pool.query(sql("001_baseline.sql"));
+  await pool.query("ALTER TABLE agent_definitions ADD COLUMN access_hash text");
 }, 120_000);
 afterAll(async () => {
   await pool?.end();

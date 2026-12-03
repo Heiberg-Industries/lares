@@ -181,21 +181,38 @@ function canonicalize(value: unknown): unknown {
   return value;
 }
 
+/** The definition with the owner's "run without asking" switches taken out of each outside tool. */
+function withoutRunSwitches(d: AgentDefinition): AgentDefinition {
+  return d.outsideTools === undefined ? d
+    : { ...d, outsideTools: d.outsideTools.map(({ tools: { trusted: _trusted, danger: _danger, ...tools }, ...entry }) => ({ ...entry, tools })) };
+}
+
+function digestOf(identity: unknown, dutiesMd: string | null, voiceMd: string | null): string {
+  const h = createHash("sha256").update(JSON.stringify(canonicalize(identity)));
+  if (dutiesMd !== null && voiceMd !== null) h.update("\n--\n").update(dutiesMd).update("\n--\n").update(voiceMd);
+  return h.digest("hex");
+}
+
 /** Stable identity of the whole definition — the three files together. A stored copy is
  *  compared with it to notice a hand edit; the keeper stores it on every save. */
 export function hashOf(loaded: Pick<LoadedDefinition, "definition" | "dutiesMd" | "voiceMd">): string {
   // The owner's "run without asking" switches are NOT part of the identity. Keeper binds a stored credential to this hash,
   // so counting them would make switching a lookup on or off force the token to be reviewed and sent again. They are
   // not credential scope: Keeper re-reads them from the applied definition on every call and checks them against the pin.
-  const d = loaded.definition;
-  const identity = d.outsideTools === undefined ? d
-    : { ...d, outsideTools: d.outsideTools.map(({ tools: { trusted: _trusted, danger: _danger, ...tools }, ...entry }) => ({ ...entry, tools })) };
-  const canonical = JSON.stringify(canonicalize(identity));
-  return createHash("sha256")
-    .update(canonical).update("\n--\n")
-    .update(loaded.dutiesMd).update("\n--\n")
-    .update(loaded.voiceMd)
-    .digest("hex");
+  return digestOf(withoutRunSwitches(loaded.definition), loaded.dutiesMd, loaded.voiceMd);
+}
+
+/** Fields that only change how the agent talks or when and where it speaks up. An edit to these
+ *  alone must not end an open web chat. Every other field, including any added later, counts
+ *  towards the access fingerprint (privacy first: when in doubt the chat ends). */
+export const TALK_ONLY_FIELDS = ["display", "description", "gender", "language", "duties", "schedules", "delivery"] as const;
+
+/** What a conversation's access depends on: `hashOf` without the talk-only fields, the duties
+ *  and personality texts and the run-without-asking switches. */
+export function accessHashOf(loaded: Pick<LoadedDefinition, "definition">): string {
+  const identity: Record<string, unknown> = { ...withoutRunSwitches(loaded.definition) };
+  for (const key of TALK_ONLY_FIELDS) delete identity[key];
+  return digestOf(identity, null, null);
 }
 
 async function readOr(path: string, fallback: string | null): Promise<string> {

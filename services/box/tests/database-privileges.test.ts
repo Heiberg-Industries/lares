@@ -117,7 +117,7 @@ beforeAll(async () => {
     count(*) FILTER (WHERE t.tgdeferrable OR t.tginitdeferred) AS deferred_triggers,
     count(*) FILTER (WHERE ARRAY(SELECT a.attname::text FROM pg_attribute a WHERE a.attrelid=c.oid AND a.attnum=ANY(t.tgattr) ORDER BY a.attname) <>
       CASE t.tgname WHEN 'personal_account_history_guard' THEN ARRAY['generation','status']::text[]
-                    WHEN 'definition_agent_access_guard' THEN ARRAY['hash','status']::text[]
+                    WHEN 'definition_agent_access_guard' THEN ARRAY['access_hash','hash','status']::text[]
                     WHEN 'studio_runs_owner_guard' THEN ARRAY['owner_member_id']::text[] ELSE ARRAY[]::text[] END) AS column_filters
     FROM pg_trigger t JOIN pg_class c ON c.oid=t.tgrelid JOIN pg_namespace n ON n.oid=c.relnamespace
     JOIN pg_proc p ON p.oid=t.tgfoid JOIN pg_namespace pns ON pns.oid=p.pronamespace

@@ -350,7 +350,7 @@ export async function forwardChat(request: Request, name: string, path: string, 
     // 3. The address comes from the console's own registry, by bound parameter — never from the
     //    request. An agent this console cannot vouch for is a 404 with no call made.
     const { rows } = await deps.query(
-      `SELECT host(r.address) AS address, r.state, a.status, a.hash AS definition_hash, r.runtime_control_token,
+      `SELECT host(r.address) AS address, r.state, a.status, a.hash AS definition_hash, a.access_hash, r.runtime_control_token,
         r.ownership_token AS incarnation, r.applied_definition->>'role' AS role
         FROM agent_resources r JOIN agent_definitions a ON a.name = r.name
         WHERE r.name = $1 AND r.state = 'ready' AND NOT r.pending AND a.status = 'valid'`,
@@ -454,7 +454,8 @@ export async function forwardChat(request: Request, name: string, path: string, 
         const capsule=await signPrivateVaultRequest({agent:name,incarnation:rows[0]!.incarnation as string,session:sessionId,
           member:stableMember.id,admissionNonce:nonce,method:request.method,path:`/${path}`,
           rawBodyHash:createHash("sha256").update(body).digest("hex"),policyRevision:tuple.policyRevision,
-          definitionHash:rows[0]!.definition_hash as string});
+          definitionHash:rows[0]!.definition_hash as string,
+          ...(typeof rows[0]!.access_hash === "string" ? { accessHash: rows[0]!.access_hash } : {})});
         headers.set(PRIVATE_CONSOLE_VAULT_CAPSULE_HEADER,capsule);
       } catch { /* Missing broker/key custody disables only the private Vault reader. */ }
     }

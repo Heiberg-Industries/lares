@@ -8,7 +8,7 @@ import { consoleSourceTransaction, checkConsoleSourceDeadlines, retainSourceTran
 import { isValidDoorClaim, requireDoorClaim } from '@lares/agent-kit/door-claim';
 import { managedIdentity } from '@lares/agent-kit/door-authority';
 import { captureConsoleVaultSources, withConsoleVaultSourceRead } from '@lares/agent-kit/console-turn-authority';
-import { definitionSchema, hashOf, parseDefinition } from '@lares/agent-kit/definition';
+import { definitionSchema, accessHashOf, hashOf, parseDefinition } from '@lares/agent-kit/definition';
 import { canWriteVaultArea, grantedVaultAreas } from '@lares/agent-kit/manifest';
 import { currentMember } from '@lares/agent-kit/member-store';
 import { PgGrantStore } from '@lares/agent-kit/grant-store';
@@ -36,7 +36,7 @@ import { loadVaultStorageInventory, verifyVaultStorageMetadata } from '@lares/ag
 /** The most note paths one web chat search returns; a reply says `more: true` when more matched. */
 const VAULT_SEARCH_HITS=50;
 const SOCKET='/run/lares/vault-console.sock', CONSOLE_LIMIT=16_384, RUNTIME_LIMIT=256*1024, CHALLENGE_MS=10_000, PENDING_MS=30_000, MAX_LIVE=4096;
-type Input={agent:string;incarnation:string;session:string;member:string;admissionNonce:string;method:string;path:string;rawBodyHash:string;policyRevision:number;definitionHash:string};
+type Input={agent:string;incarnation:string;session:string;member:string;admissionNonce:string;method:string;path:string;rawBodyHash:string;policyRevision:number;definitionHash:string;accessHash?:string};
 type Challenge={input:Input;challenge:string;expiry:number};
 type Pending={input:Input;expiry:number};
 type Capsule=Input & {version:1;purpose:'human';challenge:string;nonce:string;expiry:number};
@@ -71,7 +71,7 @@ export function createBoundedVaultBrokerServer(handler:(line:string,signal:Abort
  });});
 }
 function isInput(v:unknown):v is Input {
- const x=v as Input;return !!x&&typeof x==='object'&&/^[a-z][a-z0-9-]{1,30}$/.test(x.agent)&&/^[a-f0-9-]{36}$/.test(x.incarnation)&&/^[A-Za-z0-9_-]{1,64}$/.test(x.session)&&typeof x.member==='string'&&x.member.length>0&&x.member.length<=256&&/^[A-Za-z0-9_-]{43}$/.test(x.admissionNonce)&&x.method==='POST'&&/^\/eve\/v1\/session\/[A-Za-z0-9_-]{1,64}$/.test(x.path)&&/^[a-f0-9]{64}$/.test(x.rawBodyHash)&&Number.isSafeInteger(x.policyRevision)&&x.policyRevision>0&&/^[a-f0-9]{64}$/.test(x.definitionHash);
+ const x=v as Input;return !!x&&typeof x==='object'&&/^[a-z][a-z0-9-]{1,30}$/.test(x.agent)&&/^[a-f0-9-]{36}$/.test(x.incarnation)&&/^[A-Za-z0-9_-]{1,64}$/.test(x.session)&&typeof x.member==='string'&&x.member.length>0&&x.member.length<=256&&/^[A-Za-z0-9_-]{43}$/.test(x.admissionNonce)&&x.method==='POST'&&/^\/eve\/v1\/session\/[A-Za-z0-9_-]{1,64}$/.test(x.path)&&/^[a-f0-9]{64}$/.test(x.rawBodyHash)&&Number.isSafeInteger(x.policyRevision)&&x.policyRevision>0&&/^[a-f0-9]{64}$/.test(x.definitionHash)&&(x.accessHash===undefined||/^[a-f0-9]{64}$/.test(x.accessHash));
 }
 function prune(now=Date.now(),turnNow=Date.now()){for(const [k,v] of challenges)if(v.expiry<=now)challenges.delete(k);for(const [k,v] of pending)if(v.expiry<=now)pending.delete(k);for(const [k,v] of turns)if(v.expiry<=turnNow)turns.delete(k);for(const [k,v] of doorTurns)if(v.expiry<=turnNow)doorTurns.delete(k);for(const [k,v] of runtimeRequests)if(v<=now)runtimeRequests.delete(k);if(challenges.size>MAX_LIVE||pending.size>MAX_LIVE||turns.size>MAX_LIVE||doorTurns.size>MAX_LIVE||runtimeRequests.size>MAX_LIVE)throw new Error('capacity');}
 async function keyFile(path:string):Promise<Buffer>{const value=(await readFile(path,'utf8')).trim();if(!/^[a-f0-9]{64}$/.test(value))throw new Error('key');return Buffer.from(value,'hex')}
@@ -97,8 +97,12 @@ async function current(pool:AuthorityPool,input:Input,deadlineAtMs:number):Promi
  return authorityTransaction(pool,async db=>{
   const binding=await requireConsoleSessionBinding({agent:input.agent,incarnation:input.incarnation,sessionId:input.session,memberId:input.member,admissionNonce:input.admissionNonce},db);
   if(binding.policyRevision!==input.policyRevision)return false;
-  const row=await db.query("SELECT hash FROM agent_definitions WHERE name=$1 AND status='valid'",[input.agent]);
-  return row.rows.length===1&&row.rows[0]!.hash===input.definitionHash;
+  const row=await db.query("SELECT hash,access_hash FROM agent_definitions WHERE name=$1 AND status='valid'",[input.agent]);
+  if(row.rows.length!==1)return false;
+  // A talk-only edit moves `hash` but not `access_hash`. A row without an access hash (filled at the first start after upgrade) is compared whole.
+  const stored=row.rows[0]!.access_hash;
+  if(input.accessHash!==undefined)return typeof stored==='string'&&stored===input.accessHash;
+  return row.rows[0]!.hash===input.definitionHash;
  },{deadlineAtMs});
 }
 function same(a:Input,b:Input){return Object.keys(a).every(k=>(a as any)[k]===(b as any)[k])}
@@ -478,7 +482,7 @@ export async function serveConsoleVaultBroker(pool:AuthorityPool,consoleSigningK
    if(typeof handle!=='string'||typeof sessionId!=='string'||typeof memberId!=='string'||typeof admissionNonce!=='string'||typeof turnId!=='string'||!/^[A-Za-z0-9._:-]{1,128}$/.test(turnId)||!Number.isSafeInteger(sequence)||typeof definition.hash!=='string'||typeof definition.dutiesMd!=='string'||typeof definition.voiceMd!=='string'||!('definition'in definition))throw new Error('turn');
    const admitted=consumePendingVaultReceipt(handle,{agent,incarnation,session:sessionId,member:memberId,admissionNonce});if(!admitted)throw new Error('receipt');
    const sessionDefinition={definition:definitionSchema.parse(definition.definition),dutiesMd:definition.dutiesMd,voiceMd:definition.voiceMd,hash:definition.hash};
-   if(!/^[a-f0-9]{64}$/.test(sessionDefinition.hash)||hashOf(sessionDefinition as never)!==sessionDefinition.hash||sessionDefinition.hash!==admitted.input.definitionHash)throw new Error('definition');
+   if(!/^[a-f0-9]{64}$/.test(sessionDefinition.hash)||hashOf(sessionDefinition as never)!==sessionDefinition.hash||(admitted.input.accessHash===undefined?sessionDefinition.hash!==admitted.input.definitionHash:accessHashOf(sessionDefinition as never)!==admitted.input.accessHash))throw new Error('definition');
    const authority=await authorityTransaction(pool,client=>requireConsoleSessionBinding({agent,incarnation,sessionId,memberId,admissionNonce},client),transactionDeadline);
    if(authority.policyRevision!==admitted.input.policyRevision)throw new Error('authority');
    const inventory=loadVaultStorageInventory(),store=new PgVaultStore();

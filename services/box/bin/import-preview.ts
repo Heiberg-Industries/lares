@@ -70,7 +70,7 @@ const OWNED_RECORD_GROUPS = {
 // or returned; only opaque association keys are inspected.
 const AGENT_LINK_TABLES = {
   agent_registry: { columns: ["name", "display_name", "role", "grants", "autonomy", "skills", "doors", "tools", "started_at"], agent: "name", key: ["name"] },
-  agent_definitions: { columns: ["name", "definition", "duties", "voice", "hash", "status", "status_reason", "valid_at", "checked_at", "retired_folder"], agent: "name", key: ["name"] },
+  agent_definitions: { columns: ["name", "definition", "duties", "voice", "hash", "status", "status_reason", "valid_at", "checked_at", "retired_folder", "access_hash"], agent: "name", key: ["name"] },
   agent_avatars: { columns: ["name", "image", "updated_at"], agent: "name", key: ["name"] },
   agent_resources: { columns: ["name", "address", "workflow_database", "ownership", "ownership_token", "state", "applied_definition", "pending", "pending_reason", "updated_at", "runtime_control_token"], agent: "name", key: ["name"] },
   agent_doors: { columns: ["agent", "kind", "enabled", "secret_set_at", "settings", "updated_at"], agent: "agent", door: "kind", key: ["agent", "kind"] },
