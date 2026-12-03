@@ -155,6 +155,11 @@ export class AgentLifecycle {
      * leaves a marker; the next start removes the rule before anything else is done. */
     withCheckRoute<T>(target: ClassifiedAddress, run: () => Promise<T>): Promise<T> {
         const turn = this.checking.then(async () => {
+            // A public address is checked from the keeper's own pinned address, which is known only when the outside
+            // route is configured. Without it the proxy would refuse every public host, so say so instead of
+            // reporting the address as unreachable.
+            if (target.kind === 'public' && !this.outsideConsumer())
+                throw new KeeperRefusedError('This installation has no outside route for the keeper, so a public address cannot be checked from here; use an address on your own network');
             this.checkRoute = target.kind === 'public' ? { hosts: [target.host], direct: [] } : { hosts: [], direct: target.ip ? [{ ip: target.ip, port: target.port }] : [] };
             try {
                 writeFileSync(this.checkMarker, `${Date.now()}\n`, { mode: 0o600 });
