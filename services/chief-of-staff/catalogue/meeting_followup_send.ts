@@ -31,6 +31,7 @@ import { connectedCrm } from "@lares/crm";
 import { emitSignal } from "../lib/signal-emit.js";
 import { errorDetail } from "../lib/error-detail.js";
 import { agentName } from "../lib/agent-name.js";
+import { cardForEverySend } from "../lib/board.js";
 
 export const FOLLOWUP_CAPABILITY = "meeting_followup";
 
@@ -156,10 +157,10 @@ export default defineTool({
     from: z.string(),
     account: z.string().optional(),
   }),
-  approval: followupApproval({
+  approval: cardForEverySend(followupApproval({
     level: (seriesKey) => new KitRatchet(getPool()).level(agentName(), FOLLOWUP_CAPABILITY, seriesKey),
     lastFingerprint: (seriesKey) => lastRecipientsFingerprint(getPool(), seriesKey),
-  }),
+  })),
   async execute(input, ctx) {
     // Re-check WHO approved — but only when a human could have. A send the policy approved
     // autonomously is dispatched by the app principal and has no tapper to verify: its

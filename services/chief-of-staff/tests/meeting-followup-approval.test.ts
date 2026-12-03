@@ -189,3 +189,13 @@ describe("meeting_followup_send execute() — the app-principal exemption", () =
     expect(sendMock).not.toHaveBeenCalled();
   });
 });
+
+describe("send tools always ask for a card", () => {
+  it("turns an autonomous pass into a card and keeps a refusal", async () => {
+    const { cardForEverySend } = await import("../lib/board.js");
+    expect(await cardForEverySend(async () => "approved")({})).toBe("user-approval");
+    expect(await cardForEverySend(async () => "not-applicable")({})).toBe("user-approval");
+    const denied = { type: "denied", reason: "no" };
+    expect(await cardForEverySend(async () => denied)({})).toBe(denied);
+  });
+});

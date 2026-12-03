@@ -15,3 +15,9 @@ export async function currentMailboxPolicy(definition: AgentDefinition): Promise
     return await mailboxPolicyOn(getPool(), definition.name, definition);
   } catch { return "drafts-only"; }
 }
+
+/** The policy the agent registry's tool list was last written for. The registry shows the locked tools on the
+ *  permissions board, so a switch change must reach it without a restart. */
+let registeredPolicy: MailboxPolicy | undefined;
+export const noteRegisteredPolicy = (policy: MailboxPolicy): void => { registeredPolicy = policy; };
+export const registryNeedsRefresh = (policy: MailboxPolicy): boolean => registeredPolicy !== undefined && registeredPolicy !== policy;

@@ -189,7 +189,7 @@ vi.mock("../lib/definition.js", async (original) => ({
   thisAgent: async () => ({ loaded: { definition: fake.definition } }),
 }));
 // The mailbox policy is a database read of its own (proved in agent-mailbox-store.test.ts); this table is about doors.
-vi.mock("../lib/mailbox-policy.js", () => ({ currentMailboxPolicy: async () => "drafts-only" }));
+vi.mock("../lib/mailbox-policy.js", () => ({ currentMailboxPolicy: async () => "drafts-only", noteRegisteredPolicy: () => {}, registryNeedsRefresh: () => false }));
 vi.mock("../lib/agent-mailbox.js", async (original) => ({
   ...(await original<typeof import("../lib/agent-mailbox.js")>()),
   loadOwner: async () => fake.owner,

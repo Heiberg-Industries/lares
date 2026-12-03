@@ -33,7 +33,8 @@ import { defineDynamic, defineTool } from "eve/tools";
 import { withCardTitle } from "@lares/agent-kit/approval-summary";
 
 import { grantedToolNames } from "@lares/agent-kit/catalogue";
-import { currentMailboxPolicy } from "../../lib/mailbox-policy.js";
+import { currentMailboxPolicy, noteRegisteredPolicy, registryNeedsRefresh } from "../../lib/mailbox-policy.js";
+import { registerAgent } from "@lares/agent-kit/agent-registry";
 
 import { CATALOGUE } from "../../catalogue/index.js";
 import { thisAgent } from "../../lib/definition.js";
@@ -79,6 +80,11 @@ export default defineDynamic(async (ctx) => {
     // Decided once, here; the guard at execution asks again (ownership can change mid-conversation).
     const callerIsOwner = privateSession ? await callerIsAgentOwner(ctx) : false;
     const mailboxPolicy = await currentMailboxPolicy(loaded.definition);
+    // The owner changed the send switch since the registry was written: refresh it so the board shows the real tools.
+    if (registryNeedsRefresh(mailboxPolicy)) {
+      noteRegisteredPolicy(mailboxPolicy);
+      void registerAgent({ manifest: loaded.definition, dynamicTools: grantedToolNames(CATALOGUE, loaded.definition, { mailboxPolicy }) });
+    }
     const names = grantedToolNames(CATALOGUE, loaded.definition, { mailboxPolicy }).filter(name => privateSession
       ? privateToolAllowed("chief-of-staff", name, { callerIsOwner })
       : (!privateOnlyTool(name) || (doorNotes && doorVaultReadTool(name))) && !managedDoorToolHidden(ctx, name) && (!sharedRoom || sharedRoomAllows(name)));

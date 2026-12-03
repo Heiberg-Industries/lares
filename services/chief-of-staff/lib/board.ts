@@ -28,6 +28,15 @@ export const approvalFor = (tool: string) =>
     startingLevel: definitionLevel,
   });
 
+/** A tool that sends mail exists only while the owner has switched sending on for this agent, and the
+ * owner's promise for that switch is one card per send. So whatever the autonomy rows say (autonomous
+ * mail, a known recipient, an opted-in meeting series), a pass becomes a card. A refusal stays a refusal. */
+export const cardForEverySend = <C>(decide: (ctx: C) => unknown | Promise<unknown>) =>
+  async (ctx: C): Promise<any> => {
+    const status = await decide(ctx);
+    return status === "approved" || status === "not-applicable" ? "user-approval" : status;
+  };
+
 /** Draft-only writes contact nobody, but they still write to the owner's real mailbox, so they
  * follow the definition's mail level like every other gated write: gated means a card first.
  * The board can still set either action by itself. A fixed "autonomous" default here once
