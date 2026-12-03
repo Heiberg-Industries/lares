@@ -20,7 +20,7 @@ ADR-0009 is not part of this repository. ADR-0016 supersedes its runtime choice 
 | [ADR-0015](0015-agents-are-definitions-resolved-at-runtime.md) | Agents are definitions resolved at runtime; reconciled by ADR-0032 on which agents to make; amended by ADR-0027 for when a model change takes effect, and by its own 2026-11-15 note for when instructions and language take effect |
 | [ADR-0016](0016-fleet-runs-on-eve.md) | The fleet runs on eve; amended by ADR-0025 |
 | [ADR-0017](0017-the-vault.md) | The Vault and its writable-home rules; amended by ADR-0024 for track items and by ADR-0039 for people |
-| [ADR-0018](0018-learning-and-dreaming.md) | Learning and dreaming |
+| [ADR-0018](0018-learning-and-dreaming.md) | Learning and dreaming; amended by ADR-0039 for facts about outside people |
 | [ADR-0019](0019-integrations.md) | Typed integrations; amended by ADR-0024 to define Tracks as a core concept and by ADR-0039 to add context sources |
 | [ADR-0020](0020-conversations.md) | Conversations |
 | [ADR-0021](0021-releases-and-upgrades.md) | Releases and upgrades; amended by ADR-0025 |
@@ -36,4 +36,4 @@ ADR-0009 is not part of this repository. ADR-0016 supersedes its runtime choice 
 | [ADR-0029](0029-danger-zone-for-changing-tools.md) | Accepted: an outside tool that changes something may run without asking only through a per-tool danger zone the owner confirms by typing the tool's name; audit-logged, badged, and switched off when its description changes |
 | [ADR-0032](0032-one-chief-of-staff-with-helpers.md) | Accepted: one chief of staff with skills and bounded helpers is the default; a named agent is for a separate audience, permissions or identity; the framework's own sub-agents stay off; amends ADR-0015 without superseding it |
 | [ADR-0033](0033-connector-settings.md) | Accepted: one console form sets a connector's key and address; Check before save; the owner only; the previous values come back if a change fails; amends ADR-0019 and ADR-0032 without superseding them |
-| [ADR-0039](0039-people-across-sources.md) | Accepted: people are looked up live across sources, and Lares keeps only confirmed links and its own facts; no master contacts database, no copy, no two-way sync; "context source" added as an integration kind; amends ADR-0017 and ADR-0019 |
+| [ADR-0039](0039-people-across-sources.md) | Accepted: people are looked up live across sources, and Lares keeps only confirmed links and its own facts; no master contacts database, no copy, no two-way sync; "context source" added as an integration kind; amends ADR-0017, ADR-0018 (§7) and ADR-0019 |
