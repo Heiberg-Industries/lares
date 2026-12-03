@@ -988,6 +988,14 @@ describe("the keeper the installer configures and starts", () => {
       expect(r.stderr).toContain(`${keeperLogDir()} is a symbolic link`);
       expect(readdirSync(join(dir, "logs-elsewhere"))).toEqual([]);
       expect(recreates()).toBe(0);
+      // A dangling link as the note still makes the run ask, and a docker question that fails then refuses it.
+      rmSync(keeperLogDir()); rmSync(recreatePending());
+      symlinkSync(join(dir, "nowhere"), recreatePending());
+      stub("docker", 'case "$*" in *" ps -q lares-keeper"*) exit 1 ;; esac\nexit 0');
+      r = install();
+      expect(r.code).toBe(78);
+      expect(r.stderr).toContain("is a symbolic link; refusing to write through it");
+      expect(existsSync(join(dir, "nowhere"))).toBe(false);
     }, 60_000);
 
     it("stops without recreating the keeper when its log folder cannot be written", () => {
