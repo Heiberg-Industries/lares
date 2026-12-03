@@ -698,7 +698,7 @@ describe("engine database privilege foundation", () => {
       ) AS columns FROM pg_trigger t WHERE t.tgrelid='public.agent_definitions'::regclass AND t.tgname='definition_agent_access_guard'`)).rows[0].columns).toEqual(["hash"]);
     } finally {
       await admin.query("DROP TRIGGER definition_agent_access_guard ON public.agent_definitions");
-      await admin.query("CREATE TRIGGER definition_agent_access_guard AFTER UPDATE OF hash,status ON public.agent_definitions FOR EACH ROW EXECUTE FUNCTION public.invalidate_definition_agent_access()");
+      await admin.query("CREATE TRIGGER definition_agent_access_guard AFTER UPDATE OF access_hash,hash,status ON public.agent_definitions FOR EACH ROW EXECUTE FUNCTION public.invalidate_definition_agent_access()");
     }
 
     await admin.query("DROP TRIGGER budget_gateway_grant_immutable ON public.budget_gateway_grants");
