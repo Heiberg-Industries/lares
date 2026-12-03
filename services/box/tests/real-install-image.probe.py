@@ -2446,7 +2446,7 @@ def main(argv: list[str]) -> int:
             "approvalPrompt": APPROVAL_PROMPT, "approvalReply": APPROVAL_REPLY, "notePrompt": NOTE_PROMPT, "noteReply": NOTE_REPLY, "toolReply": TOOL_REPLY, "followUpReply": FOLLOW_UP_REPLY,
             # Any message the stand-in does not recognise is answered with PROOF_OK.
             "afterUpdatePrompt": "PROOF_AFTER_THE_UPDATE", "afterUpdateReply": "PROOF_OK", "receiptFile": str(work / "receipt.json"), "stateFile": str(work / "browser-state.json"),
-            "beforeEditPrompt": "PROOF_BEFORE_THE_EDIT", "oldConversationPrompt": "PROOF_OLD_CONVERSATION_AFTER_THE_EDIT", "afterEditPrompt": "PROOF_AFTER_THE_EDIT",
+            "beforeEditPrompt": "PROOF_BEFORE_THE_EDIT", "oldConversationPrompt": "PROOF_OLD_CONVERSATION_AFTER_THE_EDIT",
             "editedDescription": EDITED_DESCRIPTION, "saveWarning": SAVE_WARNING,
             "screenshotDir": str(shots), "doorCodeDir": str(door_codes), "testBriefDir": str(brief_dir), **door_values,
         }))
@@ -2518,16 +2518,16 @@ def main(argv: list[str]) -> int:
         else:
             passed("the-agent-log-has-no-database-permission-errors")
 
-        stage("a started agent takes an edit")
-        # A change to a running agent applies from the console alone, and saving it ends the agent's open
-        # web-chat conversations, with a warning on the page first (Lares ADR-0027).
+        stage("a talk-only edit keeps the open web chat")
+        # A save that changes only how the agent talks applies from the console alone and keeps the agent's open
+        # web-chat conversations going (Lares ADR-0036). The page still shows the save warning first.
         started_before = agent_started_at()
         sessions_before = {call["session"] for call in conversation_calls(release)}
         audit_mark = keeper_audit_mark(release)
-        browser("edit-after-start", settings_file, tls)
-        # What the browser step itself checked: the warning, the save, the old conversation ended on the page with
-        # no further answer, and a new conversation answered.
-        passed("on-the-page-the-old-conversation-ended-unanswered-and-a-new-one-was-answered")
+        browser("talk-edit-keeps-chat", settings_file, tls)
+        # What the browser step itself checked: the warning, the save, and the conversation from before the save
+        # still open on the page and answered again after it.
+        passed("on-the-page-the-conversation-from-before-a-talk-only-save-was-answered-after-it")
         if agent_started_at() != started_before or started_before is None:
             deferred.append(f"the agent's container was stopped or restarted by a description save (started {started_before}, now {agent_started_at()})")
         else:
@@ -2535,24 +2535,25 @@ def main(argv: list[str]) -> int:
         saved = read_only_query("SELECT json_build_object('description', d.definition->>'description', 'applied', r.applied_definition->>'description', "
                                 f"'pending', r.pending) FROM agent_definitions d JOIN agent_resources r ON r.name = d.name WHERE d.name = '{AGENT}'", release)
         saved = json.loads(saved) if saved else {}
-        proof["editAfterStart"] = {"savedDescriptionEdited": saved.get("description") == EDITED_DESCRIPTION,
-                                   "appliedAtSave": saved.get("applied") == EDITED_DESCRIPTION, "pending": saved.get("pending")}
+        proof["talkEditKeepsChat"] = {"savedDescriptionEdited": saved.get("description") == EDITED_DESCRIPTION,
+                                      "appliedAtSave": saved.get("applied") == EDITED_DESCRIPTION, "pending": saved.get("pending")}
         save_proof()
         if saved.get("description") == EDITED_DESCRIPTION and saved.get("applied") == EDITED_DESCRIPTION and saved.get("pending") is False:
             passed("the-saved-definition-carries-the-edit-applied-with-nothing-pending")
         else:
-            deferred.append(f"after the description save the definition is {proof['editAfterStart']}")
+            deferred.append(f"after the description save the definition is {proof['talkEditKeepsChat']}")
         stopped = keeper_log_lines("was stopped after a save")
         if stopped:
             deferred.append(f"the keeper logged a stop after the save: {stopped[0]}")
         else:
             passed("the-keeper-log-has-no-stop-after-a-save")
-        # The browser step itself proves the old conversation was refused on the page and was not answered.
-        # Here the budget ledger says the same at the money layer, and that the new one was charged.
+        # The browser step itself proves the conversation was answered on the page after the save. Here the budget
+        # ledger says the same at the money layer: the conversation from before the save has a settled call after
+        # it, paid by the owner.
         owner = read_only_query("SELECT coalesce(live_member_id, '') FROM budget_accounts WHERE kind = 'member'", release)
         # The save's own time, from the keeper's audit row for this one save (database clock, as created_at is).
         saved_at, saves = this_save_started_at(release, audit_mark)
-        proof["editAfterStart"]["saveFoundInAudit"] = {"definitionSaves": saves, "found": saved_at is not None}
+        proof["talkEditKeepsChat"]["saveFoundInAudit"] = {"definitionSaves": saves, "found": saved_at is not None}
         save_proof()
         if saved_at is None:
             deferred.append(f"the keeper's audit log does not show exactly one definition save for this edit ({saves} found), so the ledger was not checked")
@@ -2561,24 +2562,18 @@ def main(argv: list[str]) -> int:
             while True:
                 calls = [call for call in conversation_calls(release, saved_at) if call["session"] not in sessions_before]
                 old = {call["session"] for call in calls if not call["afterSave"]}
-                new = {call["session"] for call in calls if call["afterSave"]} - old
-                charged = [call for call in calls if call["session"] in new and call["state"] == "settled"]
-                if charged or time.monotonic() > deadline:
+                kept = [call for call in calls if call["session"] in old and call["afterSave"] and call["state"] == "settled"]
+                if kept or time.monotonic() > deadline:
                     break
                 time.sleep(3)
             sessions = list(dict.fromkeys(call["session"] for call in calls))
-            proof["editAfterStart"]["conversationCalls"] = [{"conversation": sessions.index(call["session"]) + 1, "state": call["state"],
-                                                             "afterTheSave": call["afterSave"], "paidByOwner": call["payer"] == owner} for call in calls]
+            proof["talkEditKeepsChat"]["conversationCalls"] = [{"conversation": sessions.index(call["session"]) + 1, "state": call["state"],
+                                                                "afterTheSave": call["afterSave"], "paidByOwner": call["payer"] == owner} for call in calls]
             save_proof()
-            late = [call for call in calls if call["session"] in old and call["afterSave"]]
-            if old and not late:
-                passed("the-conversation-from-before-the-save-took-no-call-after-it")
+            if kept and all(call["payer"] == owner for call in kept):
+                passed("the-conversation-from-before-the-save-took-a-settled-call-after-it-charged-to-the-owner")
             else:
-                deferred.append(f"the conversation from before the save took {len(late)} call(s) after it, or none was found: {proof['editAfterStart']['conversationCalls']}")
-            if charged and all(call["payer"] == owner for call in calls if call["session"] in new):
-                passed("a-new-conversation-after-the-save-was-answered-and-charged-to-the-owner")
-            else:
-                deferred.append(f"no call of a new conversation after the save settled for the owner: {proof['editAfterStart']['conversationCalls']}")
+                deferred.append(f"the conversation from before the save took no settled call after it for the owner: {proof['talkEditKeepsChat']['conversationCalls']}")
 
         stage("a Slack and a Telegram message reach the model through Keeper")
         for kind in ("slack", "telegram"):
