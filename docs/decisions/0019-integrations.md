@@ -86,7 +86,8 @@ the ratchet and the approval cards need to know exactly what a write does.
 4. **Owner-supplied OAuth client; no vendor in the sign-in path.** The owner pastes their own
    client id/secret into the console; Lares never operates a central account-linking service on
    the owner's behalf.
-5. **Typed adapters, never MCP, for the core concepts:** mailbox, calendar, accounting, Tracks.
+5. **Typed adapters, never MCP, for the core concepts:** mailbox, calendar, accounting, Tracks,
+   contacts. *Amended 2 December 2026 by ADR-0038: contacts added.*
    These are the concepts the ratchet and approval cards reason about; an adapter's write calls
    are named, typed and gated the way `accounting`'s contract already is
    (`accounting.inbox_submit`, `accounting.record_purchase`, etc. — deliberately no
