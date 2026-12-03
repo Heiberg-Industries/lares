@@ -57,6 +57,7 @@ beforeEach(() => {
   ]);
   m.doorStatus.mockReset().mockResolvedValue({ ok: true, result: [{ kind: "slack", enabled: true, configured: true, claimed: false, pending: false, applied: true }] });
   m.testBriefStatus.mockReset().mockResolvedValue({ view: null, dnd: false });
+  m.sendTestBrief.mockReset();
 });
 afterEach(() => { cleanup(); vi.unstubAllEnvs(); });
 
