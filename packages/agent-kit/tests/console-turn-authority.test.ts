@@ -100,6 +100,25 @@ describe('durable console authority on disposable PostgreSQL',()=>{
   await expect(requireConsoleSessionBinding(tuple,db,env)).rejects.toThrow('Conversation authority');
   expect(again.agentAccessRevision).toBeGreaterThan(0);
  });
+ it('ends a binding when only a run-without-asking switch moved, and leaves the access revision a stored outside token is pinned to',async()=>{
+  const A='a'.repeat(64),B='b'.repeat(64);
+  await db.query("UPDATE agent_definitions SET access_hash=$1",[A]);
+  await bindConsoleSession(tuple,db,env);
+  const revision=async()=>(await db.query("SELECT revision::text FROM agent_access WHERE agent_name='helper'")).rows[0].revision;
+  const before=await revision();
+  // The whole hash leaves the switches out, so it stays; the access hash keeps them, so it moves.
+  await db.query("UPDATE agent_definitions SET access_hash=$1",[B]);
+  await expect(requireConsoleSessionBinding(tuple,db,env)).rejects.toThrow('Conversation authority');
+  expect(await revision()).toBe(before);
+  // Switching back does not revive the conversation.
+  await db.query("UPDATE agent_definitions SET access_hash=$1",[A]);
+  await expect(requireConsoleSessionBinding(tuple,db,env)).rejects.toThrow('Conversation authority');
+  expect(await revision()).toBe(before);
+  // A new conversation after the switch binds and works.
+  const fresh={...tuple,sessionId:'wrun_after',admissionNonce:'c'.repeat(43)};
+  await bindConsoleSession(fresh,db,env);
+  expect((await requireConsoleSessionBinding(fresh,db,env)).memberId).toBe('Owner-ID');
+ });
   it('never revives a captured binding after access removal/regrant, policy restoration, membership rejoin or definition hash restoration',async()=>{
   const mutations=[
    ["UPDATE users SET status='removed' WHERE id='Owner-ID'","UPDATE users SET status='active' WHERE id='Owner-ID'"],
