@@ -45,6 +45,9 @@ it('distinguishes unapproved capacity and a full box',()=>{
  expect(renderToStaticMarkup(<CeilingNotice capacity={{ceiling:null,activeCount:3,approved:false,creationAvailable:false}}/>)).toContain('not been measured and approved');
  expect(renderToStaticMarkup(<CeilingNotice capacity={{ceiling:0,activeCount:0,approved:true,creationAvailable:false}}/>)).toContain('Ask the installation owner to review Settings → Advanced → Models and keys');
  expect(renderToStaticMarkup(<CeilingNotice capacity={{ceiling:1,activeCount:1,approved:true,creationAvailable:false}}/>)).toContain('up to 1 agent');
+ expect(renderToStaticMarkup(<CeilingNotice capacity={{ceiling:1,activeCount:1,approved:true,creationAvailable:false,canChange:true}}/>)).toContain('Create is off because this server is at its limit of 1 agent.');
+ expect(renderToStaticMarkup(<CeilingNotice capacity={{ceiling:1,activeCount:1,approved:true,creationAvailable:false}}/>)).toContain('Ask the installation owner to raise it.');
+ expect(renderToStaticMarkup(<CeilingNotice capacity={{ceiling:6,activeCount:3,approved:true,creationAvailable:true}}/>)).not.toContain('Create is off');
 });
 
 const startInitial=(over:any={})=>{
