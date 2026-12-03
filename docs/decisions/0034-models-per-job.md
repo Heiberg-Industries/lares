@@ -1,9 +1,9 @@
 # ADR 0034 — The owner chooses the model per job from the console, across Anthropic, OpenAI and Mistral
 
 **Date:** 2026-12-01
-**Status:** Accepted (design agreed with the owner, 1 December 2026); revised 3 December 2026 after the owner's ruling on review ("Not counted" against ADR-0026 and ADR-0027)
+**Status:** Accepted (design agreed with the owner, 1 December 2026); revised 3 December 2026 after the owner's ruling on review ("Not counted" against ADR-0026 and ADR-0027; a model change follows ADR-0040)
 **Supersedes:** —
-**Amends / reconciles:** ADR-0026 §§1–3 and ADR-0027 (the payer's spending limit is checked for every model call; decision 5 below makes one exception). ADR-0013 (agents name purposes; the gateway maps them to models). ADR-0013 stays in force: a job still names a purpose, and the gateway still does the mapping. This record says who may change the mapping, from where, and which vendors it may point at. It builds on ADR-0033 (one console form for connector keys and addresses, and the host-side helper that applies a key change) and on ADR-0019 (integrations).
+**Amends / reconciles:** ADR-0026 §§1–3 and ADR-0027 (the payer's spending limit is checked for every model call; decision 5 below makes one exception). ADR-0013 (agents name purposes; the gateway maps them to models). ADR-0013 stays in force: a job still names a purpose, and the gateway still does the mapping. This record follows ADR-0040 for the spending keys. It says who may change the mapping, from where, and which vendors it may point at. It builds on ADR-0033 (one console form for connector keys and addresses, and the host-side helper that applies a key change) and on ADR-0019 (integrations).
 
 ## In plain language
 
@@ -13,7 +13,7 @@
 4. The console lists the vendor's current chat models, fetched live from that vendor. Lares marks the model it has tested for that job as **Recommended** and shows it first. A model Lares has not tested for that job is allowed, with the line: "Not tested by Lares for this job; if replies break, switch back."
 5. Some models have no published price Lares knows, for example a model billed by length or by region. For these the owner enters the price per million tokens (input and output, plus cache read and write where the vendor charges for them), with a link to the vendor's price page. The price entered must be the highest rate the vendor charges for any context length or region the job can reach, so spending limits never undercount. Spending limits keep counting against those prices.
 6. Spending on a job can be left uncounted, but only by an explicit choice. The choice carries a warning and the job shows "Not counted". It is never the default and never implied by empty price boxes. Calls for such a job still need Keeper's permission and are still recorded; they are just not held to a spending limit.
-7. Applying a change restarts only the gateway. Agents pause for about a minute; the console says so before the owner presses Save. If the restart fails, the previous settings are put back automatically.
+7. Applying a change restarts the gateway. Where spending keys exist, they are then replaced and the agents that were running start again (ADR-0040). Agents pause for a few minutes; the console says so before the owner presses Save. If something fails before the first old key is switched off, the previous settings are put back automatically. After that the change is finished, not undone.
 8. Only the owner may make these changes. Every change is logged: who, when, which job, from which model to which, and whether spending is counted.
 
 ## Context
@@ -35,7 +35,7 @@ Three things pushed this to a decision:
 
 ### Approaches considered
 
-1. **Rewrite the gateway settings and restart only the gateway (chosen).** One settings record. The console and the terminal share one path. Putting the old settings back is simple, because it is a file write plus a restart.
+1. **Rewrite the gateway settings and restart the gateway (chosen).** One settings record. The console and the terminal share one path. Putting the old settings back is simple, because it is a file write plus a restart.
 2. **Change live through the gateway's admin interface.** No pause for agents. Rejected: it means the gateway's master key is widened, the settings are split across two places, and putting things back is harder.
 3. **Apply changes overnight.** Rejected: owners need to see a change take effect when they make it.
 
@@ -49,7 +49,11 @@ Three things pushed this to a decision:
    - A call for a job the owner marked Not counted still goes through Keeper's admission: who is calling, which agent, the stop switch and the agent's key. A refusal there still refuses the call.
    - The call is still recorded in the ledger, with its token counts.
    - Only the comparison with the spending limit is skipped: the call is not checked against the payer's limit and not counted toward it.
-6. **Apply rewrites the settings and restarts only the gateway**, through the host-side helper ADR-0033 adds for connector keys. The order is: console → keeper (owner check) → host helper → the model-change command. It checks that the model's vendor has a key, that an agent with its own keys has one for the new vendor (decision 7), and that the job is priced or opted out, writes the settings, re-renders the gateway configuration, profile and policy, re-provisions every active budget gateway binding so that its profile hash, maximum liability and pricing snapshot match the new policy, restarts the gateway, waits for it to report healthy, and puts back all of these together on failure. Binding re-provisioning is part of the same transaction, not a separate step: a crash during the change is recovered by completing it or putting back the same set, so no binding is left pointing at the old policy. Only one change runs at a time. An agent in the middle of a reply finishes first.
+6. **Apply rewrites the settings, restarts the gateway, then replaces the spending keys,** through the host-side helper ADR-0033 adds for connector keys. The order is: console → keeper (owner check) → host helper → the model-change command. It checks that the model's vendor has a key, that an agent with its own keys has one for the new vendor (decision 7), and that the job is priced or opted out, writes the settings, re-renders the gateway configuration, profile and policy, restarts the gateway and waits for it to report healthy. Then, where spending keys exist, it replaces them as ADR-0040 says, which also starts again the agents that were running.
+   - **Before the first old key is switched off,** any failure, including a refusal by ADR-0040's checks, puts the previous settings, configuration, profile and policy back together and restarts the gateway on them.
+   - **After the first old key is switched off,** nothing is put back. A replaced key cannot be restored. The change is finished forward, and running the command again carries on where it stopped (ADR-0040 §8).
+
+   Only one change runs at a time. An agent in the middle of a reply finishes first.
 7. **An agent holds one own key per vendor.** An agent may hold its own provider key for each vendor (Anthropic, OpenAI, Mistral). The per-agent key record is keyed by agent and vendor, and admission picks the agent's key for the vendor of the alias being called. If a job would move to a vendor, and the agent has its own keys but none for that vendor, the change is refused before anything is written. The message names the agent and the key to add. There is no fallback to the installation's key. The console's per-agent key field becomes one field per vendor that has an installation key. The test that covers this is required when the change lands.
 8. **Removing a vendor's key is refused while a job uses it.** The message names the job to move first.
 9. **Only the owner may make these changes,** and each change is logged as in plain-language point 8.
@@ -58,7 +62,7 @@ Three things pushed this to a decision:
 
 - The gateway's single-vendor rule is removed in three places: the gateway's admission contract, the box's gateway configuration, and the compose definition that held one model-provider key. Installations that use only one vendor render a byte-identical configuration, so nothing changes for them.
 - A new vendor or a new recommended model needs a live probe and a release entry. It is not enough to list it.
-- Changing the model interrupts agents for about a minute. The console says so before Save. This is accepted as the cost of the simpler path.
+- Changing the model interrupts agents for a few minutes. The console says so before Save. This is accepted as the cost of the simpler path.
 - The console's picker depends on the vendor's model-list call. If the list cannot load, the console shows the recommended model with a line saying the list is unavailable.
 - Budgets now depend on owner-entered prices. A wrong price is a money error, so this part is reviewed as money work, and the owner sees the price they entered.
 - Follow-up work, in order: the gateway serving three vendors (profile version, compose, probes, recommended table); the host helper for the connector-key swap and model change; owner prices and "Not counted" in the budget policy; the console's Models and keys picker; the per-agent key table keyed by agent and vendor (decision 7); OpenAI and Mistral keys on the connector form. Each is its own change under the review rules that apply to it.
