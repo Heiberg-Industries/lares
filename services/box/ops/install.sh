@@ -1906,7 +1906,7 @@ run_keeper() {
   local vault_mounts=""
   local -a compose_cmd
   local db_name="${PGDATABASE:-lares_state}" db_user="${PGUSER:-lares_app}"
-  local gateway_url tmp env_tmp before_sum="" after_sum="" keeper_running=""
+  local gateway_url tmp env_tmp before_sum="" after_sum="" keeper_running="" keeper_probed=1
   # Written when this run needs the keeper recreated but stopped before it was, so the next run
   # still recreates it even though keeper.json no longer differs from what that run renders.
   local keeper_recreate_pending="$PREFIX/etc/lares/keeper.recreate-pending"
@@ -2131,15 +2131,19 @@ run_keeper() {
   # or the personal mounts, or an earlier run stopped before the recreate it needed;
   # an unchanged file leaves a healthy keeper alone.
   if [ "$DRY" -eq 0 ] && { { [ -n "$before_sum" ] && [ "$before_sum" != "$after_sum" ]; } || [ "$personal_changed" -eq 1 ] || [ -e "$keeper_recreate_pending" ]; }; then
-    keeper_running=$("${compose_cmd[@]}" ps -q lares-keeper 2>/dev/null || true)
+    # A failed question is not "not running": the note then stays, so a later run asks again.
+    keeper_running=$("${compose_cmd[@]}" ps -q lares-keeper 2>/dev/null) || { keeper_running=""; keeper_probed=0; }
   fi
   if [ -n "$keeper_running" ]; then
     say "keeper.json changed and the keeper is running, so it is being restarted to read it."
+    [ ! -L "$keeper_recreate_pending" ] || die "$keeper_recreate_pending is a symbolic link; refusing to use it as the note that the keeper still has to be restarted. Remove it, then run this again. The keeper has not been touched." "$EX_REFUSED"
+    [ ! -L "$keeper_log_dir" ] || die "$keeper_log_dir is a symbolic link; refusing to save the keeper's log through it. Replace it with a folder, then run this again. The keeper has not been touched." "$EX_REFUSED"
     : > "$keeper_recreate_pending" || die "could not write $keeper_recreate_pending, the note that the keeper still has to be restarted with its new settings. The keeper has not been touched and keeps running with its old settings; $keeper_config has been updated. Make $(dirname "$keeper_recreate_pending") writable, then run this again." "$EX_REFUSED"
     # Recreating discards the container's log, which is the evidence of what went wrong, so it
     # is saved first, and the keeper is recreated only once that log is really on disk.
     keeper_log_file="$keeper_log_dir/keeper-before-recreate-$(date -u +%Y%m%dT%H%M%SZ).log"
-    if ! mkdir -p "$keeper_log_dir" || ! "${compose_cmd[@]}" logs --no-color lares-keeper > "$keeper_log_file"; then
+    # noclobber: the timestamped file is created new, never written through something already there.
+    if ! mkdir -p "$keeper_log_dir" || ! ( set -o noclobber; "${compose_cmd[@]}" logs --no-color lares-keeper > "$keeper_log_file" ); then
       die "the keeper's log could not be saved to $keeper_log_file (the message above says why: a folder that cannot be written, a full disk, or docker failing to read the log; anything already in that file is incomplete). The keeper was NOT restarted, because restarting it would discard that log; it keeps running with its old settings, and $keeper_config has been updated. Free disk space or make $keeper_log_dir writable, then run this again: it saves the log and restarts the keeper." "$EX_REFUSED"
     fi
     chmod 0600 "$keeper_log_file" 2>/dev/null || true
@@ -2151,8 +2155,9 @@ run_keeper() {
   if ! do_or_say "${compose_cmd[@]}" up -d; then
     die "the keeper did not come up (docker's own message is above). Everything generated so far — every secret, $INSTALL_ENV, the stack, the database, the owner and $keeper_config — is left exactly as it is; fix what it named, then run this again." "$EX_REFUSED"
   fi
-  # The keeper now runs from the current settings: either just recreated, or started fresh.
-  [ "$DRY" -eq 1 ] || rm -f "$keeper_recreate_pending"
+  # The keeper now runs from the current settings: either just recreated, or started fresh. Not when docker
+  # could not say whether it was running: then it may still run on old settings, and the note stays.
+  if [ "$DRY" -eq 0 ] && [ "$keeper_probed" -eq 1 ] && [ ! -L "$keeper_recreate_pending" ]; then rm -f -- "$keeper_recreate_pending"; fi
   say "the keeper is up, and this installation's first-agent role defaults are bound to $OWNER_ID."
 }
 

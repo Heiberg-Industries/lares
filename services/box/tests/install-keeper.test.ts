@@ -924,12 +924,40 @@ describe("the keeper the installer configures and starts", () => {
       expect(r.stdout).not.toContain("saved the keeper's log");
       expect(recreates()).toBe(0);
       expect(existsSync(recreatePending())).toBe(true);
+      // A run where docker cannot say whether the keeper is running keeps the note: the keeper may still run old settings.
+      stub("docker", 'case "$*" in *" ps -q lares-keeper"*) exit 1 ;; esac\nexit 0');
+      expect(install().code).toBe(0);
+      expect(recreates()).toBe(0);
+      expect(existsSync(recreatePending())).toBe(true);
       // keeper.json now matches what a run renders, so only the note makes the next run recreate.
       keeperIsRunning();
       expect(install().code).toBe(0);
       expect(recreates()).toBe(1);
       expect(existsSync(recreatePending())).toBe(false);
       expect(readdirSync(keeperLogDir()).filter((f) => f.startsWith("keeper-before-recreate-"))).not.toHaveLength(0);
+    }, 60_000);
+
+    it("refuses to write the recreate note or the log through a symbolic link", () => {
+      expect(install().code).toBe(0);
+      setRuntime("google", google());
+      keeperIsRunning();
+      const elsewhere = join(dir, "elsewhere.txt");
+      writeFileSync(elsewhere, "keep me\n");
+      symlinkSync(elsewhere, recreatePending());
+      let r = install();
+      expect(r.code).toBe(78);
+      expect(r.stderr).toContain("is a symbolic link");
+      expect(readFileSync(elsewhere, "utf8")).toBe("keep me\n");
+      // A real note this time, so the run still owes the keeper a restart.
+      rmSync(recreatePending()); writeFileSync(recreatePending(), "");
+      mkdirSync(join(dir, "logs-elsewhere"));
+      mkdirSync(dirname(keeperLogDir()), { recursive: true });
+      symlinkSync(join(dir, "logs-elsewhere"), keeperLogDir());
+      r = install();
+      expect(r.code).toBe(78);
+      expect(r.stderr).toContain(`${keeperLogDir()} is a symbolic link`);
+      expect(readdirSync(join(dir, "logs-elsewhere"))).toEqual([]);
+      expect(recreates()).toBe(0);
     }, 60_000);
 
     it("stops without recreating the keeper when its log folder cannot be written", () => {
