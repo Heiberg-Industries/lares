@@ -13,11 +13,11 @@ import type { AgentMailboxViewDTO } from '../lib/agent-mailbox';
 const OUTCOME_UNKNOWN = 'The result is not certain. Reload this page to see what was saved.';
 const NONE = '';
 
-/** The power asked for when connecting from here: read, plus writing drafts. It never sends. */
-function GoogleForm({ children, fields }: { children: React.ReactNode; fields: Record<string, string | number> }) {
+/** The power asked for when connecting from here: read, plus writing drafts. Send is asked for only once the owner has switched sending on. */
+function GoogleForm({ children, fields, power = 'read+mail-draft' }: { children: React.ReactNode; fields: Record<string, string | number>; power?: string }) {
   return <form method="POST" action="/api/accounts/google/start" className="lares-inline-form">
     {Object.entries(fields).map(([name, value]) => <input key={name} type="hidden" name={name} value={value} />)}
-    <input type="hidden" name="power" value="read+mail-draft" />
+    <input type="hidden" name="power" value={power} />
     {children}
   </form>;
 }
@@ -80,5 +80,17 @@ export function AgentMailbox({ name, initial }: { name: string; initial: AgentMa
     </>}
   >
     {message && <Notice error>{message}</Notice>}
-  </Row></Rows></Card>;
+  </Row></Rows>
+  {view.state === 'working' && view.send && <Rows><Row
+    title="Sending"
+    description={view.send.sentence}
+    control={<>
+      {view.send.on && view.send.reconnect && <GoogleForm power="read+mail-draft+send" fields={{ intent: 'reconnect', accountId: view.send.reconnect.accountId, generation: view.send.reconnect.generation }}>
+        <Button type="submit">Reconnect to allow sending</Button>
+      </GoogleForm>}
+      <Button variant={view.send.on ? 'outline' : 'default'} disabled={busy} aria-pressed={view.send.on}
+        onClick={() => void send({ operation: 'send', on: !view.send!.on })}>{view.send.on ? 'Turn sending off' : 'Turn sending on'}</Button>
+    </>}
+  /></Rows>}
+  </Card>;
 }

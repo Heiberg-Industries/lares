@@ -13,7 +13,8 @@
  *      a rotated refresh token saved, then COMMIT. The custody lock is held for that setup only and
  *      is never held while a job runs: the returned clients carry an access token and nothing else.
  *
- * DRAFTS ONLY. A compose-scoped token can send mail at Google's end, so the refusal below is the
+ * DRAFTS ONLY unless the owner switched sending on for this agent (`binding.sendAllowed`: the switch is on AND the
+ * account was connected with the send permission). A compose-scoped token can send mail at Google's end, so the refusal below is the
  * only guard: `send` is replaced on both the client and the message layer, and every write the
  * calendar offers is refused. `draft` and `updateDraftRaw` re-run the credential-free check first;
  * if the choice no longer holds, the draft is refused.
@@ -35,7 +36,7 @@ import { getPool } from '@lares/agent-kit/db';
 import { managedIdentity } from '@lares/agent-kit/door-authority';
 import type { AgentDefinition } from '@lares/agent-kit/definition';
 import { buildOAuth2Client, decryptSecret, GoogleConfigError, readTokenEncKey } from '@lares/agent-kit/google-auth';
-import { validateGooglePersonalScopes } from '@lares/agent-kit/personal-consent';
+import { googleScopesAllowSend, validateGooglePersonalScopes } from '@lares/agent-kit/personal-consent';
 import { encryptSecret } from '@lares/agent-box/lib/crypto.js';
 import { thisAgent } from './definition.js';
 import type { DriveApi } from './google-drive.js';
@@ -66,7 +67,7 @@ export interface AgentMailbox {
   mailbox: string;
   /** The agent's owner at the moment the mailbox was opened (the binding owner). */
   ownerMemberId: string;
-  /** Reads, and drafts. `send` always refuses. */
+  /** Reads, and drafts. `send` refuses unless the owner switched sending on and the token carries the send permission. */
   gmail: GmailClient;
   /** Reads always. Event writes work only when the account's consent includes calendar.events (or calendar). */
   calendar: CalendarClient;
@@ -255,7 +256,11 @@ export async function agentMailbox(job: string, deps: AgentMailboxDeps = {}): Pr
     };
     const gmail: GmailClient = {
       ...opened.gmail,
-      send: async () => refuse(MAILBOX_SEND_REFUSAL),
+      send: async input => {
+        if (!opened.sendWrites) refuse(MAILBOX_SEND_REFUSAL);
+        await stillOrRefuse('the email was not sent');
+        return opened.gmail.send(input);
+      },
       draft: async input => { await stillOrRefuse(); return opened.gmail.draft(input); },
       updateDraftRaw: async (id, raw, threadId) => { await stillOrRefuse(); return opened.gmail.updateDraftRaw(id, raw, threadId); },
     };
@@ -339,11 +344,13 @@ async function openClients(pool: Pool, binding: AgentMailboxBinding, deps: Agent
       }
       const jobAuth = client('', work); jobAuth.setCredentials({ access_token: access as string });
       const gmailMessages = wrapGmailApi(personalGmailApi(cfg, jobAuth, access as string), mailbox);
-      const gmail = makeGmailClient({ ...gmailMessages, send: async () => refuse(MAILBOX_SEND_REFUSAL) });
+      // Sending needs the owner's switch AND the send permission on the verified token; either missing, the call refuses.
+      const sendWrites = binding.sendAllowed && googleScopesAllowSend(info.scopes);
+      const gmail = makeGmailClient({ ...gmailMessages, ...(sendWrites ? {} : { send: async () => refuse(MAILBOX_SEND_REFUSAL) }) });
       const calendar = makeCalendarClient(wrapCalendarApi(personalCalendarApi(cfg, jobAuth, access as string)));
       const drive = info.scopes.includes(DRIVE_READONLY)
         ? { files: google.drive({ version: 'v3', auth: jobAuth }).files } as DriveApi : null;
       const calendarWrites = CALENDAR_WRITE_SCOPES.some(sc => info.scopes.includes(sc));
-      return { mailbox, gmail, calendar, drive, calendarWrites };
+      return { mailbox, gmail, calendar, drive, calendarWrites, sendWrites };
     });
 }

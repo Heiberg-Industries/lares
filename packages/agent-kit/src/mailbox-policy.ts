@@ -1,6 +1,8 @@
 /**
- * What an agent's chosen mailbox lets it do with mail. Today there is one answer for every agent: the mailbox only
- * ever WRITES DRAFTS, and the owner sends them from Gmail. The send call itself refuses (`MAILBOX_SEND_REFUSAL`).
+ * What an agent's chosen mailbox lets it do with mail. By default the mailbox only WRITES DRAFTS and the owner sends
+ * them from Gmail; the send call itself refuses (`MAILBOX_SEND_REFUSAL`). The owner can switch sending on per agent
+ * (`PgAgentMailboxStore.setSend`); it counts only while the account also holds the send permission, and the answer is
+ * read fresh from the database when a session starts (`mailboxPolicyOn`). Every send still gets its own approval card.
  *
  * The refusal alone is too late: an agent that was handed a send tool offers it, raises an approval card, the owner
  * approves, and only then does it fail. So the tools that send are not handed over at all while the policy is
@@ -9,7 +11,7 @@
  */
 export type MailboxPolicy = "drafts-only" | "send-allowed";
 
-/** The policy every chosen mailbox has today. */
+/** The policy a chosen mailbox has until its owner switches sending on. */
 export const ENGINE_MAILBOX_POLICY: MailboxPolicy = "drafts-only";
 
 /** The sentence a refused send carries. */

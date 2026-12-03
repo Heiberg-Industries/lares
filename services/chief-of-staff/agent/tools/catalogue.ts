@@ -33,6 +33,7 @@ import { defineDynamic, defineTool } from "eve/tools";
 import { withCardTitle } from "@lares/agent-kit/approval-summary";
 
 import { grantedToolNames } from "@lares/agent-kit/catalogue";
+import { currentMailboxPolicy } from "../../lib/mailbox-policy.js";
 
 import { CATALOGUE } from "../../catalogue/index.js";
 import { thisAgent } from "../../lib/definition.js";
@@ -77,7 +78,8 @@ export default defineDynamic(async (ctx) => {
     const { loaded } = await thisAgent(ctx.session.id);
     // Decided once, here; the guard at execution asks again (ownership can change mid-conversation).
     const callerIsOwner = privateSession ? await callerIsAgentOwner(ctx) : false;
-    const names = grantedToolNames(CATALOGUE, loaded.definition).filter(name => privateSession
+    const mailboxPolicy = await currentMailboxPolicy(loaded.definition);
+    const names = grantedToolNames(CATALOGUE, loaded.definition, { mailboxPolicy }).filter(name => privateSession
       ? privateToolAllowed("chief-of-staff", name, { callerIsOwner })
       : (!privateOnlyTool(name) || (doorNotes && doorVaultReadTool(name))) && !managedDoorToolHidden(ctx, name) && (!sharedRoom || sharedRoomAllows(name)));
     return { names };

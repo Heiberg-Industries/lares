@@ -24,6 +24,7 @@ import { installRefusingDefaultProvider } from "@lares/agent-kit/gateway-budget"
 import { installAttachmentHydration } from "@lares/agent-kit/attachment-hydration";
 import { registerAgent } from "@lares/agent-kit/agent-registry";
 import { grantedToolNames } from "@lares/agent-kit/catalogue";
+import { currentMailboxPolicy } from "../../lib/mailbox-policy.js";
 import { releaseStaleWorkflowLocks, workflowDatabaseUrl } from "@lares/agent-kit/release-stale-workflow-locks";
 import { CATALOGUE } from "../../catalogue/index.js";
 import { bootDefinitionOrStop } from "@lares/agent-kit/boot-definition";
@@ -79,10 +80,10 @@ export default defineInstrumentation({
     // line, never a dead agent; only having no definition at all stops it, at module level above.
     if (boot) {
       void Promise.resolve(boot)
-        .then(({ loaded }) =>
+        .then(async ({ loaded }) =>
           registerAgent({
             manifest: loaded.definition,
-            dynamicTools: grantedToolNames(CATALOGUE, loaded.definition),
+            dynamicTools: grantedToolNames(CATALOGUE, loaded.definition, { mailboxPolicy: await currentMailboxPolicy(loaded.definition) }),
           }),
         )
         .catch((err: unknown) => {
