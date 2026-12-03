@@ -16,7 +16,7 @@ import {
   commStateSchema,
   opportunityStageSchema,
   opportunityBrandSchema,
-} from "../lib/twenty-enums.js";
+} from "../src/twenty/enums.js";
 
 describe("Twenty enum members match the live schema", () => {
   // Read from GET /rest/metadata/fields against the live CRM. If Twenty's

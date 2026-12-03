@@ -173,11 +173,11 @@
       "id": "/settings/business-data-and-crm",
       "kind": "page",
       "file": "app/settings/business-data-and-crm/page.tsx",
-      "see": "admin",
-      "act": "none",
+      "see": "owner",
+      "act": "owner",
       "guards": ["requirePage"],
       "source": "derived",
-      "actions": [],
+      "actions": ["definition.setAgentSetting"],
       "routes": []
     },
     {
@@ -294,7 +294,7 @@
       "act": "owner",
       "guards": ["requirePage"],
       "source": "derived",
-      "actions": ["definition.setAgentLimit", "definition.setAgentSetting"],
+      "actions": ["definition.setAgentSetting"],
       "routes": []
     },
     {
@@ -350,10 +350,10 @@
       "kind": "page",
       "file": "app/settings/models-and-keys/page.tsx",
       "see": "owner",
-      "act": "none",
+      "act": "owner",
       "guards": ["requirePage"],
       "source": "derived",
-      "actions": [],
+      "actions": ["definition.setAgentLimit"],
       "routes": []
     },
     {
@@ -854,7 +854,7 @@
       "act": "owner",
       "guards": ["actingAddress"],
       "source": "derived",
-      "usedBy": ["/settings/general"],
+      "usedBy": ["/settings/models-and-keys"],
       "see": "owner"
     },
     {
@@ -864,7 +864,7 @@
       "act": "owner",
       "guards": ["actingAddress"],
       "source": "derived",
-      "usedBy": ["/settings/general"],
+      "usedBy": ["/settings/business-data-and-crm", "/settings/general"],
       "see": "owner"
     },
     {

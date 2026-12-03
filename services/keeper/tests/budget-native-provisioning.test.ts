@@ -27,6 +27,11 @@ import {registerMemberRemovalAction} from '../lib/member-removal.js';
 import {consoleSourceTransaction,noteBudgetFinancialChange,type SourcePool} from '@lares/agent-kit/console-source-transaction';
 import {createNativeTestCustody,nativeTestPolicy,nativeTestPolicyFor,nativeTestTarget,openNativeTestCustody} from './helpers/native-cleanup.js';
 import {restartPartsApplied} from '../lib/restart-parts.js';
+import {BudgetKeyReplacement,HOLD_UNREAD,POLICY_CHANGED,REPLACEMENT_UNDER_WAY,replacementHold,assertPinnedPolicy,budgetPolicyDocumentDigest,custodyRoomRefusal,keysAwaitingReplacement} from '../lib/budget-key-replacement.js';
+import {AgentSpendingKeyRetirer} from '../lib/budget-agent-retirement.js';
+import {BudgetNativeCredentialClient as AbsenceClient} from '../lib/budget-native-client.js';
+import {gatewayMaximumLiability} from '@lares/agent-kit/gateway-pricing';
+import type {BudgetNativeReviewedPolicy} from '../lib/budget-native-custody.js';
 
 let container:StartedPostgreSqlContainer|undefined;
 let pool:Pool;
@@ -77,7 +82,9 @@ function nativeFake(options:{extraListFingerprint?:boolean;afterCreateTeam?:()=>
     rosterSnapshot(){return [...memberships].map(([userId,value])=>({userId,...value})).sort((a,b)=>a.userId.localeCompare(b.userId));},
     changeMembership(userId:string,change:Partial<{maxBudget:number;budgetDuration:string;models:readonly string[];role:'user'}>){const membership=memberships.get(userId);if(!membership)throw new Error('Native fixture membership is missing');memberships.set(userId,{...membership,...change});},
     setAfterCreateUser(callback:()=>Promise<void>){afterCreateUser=callback;},setAfterAddMember(callback:()=>Promise<void>|void){afterAddMember=callback;},
-    setRejectUnblockedReadback(value:boolean){rejectUnblockedReadback=value;},mismatchTeamPolicyOnNextUnblock(){mismatchNextUnblock=true;}};
+    setRejectUnblockedReadback(value:boolean){rejectUnblockedReadback=value;},mismatchTeamPolicyOnNextUnblock(){mismatchNextUnblock=true;},
+    /** The gateway deleted a key (the cleanup step's job). */
+    forgetKey(fingerprint:string){keys.delete(fingerprint);}};
 }
 
 async function migrate():Promise<void>{
@@ -1711,3 +1718,780 @@ it('keeps the ordinary refusal, never busy, when the key store shuts down while 
     bindings:(await fixture.financial.query('SELECT * FROM budget_gateway_bindings ORDER BY id')).rows,rows:await financialRows(fixture)})
     .toEqual({calls:before.calls,activation:before.activation,journal:before.journal,store:before.store,control:before.control,bindings:before.bindings,rows:before.rows});
 },120_000);
+
+
+// A change of the gateway's models: the utility job moves to a model of its own, so the fingerprint changes for every job.
+function replacedModelSet(change:{utilityInput?:string;personLimit?:string;brainInput?:string}={}):{brain:BudgetNativeReviewedPolicy;document:{endpointHash:string;policies:BudgetNativeReviewedPolicy[]}}{
+  const capability={...policy.capability,purposeModels:{'lares-utility':'synthetic-model-two'}},capabilityHash=gatewayHash(gatewayCanonical(capability));
+  const priced=(alias:string,input:string):BudgetNativeReviewedPolicy=>{
+    const pricing={...policy.pricing,capabilityHash,usdPerMillionTokens:{...policy.pricing.usdPerMillionTokens,input}};
+    const person=change.personLimit,limits=person===undefined?{}:{user:{...policy.user,maxBudget:person},membership:{...policy.membership,maxBudget:person}};
+    return {...policy,capability,pricing,maximumLiability:gatewayMaximumLiability(pricing as never),...limits,key:{...policy.key,...(person===undefined?{}:{maxBudget:person}),models:[alias]}};
+  };
+  const brain=priced('lares-brain',change.brainInput??policy.pricing.usdPerMillionTokens.input);
+  return {brain,document:{endpointHash:nativeTestTarget.hash,policies:[brain,priced('lares-utility',change.utilityInput??'3')]}};
+}
+/** The gateway confirms each switched-off key is gone, as the cleanup step records it. */
+async function confirmDeletedAtGateway(fixture:OwnerFixture):Promise<number>{
+  let done=0;
+  await fixture.custody.withGate(async gate=>{
+    for(const op of gate.inventory().operations)if(op.kind==='operation'&&op.phase==='revoke-pending'){
+      const request=gate.prepareNativeAbsence(op.operationId);
+      const client=new AbsenceClient(request.origin,'sk-master-fixture-0123456789',async()=>new Response(JSON.stringify({key:[request.fingerprint],info:[]}),{headers:{'content-type':'application/json'}}));
+      const read=await client.lookupKeyHashOnly(request.fingerprint,request.challenge);if(read.kind!=='absent')throw new Error('Absence fixture failed');
+      gate.recordNativeAbsence(op.operationId,read.receipt);fixture.fake.forgetKey(op.keyFingerprint);done++;
+    }
+  });
+  return done;
+}
+
+it('does not move the team while an erased person\'s old key is still to be deleted at the gateway',async()=>{
+  const fixture=await startActiveOwnerFixture(),{document}=replacedModelSet();
+  const retirer=new AgentSpendingKeyRetirer(fixture.financial as never,fixture.journal,fixture.custody);
+  const replacement=new BudgetKeyReplacement(fixture.financial as never,fixture.custody,()=>document as never,()=>retirer);
+  await expect(replacement.retire(fixture.ownerAgent)).resolves.toMatchObject({revoked:1});
+  await expect(confirmDeletedAtGateway(fixture)).resolves.toBe(1);
+  // An earlier erase left one key the gateway has not yet confirmed deleted: the key store keeps it only as a cleanup record.
+  const erased={kind:'cleanup',accountCommitment:'1'.repeat(64),coordinateCommitment:'2'.repeat(64),operationCommitment:'3'.repeat(64),endpoint:nativeTestTarget,
+    keyFingerprint:'4'.repeat(64),policyDigest:'5'.repeat(64),revocationReceiptHash:'6'.repeat(64),erasureReceiptHash:'7'.repeat(64),
+    phase:'revoke-pending',plaintext:'removed',nativeDeletion:'unverified'};
+  const withErased={withGate:(work:(gate:NativeCustodyGate)=>Promise<unknown>,options?:{waitMs?:number})=>fixture.custody.withGate(gate=>work({...gate,
+    inventory:()=>{const snapshot=gate.inventory();return {...snapshot,operations:[...snapshot.operations,erased]};}} as NativeCustodyGate),options)} as unknown as BudgetNativeCustodyStore;
+  const waiting=new BudgetKeyReplacement(fixture.financial as never,withErased,()=>document as never,()=>retirer);
+  await expect(waiting.status()).resolves.toMatchObject({team:'old',toSwitchOff:[],cleanupPending:1});
+  await expect(waiting.moveTeam()).rejects.toThrow('not yet deleted at the gateway');
+  await expect(replacement.status()).resolves.toMatchObject({team:'old',cleanupPending:0});
+  // Once it is deleted, the team moves.
+  await expect(replacement.moveTeam()).resolves.toEqual({moved:true});
+},120_000);
+
+it('moves every key onto a new model set: switches the old ones off, moves the team, makes them again, and keeps every limit and spent amount',async()=>{
+  const fixture=await startActiveOwnerFixture(),{brain,document}=replacedModelSet();
+  const retirer=new AgentSpendingKeyRetirer(fixture.financial as never,fixture.journal,fixture.custody);
+  const replacement=new BudgetKeyReplacement(fixture.financial as never,fixture.custody,()=>document as never,()=>retirer);
+  const before=await financialRows(fixture);
+  const reader=(reviewedPolicy:BudgetNativeReviewedPolicy)=>createNativeRuntimeAuthority({custody:fixture.custody,journal:fixture.journal,pool:fixture.financial as never,reviewedPolicy,
+    designatedOwnerId:fixture.owner,gatewayOrigin:nativeTestTarget.origin,endpointHash:nativeTestTarget.hash}).current({agent:fixture.ownerAgent,incarnation:fixture.incarnation,purposeAlias:'lares-brain'});
+  // Under the new model set the old key can no longer spend: the agent is held until its key is made again.
+  await expect(reader(brain)).resolves.toMatchObject({state:'held'});
+  await expect(replacement.status()).resolves.toEqual({capabilityHash:brain.pricing.capabilityHash,policyDigest:budgetPolicyDocumentDigest(document as never),team:'old',refusal:null,
+    toSwitchOff:[{agent:fixture.ownerAgent,incarnation:fixture.incarnation,memberId:fixture.owner,aliases:['lares-brain']}],capacityRefusal:null,callsUnderWay:0,cleanupPending:0,unsettled:0,toIssue:[],toActivate:[]});
+  // The team cannot move while a key is still on.
+  await expect(replacement.moveTeam()).rejects.toThrow('Some spending keys are still on');
+  // Nothing is switched off or moved under any file but the one confirmed.
+  await expect(replacement.retire(fixture.ownerAgent,'0'.repeat(64))).rejects.toThrow('changed after it was checked, so nothing was switched off');
+  await expect(replacement.moveTeam('0'.repeat(64))).rejects.toThrow('changed after it was checked, so the team was not moved');
+  expect((await fixture.financial.query("SELECT count(*)::int AS n FROM budget_gateway_bindings WHERE state='active'")).rows[0]).toEqual({n:1});
+
+  await expect(replacement.retire(fixture.ownerAgent)).resolves.toEqual({revoked:1,gateway:{status:'blocked',remaining:1}});
+  await expect(replacement.status()).resolves.toMatchObject({team:'old',toSwitchOff:[],cleanupPending:1,toIssue:[]});
+  await expect(replacement.moveTeam()).rejects.toThrow('not yet deleted at the gateway');
+  await expect(confirmDeletedAtGateway(fixture)).resolves.toBe(1);
+  await expect(replacement.moveTeam()).resolves.toEqual({moved:true});
+  await expect(replacement.moveTeam()).resolves.toEqual({moved:false});
+  await expect(replacement.status()).resolves.toMatchObject({team:'current',cleanupPending:0,
+    toIssue:[{agent:fixture.ownerAgent,incarnation:fixture.incarnation,memberId:fixture.owner,aliases:['lares-brain']}]});
+  // A run interrupted here, with the reviewed prices of the unchanged job edited before it resumes, is still refused.
+  const edited=replacedModelSet({brainInput:'1.5'});
+  await expect(new BudgetKeyReplacement(fixture.financial as never,fixture.custody,()=>edited.document as never,()=>retirer).status())
+    .resolves.toMatchObject({team:'current',refusal:expect.stringContaining('prices of lares-brain')});
+
+  // Made again under the reviewed policy, joining the account the old key opened: a new binding beside the switched-off one.
+  const next=id(),provisioner=new BudgetNativeProvisioner(fixture.financial,fixture.journal,fixture.custody,fixture.fake.native,nativeTestTarget,brain,{designatedOwnerId:fixture.owner});
+  await expect(provisioner.provision({bindingId:next,credentialGeneration:'0',memberId:fixture.owner,agent:fixture.ownerAgent,incarnation:fixture.incarnation,purposeAlias:'lares-brain'}))
+    .resolves.toEqual({state:'bound-closed',bindingId:next,credentialGeneration:'0'});
+  await expect(replacement.status()).resolves.toMatchObject({toIssue:[],toActivate:[{bindingId:next,credentialGeneration:'0',agent:fixture.ownerAgent,alias:'lares-brain'}]});
+  // A key already made under the reviewed policy pins its prices until the change is finished.
+  await expect(new BudgetKeyReplacement(fixture.financial as never,fixture.custody,()=>replacedModelSet({utilityInput:'9',brainInput:'1'}).document as never,()=>retirer).status())
+    .resolves.toMatchObject({refusal:null});
+  await expect(new BudgetKeyReplacement(fixture.financial as never,fixture.custody,()=>edited.document as never,()=>retirer).status())
+    .resolves.toMatchObject({refusal:expect.stringContaining('changed after some keys were made')});
+  await expect(new BudgetNativeActivator(fixture.financial,fixture.journal,fixture.custody,fixture.fake.native,{designatedOwnerId:fixture.owner}).activate({bindingId:next,credentialGeneration:'0'}))
+    .resolves.toEqual({state:'active',bindingId:next,credentialGeneration:'0'});
+  await expect(replacement.status()).resolves.toMatchObject({team:'current',toSwitchOff:[],toIssue:[],toActivate:[],cleanupPending:0,unsettled:0});
+  await expect(reader(brain)).resolves.toEqual({state:'active'});
+  await expect(reader(policy)).resolves.toMatchObject({state:'held'});
+  // An edit after the last key is switched on is still refused: every key made must match the reviewed policy.
+  await expect(new BudgetKeyReplacement(fixture.financial as never,fixture.custody,()=>edited.document as never,()=>retirer).status())
+    .resolves.toMatchObject({refusal:expect.stringContaining('changed after some keys were made')});
+  // The same account and month: every account and window value is exactly as it was, so the limits and what was spent carry over.
+  expect(await financialRows(fixture)).toEqual(before);
+  expect((await fixture.financial.query('SELECT state,profile_hash FROM budget_gateway_bindings WHERE agent=$1 ORDER BY state',[fixture.ownerAgent])).rows)
+    .toEqual([{state:'active',profile_hash:brain.pricing.capabilityHash},{state:'revoked',profile_hash:policy.pricing.capabilityHash}]);
+  // Still one key per agent and model name on the reviewed model set.
+  await expect(provisioner.provision({bindingId:id(),credentialGeneration:'0',memberId:fixture.owner,agent:fixture.ownerAgent,incarnation:fixture.incarnation,purposeAlias:'lares-brain'}))
+    .rejects.toThrow(PROVISION_REFUSED);
+  await expect(replacement.retire(fixture.ownerAgent)).resolves.toMatchObject({revoked:0});
+  await verifyFinancialContinuity(fixture.journal,fixture.financial as never);
+},120_000);
+
+/** A whole model set: the main model, a job with a model of its own if any, and the main job's input price. */
+function modelSet(model:string,purposeModels:Record<string,string>|undefined,brainInput:string):{brain:BudgetNativeReviewedPolicy;document:{endpointHash:string;policies:BudgetNativeReviewedPolicy[]}}{
+  const capability={...policy.capability,model,...(purposeModels?{purposeModels}:{})},capabilityHash=gatewayHash(gatewayCanonical(capability));
+  const pricing={...policy.pricing,capabilityHash,usdPerMillionTokens:{...policy.pricing.usdPerMillionTokens,input:brainInput}};
+  const brain:BudgetNativeReviewedPolicy={...policy,capability,pricing,maximumLiability:gatewayMaximumLiability(pricing as never)};
+  return {brain,document:{endpointHash:nativeTestTarget.hash,policies:[brain]}};
+}
+/** Runs one whole replacement for the fixture's owner agent onto `next`. */
+async function replaceOnto(fixture:OwnerFixture,next:ReturnType<typeof modelSet>,retirer:AgentSpendingKeyRetirer):Promise<void>{
+  const replacement=new BudgetKeyReplacement(fixture.financial as never,fixture.custody,()=>next.document as never,()=>retirer);
+  await expect(replacement.retire(fixture.ownerAgent)).resolves.toMatchObject({revoked:1});
+  await confirmDeletedAtGateway(fixture);
+  await expect(replacement.moveTeam()).resolves.toEqual({moved:true});
+  const binding=id();
+  await new BudgetNativeProvisioner(fixture.financial,fixture.journal,fixture.custody,fixture.fake.native,nativeTestTarget,next.brain,{designatedOwnerId:fixture.owner})
+    .provision({bindingId:binding,credentialGeneration:'0',memberId:fixture.owner,agent:fixture.ownerAgent,incarnation:fixture.incarnation,purposeAlias:'lares-brain'});
+  await new BudgetNativeActivator(fixture.financial,fixture.journal,fixture.custody,fixture.fake.native,{designatedOwnerId:fixture.owner}).activate({bindingId:binding,credentialGeneration:'0'});
+}
+
+it('goes back to a model set used before: the keys switched off the first time do not block the new ones',async()=>{
+  const fixture=await startActiveOwnerFixture(),retirer=new AgentSpendingKeyRetirer(fixture.financial as never,fixture.journal,fixture.custody);
+  const before=await financialRows(fixture);
+  await replaceOnto(fixture,modelSet('synthetic-model-b',undefined,'4'),retirer);
+  const back=modelSet(policy.capability.model,undefined,policy.pricing.usdPerMillionTokens.input);
+  expect(back.brain.pricing.capabilityHash).toBe(policy.pricing.capabilityHash);
+  await replaceOnto(fixture,back,retirer);
+  await expect(new BudgetKeyReplacement(fixture.financial as never,fixture.custody,()=>back.document as never,()=>retirer).status())
+    .resolves.toMatchObject({team:'current',refusal:null,toSwitchOff:[],toIssue:[],toActivate:[],cleanupPending:0,unsettled:0});
+  await expect(runtimeState(fixture,fixture.ownerAgent)).resolves.toEqual({state:'active'});
+  expect((await fixture.financial.query("SELECT count(*)::int AS n FROM budget_gateway_bindings WHERE agent=$1 AND state='active'",[fixture.ownerAgent])).rows[0]).toEqual({n:1});
+  expect(await financialRows(fixture)).toEqual(before);
+  await verifyFinancialContinuity(fixture.journal,fixture.financial as never);
+},120_000);
+
+it('compares with the newest record of a model set used before, before anything is switched off',async()=>{
+  const fixture=await startActiveOwnerFixture(),retirer=new AgentSpendingKeyRetirer(fixture.financial as never,fixture.journal,fixture.custody);
+  await replaceOnto(fixture,modelSet('synthetic-model-b',undefined,'4'),retirer);
+  // Back to the first model set, with a new price for the main job (allowed: its model changed again).
+  await replaceOnto(fixture,modelSet(policy.capability.model,undefined,'2'),retirer);
+  // Then only the utility job moves. Putting the main job back to its very first price (1) is a change from the 2 it has now.
+  const next=modelSet(policy.capability.model,{'lares-utility':'synthetic-model-two'},'1');
+  const replacement=new BudgetKeyReplacement(fixture.financial as never,fixture.custody,()=>next.document as never,()=>retirer);
+  await expect(replacement.status()).resolves.toMatchObject({team:'old',refusal:expect.stringContaining('prices of lares-brain')});
+  await expect(replacement.retire(fixture.ownerAgent)).rejects.toThrow('prices of lares-brain');
+  expect((await fixture.financial.query("SELECT count(*)::int AS n FROM budget_gateway_bindings WHERE agent=$1 AND state='active'",[fixture.ownerAgent])).rows[0]).toEqual({n:1});
+},120_000);
+
+it('compares with the prices last in use when a change was cut off after the move and replaced by another',async()=>{
+  const fixture=await startActiveOwnerFixture(),retirer=new AgentSpendingKeyRetirer(fixture.financial as never,fixture.journal,fixture.custody);
+  // A to B (only the utility job moves): cut off after the team moved, before any key was made under B.
+  const b=modelSet(policy.capability.model,{'lares-utility':'synthetic-model-two'},policy.pricing.usdPerMillionTokens.input);
+  const first=new BudgetKeyReplacement(fixture.financial as never,fixture.custody,()=>b.document as never,()=>retirer);
+  await expect(first.retire(fixture.ownerAgent)).resolves.toMatchObject({revoked:1});
+  await confirmDeletedAtGateway(fixture);
+  await expect(first.moveTeam()).resolves.toEqual({moved:true});
+  // Then C (the gate job moves too) with a new price for the main job, whose model never changed.
+  const c=modelSet(policy.capability.model,{'lares-utility':'synthetic-model-two','lares-gate':'synthetic-model-three'},'9');
+  const next=new BudgetKeyReplacement(fixture.financial as never,fixture.custody,()=>c.document as never,()=>retirer);
+  await expect(next.status()).resolves.toMatchObject({team:'old',refusal:expect.stringContaining('prices of lares-brain')});
+  await expect(next.moveTeam()).rejects.toThrow('prices of lares-brain');
+  // The same change at the main job's own price is accepted.
+  const same=modelSet(policy.capability.model,{'lares-utility':'synthetic-model-two','lares-gate':'synthetic-model-three'},policy.pricing.usdPerMillionTokens.input);
+  await expect(new BudgetKeyReplacement(fixture.financial as never,fixture.custody,()=>same.document as never,()=>retirer).status()).resolves.toMatchObject({refusal:null});
+},120_000);
+
+it('resumes a replacement key that was only recorded when the keeper stopped, and makes keys only under the pinned policy',async()=>{
+  const fixture=await startActiveOwnerFixture(),retirer=new AgentSpendingKeyRetirer(fixture.financial as never,fixture.journal,fixture.custody);
+  const next=modelSet('synthetic-model-b',undefined,'4');
+  const replacement=new BudgetKeyReplacement(fixture.financial as never,fixture.custody,()=>next.document as never,()=>retirer);
+  await replacement.retire(fixture.ownerAgent);await confirmDeletedAtGateway(fixture);await replacement.moveTeam();
+  // The keeper stopped right after recording the new key, before making it at the gateway.
+  const binding=id();
+  await fixture.custody.withGate(async gate=>{
+    const team=gate.inventory().teams[0]!,user=gate.inventory().users.find(row=>row.kind==='user')!;
+    gate.prepareOperation({bindingId:binding,credentialGeneration:'0',userOwnershipId:user.ownershipId,
+      association:{agent:fixture.ownerAgent,incarnation:fixture.incarnation,definitionHash:'c'.repeat(64),purposeAlias:'lares-brain'},reviewedPolicy:next.brain},`sk-${'r'.repeat(43)}`);
+    expect(team.capabilityHash).toBe(next.brain.pricing.capabilityHash);
+  });
+  await expect(replacement.status()).resolves.toMatchObject({unsettled:0,refusal:null,toIssue:[expect.objectContaining({aliases:['lares-brain']})]});
+  // The pinned digest is the reviewed file's; any other file is refused before anything is made.
+  const digest=(await replacement.status()).policyDigest;
+  expect(digest).toBe(budgetPolicyDocumentDigest(next.document as never));
+  expect(()=>assertPinnedPolicy(modelSet('synthetic-model-b',undefined,'5').document as never,digest)).toThrow('changed after it was checked');
+  expect(()=>assertPinnedPolicy(next.document as never,digest)).not.toThrow();
+  expect(()=>assertPinnedPolicy(next.document as never,undefined)).not.toThrow();
+},120_000);
+
+it('makes the key again when a change cut off after switching off is put back to the same model set',async()=>{
+  const fixture=await startActiveOwnerFixture(),retirer=new AgentSpendingKeyRetirer(fixture.financial as never,fixture.journal,fixture.custody);
+  const b=modelSet('synthetic-model-b',undefined,'4');
+  await new BudgetKeyReplacement(fixture.financial as never,fixture.custody,()=>b.document as never,()=>retirer).retire(fixture.ownerAgent);
+  await confirmDeletedAtGateway(fixture);
+  // Cut off here (the team never moved), then the policy is put back as it was.
+  const back={endpointHash:nativeTestTarget.hash,policies:[policy]};
+  const replacement=new BudgetKeyReplacement(fixture.financial as never,fixture.custody,()=>back as never,()=>retirer);
+  await expect(replacement.status()).resolves.toMatchObject({team:'current',refusal:null,toSwitchOff:[],
+    toIssue:[{agent:fixture.ownerAgent,incarnation:fixture.incarnation,memberId:fixture.owner,aliases:['lares-brain']}]});
+  const binding=id();
+  await ownerProvisioner(fixture).provision(mainRequest(fixture,binding,fixture.ownerAgent));
+  // Cut off again before it is switched on: the next run still knows to switch it on.
+  await expect(replacement.status()).resolves.toMatchObject({toIssue:[],unsettled:0,
+    toActivate:[{bindingId:binding,credentialGeneration:'0',agent:fixture.ownerAgent,alias:'lares-brain'}]});
+  await ownerActivator(fixture).activate({bindingId:binding,credentialGeneration:'0'});
+  await expect(replacement.status()).resolves.toMatchObject({toIssue:[],toActivate:[],unsettled:0});
+  await expect(runtimeState(fixture,fixture.ownerAgent)).resolves.toEqual({state:'active'});
+  await verifyFinancialContinuity(fixture.journal,fixture.financial as never);
+},120_000);
+
+it('counts only live calls as under way: a prepared call past its expiry does not hold the change',async()=>{
+  const fixture=await startActiveOwnerFixture(),retirer=new AgentSpendingKeyRetirer(fixture.financial as never,fixture.journal,fixture.custody);
+  const b=modelSet('synthetic-model-b',undefined,'4');
+  const replacement=new BudgetKeyReplacement(fixture.financial as never,fixture.custody,()=>b.document as never,()=>retirer);
+  const accounts=(await fixture.operator.query("SELECT a.id,a.installation_account_id,a.active_window_id AS member_window,i.active_window_id AS installation_window FROM budget_accounts a JOIN budget_accounts i ON i.id=a.installation_account_id WHERE a.id=$1",[fixture.ownerAccountId])).rows[0];
+  const attempt=async(expired:boolean)=>{
+    const client=await fixture.operator.connect();
+    try{
+      await client.query("SET session_replication_role=replica");
+      await client.query(`INSERT INTO budget_attempts(id,ticket_hash,installation_account_id,member_account_id,binding_id,live_member_id,installation_window_id,member_window_id,endpoint_hash,
+          credential_generation,installation_policy_generation,member_policy_generation,endpoint_generation,recovery_epoch,request_hash,authority_hash,profile_hash,reserved_amount,
+          installation_cap_snapshot,member_cap_snapshot,created_at,expires_at,state)
+        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,0,0,0,1,'epoch',$10,$10,$11,0.01,100,45,clock_timestamp()-interval '${expired?'1 hour':'0 seconds'}',clock_timestamp()-interval '${expired?'1 hour':'0 seconds'}'+interval '20 seconds','prepared')`,
+        [id(),randomBytes(32).toString('hex'),accounts.installation_account_id,accounts.id,fixture.ownerBinding,fixture.owner,accounts.installation_window,accounts.member_window,nativeTestTarget.hash,
+          'e'.repeat(64),policy.pricing.capabilityHash]);
+    }finally{await client.query("SET session_replication_role=DEFAULT");client.release();}
+  };
+  await attempt(true);
+  await expect(replacement.status()).resolves.toMatchObject({callsUnderWay:0});
+  await attempt(false);
+  await expect(replacement.status()).resolves.toMatchObject({callsUnderWay:1});
+  const cleanup=await fixture.operator.connect();
+  try{await cleanup.query("SET session_replication_role=replica");await cleanup.query('DELETE FROM budget_attempts');}
+  finally{await cleanup.query("SET session_replication_role=DEFAULT");cleanup.release();}
+},120_000);
+
+it('checks for calls under way under the same locks that switch the keys off, and leaves the key store open',async()=>{
+  const fixture=await startActiveOwnerFixture(),retirer=new AgentSpendingKeyRetirer(fixture.financial as never,fixture.journal,fixture.custody);
+  const accounts=(await fixture.operator.query("SELECT a.id,a.installation_account_id,a.active_window_id AS member_window,i.active_window_id AS installation_window FROM budget_accounts a JOIN budget_accounts i ON i.id=a.installation_account_id WHERE a.id=$1",[fixture.ownerAccountId])).rows[0];
+  // A call admitted after any earlier check, recorded through the ledger as admission records it.
+  const attemptId=id(),installation=(await fixture.financial.query('SELECT endpoint_generation,recovery_epoch FROM budget_accounts WHERE id=$1',[accounts.installation_account_id])).rows[0];
+  await new JournalBudgetFinancialWriter(fixture.journal).run('admit',boundary=>consoleSourceTransaction(fixture.financial as unknown as SourcePool,async db=>{
+    await db.query(`INSERT INTO budget_attempts(id,ticket_hash,installation_account_id,member_account_id,binding_id,live_member_id,installation_window_id,member_window_id,endpoint_hash,
+        credential_generation,installation_policy_generation,member_policy_generation,endpoint_generation,recovery_epoch,request_hash,authority_hash,profile_hash,reserved_amount,
+        installation_cap_snapshot,member_cap_snapshot,created_at,expires_at,admitted_at,state,invocation_hash)
+      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,0,0,0,$12,$13,$10,$10,$11,0.01,100,45,clock_timestamp(),clock_timestamp()+interval '20 seconds',clock_timestamp(),'admitted',$14)`,
+      [attemptId,randomBytes(32).toString('hex'),accounts.installation_account_id,accounts.id,fixture.ownerBinding,fixture.owner,accounts.installation_window,accounts.member_window,nativeTestTarget.hash,
+        'e'.repeat(64),policy.pricing.capabilityHash,installation.endpoint_generation,installation.recovery_epoch,randomBytes(32).toString('hex')]);
+    noteBudgetFinancialChange(db,'budget_attempts',attemptId);
+  },boundary));
+  // Nothing is switched off, nothing stops, and the ledger stays continuous.
+  await expect(retirer.retire(fixture.ownerAgent,fixture.incarnation,{refuseCallsUnderWay:true})).resolves.toMatchObject({revoked:0,callsUnderWay:true});
+  expect((await fixture.financial.query("SELECT state FROM budget_gateway_bindings WHERE id=$1",[fixture.ownerBinding])).rows[0]).toEqual({state:'active'});
+  await keyStoreOpen(fixture.custody);
+  await expect(keyPhases(fixture)).resolves.toEqual([{agent:fixture.ownerAgent,phase:'active'}]);
+  await verifyFinancialContinuity(fixture.journal,fixture.financial as never);
+},120_000);
+
+it('switches off a closed key of a change that was replaced by another before its keys were switched on',async()=>{
+  const fixture=await startActiveOwnerFixture(),retirer=new AgentSpendingKeyRetirer(fixture.financial as never,fixture.journal,fixture.custody);
+  const b=modelSet('synthetic-model-b',undefined,'4');
+  const toB=new BudgetKeyReplacement(fixture.financial as never,fixture.custody,()=>b.document as never,()=>retirer);
+  await toB.retire(fixture.ownerAgent);await confirmDeletedAtGateway(fixture);await toB.moveTeam();
+  // The B key is made but not switched on when the policy moves on to C.
+  await new BudgetNativeProvisioner(fixture.financial,fixture.journal,fixture.custody,fixture.fake.native,nativeTestTarget,b.brain,{designatedOwnerId:fixture.owner})
+    .provision({bindingId:id(),credentialGeneration:'0',memberId:fixture.owner,agent:fixture.ownerAgent,incarnation:fixture.incarnation,purposeAlias:'lares-brain'});
+  const c=modelSet('synthetic-model-c',undefined,'4');
+  const toC=new BudgetKeyReplacement(fixture.financial as never,fixture.custody,()=>c.document as never,()=>retirer);
+  await expect(toC.status()).resolves.toMatchObject({unsettled:0,refusal:null,toSwitchOff:[expect.objectContaining({agent:fixture.ownerAgent,aliases:['lares-brain']})]});
+  await expect(toC.retire(fixture.ownerAgent)).resolves.toMatchObject({revoked:1});
+},120_000);
+
+it('compares with every price still in use for a model name, when keys of one model set carry different prices',async()=>{
+  const fixture=await startActiveOwnerFixture(),second='neutral-native-owner-priced';
+  await seedAgent(fixture.operator,second,fixture.incarnation,fixture.owner,fixture.org);
+  // A price-only edit of the policy (same models, so the same fingerprint) before the second agent's key was made.
+  const edited={...policy,pricing:{...policy.pricing,usdPerMillionTokens:{...policy.pricing.usdPerMillionTokens,input:'1.5'}}};
+  const priced:BudgetNativeReviewedPolicy={...edited,maximumLiability:gatewayMaximumLiability(edited.pricing as never)};
+  const binding=id();
+  await new BudgetNativeProvisioner(fixture.financial,fixture.journal,fixture.custody,fixture.fake.native,nativeTestTarget,priced,{designatedOwnerId:fixture.owner})
+    .provision(mainRequest(fixture,binding,second));
+  await ownerActivator(fixture).activate({bindingId:binding,credentialGeneration:'0'});
+  const retirer=new AgentSpendingKeyRetirer(fixture.financial as never,fixture.journal,fixture.custody);
+  // Only the utility job moves. Whichever of the two prices the main job keeps, the other agent's key would change price.
+  for(const input of ['1','1.5']){
+    const next=modelSet(policy.capability.model,{'lares-utility':'synthetic-model-two'},input);
+    const replacement=new BudgetKeyReplacement(fixture.financial as never,fixture.custody,()=>next.document as never,()=>retirer);
+    await expect(replacement.status()).resolves.toMatchObject({team:'old',refusal:expect.stringContaining('prices of lares-brain')});
+    await expect(replacement.retire(fixture.ownerAgent)).rejects.toThrow('prices of lares-brain');
+  }
+},120_000);
+
+it('lets a change replace a key that was only recorded under the change before it, and makes the key again',async()=>{
+  const fixture=await startActiveOwnerFixture(),retirer=new AgentSpendingKeyRetirer(fixture.financial as never,fixture.journal,fixture.custody);
+  const b=modelSet('synthetic-model-b',undefined,'4');
+  const toB=new BudgetKeyReplacement(fixture.financial as never,fixture.custody,()=>b.document as never,()=>retirer);
+  await toB.retire(fixture.ownerAgent);await confirmDeletedAtGateway(fixture);await toB.moveTeam();
+  // The keeper stopped right after recording the B key, before making it.
+  await fixture.custody.withGate(async gate=>{
+    const user=gate.inventory().users.find(row=>row.kind==='user')!;
+    gate.prepareOperation({bindingId:id(),credentialGeneration:'0',userOwnershipId:user.ownershipId,
+      association:{agent:fixture.ownerAgent,incarnation:fixture.incarnation,definitionHash:'c'.repeat(64),purposeAlias:'lares-brain'},reviewedPolicy:b.brain},`sk-${'p'.repeat(43)}`);
+  });
+  // Then the policy moves on to C: the recorded B key holds nothing up.
+  const c=modelSet('synthetic-model-c',undefined,'4');
+  const toC=new BudgetKeyReplacement(fixture.financial as never,fixture.custody,()=>c.document as never,()=>retirer);
+  await expect(toC.status()).resolves.toMatchObject({team:'old',unsettled:0,refusal:null,toSwitchOff:[]});
+  await expect(toC.moveTeam()).resolves.toEqual({moved:true});
+  const binding=id();
+  await new BudgetNativeProvisioner(fixture.financial,fixture.journal,fixture.custody,fixture.fake.native,nativeTestTarget,c.brain,{designatedOwnerId:fixture.owner})
+    .provision({bindingId:binding,credentialGeneration:'0',memberId:fixture.owner,agent:fixture.ownerAgent,incarnation:fixture.incarnation,purposeAlias:'lares-brain'});
+  await ownerActivator(fixture).activate({bindingId:binding,credentialGeneration:'0'});
+  await expect(toC.status()).resolves.toMatchObject({team:'current',toIssue:[],toActivate:[],unsettled:0});
+  await keyStoreOpen(fixture.custody);
+  await verifyFinancialContinuity(fixture.journal,fixture.financial as never);
+},120_000);
+
+it('reports a key already recorded on the reviewed model set, so it is made with its own id and never twice',async()=>{
+  const fixture=await startActiveOwnerFixture(),retirer=new AgentSpendingKeyRetirer(fixture.financial as never,fixture.journal,fixture.custody);
+  const b=modelSet('synthetic-model-b',undefined,'4');
+  const toB=new BudgetKeyReplacement(fixture.financial as never,fixture.custody,()=>b.document as never,()=>retirer);
+  await toB.retire(fixture.ownerAgent);await confirmDeletedAtGateway(fixture);await toB.moveTeam();
+  // An earlier run recorded the B key with the agent's current definition, then stopped before making it.
+  const binding=id(),definitionHash=(await fixture.operator.query('SELECT hash FROM agent_definitions WHERE name=$1',[fixture.ownerAgent])).rows[0].hash;
+  await fixture.custody.withGate(async gate=>{
+    const user=gate.inventory().users.find(row=>row.kind==='user')!;
+    gate.prepareOperation({bindingId:binding,credentialGeneration:'0',userOwnershipId:user.ownershipId,
+      association:{agent:fixture.ownerAgent,incarnation:fixture.incarnation,definitionHash,purposeAlias:'lares-brain'},reviewedPolicy:b.brain},`sk-${'q'.repeat(43)}`);
+  });
+  await expect(toB.status()).resolves.toMatchObject({unsettled:0,
+    toIssue:[{agent:fixture.ownerAgent,aliases:['lares-brain'],recorded:{'lares-brain':{bindingId:binding,credentialGeneration:'0'}}}]});
+  // Made with that id, it is the one key, and the agent runs.
+  await new BudgetNativeProvisioner(fixture.financial,fixture.journal,fixture.custody,fixture.fake.native,nativeTestTarget,b.brain,{designatedOwnerId:fixture.owner})
+    .provision({bindingId:binding,credentialGeneration:'0',memberId:fixture.owner,agent:fixture.ownerAgent,incarnation:fixture.incarnation,purposeAlias:'lares-brain'});
+  await ownerActivator(fixture).activate({bindingId:binding,credentialGeneration:'0'});
+  const state=await createNativeRuntimeAuthority({custody:fixture.custody,journal:fixture.journal,pool:fixture.financial as never,reviewedPolicy:b.brain,
+    designatedOwnerId:fixture.owner,gatewayOrigin:nativeTestTarget.origin,endpointHash:nativeTestTarget.hash}).current({agent:fixture.ownerAgent,incarnation:fixture.incarnation,purposeAlias:'lares-brain'});
+  expect(state).toEqual({state:'active'});
+},120_000);
+
+it('reports only the person\'s own recorded key, never another person\'s for the same agent and model name',async()=>{
+  const fixture=await startActiveOwnerFixture(),retirer=new AgentSpendingKeyRetirer(fixture.financial as never,fixture.journal,fixture.custody);
+  const b=modelSet('synthetic-model-b',undefined,'4');
+  const toB=new BudgetKeyReplacement(fixture.financial as never,fixture.custody,()=>b.document as never,()=>retirer);
+  await toB.retire(fixture.ownerAgent);await confirmDeletedAtGateway(fixture);await toB.moveTeam();
+  const definitionHash=(await fixture.operator.query('SELECT hash FROM agent_definitions WHERE name=$1',[fixture.ownerAgent])).rows[0].hash;
+  const association={agent:fixture.ownerAgent,incarnation:fixture.incarnation,definitionHash,purposeAlias:'lares-brain'};
+  // Another person's key for the same agent and model name was recorded first.
+  const foreign=id(),own=id();let ownerUser='';
+  await fixture.custody.withGate(async gate=>{
+    const team=gate.inventory().teams.find(row=>row.kind==='team')!;
+    ownerUser=gate.inventory().users.find(row=>row.kind==='user')!.ownershipId;
+    const other=gate.reserveUser(id(),team.ownershipId,b.brain);
+    gate.prepareOperation({bindingId:foreign,credentialGeneration:'0',userOwnershipId:other.ownershipId,association,reviewedPolicy:b.brain},`sk-${'r'.repeat(43)}`);
+  });
+  const first=await toB.status();
+  expect(first.toIssue).toMatchObject([{agent:fixture.ownerAgent,aliases:['lares-brain']}]);
+  expect(first.toIssue[0]!.recorded).toBeUndefined();
+  // The owner's own record is the one reported.
+  await fixture.custody.withGate(async gate=>{
+    gate.prepareOperation({bindingId:own,credentialGeneration:'0',userOwnershipId:ownerUser,association,reviewedPolicy:b.brain},`sk-${'q'.repeat(43)}`);
+  });
+  await expect(toB.status()).resolves.toMatchObject({toIssue:[{agent:fixture.ownerAgent,recorded:{'lares-brain':{bindingId:own,credentialGeneration:'0'}}}]});
+},120_000);
+
+it('leaves behind a key only recorded on the reviewed model set under other prices, and makes a new one',async()=>{
+  const fixture=await startActiveOwnerFixture(),retirer=new AgentSpendingKeyRetirer(fixture.financial as never,fixture.journal,fixture.custody);
+  const b=modelSet('synthetic-model-b',undefined,'4');
+  const toB=new BudgetKeyReplacement(fixture.financial as never,fixture.custody,()=>b.document as never,()=>retirer);
+  await toB.retire(fixture.ownerAgent);await confirmDeletedAtGateway(fixture);await toB.moveTeam();
+  // An earlier run on the same model set recorded keys under other prices (prices are not in the fingerprint), then stopped before
+  // making them: one for this model name and one for another.
+  const stale=id(),definitionHash=(await fixture.operator.query('SELECT hash FROM agent_definitions WHERE name=$1',[fixture.ownerAgent])).rows[0].hash;
+  const atOtherPrice=modelSet('synthetic-model-b',undefined,'5').brain;
+  await fixture.custody.withGate(async gate=>{
+    const user=gate.inventory().users.find(row=>row.kind==='user')!;
+    const association=(purposeAlias:string)=>({agent:fixture.ownerAgent,incarnation:fixture.incarnation,definitionHash,purposeAlias});
+    gate.prepareOperation({bindingId:stale,credentialGeneration:'0',userOwnershipId:user.ownershipId,association:association('lares-brain'),reviewedPolicy:atOtherPrice},`sk-${'q'.repeat(43)}`);
+    gate.prepareOperation({bindingId:id(),credentialGeneration:'0',userOwnershipId:user.ownershipId,association:association('lares-utility'),
+      reviewedPolicy:{...atOtherPrice,key:{...atOtherPrice.key,models:['lares-utility']}}},`sk-${'r'.repeat(43)}`);
+  });
+  const status=await toB.status();
+  expect(status).toMatchObject({refusal:null,unsettled:0,toIssue:[{agent:fixture.ownerAgent,aliases:['lares-brain']}]});
+  expect(status.toIssue[0]!.recorded).toBeUndefined();
+  // A new key is made under the reviewed policy beside the records left behind, and it is the one the agent spends with.
+  const binding=id();
+  await new BudgetNativeProvisioner(fixture.financial,fixture.journal,fixture.custody,fixture.fake.native,nativeTestTarget,b.brain,{designatedOwnerId:fixture.owner})
+    .provision({bindingId:binding,credentialGeneration:'0',memberId:fixture.owner,agent:fixture.ownerAgent,incarnation:fixture.incarnation,purposeAlias:'lares-brain'});
+  await ownerActivator(fixture).activate({bindingId:binding,credentialGeneration:'0'});
+  const state=await createNativeRuntimeAuthority({custody:fixture.custody,journal:fixture.journal,pool:fixture.financial as never,reviewedPolicy:b.brain,
+    designatedOwnerId:fixture.owner,gatewayOrigin:nativeTestTarget.origin,endpointHash:nativeTestTarget.hash}).current({agent:fixture.ownerAgent,incarnation:fixture.incarnation,purposeAlias:'lares-brain'});
+  expect(state).toEqual({state:'active'});
+  await expect(toB.status()).resolves.toMatchObject({refusal:null,unsettled:0,toIssue:[],toActivate:[]});
+},120_000);
+
+it('on a second model change, compares prices with the model set just replaced, not an older one',async()=>{
+  const fixture=await startActiveOwnerFixture(),retirer=new AgentSpendingKeyRetirer(fixture.financial as never,fixture.journal,fixture.custody);
+  // First change: the main model itself changes, so its price may change too (1 to 4).
+  const second=modelSet('synthetic-model-b',undefined,'4');
+  await replaceOnto(fixture,second,retirer);
+  // Second change: only the utility job moves; the main model stays as it was after the first change.
+  const third=modelSet('synthetic-model-b',{'lares-utility':'synthetic-model-two'},'4');
+  const replacement=new BudgetKeyReplacement(fixture.financial as never,fixture.custody,()=>third.document as never,()=>retirer);
+  await expect(replacement.retire(fixture.ownerAgent)).resolves.toMatchObject({revoked:1});
+  await confirmDeletedAtGateway(fixture);
+  await expect(replacement.moveTeam()).resolves.toEqual({moved:true});
+  await expect(replacement.status()).resolves.toMatchObject({team:'current',refusal:null,toIssue:[expect.objectContaining({aliases:['lares-brain']})]});
+  // Editing the main job's price now, before its key is made again, is refused: it is compared with the set just replaced.
+  const edited=modelSet('synthetic-model-b',{'lares-utility':'synthetic-model-two'},'5');
+  await expect(new BudgetKeyReplacement(fixture.financial as never,fixture.custody,()=>edited.document as never,()=>retirer).status())
+    .resolves.toMatchObject({refusal:expect.stringContaining('prices of lares-brain')});
+  await verifyFinancialContinuity(fixture.journal,fixture.financial as never);
+},120_000);
+
+it('going back to the model set an agent still waiting for its key last used, keeps that agent\'s prices',async()=>{
+  const fixture=await startActiveOwnerFixture(),retirer=new AgentSpendingKeyRetirer(fixture.financial as never,fixture.journal,fixture.custody);
+  // A change to B switches the agent's key off and moves the team, then stops before the agent's new key is made.
+  const b=modelSet('synthetic-model-b',undefined,'4');
+  const toB=new BudgetKeyReplacement(fixture.financial as never,fixture.custody,()=>b.document as never,()=>retirer);
+  await toB.retire(fixture.ownerAgent);await confirmDeletedAtGateway(fixture);await toB.moveTeam();
+  // The policy goes back to the set the agent last used. For that agent the main job's route did not change, so a new price
+  // for it is refused, even though compared with B the route changed.
+  const back=(input:string)=>new BudgetKeyReplacement(fixture.financial as never,fixture.custody,
+    ()=>modelSet(policy.capability.model,undefined,input).document as never,()=>retirer).status();
+  await expect(back('9')).resolves.toMatchObject({team:'old',refusal:expect.stringContaining('prices of lares-brain')});
+  await expect(back(policy.pricing.usdPerMillionTokens.input)).resolves.toMatchObject({team:'old',refusal:null});
+},120_000);
+
+it('keeps each person\'s own last-used prices when two people hold keys for the same agent and model name',async()=>{
+  const fixture=await startActiveOwnerFixture(),retirer=new AgentSpendingKeyRetirer(fixture.financial as never,fixture.journal,fixture.custody);
+  // A second person also uses the owner's agent and holds their own main key for it.
+  const later=await addLaterAccount(fixture,'neutral-native-shared-unused');
+  await grantLaterAgentUse(fixture,{member:later.member,agent:fixture.ownerAgent});
+  const laterA=id();
+  await fixture.provisioner.provision(extraRequest(fixture,laterA,'lares-brain',later.member));
+  await extraActivator(fixture).activate({bindingId:laterA,credentialGeneration:'0'});
+  // A change to B switches both keys off; only the second person's is made again before it stops.
+  const b=modelSet('synthetic-model-b',undefined,'4'),c=modelSet('synthetic-model-c',undefined,'5');
+  const toB=new BudgetKeyReplacement(fixture.financial as never,fixture.custody,()=>b.document as never,()=>retirer);
+  await toB.retire(fixture.ownerAgent);await confirmDeletedAtGateway(fixture);await toB.moveTeam();
+  const laterB=id();
+  await new BudgetNativeProvisioner(fixture.financial,fixture.journal,fixture.custody,fixture.fake.native,nativeTestTarget,b.brain,{designatedOwnerId:fixture.owner})
+    .provision(extraRequest(fixture,laterB,'lares-brain',later.member));
+  await new BudgetNativeActivator(fixture.financial,fixture.journal,fixture.custody,fixture.fake.native,{designatedOwnerId:fixture.owner}).activate({bindingId:laterB,credentialGeneration:'0'});
+  // A change to C switches that key off too, so its B prices are the newest switched off for this agent and model name.
+  const toC=new BudgetKeyReplacement(fixture.financial as never,fixture.custody,()=>c.document as never,()=>retirer);
+  await toC.retire(fixture.ownerAgent);await confirmDeletedAtGateway(fixture);await toC.moveTeam();
+  // Back to A, the set the owner's key still waits on: for the owner the main job did not change, so a new price is refused.
+  const back=(input:string)=>new BudgetKeyReplacement(fixture.financial as never,fixture.custody,
+    ()=>modelSet(policy.capability.model,undefined,input).document as never,()=>retirer).status();
+  await expect(back('9')).resolves.toMatchObject({refusal:expect.stringContaining('prices of lares-brain')});
+},180_000);
+
+it('refuses, changing nothing, a model change that also moves a limit or the price of a job whose model stayed',async()=>{
+  const fixture=await startActiveOwnerFixture();
+  const retirer=new AgentSpendingKeyRetirer(fixture.financial as never,fixture.journal,fixture.custody);
+  for(const [change,words] of [[{personLimit:'40'},'per-person limit'],[{brainInput:'1.5'},'prices of lares-brain']] as const){
+    const {document}=replacedModelSet(change);
+    const replacement=new BudgetKeyReplacement(fixture.financial as never,fixture.custody,()=>document as never,()=>retirer);
+    const status=await replacement.status();expect(status.refusal).toContain(words);
+    const snapshot=readFileSync(join(fixture.root,'native','snapshot.json'),'utf8'),journal=journalRecords(fixture.root);
+    await expect(replacement.retire(fixture.ownerAgent)).rejects.toThrow(words);
+    await expect(replacement.moveTeam()).rejects.toThrow(words);
+    expect(readFileSync(join(fixture.root,'native','snapshot.json'),'utf8')).toBe(snapshot);
+    expect(journalRecords(fixture.root)).toBe(journal);
+    expect((await fixture.financial.query("SELECT count(*)::int AS n FROM budget_gateway_bindings WHERE state='active'")).rows[0]).toEqual({n:1});
+  }
+  // A changed price for the job whose model changed is fine.
+  const {document}=replacedModelSet({utilityInput:'9'});
+  await expect(new BudgetKeyReplacement(fixture.financial as never,fixture.custody,()=>document as never,()=>retirer).status()).resolves.toMatchObject({refusal:null});
+},120_000);
+it('gives a person a key for a new agent after their only agent was deleted, on the account that agent opened',async()=>{
+  const fixture=await startActiveOwnerFixture(),second='neutral-native-owner-next',binding=id();
+  await seedAgent(fixture.operator,second,fixture.incarnation,fixture.owner,fixture.org);
+  const before=await financialRows(fixture);
+  // The only agent of this person is deleted (retired first, as deletion requires): its key is switched off, the account stays open.
+  await fixture.operator.query("UPDATE agent_definitions SET status='retired' WHERE name=$1",[fixture.ownerAgent]);
+  await expect(new AgentSpendingKeyRetirer(fixture.financial as never,fixture.journal,fixture.custody).retire(fixture.ownerAgent,fixture.incarnation))
+    .resolves.toMatchObject({revoked:1});
+  // While the old key may still be at the gateway, no new key is made, and nothing freezes.
+  await expect(ownerProvisioner(fixture).provision(mainRequest(fixture,binding,second))).rejects.toThrow();
+  await keyStoreOpen(fixture.custody);
+  await expect(confirmDeletedAtGateway(fixture)).resolves.toBe(1);
+  await expect(ownerProvisioner(fixture).provision(mainRequest(fixture,binding,second))).resolves.toEqual({state:'bound-closed',bindingId:binding,credentialGeneration:'0'});
+  await expect(ownerActivator(fixture).activate({bindingId:binding,credentialGeneration:'0'})).resolves.toEqual({state:'active',bindingId:binding,credentialGeneration:'0'});
+  await expect(runtimeState(fixture,second)).resolves.toEqual({state:'active'});
+  await expect(runtimeState(fixture,fixture.ownerAgent)).resolves.toMatchObject({state:'held'});
+  // The same account and month: nothing about the money moved.
+  expect(await financialRows(fixture)).toEqual(before);
+  await verifyFinancialContinuity(fixture.journal,fixture.financial as never);
+},120_000);
+
+
+it('checks the reviewed policy is one consistent document even when every agent was deleted',async()=>{
+  const fixture=await startActiveOwnerFixture(),retirer=new AgentSpendingKeyRetirer(fixture.financial as never,fixture.journal,fixture.custody);
+  await fixture.operator.query("UPDATE agent_definitions SET status='retired' WHERE name=$1",[fixture.ownerAgent]);
+  await expect(retirer.retire(fixture.ownerAgent,fixture.incarnation)).resolves.toMatchObject({revoked:1});
+  await expect(confirmDeletedAtGateway(fixture)).resolves.toBe(1);
+  // No key is left to keep prices for, so only the document's own checks stand between it and moving the team.
+  const {document}=replacedModelSet(),[brain,utility]=document.policies as [BudgetNativeReviewedPolicy,BudgetNativeReviewedPolicy];
+  const mixed={...document,policies:[brain,{...utility,team:{...utility.team,maxBudget:'31'}}]};
+  const replacement=new BudgetKeyReplacement(fixture.financial as never,fixture.custody,()=>mixed as never,()=>retirer);
+  await expect(replacement.status()).resolves.toMatchObject({team:'old',toIssue:[],refusal:'The reviewed policy is not consistent across model names.'});
+  await expect(replacement.moveTeam()).rejects.toThrow('not consistent across model names');
+  // A model name described twice: every key would be switched off and none made again for that name.
+  const twice=new BudgetKeyReplacement(fixture.financial as never,fixture.custody,()=>({...document,policies:[brain,brain,utility]}) as never,()=>retirer);
+  await expect(twice.status()).resolves.toMatchObject({refusal:'The reviewed policy does not describe each model name exactly once.'});
+  await expect(twice.moveTeam()).rejects.toThrow('does not describe each model name exactly once');
+  await expect(new BudgetKeyReplacement(fixture.financial as never,fixture.custody,()=>document as never,()=>retirer).status())
+    .resolves.toMatchObject({team:'old',refusal:null});
+  await keyStoreOpen(fixture.custody);
+},120_000);
+
+it('re-checks the pinned policy once it has the key store, and refuses then without changing or freezing anything',async()=>{
+  const fixture=await startActiveOwnerFixture(),second='neutral-native-owner-next',binding=id();
+  await seedAgent(fixture.operator,second,fixture.incarnation,fixture.owner,fixture.org);
+  await fixture.operator.query("UPDATE agent_definitions SET status='retired' WHERE name=$1",[fixture.ownerAgent]);
+  await expect(new AgentSpendingKeyRetirer(fixture.financial as never,fixture.journal,fixture.custody).retire(fixture.ownerAgent,fixture.incarnation))
+    .resolves.toMatchObject({revoked:1});
+  await expect(confirmDeletedAtGateway(fixture)).resolves.toBe(1);
+  // The reviewed file changed while the step waited for its turn at the key store.
+  const changed=(outcome:string)=>()=>`${POLICY_CHANGED}, so ${outcome}.`;
+  const before=await keyPhases(fixture);
+  await expect(new BudgetNativeProvisioner(fixture.financial,fixture.journal,fixture.custody,fixture.fake.native,nativeTestTarget,policy,
+    {designatedOwnerId:fixture.owner,policyCheck:changed('no key was made')}).provision(mainRequest(fixture,binding,second)))
+    .rejects.toThrow(`${POLICY_CHANGED}, so no key was made.`);
+  await expect(keyPhases(fixture)).resolves.toEqual(before);
+  await keyStoreOpen(fixture.custody);
+  // Changed while the step read the ledger and the gateway, after its turn began: refused before the first gateway write, with
+  // the key only recorded. The next try makes that recorded key.
+  let checks=0;
+  await expect(new BudgetNativeProvisioner(fixture.financial,fixture.journal,fixture.custody,fixture.fake.native,nativeTestTarget,policy,
+    {designatedOwnerId:fixture.owner,policyCheck:()=>checks++===0?undefined:`${POLICY_CHANGED}, so no key was made.`}).provision(mainRequest(fixture,binding,second)))
+    .rejects.toThrow(`${POLICY_CHANGED}, so no key was made.`);
+  expect(checks).toBe(2);
+  await expect(keyPhases(fixture)).resolves.toEqual([...before,{agent:second,phase:'prepared'}]);
+  await keyStoreOpen(fixture.custody);
+  await expect(ownerProvisioner(fixture).provision(mainRequest(fixture,binding,second))).resolves.toMatchObject({state:'bound-closed'});
+  await expect(new BudgetNativeActivator(fixture.financial,fixture.journal,fixture.custody,fixture.fake.native,
+    {designatedOwnerId:fixture.owner,policyCheck:changed('no key was switched on')}).activate({bindingId:binding,credentialGeneration:'0'}))
+    .rejects.toThrow(`${POLICY_CHANGED}, so no key was switched on.`);
+  await keyStoreOpen(fixture.custody);
+  await expect(runtimeState(fixture,second)).resolves.not.toEqual({state:'active'});
+  // Changed while the step read the ledger and the gateway, after its turn began: refused before the key is unblocked.
+  let activationChecks=0;
+  await expect(new BudgetNativeActivator(fixture.financial,fixture.journal,fixture.custody,fixture.fake.native,
+    {designatedOwnerId:fixture.owner,policyCheck:()=>activationChecks++===0?undefined:`${POLICY_CHANGED}, so no key was switched on.`})
+    .activate({bindingId:binding,credentialGeneration:'0'})).rejects.toThrow(`${POLICY_CHANGED}, so no key was switched on.`);
+  expect(activationChecks).toBe(2);
+  await keyStoreOpen(fixture.custody);
+  await expect(keyPhases(fixture)).resolves.toContainEqual({agent:second,phase:'bound-closed'});
+  await expect(runtimeState(fixture,second)).resolves.not.toEqual({state:'active'});
+  await expect(ownerActivator(fixture).activate({bindingId:binding,credentialGeneration:'0'})).resolves.toMatchObject({state:'active'});
+  await expect(runtimeState(fixture,second)).resolves.toEqual({state:'active'});
+},120_000);
+
+it('re-checks the pinned policy with the key store held before switching keys off or moving the team',async()=>{
+  const fixture=await startActiveOwnerFixture(),retirer=new AgentSpendingKeyRetirer(fixture.financial as never,fixture.journal,fixture.custody);
+  const {document}=replacedModelSet(),edited=replacedModelSet({utilityInput:'4'}).document,pinned=budgetPolicyDocumentDigest(document as never);
+  // The file reads as confirmed when the step starts, and as edited by the time it holds the key store.
+  const changing=()=>{let reads=0;return ()=>(reads++===0?document:edited) as never;};
+  const before=await keyPhases(fixture);
+  await expect(new BudgetKeyReplacement(fixture.financial as never,fixture.custody,changing(),()=>retirer).retire(fixture.ownerAgent,pinned))
+    .rejects.toThrow(`${POLICY_CHANGED}, so nothing more was switched off.`);
+  await expect(keyPhases(fixture)).resolves.toEqual(before);
+  await keyStoreOpen(fixture.custody);
+  // With the file left as confirmed, the keys go off; the team move then meets the same late edit.
+  const steady=new BudgetKeyReplacement(fixture.financial as never,fixture.custody,()=>document as never,()=>retirer);
+  await expect(steady.retire(fixture.ownerAgent,pinned)).resolves.toMatchObject({revoked:1});
+  await confirmDeletedAtGateway(fixture);
+  await expect(new BudgetKeyReplacement(fixture.financial as never,fixture.custody,changing(),()=>retirer).moveTeam(pinned))
+    .rejects.toThrow(`${POLICY_CHANGED}, so the team was not moved.`);
+  await keyStoreOpen(fixture.custody);
+  await expect(steady.status()).resolves.toMatchObject({team:'old'});
+  await expect(steady.moveTeam(pinned)).resolves.toEqual({moved:true});
+},120_000);
+
+it('refuses to move the team when the keys still to make would not fit',async()=>{
+  const fixture=await startActiveOwnerFixture(),retirer=new AgentSpendingKeyRetirer(fixture.financial as never,fixture.journal,fixture.custody);
+  const b=modelSet('synthetic-model-b',undefined,'4');
+  await new BudgetKeyReplacement(fixture.financial as never,fixture.custody,()=>b.document as never,()=>retirer).retire(fixture.ownerAgent);
+  await confirmDeletedAtGateway(fixture);
+  // The keys are off; the store (a team, a user and one switched-off key) has room for no further record.
+  const full=new BudgetKeyReplacement(fixture.financial as never,fixture.custody,()=>b.document as never,()=>retirer,{records:3,bytes:1_048_576});
+  await expect(full.status()).resolves.toMatchObject({team:'old',toSwitchOff:[],capacityRefusal:expect.stringContaining('no room for 1 new key')});
+  await expect(full.moveTeam()).rejects.toThrow('no room for 1 new key');
+  await expect(full.status()).resolves.toMatchObject({team:'old'});
+},120_000);
+
+it('counts no new record for a key already recorded under exactly the reviewed policy',async()=>{
+  const fixture=await startActiveOwnerFixture(),retirer=new AgentSpendingKeyRetirer(fixture.financial as never,fixture.journal,fixture.custody);
+  const b=modelSet('synthetic-model-b',undefined,'4'),c=modelSet('synthetic-model-c',undefined,'5');
+  const toB=new BudgetKeyReplacement(fixture.financial as never,fixture.custody,()=>b.document as never,()=>retirer);
+  await toB.retire(fixture.ownerAgent);await confirmDeletedAtGateway(fixture);await toB.moveTeam();
+  // A run onto B recorded the new key, then stopped before making it. A change to C moved the team past it, and the policy then
+  // came back to B: that record is made with its own id, so it needs no new one.
+  const binding=id(),definitionHash=(await fixture.operator.query('SELECT hash FROM agent_definitions WHERE name=$1',[fixture.ownerAgent])).rows[0].hash;
+  await fixture.custody.withGate(async gate=>{
+    const user=gate.inventory().users.find(row=>row.kind==='user')!;
+    gate.prepareOperation({bindingId:binding,credentialGeneration:'0',userOwnershipId:user.ownershipId,
+      association:{agent:fixture.ownerAgent,incarnation:fixture.incarnation,definitionHash,purposeAlias:'lares-brain'},reviewedPolicy:b.brain},`sk-${'q'.repeat(43)}`);
+  });
+  await expect(new BudgetKeyReplacement(fixture.financial as never,fixture.custody,()=>c.document as never,()=>retirer).moveTeam()).resolves.toEqual({moved:true});
+  // The store holds a team, a user, the switched-off key and that record: exactly enough.
+  const full=new BudgetKeyReplacement(fixture.financial as never,fixture.custody,()=>b.document as never,()=>retirer,{records:4,bytes:1_048_576});
+  await expect(full.status()).resolves.toMatchObject({team:'old',capacityRefusal:null});
+  await expect(full.moveTeam()).resolves.toEqual({moved:true});
+  await expect(full.status()).resolves.toMatchObject({team:'current',capacityRefusal:null,
+    toIssue:[{agent:fixture.ownerAgent,aliases:['lares-brain'],recorded:{'lares-brain':{bindingId:binding,credentialGeneration:'0'}}}]});
+},120_000);
+
+it('checks the room again with the key store held, right before switching any key off',async()=>{
+  const fixture=await startActiveOwnerFixture(),real=new AgentSpendingKeyRetirer(fixture.financial as never,fixture.journal,fixture.custody);
+  const b=modelSet('synthetic-model-b',undefined,'4');
+  // Room for exactly one more record (a team, a user and the active key are there). Another change takes it after the status
+  // check and before the switch-off.
+  const racing={retire:async(...args:Parameters<AgentSpendingKeyRetirer['retire']>)=>{
+    await fixture.custody.withGate(async gate=>{
+      const user=gate.inventory().users.find(row=>row.kind==='user')!;
+      gate.prepareOperation({bindingId:id(),credentialGeneration:'0',userOwnershipId:user.ownershipId,
+        association:{agent:'neutral-native-other',incarnation:id(),definitionHash:'0'.repeat(64),purposeAlias:'lares-brain'},reviewedPolicy:policy},`sk-${'s'.repeat(43)}`);
+    });
+    return real.retire(...args);
+  }} as unknown as AgentSpendingKeyRetirer;
+  const replacement=new BudgetKeyReplacement(fixture.financial as never,fixture.custody,()=>b.document as never,()=>racing,{records:4,bytes:1_048_576});
+  await expect(replacement.retire(fixture.ownerAgent)).rejects.toThrow('no room for 1 new key');
+  // Nothing was switched off, and the key store is still open.
+  expect((await fixture.financial.query("SELECT count(*)::int AS n FROM budget_gateway_bindings WHERE state='active'")).rows[0].n).toBe(1);
+  await expect(fixture.custody.withGate(gate=>Promise.resolve(gate.inventory().operations.length))).resolves.toBe(2);
+},120_000);
+
+it('refuses a key-store change when the ledger cannot be read for the replacement hold, without stopping the key store',async()=>{
+  const fixture=await startActiveOwnerFixture();
+  const later=await addLaterAccount(fixture);
+  // The database is briefly unavailable for the hold's read, the first thing done with the key store held.
+  let failNext=true;
+  const flaky=new Proxy(fixture.financial,{get(target,key){
+    if(key==='connect'&&failNext){failNext=false;return ()=>Promise.reject(new Error('database briefly unavailable'));}
+    const value=Reflect.get(target,key);return typeof value==='function'?value.bind(target):value;
+  }});
+  await expect(fixture.custody.withGate(gate=>replacementHold(flaky as never,gate.inventory()))).resolves.toBe(HOLD_UNREAD);
+  failNext=true;
+  const store=()=>readFileSync(join(fixture.root,'native','snapshot.json'),'utf8'),before=store();
+  resetActions();registerMemberRemovalAction({pool:flaky as never,journal:fixture.journal,designatedOwnerId:fixture.owner,nativeCustody:fixture.custody});
+  const error=await runAction('member.remove',{sessionToken:fixture.sessionToken,targetMemberId:later.member},{actor:'native test owner',audit:async()=>{}}).then(()=>undefined,(value:unknown)=>value);
+  expect(error).toBeInstanceOf(KeeperRefusedError);expect((error as Error).message).toBe(HOLD_UNREAD);
+  // Nothing changed, and the key store is still open: the next try goes ahead.
+  expect(store()).toBe(before);
+  expect(JSON.parse(readFileSync(join(fixture.root,'native','control.json'),'utf8')).state).toBe('open');
+  await expect(runAction('member.remove',{sessionToken:fixture.sessionToken,targetMemberId:later.member},{actor:'native test owner',audit:async()=>{}}))
+    .resolves.toMatchObject({removed:true});
+},120_000);
+
+it('holds the key store for a replacement under way: only the keys it waits for are made, and every other change is refused, changing nothing',async()=>{
+  const fixture=await startActiveOwnerFixture(),retirer=new AgentSpendingKeyRetirer(fixture.financial as never,fixture.journal,fixture.custody);
+  const {brain,document}=replacedModelSet(),other='neutral-native-hold-other',fresh='neutral-native-hold-new';
+  for(const agent of [other,fresh])await seedAgent(fixture.operator,agent,fixture.incarnation,fixture.owner,fixture.org);
+  // Before the change: a second agent of the owner holds a key that is on, and a second person has an account.
+  const otherKey=id();
+  await expect(ownerProvisioner(fixture).provision(mainRequest(fixture,otherKey,other))).resolves.toMatchObject({state:'bound-closed'});
+  await expect(ownerActivator(fixture).activate({bindingId:otherKey,credentialGeneration:'0'})).resolves.toMatchObject({state:'active'});
+  // A second person's key is made and not yet switched on.
+  const later=await addLaterAccount(fixture),laterKey=id();await grantLaterAgentUse(fixture,later);
+  await expect(ownerProvisioner(fixture).provision(mainRequest(fixture,laterKey,later.agent,later.member))).resolves.toMatchObject({state:'bound-closed'});
+  const replacement=new BudgetKeyReplacement(fixture.financial as never,fixture.custody,()=>document as never,()=>retirer);
+  const waiting=()=>fixture.custody.withGate(gate=>keysAwaitingReplacement(fixture.financial,gate.inventory())).then(set=>set.size);
+  const removeLater=()=>{
+    resetActions();registerMemberRemovalAction({pool:fixture.financial,journal:fixture.journal,designatedOwnerId:fixture.owner,nativeCustody:fixture.custody});
+    return runAction('member.remove',{sessionToken:fixture.sessionToken,targetMemberId:later.member},{actor:'native test owner',audit:async()=>{}});
+  };
+  const state=async()=>({store:readFileSync(join(fixture.root,'native','snapshot.json'),'utf8'),
+    control:JSON.parse(readFileSync(join(fixture.root,'native','control.json'),'utf8')).state,
+    bindings:(await fixture.financial.query('SELECT * FROM budget_gateway_bindings ORDER BY id')).rows,
+    users:(await fixture.financial.query('SELECT id,status FROM users ORDER BY id')).rows,rows:await financialRows(fixture)});
+  const refusedWithoutChange=async(attempt:()=>Promise<unknown>)=>{
+    const before=await state(),error=await attempt().then(()=>undefined,(value:unknown)=>value);
+    expect(error).toBeInstanceOf(KeeperRefusedError);expect((error as Error).message).toBe(REPLACEMENT_UNDER_WAY);
+    expect(await state()).toEqual(before);expect(before.control).toBe('open');
+  };
+  await expect(waiting()).resolves.toBe(0);
+
+  // The first agent's key is switched off: from here the room checked for its new key is held for it.
+  await expect(replacement.retire(fixture.ownerAgent)).resolves.toMatchObject({revoked:1});
+  await expect(waiting()).resolves.toBe(1);
+  // A key for an agent the replacement does not wait for is neither made nor switched on, an agent deleted meanwhile keeps its
+  // keys on, and a person is not removed: each would take room held for the replacement. The key store stays open.
+  await refusedWithoutChange(()=>ownerProvisioner(fixture).provision(mainRequest(fixture,id(),fresh)));
+  await refusedWithoutChange(()=>ownerActivator(fixture).activate({bindingId:laterKey,credentialGeneration:'0'}));
+  await refusedWithoutChange(()=>retirer.retire(other,fixture.incarnation));
+  await refusedWithoutChange(()=>removeLater());
+
+  // The replacement itself goes on: the other keys are switched off (the second person's too: made, if never switched on), the
+  // team moves, and the waiting keys are made.
+  await expect(replacement.retire(other)).resolves.toMatchObject({revoked:1});
+  await expect(replacement.retire(later.agent)).resolves.toMatchObject({revoked:1});
+  await expect(waiting()).resolves.toBe(3);
+  await confirmDeletedAtGateway(fixture);
+  await expect(replacement.moveTeam()).resolves.toEqual({moved:true});
+  const remade=new BudgetNativeProvisioner(fixture.financial,fixture.journal,fixture.custody,fixture.fake.native,nativeTestTarget,brain,{designatedOwnerId:fixture.owner});
+  // One agent at a time, as the command does: a person's next key is made once the one before it is on.
+  const first=id(),second=id();
+  await expect(remade.provision(mainRequest(fixture,first,fixture.ownerAgent))).resolves.toMatchObject({state:'bound-closed'});
+  // Made but not yet switched on, the key is still waited for: the hold stays until the last one is on.
+  await expect(waiting()).resolves.toBe(3);
+  await refusedWithoutChange(()=>remade.provision(mainRequest(fixture,id(),fresh)));
+  await expect(ownerActivator(fixture).activate({bindingId:first,credentialGeneration:'0'})).resolves.toMatchObject({state:'active'});
+  await expect(waiting()).resolves.toBe(2);
+  await refusedWithoutChange(()=>removeLater());
+  await expect(remade.provision(mainRequest(fixture,second,other))).resolves.toMatchObject({state:'bound-closed'});
+  await expect(ownerActivator(fixture).activate({bindingId:second,credentialGeneration:'0'})).resolves.toMatchObject({state:'active'});
+  const third=id();
+  await expect(remade.provision(mainRequest(fixture,third,later.agent,later.member))).resolves.toMatchObject({state:'bound-closed'});
+  await expect(ownerActivator(fixture).activate({bindingId:third,credentialGeneration:'0'})).resolves.toMatchObject({state:'active'});
+  await expect(waiting()).resolves.toBe(0);
+  await expect(replacement.status()).resolves.toMatchObject({team:'current',toSwitchOff:[],toIssue:[],toActivate:[],unsettled:0});
+
+  // Once every key is on again, the key store takes other changes.
+  await expect(remade.provision(mainRequest(fixture,id(),fresh))).resolves.toMatchObject({state:'bound-closed'});
+  await expect(removeLater()).resolves.toMatchObject({removed:true});
+  await expect(retirer.retire(other,fixture.incarnation)).resolves.toMatchObject({revoked:1});
+  await verifyFinancialContinuity(fixture.journal,fixture.financial as never);
+},180_000);
+
+it('counts a key switched off in the ledger but still on in the key store as unsettled, and moves nothing past it',async()=>{
+  const fixture=await startActiveOwnerFixture(),retirer=new AgentSpendingKeyRetirer(fixture.financial as never,fixture.journal,fixture.custody);
+  const {document}=replacedModelSet(),replacement=new BudgetKeyReplacement(fixture.financial as never,fixture.custody,()=>document as never,()=>retirer);
+  const later=await addLaterAccount(fixture);
+  await expect(replacement.status()).resolves.toMatchObject({unsettled:0,toSwitchOff:[expect.objectContaining({agent:fixture.ownerAgent})]});
+  // A switch-off stopped after the ledger committed and before the key store recorded it: the key may still be at the gateway.
+  await fixture.operator.query("UPDATE budget_gateway_bindings SET state='revoked' WHERE agent=$1",[fixture.ownerAgent]);
+  await expect(keyPhases(fixture)).resolves.toEqual([{agent:fixture.ownerAgent,phase:'active'}]);
+  await expect(replacement.status()).resolves.toMatchObject({team:'old',toSwitchOff:[],cleanupPending:0,unsettled:1});
+  // The team does not move and no key is made beside it; the key store stays open for the recovery commands.
+  await expect(replacement.moveTeam()).rejects.toThrow('Some spending keys are still on');
+  await expect(replacement.retire(fixture.ownerAgent)).rejects.toThrow('half made or half switched on');
+  await expect(replacement.status()).resolves.toMatchObject({team:'old'});
+  // The key store is held for it as for any key switched off: no other change takes the room its recovery needs.
+  await expect(fixture.custody.withGate(gate=>keysAwaitingReplacement(fixture.financial,gate.inventory())).then(set=>set.size)).resolves.toBe(1);
+  resetActions();registerMemberRemovalAction({pool:fixture.financial,journal:fixture.journal,designatedOwnerId:fixture.owner,nativeCustody:fixture.custody});
+  await expect(runAction('member.remove',{sessionToken:fixture.sessionToken,targetMemberId:later.member},{actor:'native test owner',audit:async()=>{}}))
+    .rejects.toThrow(REPLACEMENT_UNDER_WAY);
+  // Still held once its agent is retired and no longer runs that incarnation: the recovery still needs the room.
+  await fixture.operator.query("UPDATE agent_definitions SET status='retired' WHERE name=$1",[fixture.ownerAgent]);
+  await fixture.operator.query('DELETE FROM agent_resources WHERE name=$1',[fixture.ownerAgent]);
+  await expect(fixture.custody.withGate(gate=>keysAwaitingReplacement(fixture.financial,gate.inventory())).then(set=>set.size)).resolves.toBe(1);
+  await expect(runAction('member.remove',{sessionToken:fixture.sessionToken,targetMemberId:later.member},{actor:'native test owner',audit:async()=>{}}))
+    .rejects.toThrow(REPLACEMENT_UNDER_WAY);
+  await keyStoreOpen(fixture.custody);
+},120_000);
+
+it('refuses a replacement the key store has no room for, before anything is switched off',()=>{
+  const op={kind:'operation',reviewedPolicy:{a:'x'.repeat(3000)}},snapshot={teams:[{}],users:[{}],operations:[op,op]};
+  const roomy={records:128,bytes:1_048_576};
+  expect(custodyRoomRefusal(snapshot,0)).toBeUndefined();
+  // Every key made with a record already there needs no new one, but switching keys off still grows theirs.
+  const base=Buffer.byteLength(JSON.stringify(snapshot));
+  expect(custodyRoomRefusal(snapshot,0,{keysToSwitchOff:2,limits:{records:128,bytes:base+4096}})).toBeUndefined();
+  expect(custodyRoomRefusal(snapshot,0,{keysToSwitchOff:2,limits:{records:128,bytes:base+4095}})).toBe('The spending-key store has no room to switch off 2 keys (it holds 4 of 128 records). Nothing was changed.');
+  expect(custodyRoomRefusal(snapshot,2,{limits:{records:6,bytes:1_048_576}})).toBeUndefined();
+  expect(custodyRoomRefusal(snapshot,3,{limits:{records:6,bytes:1_048_576}})).toBe('The spending-key store has no room for 3 new keys (it holds 4 of 6 records). Nothing was changed.');
+  // Size: each new record is reserved as the largest there plus the whole new policy, and each key switched off grows.
+  expect(custodyRoomRefusal(snapshot,1,{limits:{records:128,bytes:base+4000}})).toBeUndefined();
+  expect(custodyRoomRefusal(snapshot,1,{newPolicyBytes:5000,limits:{records:128,bytes:base+4000}})).toContain('no room for 1 new key');
+  expect(custodyRoomRefusal(snapshot,1,{keysToSwitchOff:2,limits:{records:128,bytes:base+4000}})).toContain('no room for 1 new key');
+  expect(custodyRoomRefusal(snapshot,1,{newPolicyBytes:100,keysToSwitchOff:1,limits:roomy})).toBeUndefined();
+  // A key made with its record already there adds no record, but that record grows: it is reserved as much as a new one.
+  const perRecord=Buffer.byteLength(JSON.stringify(op))+1;
+  expect(custodyRoomRefusal(snapshot,0,{keysToComplete:2,limits:{records:4,bytes:base+2*perRecord}})).toBeUndefined();
+  expect(custodyRoomRefusal(snapshot,0,{keysToComplete:2,limits:{records:4,bytes:base+2*perRecord-1}}))
+    .toBe('The spending-key store has no room to make 2 keys already recorded (it holds 4 of 4 records). Nothing was changed.');
+  expect(custodyRoomRefusal(snapshot,1,{keysToComplete:1,limits:{records:5,bytes:base+2*perRecord-1}})).toContain('no room for 1 new key');
+});

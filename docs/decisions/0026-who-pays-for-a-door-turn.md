@@ -109,3 +109,10 @@ the area again.
 - The risk is the one this record already accepts for money: an agent program that was taken over
   could ask for passes and read the claimant's private notes. Keeper checking the platform event
   itself would remove it, and stays left for later.
+
+## Amendment, 3 December 2026: a job marked "Not counted"
+
+ADR-0034 amends rules 1 to 3 for a job the owner marked Not counted. A call for such a job still
+needs Keeper's permission (who is calling, which agent, the stop switch, the agent's key) and is
+still recorded in the ledger with its token counts. Only the comparison with the spending limit is
+skipped. Every other call is checked against the payer's limit as before.

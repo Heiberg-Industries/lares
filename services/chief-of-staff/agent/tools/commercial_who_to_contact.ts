@@ -10,7 +10,7 @@
 // is best-effort per `lib/commercial/surface.ts`'s own try/catch — an outage there degrades
 // ONE contact's scoring, never the whole call. `listPeople` and `getCompanyForPerson` are
 // real Twenty reads with NO try/catch here or in `surface.ts` — a genuine
-// `TwentyUnavailableError` propagates out of this tool rather than silently returning an
+// `CrmUnavailableError` propagates out of this tool rather than silently returning an
 // empty or wrong result.
 import { verifyPrivateConsoleSession, assertPrivateConsoleTool } from "@lares/agent-kit/private-console-surface";
 import { assertSharedRoomAllows, hiddenInSharedRoom } from "@lares/agent-kit/shared-room";
@@ -21,10 +21,9 @@ import { manifestViewOf } from "@lares/agent-kit/definition";
 import { resolveSkillTool } from "@lares/agent-kit/manifest";
 
 import { thisAgent } from "../../lib/definition.js";
-import { listPeopleCapped } from "../../lib/twenty-people.js";
+import { connectedCrm } from "@lares/crm";
 import { icpFor } from "../../lib/commercial/icp.js";
 import { gatewayComplete } from "../../lib/llm-complete.js";
-import { twentyCompanyForPerson } from "../../catalogue/twenty_company_for_person.js";
 import {
   surfaceCommercial,
   type SurfaceDeps,
@@ -50,17 +49,17 @@ function configuredBrands(): string[] {
   return DEFAULT_BRANDS;
 }
 
-/** Resolve a person's linked company name via Twenty. Returns null for the two legitimate
- *  "no company" outcomes (not found / no linked company); a genuine `TwentyUnavailableError`
+/** Resolve a person's linked company name via the connected CRM. Returns null for the two legitimate
+ *  "no company" outcomes (not found / no linked company); a genuine `CrmUnavailableError`
  *  is NOT caught here — it propagates, per this file's own header. */
 async function getCompanyForPerson(personId: string): Promise<string | null> {
-  const company = await twentyCompanyForPerson(personId);
+  const company = await connectedCrm().contacts.companyFor(personId);
   return "ok" in company ? null : company.name;
 }
 
 function liveDeps(): SurfaceDeps {
   return {
-    listPeople: () => listPeopleCapped({ cap: 2000 }),
+    listPeople: () => connectedCrm().contacts.listPeople({ cap: 2000 }),
     icpFor,
     think: (prompt) =>
       gatewayComplete(prompt, { model: process.env["COMMERCIAL_MODEL"], purpose: "brain", maxOutputTokens: 256 }),

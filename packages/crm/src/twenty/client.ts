@@ -6,43 +6,18 @@
  * plumbing.
  *
  * A caller must never conflate "Twenty is unreachable" with "Twenty said no such
- * record" — `TwentyUnavailableError` (network failure, non-404 HTTP error,
- * misconfiguration) is always distinct from `TwentyNotFoundError` (a real 404).
+ * record" — `CrmUnavailableError` (network failure, non-404 HTTP error,
+ * misconfiguration) is always distinct from `CrmNotFoundError` (a real 404).
  */
 import { readFileSync } from "node:fs";
 
-export class TwentyUnavailableError extends Error {
-  constructor(
-    message: string,
-    readonly cause?: unknown,
-  ) {
-    super(message);
-    this.name = "TwentyUnavailableError";
-  }
-}
-
-/**
- * HTTP 429: Twenty's per-key limit (about 1000 requests per 60s). A kind of "unavailable" (so every
- * caller that already handles `TwentyUnavailableError` behaves as before), but distinct so a
- * scheduled scan can DEFER and resume rather than fail. A 429 is rejected before any work is
- * done, so retrying it is safe for writes too.
- */
-export class TwentyRateLimitedError extends TwentyUnavailableError {
-  constructor(
-    message: string,
-    readonly retryAfterSeconds: number | null,
-  ) {
-    super(message);
-    this.name = "TwentyRateLimitedError";
-  }
-}
-
-export class TwentyNotFoundError extends Error {
-  constructor(readonly path: string) {
-    super(`Twenty: not found — ${path}`);
-    this.name = "TwentyNotFoundError";
-  }
-}
+import { crmWrite } from "../write.js";
+import {
+  CrmNotAuthorisedError,
+  CrmNotFoundError,
+  CrmRateLimitedError,
+  CrmUnavailableError,
+} from "../errors.js";
 
 const DEFAULT_KEY_FILE = "/run/secrets/twenty-key";
 
@@ -71,19 +46,19 @@ function readApiKey(): string {
   try {
     value = readFileSync(path, "utf8").trim();
   } catch {
-    throw new TwentyUnavailableError(`Twenty API key not readable: ${path}`);
+    throw new CrmUnavailableError("Twenty API key file is not readable");
   }
-  if (value.length === 0) throw new TwentyUnavailableError(`Twenty API key file is empty: ${path}`);
+  if (value.length === 0) throw new CrmUnavailableError("Twenty API key file is empty");
   return value;
 }
 
 function restBase(): string {
   const url = process.env["TWENTY_BASE_URL"];
-  if (!url) throw new TwentyUnavailableError("TWENTY_BASE_URL is not set");
+  if (!url) throw new CrmUnavailableError("TWENTY_BASE_URL is not set");
   return `${url.replace(/\/+$/, "")}/rest`;
 }
 
-/** A 429 is retried this many times (so 3 tries in all) before it surfaces as `TwentyRateLimitedError`. */
+/** A 429 is retried this many times (so 3 tries in all) before it surfaces as `CrmRateLimitedError`. */
 const RATE_LIMIT_RETRIES = 2;
 /** Longest single wait honouring `Retry-After`; the default when the header is absent. A scan that
  *  needs a longer pause defers instead of sitting inside a request. */
@@ -121,7 +96,7 @@ async function request<T>(method: "GET" | "POST" | "PATCH", path: string, body?:
         signal: AbortSignal.timeout(requestTimeoutMs()),
       });
     } catch (err) {
-      throw new TwentyUnavailableError(
+      throw new CrmUnavailableError(
         `Twenty ${method} ${path} — network error: ${(err as Error).message}`,
         err,
       );
@@ -130,15 +105,18 @@ async function request<T>(method: "GET" | "POST" | "PATCH", path: string, body?:
     const after = retryAfterSeconds(res);
     if (attempt >= RATE_LIMIT_RETRIES) {
       const text = await res.text().catch(() => "");
-      throw new TwentyRateLimitedError(`Twenty ${method} ${path} → 429 ${text.slice(0, 160)}`, after);
+      throw new CrmRateLimitedError(`Twenty ${method} ${path} → 429 ${text.slice(0, 160)}`, after);
     }
     await res.text().catch(() => "");
     await sleep(after === null ? RATE_LIMIT_DEFAULT_WAIT_MS : Math.min(after * 1000, RATE_LIMIT_MAX_WAIT_MS));
   }
-  if (res.status === 404) throw new TwentyNotFoundError(path);
+  if (res.status === 404) throw new CrmNotFoundError(path);
+  if (res.status === 401 || res.status === 403) {
+    throw new CrmNotAuthorisedError(`Twenty ${method} ${path} → ${res.status} the key was refused`);
+  }
   if (!res.ok) {
     const text = await res.text().catch(() => "");
-    throw new TwentyUnavailableError(`Twenty ${method} ${path} → ${res.status} ${text.slice(0, 160)}`);
+    throw new CrmUnavailableError(`Twenty ${method} ${path} → ${res.status} ${text.slice(0, 160)}`);
   }
   return (await res.json()) as T;
 }
@@ -148,9 +126,9 @@ export function twentyGet<T = unknown>(path: string): Promise<T> {
 }
 
 export function twentyPost<T = unknown>(path: string, body: unknown): Promise<T> {
-  return request<T>("POST", path, body);
+  return crmWrite(() => request<T>("POST", path, body));
 }
 
 export function twentyPatch<T = unknown>(path: string, body: unknown): Promise<T> {
-  return request<T>("PATCH", path, body);
+  return crmWrite(() => request<T>("PATCH", path, body));
 }

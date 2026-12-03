@@ -4,9 +4,15 @@ The `tests` workflow runs on pull requests targeting `main`, in the merge queue 
 
 The single **CI passed** status from GitHub Actions is the required check. It passes only when the complete configured test matrix and the workspace typecheck both succeed; failed, cancelled and skipped dependencies do not pass. The merge queue needs the `merge_group` trigger to produce that status on its temporary branch.
 
-All test jobs run without path filters. board-evals requires a model and is not run, and slack-relay and sync-jobs are not workspace packages and have no test scripts. A green gate is not image-probe or deployment validation.
+**Docs-only fast lane.** A `changes` job lists the files a pull request (or a merge-queue entry) changes. When every one is a Markdown file under `docs/`, the test matrix and the workspace typecheck are skipped on purpose. The name check, the name-guard's own test and the four box tests that read documents (`docs tests`) still run, and **CI passed** accepts the skipped jobs only in that case. A push, a manual run, 300 or more changed files, or any error in the listing means a full run.
 
-To limit wasted Actions minutes, a newer commit cancels only an earlier run for the same PR. Main and manual runs have independent concurrency groups. Each job has a timeout; the configured maximum is 177 runner-minutes per run (14 test jobs, one typecheck, one gate), with actual consumption normally lower. Tests still run after merging to main. Draft PRs also run checks.
+**Slow jobs are split.** The box and keeper tests each run as two shards (`box 1/2`, `box 2/2`, `keeper 1/2`, `keeper 2/2`). The extra Python checks run in shard 1 only.
+
+**Retries are reported.** Every test job runs vitest with `--retry=1`: a failing test is run once more. `scripts/vitest-retry-report.mjs` lists each test that passed only on the retry in the run summary and as a warning annotation, so a real intermittent fault stays visible.
+
+Otherwise, test jobs run without path filters. board-evals requires a model and is not run, and slack-relay and sync-jobs are not workspace packages and have no test scripts. A green gate is not image-probe or deployment validation.
+
+To limit wasted Actions minutes, a newer commit cancels only an earlier run for the same PR. Main and manual runs have independent concurrency groups. Each job has a timeout; the configured maximum is about 207 runner-minutes per run (16 test jobs, one typecheck, one changes job, one gate), with actual consumption normally lower. Tests still run after merging to main. Draft PRs also run checks.
 
 Image publishing workflows retain their existing triggers. Repository instructions additionally require a manual `keeper and neutral runtime images` run on workflow changes before merging; run it on the exact candidate branch and record its result in the PR. It publishes commit-specific images but does not deploy them.
 

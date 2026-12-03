@@ -27,6 +27,11 @@ it. The key is never printed or logged.
 on the Notion page): it asks the keeper, over the same root-only socket, to put the key and the agents switched on
 for it back as they were before that change, and to start the agents it stopped. It never calls Notion.
 
+`lares budget replace-keys` moves every agent's spending keys onto the model set the reviewed policy now names, after a
+job's model changed: it switches each old key off (the ledger first, then the key store, then the gateway), moves the
+budget team to the new model set, makes and switches on each key again, and starts again the agents that were running.
+Limits and the prices of every job whose model stayed are checked to be unchanged before anything is switched off.
+
 `lares agent import <dir>` reads the three files of each agent folder here on the host and sends their
 text to the keeper, which creates the agent exactly as a console save does. Nothing is copied into
 /srv/lares/agents by hand.
@@ -725,9 +730,6 @@ def describe_blocker(name: str, status: dict[str, Any], owner_asked: bool, alias
     if not member["canUse"]:
         return (f"You have not adopted {name} yet. Adopt it on its Access tab in the console, then run this again." if owner_asked else
                 f"That person has no access to {name}. Give them access on its Access tab in the console, then run this again.")
-    if status.get("account") and status["account"]["state"] != "closed" and not status.get("binding"):
-        return ("This person is already connected to another agent. Today one person can be connected to one agent only, "
-                "because their budget account can be opened once.")
     return None
 
 
@@ -833,6 +835,10 @@ def agent_start(installation: Installation, options: argparse.Namespace) -> int:
     state = installation.load_state()
     if not state or not state.get("complete"):
         raise Stop("Model budget setup has not finished. Run sudo lares budget setup first.")
+    if state.get("replacement"):
+        # Mid-change every key of a person may be off, which would look like their agent was deleted.
+        raise Stop("A change of the models is not finished yet. Run sudo lares budget replace-keys first; it continues from where "
+                   "it stopped. Nothing was changed.")
     name = options.name
     if not re.fullmatch(r"[a-z][a-z0-9-]{1,30}", name):
         raise Stop(f"{name} is not an agent name. Agent names are lower case, for example my-agent.")
@@ -877,7 +883,15 @@ def agent_start(installation: Installation, options: argparse.Namespace) -> int:
         if not status["binding"]:
             raise Stop("The keeper reported the key but it is not on record. Nothing else was changed. Run this command again.")
 
-    if status["account"]["state"] == "closed":
+    # The account is shared by all of this person's agents, so it may be open while this agent's new key is still
+    # blocked. Go by this agent's own key when the keeper reports it; otherwise by the account.
+    own_key = next((entry for entry in status.get("bindings") or [] if entry.get("id") == status["binding"]["id"]), None)
+    own_active = own_key.get("active") if own_key else None
+    if own_key and own_active is None:
+        # The keeper listed this key but could not read its phase. The shared account says nothing about it.
+        raise Stop(f"The keeper could not tell whether the key for {name} is switched on, so nothing more was done. "
+                   "Run this command again in a minute: it continues from where it stopped.")
+    if own_active is False or (own_active is None and status["account"]["state"] == "closed"):
         say("Opening spending for this person and agent.")
         try:
             installation.host_action("budget.activate-native", {"bindingId": status["binding"]["id"],
@@ -919,6 +933,251 @@ def agent_start(installation: Installation, options: argparse.Namespace) -> int:
         raise Stop(f"{name} did not start: {reason}. Run this command again.")
     say(f"{name} is running. Open the console to talk to it.")
     return code
+
+
+REPLACE_CLEANUP_TRIES = 12
+
+
+def replacement_status(installation: Installation) -> dict[str, Any]:
+    status = installation.host_action("budget.replacement-status", {}, NATIVE_TIMEOUT_SECONDS)
+    if not isinstance(status, dict):
+        raise KeeperUnclear("The keeper's answer about the spending keys could not be read.")
+    return status
+
+
+def restart_name(entry: Any) -> str:
+    return entry["name"] if isinstance(entry, dict) else str(entry)
+
+
+def restarts_sent(replacement: dict[str, Any]) -> list[str]:
+    """The agents whose restart an earlier run sent and did not cross off: one note per agent, so the restart of one never hides
+    another's. A single name is what an earlier version of this command saved."""
+    value = replacement.get("restarting")
+    if isinstance(value, str):
+        return [value]
+    return [name for name in value if isinstance(name, str)] if isinstance(value, list) else []
+
+
+def note_restart(replacement: dict[str, Any], name: str, sent: bool) -> None:
+    names = [other for other in restarts_sent(replacement) if other != name] + ([name] if sent else [])
+    if names:
+        replacement["restarting"] = names
+    else:
+        replacement.pop("restarting", None)
+
+
+def start_again(installation: Installation, state: dict[str, Any], replacement: dict[str, Any]) -> list[str]:
+    """Start each agent that was running before its keys were replaced. Each one is crossed off the saved list as soon as it
+    runs, so a run after an interruption never restarts an agent that already came back. Returns the ones that did not."""
+    saved = list(replacement.get("restart") or [])
+    listed = {entry.get("name"): entry for entry in installation.host_action("definition.list", {}) if isinstance(entry.get("name"), str)}
+    left = []
+
+    def cross_off(name: str) -> None:
+        replacement["restart"] = [other for other in replacement.get("restart") or [] if restart_name(other) != name]
+        note_restart(replacement, name, False)
+        installation.save_state(state)
+
+    def already_back(name: str) -> bool:
+        """A restart of this agent was sent by an earlier run that stopped before crossing it off. If the agent runs, is healthy
+        and nothing holds it, the restart is not sent again: the keeper hands its keys out call by call, so it spends with the
+        new keys either way."""
+        if name not in restarts_sent(replacement):
+            return False
+        runtime = installation.host_action("definition.get", {"name": name}).get("runtime") or {}
+        return (runtime.get("running") is True and runtime.get("healthy") is True and runtime.get("pending") is not True
+                and not runtime.get("reason"))
+
+    for item in saved:
+        name, incarnation = restart_name(item), item.get("incarnation") if isinstance(item, dict) else None
+        if incarnation:
+            current = (installation.host_action("budget.agent-start-status", {"agent": name}).get("agent") or {}).get("incarnation")
+            if current != incarnation:
+                say(f"{name} was deleted and made again during this change, so its new keys are not its own. Start it with: "
+                    f"sudo lares agent start {name}")
+                left.append(name)
+                cross_off(name)
+                continue
+        if already_back(name):
+            say(f"{name} is already running again.")
+            cross_off(name)
+            continue
+        entry = listed.get(name)
+        if not entry or not entry.get("hash"):
+            say(f"{name} is not listed by the keeper as ready to run, so it was not started. Start it with: sudo lares agent start {name}")
+            left.append(name)
+            continue
+        # The policy is checked again right before each restart: one edited since the last key was made would start the agent
+        # held, and the change must not be called finished.
+        pinned_policy(replacement, replacement_status(installation))
+        say(f"Starting {name} again on its new keys. This can take a minute.")
+        # Saved before the restart is sent: a run cut off after it read the agent's state before sending another.
+        note_restart(replacement, name, True)
+        installation.save_state(state)
+        try:
+            result = installation.host_action("definition.reconcile", {"name": name, "hash": entry["hash"]}, RECONCILE_TIMEOUT_SECONDS) or {}
+        except KeeperRefused as error:
+            note_restart(replacement, name, False)
+            installation.save_state(state)
+            say(f"{name} did not start: {error}. Start it with: sudo lares agent start {name}")
+            left.append(name)
+            continue
+        except KeeperUnclear as error:
+            say(f"{name} did not start: {error}. Start it with: sudo lares agent start {name}")
+            left.append(name)
+            continue
+        if result.get("running") is not True or result.get("healthy") is not True:
+            say(f"{name} did not start: {result.get('reason') or 'it did not report healthy in time'}. Start it with: sudo lares agent start {name}")
+            left.append(name)
+            continue
+        say(f"{name} is running again.")
+        cross_off(name)
+    return left
+
+
+def pin(replacement: dict[str, Any]) -> dict[str, str]:
+    """The confirmed policy's digest, sent with every step that changes a key, so the keeper refuses any other file."""
+    return {"expectedPolicyDigest": replacement["policyDigest"]} if replacement.get("policyDigest") else {}
+
+
+def pinned_policy(replacement: dict[str, Any], status: dict[str, Any]) -> None:
+    """Stop when the reviewed policy is no longer the one the owner confirmed for this change."""
+    if replacement.get("policyDigest") and status.get("policyDigest") != replacement["policyDigest"]:
+        raise Stop("The reviewed spending policy changed after you confirmed this change. Put it back as it was, then run this "
+                   "command again: it continues from where it stopped.")
+
+
+def issue_again(installation: Installation, state: dict[str, Any], replacement: dict[str, Any], status: dict[str, Any]) -> None:
+    """Make and switch on each replaced key: every agent's own model name first, the owner's other names after it.
+    Each binding id is saved before its first attempt, so a run after an interruption carries the same one."""
+    for entry in status.get("toActivate") or []:
+        say(f"Switching on the new key for {entry['agent']} ({entry['alias']}).")
+        installation.host_action("budget.activate-native", {"bindingId": entry["bindingId"], "credentialGeneration": entry["credentialGeneration"],
+                                 **pin(replacement)}, NATIVE_TIMEOUT_SECONDS)
+    for identity in status.get("toIssue") or []:
+        name, member, incarnation = identity["agent"], identity["memberId"], identity["incarnation"]
+        agent = installation.host_action("budget.agent-start-status", {"agent": name, "member": member}).get("agent") or {}
+        main = agent.get("model")
+        aliases = sorted(identity["aliases"], key=lambda alias: (alias != main, alias))
+        for alias in aliases:
+            key = f"{name}/{member}/{incarnation}/{alias}/{replacement['capabilityHash']}"
+            # A key already recorded under this model set (by an earlier run, perhaps before the policy went elsewhere and came
+            # back) is made with its own id: a second id would leave the agent with two keys for one model name.
+            recorded = (identity.get("recorded") or {}).get(alias)
+            if recorded and replacement["bindings"].get(key) != recorded:
+                replacement["bindings"][key] = recorded
+                installation.save_state(state)
+            binding = replacement["bindings"].get(key)
+            if not binding:
+                binding = {"bindingId": str(uuid.uuid4()), "credentialGeneration": "0"}
+                replacement["bindings"][key] = binding
+                installation.save_state(state)
+            say(f"Making the new key for {name} ({alias}). It stays blocked until the next step.")
+            installation.host_action("budget.provision-native", {**binding, "memberId": member, "agent": name,
+                                     "incarnation": incarnation, "purposeAlias": alias,
+                                     **pin(replacement)},
+                                     NATIVE_TIMEOUT_SECONDS)
+            say(f"Switching on the new key for {name} ({alias}).")
+            installation.host_action("budget.activate-native", {**binding, **pin(replacement)}, NATIVE_TIMEOUT_SECONDS)
+
+
+def replace_keys(installation: Installation, options: argparse.Namespace) -> int:
+    state = installation.load_state()
+    if not state or not state.get("complete"):
+        raise Stop("Model budget setup has not finished, so there are no spending keys to move.")
+    status = replacement_status(installation)
+    if status.get("refusal"):
+        raise Stop(f"{status['refusal']} Nothing was changed.")
+    if status.get("unsettled"):
+        # Such a key (made at the gateway but not recorded, or switched on with an unknown outcome) is not something agent start
+        # can finish either; the recovery check says what holds it.
+        raise Stop("A spending key is half made or half switched on, so nothing was changed. Check it with: sudo lares budget recover "
+                   "--check. Then run this command again: it continues from where it stopped.")
+    replacement = state.get("replacement")
+    nothing_left = (status.get("team") != "old" and not status.get("toSwitchOff") and not status.get("cleanupPending")
+                    and not status.get("toIssue") and not status.get("toActivate"))
+    if nothing_left and not replacement:
+        say("Every spending key is already on the reviewed model set. Nothing was changed.")
+        return 0
+    if not replacement or replacement.get("capabilityHash") != status["capabilityHash"]:
+        # Which agents run now is saved, so a run after an interruption starts the same ones again. A change that replaces an
+        # unfinished one keeps the names saved then: those agents were running before their keys were switched off.
+        # Each agent is saved with the incarnation whose keys this change replaces, so an agent deleted and made again under the
+        # same name meanwhile is never started as if it were the one that was running.
+        running = list((replacement or {}).get("restart") or [])
+        saved = {restart_name(entry) for entry in running}
+        for name, incarnation in sorted({(entry["agent"], entry["incarnation"]) for entry in status.get("toSwitchOff") or []}):
+            if name not in saved and (installation.host_action("definition.get", {"name": name}).get("runtime") or {}).get("running") is True:
+                running.append({"name": name, "incarnation": incarnation})
+                saved.add(name)
+        if not options.yes:
+            names = ", ".join(sorted({entry["agent"] for entry in status.get("toSwitchOff") or []})) or "none"
+            say(f"Agents whose spending keys move to the new model set: {names}. They cannot use a model until this finishes.")
+            if ask("Move their keys now? [y/N] ").lower() not in ("y", "yes"):
+                raise Stop("Nothing was changed.")
+        # Saved only once the owner said yes: a saved record is what lets a later run carry on without asking again.
+        # The policy the owner confirmed is pinned: every key is made under exactly this file, or not at all.
+        replacement = {"capabilityHash": status["capabilityHash"], "policyDigest": status.get("policyDigest"), "restart": running, "bindings": {}}
+        # A restart an unfinished change already sent stays noted, so the agent's state is read before sending it again.
+        restarting = [name for name in restarts_sent(state.get("replacement") or {}) if name in saved]
+        if restarting:
+            replacement["restarting"] = restarting
+        state["replacement"] = replacement
+        installation.save_state(state)
+
+    pinned_policy(replacement, status)
+    if status.get("toSwitchOff") and status.get("capacityRefusal"):
+        raise Stop(status["capacityRefusal"])
+    for name in sorted({entry["agent"] for entry in status.get("toSwitchOff") or []}):
+        say(f"Switching off the old keys of {name}.")
+        installation.host_action("budget.retire-replaced-keys", {"agent": name, **pin(replacement)}, RECONCILE_TIMEOUT_SECONDS)
+
+    for _ in range(REPLACE_CLEANUP_TRIES):
+        status = replacement_status(installation)
+        if not status.get("cleanupPending"):
+            break
+        say(f"Deleting the old keys at the gateway ({status['cleanupPending']} left).")
+        cleaned = installation.host_action("budget.cleanup-native", {}, NATIVE_TIMEOUT_SECONDS) or {}
+        if cleaned.get("status") == "blocked":
+            raise Stop("The gateway could not confirm that the old keys are deleted. The old keys are switched off and cannot spend. "
+                       "Check that the gateway is running (docker compose -f /opt/lares/compose.yaml ps), then run this command again.")
+    else:
+        # The last try may have deleted the last key: read once more before saying it did not.
+        status = replacement_status(installation)
+        if status.get("cleanupPending"):
+            raise Stop("The gateway has not confirmed every old key deleted yet. The old keys are switched off and cannot spend. "
+                       "Run this command again.")
+
+    if status.get("team") == "old":
+        if status.get("capacityRefusal"):
+            raise Stop(f"{status['capacityRefusal']} The keys switched off so far stay off and cannot spend.")
+        say("Moving the budget team to the new model set. Limits and spent amounts stay as they are.")
+        installation.host_action("budget.move-team", pin(replacement), NATIVE_TIMEOUT_SECONDS)
+        status = replacement_status(installation)
+
+    # Checked again right before any key is made: the reviewed policy may have been edited since this change started.
+    pinned_policy(replacement, status)
+    if status.get("refusal"):
+        raise Stop(f"{status['refusal']} No key was made. The old keys are switched off and cannot spend.")
+    # Checked again right before any key is made: the store may have grown while an earlier run was interrupted.
+    if status.get("capacityRefusal"):
+        raise Stop(f"{status['capacityRefusal']} No key was made. The old keys are switched off and cannot spend.")
+    issue_again(installation, state, replacement, status)
+    status = replacement_status(installation)
+    pinned_policy(replacement, status)
+    if status.get("refusal"):
+        raise Stop(f"{status['refusal']} No agent was started again.")
+    if status.get("team") != "current" or status.get("toIssue") or status.get("toActivate") or status.get("toSwitchOff"):
+        raise Stop("Not every key is on the new model set yet. Run this command again: it continues from where it stopped.")
+
+    left = start_again(installation, state, replacement)
+    # Checked once more before the change is called finished: an edit during the last restart is caught here, and the saved
+    # record stays so the next run picks it up.
+    pinned_policy(replacement, replacement_status(installation))
+    state.pop("replacement", None)
+    installation.save_state(state)
+    say("Every spending key is on the new model set. Limits and what was spent this month are unchanged.")
+    return EX_REFUSED if left else 0
 
 
 class Folder:
@@ -1005,11 +1264,11 @@ def agent_import(installation: Installation, options: argparse.Namespace) -> int
         capacity = installation.host_action("definition.capacity", {})
         limit, active = capacity.get("ceiling"), capacity.get("activeCount", 0)
         if limit is None:
-            raise Stop("This server's agent limit has not been set yet. Set it in Settings > Agents in the console, then run this again. Nothing was imported.")
+            raise Stop("This server's agent limit has not been set yet. Set it in Settings → Advanced → Models and keys in the console, then run this again. Nothing was imported.")
         needed = active + len(ready)
         if needed > limit:
             raise Stop(f"This server's agent limit is {limit} and it already has {active}. To import {len(ready)} more, "
-                       f"raise the agent limit to {needed} in Settings > Agents in the console, then run this again. Nothing was imported.")
+                       f"raise the agent limit to {needed} in Settings → Advanced → Models and keys in the console, then run this again. Nothing was imported.")
     say(f"Found {len(folders)} agent folder{'s' if len(folders) != 1 else ''} in {options.directory}.")
     for folder in ready:
         say(f"  will create  {folder.name}  ({folder.role or 'no role'}, model {folder.model or 'none'})")
@@ -1480,6 +1739,8 @@ def parse_arguments(argv: list[str]) -> argparse.Namespace:
     setup.add_argument("--person-limit")
     setup.add_argument("--prices", help="input,output,cacheRead,cacheWrite in US dollars per million tokens")
     setup.add_argument("--yes", action="store_true", help="do not ask for confirmation")
+    replace = commands.add_parser("replace-keys", help="move every spending key onto the model set the reviewed policy names")
+    replace.add_argument("--yes", action="store_true", help="do not ask for confirmation")
     recover = commands.add_parser("recover")
     recover.add_argument("--check", action="store_true", help="report only; changes nothing")
     start = commands.add_parser("agent-start")
@@ -1522,6 +1783,8 @@ def main(argv: list[str]) -> int:
         try:
             if options.command == "recover":
                 return budget_recover(installation, options)
+            if options.command == "replace-keys":
+                return replace_keys(installation, options)
             if options.command == "agent-refresh":
                 return agent_refresh(installation, options)
             if options.command == "notion-recover":

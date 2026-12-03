@@ -916,13 +916,15 @@ def door_applies(release: dict, mark: str) -> list[dict]:
 
 def agent_log_tail(lines: int = 150) -> dict:
     """What survives the container: the running agent container's id, start time and its last log lines
-    (each through `redact` and cut), plus every line about Keeper's `door.open`, if the agent wrote one."""
+    (each through `redact` and cut), plus every line about Keeper's `door.open`, if the agent wrote one, and every line about a refusal
+    (kept apart from the tail, so they survive when more than `lines` lines follow them)."""
     container = agent_container()
     if not container:
-        return {"container": None, "tail": [], "doorOpenLines": []}
+        return {"container": None, "tail": [], "doorOpenLines": [], "refusalLines": []}
     logs = run("docker", "logs", container["id"], check=False, show=False)
     every = [redact(line)[:300] for line in (logs.stdout + "\n" + logs.stderr).splitlines() if line.strip()]
-    return {"container": container, "tail": every[-lines:], "doorOpenLines": [line for line in every if "door.open" in line][:20]}
+    return {"container": container, "tail": every[-lines:], "doorOpenLines": [line for line in every if "door.open" in line][:20],
+            "refusalLines": [line for line in every if re.search(r"refus|budget exceeded", line, re.IGNORECASE)][:40]}
 
 
 def settled_agent(kind: str, record: dict, release: dict, mark: str, check: str | None = None) -> dict:

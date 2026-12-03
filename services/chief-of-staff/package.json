@@ -24,6 +24,7 @@
     "@lares/agent-box": "workspace:^",
     "@lares/agent-kit": "workspace:*",
     "@lares/compose-contract": "workspace:*",
+    "@lares/crm": "workspace:*",
     "@lares/junk": "workspace:*",
     "@microsoft/microsoft-graph-client": "^3.0.7",
     "@notionhq/client": "5.27.0",

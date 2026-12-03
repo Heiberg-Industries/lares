@@ -339,8 +339,11 @@ if [ "$1" = create ]; then
   done
   id=ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
   client_save "$id" "$owner" "$operation" "$name" false 0 false
-  if [ -z "\${RESTORE_CLIENT_CIDFILE_MISSING:-}" ] && [ "\${RESTORE_CLIENT_CIDFILE_MISSING_FOR:-@none@}" != "$operation" ]; then
-    case "\${RESTORE_CLIENT_CIDFILE_FORMAT:-raw}" in
+  # The permissions check of a store (keeper:workflow-database) runs before the migration; these
+  # faults are about the migration client, so that check always gets its identity file.
+  if { [ -z "\${RESTORE_CLIENT_CIDFILE_MISSING:-}" ] || [ "$operation" = keeper:workflow-database ]; } && [ "\${RESTORE_CLIENT_CIDFILE_MISSING_FOR:-@none@}" != "$operation" ]; then
+    format="\${RESTORE_CLIENT_CIDFILE_FORMAT:-raw}"; [ "$operation" != keeper:workflow-database ] || format=raw
+    case "$format" in
       raw) printf '%s' "$id" > "$cidfile" ;;
       newline) printf '%s\\n' "$id" > "$cidfile" ;;
       nonhex) printf '%sg' "\${id%?}" > "$cidfile" ;;
@@ -371,7 +374,7 @@ if [ "$1" = start ] && [ "$2" = --attach ]; then
     esac
   fi
   client_save "$id" "$(client_field "$id" 1)" "$operation" "$(client_field "$id" 3)" false "$status" false
-  [ -z "\${RESTORE_CLIENT_START_DELAY:-}" ] || sleep "$RESTORE_CLIENT_START_DELAY"
+  [ -z "\${RESTORE_CLIENT_START_DELAY:-}" ] || [ "$operation" = keeper:workflow-database ] || sleep "$RESTORE_CLIENT_START_DELAY"
   exit "$status"
 fi
 if [ "$1" = wait ]; then client_field "$2" 5; exit 0; fi
@@ -1036,14 +1039,14 @@ describe("restore.sh: arguments and failures", () => {
     expect(r.code).toBe(75);
     expect(r.all).toContain("only part done");
     expect(r.all).toContain("database litellm dropped");
-    expect(idx(/pnpm/)).toBe(-1);
+    expect(idx(/pnpm(?!.*workflow-template)/)).toBe(-1);
     expect(idx(/ up -d$/)).toBe(-1);
     expect(existsSync(join(prefix, "srv/lares/agents/alpha"))).toBe(false);
     expect(scratchLeft()).toEqual([]);
   });
 
   it("a failed migration leaves the keeper stopped and the scratch folder removed", () => {
-    stub("pnpm", "exit 3");
+    stub("pnpm", 'case "$*" in *workflow-template.ts*) exit 0 ;; esac; exit 3');
     const r = run(base());
     expect(r.code).toBe(75);
     expect(r.all).toContain("migration did not finish");
@@ -1134,7 +1137,8 @@ describe("restore.sh: a box whose engine is an image", () => {
       operation: "keeper:migrate", containerId: null, state: "creating",
     });
     expect(existsSync(join(runsRoot, "restore-active.lock"))).toBe(true);
-    expect(logLines().some((line) => line.startsWith("docker rm "))).toBe(false);
+    // Only the finished permissions check of the store is removed; the faulty client never is.
+    expect(logLines().filter((line) => line.startsWith("docker rm "))).toHaveLength(1);
   });
 
   it.each(["newline", "nonhex"] as const)("retains child intent when Docker's cidfile contains malformed %s data", (format) => {
@@ -1147,7 +1151,7 @@ describe("restore.sh: a box whose engine is an image", () => {
     const children = readdirSync(runDirectory).filter((name) => name.startsWith("restore-client-") && name.endsWith(".intent"));
     expect(children).toHaveLength(1);
     expect(existsSync(join(runsRoot, "restore-active.lock"))).toBe(true);
-    expect(logLines().some((line) => line.startsWith("docker rm "))).toBe(false);
+    expect(logLines().filter((line) => line.startsWith("docker rm "))).toHaveLength(1);
   });
 
   it("refuses, changing nothing, when the named engine image is not a digest", () => {
@@ -1376,6 +1380,25 @@ describe("restore.sh: a backup from an older release", () => {
     expect(r.code, r.all).toBe(0);
     expect(logLines().filter((line) => /^docker run .*lares\.maintenance=workflow-store|apply-database/.test(line))).toEqual([]);
     expect(idx(/dropdb .*lares_state$/)).toBeGreaterThan(idx(new RegExp(`dropdb .*${workflowDatabase}`)));
+  });
+
+  it("repairs a store from this release whose backup left it with older permissions, checks it, and goes on", () => {
+    // The first check of the store fails; the permissions are applied; nothing else changes.
+    stub("pnpm", 'case "$*" in *verify-database*) [ -f "$STUB_LOG.applied" ] || { echo "stale permissions" >&2; exit 1; } ;; *apply-database*) : > "$STUB_LOG.applied" ;; esac; exit 0');
+    const r = run(base());
+    expect(r.code, r.all).toBe(0);
+    expect(r.all).toContain(`the agent store ${workflowDatabase} has permissions from an older release; applying this release's list`);
+    const apply = idx(new RegExp(`workflow-template\\.ts apply-database .*--database ${workflowDatabase}`));
+    expect(apply).toBeGreaterThan(-1);
+    expect(apply).toBeLessThan(idx(/dropdb .*lares_state$/));
+  });
+
+  it("stops, before the main database is replaced, when a store's permissions cannot be repaired", () => {
+    stub("pnpm", 'case "$*" in *verify-database*) echo "stale permissions" >&2; exit 1 ;; *apply-database*) echo "cannot apply" >&2; exit 1 ;; esac; exit 0');
+    const r = run(base());
+    expect(r.code, r.all).toBe(75);
+    expect(r.all).toContain("its permissions could not be brought up to this release's list (cannot apply)");
+    expect(logLines().filter((line) => /dropdb .*lares_state$/.test(line))).toEqual([]);
   });
 
   const refusedBeforeAnything = (r: ReturnType<typeof run>, why: RegExp) => {

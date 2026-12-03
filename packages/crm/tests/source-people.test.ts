@@ -2,7 +2,7 @@ import { describe, it, expect, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
-import { makeTwentyPeopleSource, toSourcePerson, TWENTY_SOURCE } from "../lib/adapters/twenty-people.js";
+import { makeTwentyPeopleSource, toSourcePerson, TWENTY_SOURCE } from "../src/twenty/source-people.js";
 
 const BASE = "https://crm.example.com";
 
@@ -126,7 +126,7 @@ describe("makeTwentyPeopleSource", () => {
 
   it("carries no deployment's own hostname — the base URL is always supplied", () => {
     const here = dirname(fileURLToPath(import.meta.url));
-    const src = readFileSync(join(here, "..", "lib", "adapters", "twenty-people.ts"), "utf8");
+    const src = readFileSync(join(here, "..", "src", "twenty", "source-people.ts"), "utf8");
     expect(src).not.toMatch(/https?:\/\/(?!crm\.example)/);
   });
 });

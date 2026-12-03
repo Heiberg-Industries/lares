@@ -57,6 +57,22 @@ it.each(['test_current', 'test_pending', 'discard', 'apply', 'disconnect'])('for
     ...(['apply', 'disconnect'].includes(operation) ? { expectedActiveRevision: null, inventoryRevision: 'a'.repeat(64), confirmRestart: true } : {}) };
   expect((await post(body)).status).toBe(200); expect(mocks.keeper.mock.calls[1]![0]).toBe(`credential.${operation}`);
 });
+it.each(['apply', 'disconnect', 'grant', 'revoke'])('%s waits as long as an agent restart takes, so a slow restart is not reported as unknown', async operation => {
+  const body = { operation, slot: 'notion:shared', expectedRevision: 0, expectedActiveRevision: null, inventoryRevision: 'a'.repeat(64), confirmRestart: true,
+    ...(['grant', 'revoke'].includes(operation) ? { agent: 'chief', purpose: 'clipping' } : {}) };
+  expect((await post(body)).status).toBe(200);
+  expect(mocks.keeper.mock.calls[1]![3]).toEqual({ timeoutMs: 660_000 });
+});
+it.each(['grant', 'revoke'])('%s restarts one agent, so it does not wait for the whole fleet', async operation => {
+  const fleet = { ...status, consumers: Array.from({ length: 20 }, (_, i) => ({ name: `a${i}`, category: 'owned-agent' as const, incarnation: '00000000-0000-4000-8000-000000000001' })) } as unknown as CredentialStatus;
+  mocks.keeper.mockResolvedValue(fleet);
+  const r = await post({ operation, slot: 'notion:shared', expectedRevision: 0, expectedActiveRevision: null, inventoryRevision: 'a'.repeat(64), confirmRestart: true, agent: 'chief', purpose: 'clipping' }); expect(r.status).toBe(200);
+  expect(mocks.keeper.mock.calls.at(-1)![3]).toEqual({ timeoutMs: 660_000 });
+});
+it('waits longer when more agents are affected, with no cap below the largest fleet', async () => {
+  const { restartTimeoutMs } = await import('../lib/credentials');
+  expect(restartTimeoutMs(1)).toBe(660_000); expect(restartTimeoutMs(6)).toBe(2_460_000); expect(restartTimeoutMs(50)).toBe(18_300_000);
+});
 it('requires restart confirmation for Apply and Disconnect', async () => {
   for (const operation of ['apply', 'disconnect']) expect((await post({ operation, slot: 'notion:shared', expectedRevision: 0, expectedActiveRevision: null, inventoryRevision: 'a'.repeat(64), confirmRestart: false })).status).toBe(400);
   expect(mocks.keeper.mock.calls.every(call => call[0] === 'credential.status')).toBe(true);

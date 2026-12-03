@@ -17,7 +17,7 @@ import { existsSync } from "node:fs";
 import { storeRoot } from "@lares/agent-kit/notes-store";
 
 import { googleConnectionStatus } from "./google.js";
-import { allowedSlackUserIds } from "@lares/agent-kit/principals";
+import { allowedPrincipalIds, allowedSlackUserIds } from "@lares/agent-kit/principals";
 import { withTimeout } from "./timeout.js";
 
 export type ConnectionKey = "google" | "crm" | "notion" | "vault" | "atlas" | "slack";
@@ -94,14 +94,30 @@ export function sharedRoomContactsLine(probes: Pick<ConnectionProbes, "env" | "f
     : "Your contacts service (the CRM, Twenty) is not connected. If you are asked to look someone up, say that contacts are not connected. Nothing is broken, and do not repeat a tool's error text.";
 }
 
+/** The chat doors this installation talks through, worked out from its own state: web chat is always
+ *  there, Slack when people are allowed on it, Telegram when the channel's own allow-list parser finds an id (so ",," counts as none). */
+export function connectedDoors(state: Pick<ConnectionState, "slack">, env: NodeJS.ProcessEnv = process.env): string[] {
+  return [
+    ...(state.slack === true ? ["Slack"] : []),
+    ...(allowedPrincipalIds("telegram", env).length > 0 ? ["Telegram"] : []),
+    "web chat",
+  ];
+}
+
+/** "Slack, Telegram and web chat": a plain list for the sentence the model reads. */
+function joinDoors(doors: string[]): string {
+  const text = doors.length < 2 ? (doors[0] ?? "web chat") : `${doors.slice(0, -1).join(", ")} and ${doors[doors.length - 1]}`;
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
 /** The block the model reads. Names both lists so "not listed" is never ambiguous. */
-export function connectionsMarkdown(state: ConnectionState): string {
+export function connectionsMarkdown(state: ConnectionState, doors: string[] = connectedDoors(state)): string {
   const on = KEYS.filter((k) => state[k] === true).map((k) => LABELS[k]);
   const off = KEYS.filter((k) => state[k] === false).map((k) => LABELS[k]);
   const unknown = KEYS.filter((k) => state[k] === "unknown").map((k) => LABELS[k]);
   const lines = [
     "## What is connected right now",
-    "Web chat and Telegram are how I talk; the services below are separate connections the owner makes.",
+    `${joinDoors(doors)} ${doors.length === 1 ? "is" : "are"} how I talk; the services below are separate connections the owner makes.`,
     `Connected: ${on.length ? on.join("; ") : "none of them yet"}.`,
     `Not connected: ${off.length ? off.join("; ") : unknown.length ? "nothing I know of" : "nothing, all are connected"}.`,
     ...(unknown.length

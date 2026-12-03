@@ -167,6 +167,7 @@ async function call(label: string, tail: string): Promise<Measured> {
   console.log(`  ${label}: portable usage cacheWrite=${measured.portableWrite ?? "«absent»"}, cacheRead=${measured.portableRead ?? "«absent»"}`);
   console.log(`  ${label}: gateway deployment id: ${measured.deployment}`);
   console.log(`  ${label}: reply has text: ${result.text.length > 0}`);
+  console.log(`  ${label}: model that answered behind the alias: ${JSON.stringify(result.response.modelId ?? null)}`);
   return measured;
 }
 

@@ -50,6 +50,7 @@ COPY services/box/package.json     services/box/package.json
 COPY packages/taste/package.json         packages/taste/package.json
 COPY packages/ui/package.json            packages/ui/package.json
 COPY services/notion-sync/package.json   services/notion-sync/package.json
+COPY packages/crm/package.json           packages/crm/package.json
 
 # Install the console dependency closure (the `...` pulls in workspace deps).
 RUN pnpm install --frozen-lockfile --filter @lares/console...

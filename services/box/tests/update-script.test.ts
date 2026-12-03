@@ -14,7 +14,7 @@
 // No real docker, Postgres, restic or network is ever touched, and no server exists.
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, chmodSync, chownSync, existsSync, rmSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, chmodSync, chownSync, existsSync, rmSync, renameSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -377,6 +377,33 @@ describe("updating this installation", { timeout: 30_000 }, () => {
     const wrongDatabase = run(["--release", release, "--dry-run"], { PGHOST: "192.0.2.10" });
     expect(wrongDatabase.code).toBe(78);
     expect(calls()).toBe("");
+  });
+
+  it("says a server without the operator database account is too old to update in place", () => {
+    rmSync(operatorPasswordFile);
+    // Only the operator file gone, on a server that has maintenance records: not "too old".
+    const lostFile = run(["--release", release, "--dry-run"]);
+    expect(lostFile.code).toBe(78);
+    expect(lostFile.stderr).toContain("do not match one installed Lares target");
+    expect(lostFile.stderr).not.toContain("older than");
+    expect(calls()).toBe("");
+    const custody = join(prefix, "var", "lib", "lares-maintenance", "custody");
+    const custodyBackup = `${custody}.hidden`;
+    renameSync(custody, custodyBackup);
+    const tooOld = run(["--release", release, "--dry-run"]);
+    expect(tooOld.code).toBe(78);
+    expect(tooOld.stderr).toContain("looks older than the earliest release that can be updated in place");
+    expect(tooOld.stderr).toContain("fresh install");
+    expect(tooOld.stderr).toContain("lares agent import");
+    expect(calls()).toBe("");
+    renameSync(custodyBackup, custody);
+    writeFileSync(operatorPasswordFile, "test-only-operator-password\n", { mode: 0o600 });
+    chownSync(operatorPasswordFile, process.getuid!(), process.getgid!());
+    chmodSync(operatorPasswordFile, 0o600);
+    const wrongCompose = run(["--release", release, "--dry-run"], { DB_COMPOSE_DIR: join(dir, "other-compose") });
+    expect(wrongCompose.code).toBe(78);
+    expect(wrongCompose.stderr).toContain("do not match one installed Lares target");
+    expect(wrongCompose.stderr).not.toContain("older than");
   });
 
   it("rewrites the real script's Keeper fixture image while preserving its guarded launch and identity", () => {
@@ -1027,7 +1054,9 @@ describe("updating a box whose engine is an image", { timeout: 60_000 }, () => {
     const apply = storeRuns.find((l) => /apply-database/.test(l))!;
     expect(apply).toContain(readOnly(`${secrets}/workflow-provisioner-password`));
     expect(apply).toContain(readOnly(`${secrets}/workflow-password`));
-    expect(apply).not.toContain(operatorPasswordFile);
+    // The repair proves the store's ownership again right before it, with the operator login.
+    expect(apply).toContain(readOnly(operatorPasswordFile));
+    expect(apply).toContain(`--operator-password-file ${operatorPasswordFile}`);
     expect(apply).toContain(`--database ${STORE_A}`);
     const verify = storeRuns.find((l) => /verify-database/.test(l))!;
     expect(verify).toContain(readOnly(`${secrets}/workflow-password`));

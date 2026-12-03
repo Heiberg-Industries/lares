@@ -18,7 +18,7 @@
  * best-effort enrichment whose absence should degrade the contact's score, not abort the call.
  */
 
-import type { TwentyPerson } from "../twenty-people.js";
+import type { CrmListedPerson } from "@lares/crm";
 import { scoreContact, DEFAULT_SCORE_CONFIG } from "./score.js";
 import type { ScoreConfig } from "./score.js";
 import { isJunkContact } from "./junk.js";
@@ -40,7 +40,7 @@ const STRENGTH_LEVELS = [
 
 export interface SurfaceDeps {
   /** Fetch all CRM contacts. */
-  listPeople(): Promise<TwentyPerson[]>;
+  listPeople(): Promise<CrmListedPerson[]>;
   /** Return the ICP markdown for a brand, or null if not configured. */
   icpFor(brand: string): Promise<string | null>;
   /** Call the LLM for a one-shot completion (used for ICP-fit scoring). */
@@ -84,7 +84,7 @@ export interface SurfacedContact {
 // Internal helpers
 // ---------------------------------------------------------------------------
 
-/** Map a TwentyPerson strength value (string enum) to a 0-100 warmth number. */
+/** Map a CrmListedPerson strength value (string enum) to a 0-100 warmth number. */
 function strengthToWarmth(strength: string | null): number | null {
   if (strength === null) return null;
   const idx = STRENGTH_LEVELS.indexOf(strength as (typeof STRENGTH_LEVELS)[number]);
@@ -179,14 +179,14 @@ export async function surfaceCommercial(
 
     // Compute cheap signals for every candidate
     type Candidate = {
-      person: TwentyPerson;
+      person: CrmListedPerson;
       warmth: number | null;
       days: number | null;
     };
 
     const candidates: Candidate[] = brandPeople.map((person) => ({
       person,
-      warmth: strengthToWarmth(person.strength),
+      warmth: strengthToWarmth(person.warmth),
       days: daysSince(person.lastContactedAt, now),
     }));
 

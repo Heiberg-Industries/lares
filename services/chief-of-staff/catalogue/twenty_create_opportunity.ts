@@ -1,13 +1,10 @@
 // Create a CRM opportunity. GATED WRITE: requires the owner to tap Approve on the card on every call.
-//
-// POST /opportunities { name, stage, brand, pointOfContactId? }.
 import { defineTool } from "eve/tools";
 import { z } from "zod";
 
 import { assertApproval } from "../lib/approvals.js";
-import { opportunityStageSchema, opportunityBrandSchema } from "../lib/twenty-enums.js";
+import { opportunityStageSchema, opportunityBrandSchema, connectedCrm } from "@lares/crm";
 import { approvalFor } from "../lib/board.js";
-import { TwentyTracksHome } from "../lib/twenty-tracks.js";
 
 export default defineTool({
   description: "Create a CRM opportunity (tick-initiated; requires tapping Approve on the card)",
@@ -21,7 +18,9 @@ export default defineTool({
   async execute(input, ctx) {
     await assertApproval(ctx, "twenty_create_opportunity", input);
     const { name, stage, brand, pointOfContactId } = input;
-    const opportunity = await new TwentyTracksHome().createOpportunity({ name, stage, brand, pointOfContactId });
-    return { id: opportunity.id };
+    const deals = connectedCrm().extras.deals;
+    if (!deals) throw new Error("The connected CRM has no deals to create");
+    const deal = await deals.create({ name, stage, brand, pointOfContactId });
+    return { id: deal.id };
   },
 });

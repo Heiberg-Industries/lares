@@ -27,7 +27,7 @@ import { assertApproval } from "../lib/approvals.js";
 import { getPool } from "@lares/agent-kit/db";
 import { KitRatchet, type AutonomyLevel } from "@lares/agent-kit/ratchet";
 import { fingerprintRecipients, lastRecipientsFingerprint, recordSent } from "../lib/meeting-followup-store.js";
-import { createTwentyNote } from "./twenty_note.js";
+import { connectedCrm } from "@lares/crm";
 import { emitSignal } from "../lib/signal-emit.js";
 import { errorDetail } from "../lib/error-detail.js";
 import { agentName } from "../lib/agent-name.js";
@@ -231,7 +231,7 @@ export default defineTool({
     const noteTitle = `Meeting follow-up sent — ${input.meetingTitle}`;
     for (const recipient of input.to) {
       try {
-        const note = await createTwentyNote({
+        const note = await connectedCrm().contacts.addNote({
           target: recipient, body: noteBody, title: noteTitle, requireResolvedPerson: true,
         });
         if (note === null) {

@@ -5,7 +5,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AddressInfo } from "node:net";
 
-import twentyLookup, { buildLookupQueries, buildStrictPersonQueries } from "../catalogue/twenty_lookup.js";
+import twentyLookup from "../catalogue/twenty_lookup.js";
+import { buildLookupQueries, buildStrictPersonQueries } from "../../../packages/crm/src/twenty/contacts.js";
 import twentyGetPerson from "../catalogue/twenty_get_person.js";
 import twentyCompanyForPerson from "../catalogue/twenty_company_for_person.js";
 import twentyNote from "../catalogue/twenty_note.js";
@@ -13,7 +14,7 @@ import twentySetStage from "../catalogue/twenty_set_stage.js";
 import twentyCreateOpportunity from "../catalogue/twenty_create_opportunity.js";
 import twentyCommState from "../catalogue/twenty_comm_state.js";
 import twentyDoNotContact from "../catalogue/twenty_do_not_contact.js";
-import { TwentyUnavailableError } from "../lib/twenty-client.js";
+import { CrmUnavailableError as TwentyUnavailableError } from "@lares/crm";
 import { UnauthorizedApproverError } from "@lares/agent-kit/approval-policy";
 
 /**
