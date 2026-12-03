@@ -144,6 +144,12 @@ export class AgentLifecycle {
         }
         return { failed };
     }
+    /** Docker's own restart policy would start the consumers at boot, before startup recovery has run. While a
+     * connector change is unfinished the policy is off; it is restored when the change settles. */
+    async holdConnectorConsumers(connector: ConnectorDeclaration, hold: boolean): Promise<void> {
+        try { for (const name of await this.agentsHolding(connector.capability)) await this.docker.setAutoRestart?.(name, !hold).catch(() => undefined); }
+        catch { /* best effort */ }
+    }
     private get checkMarker(): string { return join(this.config.egressDir, 'connector-check.pending'); }
     /** Opens the keeper's way to a candidate address for ONE Check and always closes it again. A crash in between
      * leaves a marker; the next start removes the rule before anything else is done. */
@@ -156,9 +162,13 @@ export class AgentLifecycle {
                 return await run();
             } finally {
                 this.checkRoute = undefined;
-                await this.seal().then(() => { try { unlinkSync(this.checkMarker); } catch { /* already gone */ } }, error => {
+                // A route that cannot be closed fails the Check: it never reports success with the candidate route still open.
+                // The marker stays, so the next start removes the route.
+                try { await this.seal(); try { unlinkSync(this.checkMarker); } catch { /* already gone */ } }
+                catch (error) {
                     console.error(`keeper: could not remove the temporary check route (${(error as Error).message}); it is removed at the next start`);
-                });
+                    throw new Error('the temporary check route could not be closed');
+                }
             }
         });
         this.checking = turn.catch(() => undefined);

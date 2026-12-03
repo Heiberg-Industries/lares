@@ -28,6 +28,8 @@ export interface DockerBoundary {
     credentialMounts?(activePath: string): Promise<{ name: string | null; incarnation: string | null; owned: boolean }[]>;
     healthy?(address: string): Promise<boolean>;
     stop(name: string): Promise<void>;
+    /** Turns Docker's own restart-at-boot policy on or off for an agent's container (no container: nothing to do). */
+    setAutoRestart?(name: string, on: boolean): Promise<void>;
     remove(name: string): Promise<void>;
     /** A managed (non-agent) service from the keeper's separate services compose file. Fixed operations only. */
     serviceUp?(file: string, service: string): Promise<void>;
@@ -355,6 +357,11 @@ export function ownedDocker(c: OwnedDockerConfig, request: typeof fetch = global
             throw new AgentNotHealthyError();
         },
         stop: async (name) => { await compose(['stop', `lares-${agentName(name)}`]); },
+        setAutoRestart: async (name, on) => {
+            const ids = (await run(['ps', '--all', '--quiet', '--filter', `label=com.docker.compose.project=${c.project}`, '--filter', `label=com.docker.compose.service=lares-${agentName(name)}`])).trim().split(/\s+/).filter(Boolean);
+            if (ids.some(id => !/^[a-f0-9]{12,64}$/.test(id))) throw new Error('Owned runtime inventory unavailable');
+            if (ids.length) await run(['update', `--restart=${on ? 'unless-stopped' : 'no'}`, ...ids]);
+        },
         remove: async (name) => {
             const ids = (await run(['ps', '--all', '--quiet', '--filter', `label=com.docker.compose.project=${c.project}`, '--filter', `label=com.docker.compose.service=lares-${agentName(name)}`])).trim().split(/\s+/).filter(Boolean);
             if (ids.some(id => !/^[a-f0-9]{12,64}$/.test(id)))

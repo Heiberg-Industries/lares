@@ -51,6 +51,9 @@ export interface ConnectorDeps {
   reseal(): Promise<void>;
   /** Restarts the consumers; names that could not be brought back. */
   restartConsumers(connector: ConnectorDeclaration): Promise<{ failed: string[] }>;
+  /** Stops Docker from starting the consumers by itself after a reboot (true) or lets it again (false), so none
+   * starts on a half-applied setting while a change is unfinished. Best effort; never throws. */
+  holdConsumers?(connector: ConnectorDeclaration, hold: boolean): Promise<void>;
   now?(): Date;
   /** Test seam for a Check. */
   check?: ConnectorDeclaration['check'];
@@ -62,7 +65,8 @@ export interface ConnectorDeps {
 export class ConnectorSettings {
   private readonly busy = new Map<string, Promise<void>>();
   /** One save at a time across all connectors: they share the state file, the journal and the egress rebuild. */
-  private anyBusy() { return this.busy.size > 0; }
+  private locked = false;
+  private anyBusy() { return this.locked; }
   private readonly rows = new Map<string, { state: RowState; note?: string }>();
   constructor(private readonly deps: ConnectorDeps) {}
   private get statePath() { return join(this.deps.stateDir, STATE_FILE); }
@@ -170,18 +174,23 @@ export class ConnectorSettings {
   async save(id: string, input: { address: string; key?: string }, actor: string): Promise<{ state: 'restarting'; private: boolean }> {
     const c = this.connector(id);
     if (this.anyBusy()) throw new KeeperRefusedError('Another connector change is still in progress.');
-    const answer = await this.check(id, input);
-    if (answer.result !== 'ok') throw new KeeperRefusedError(answer.message);
-    const target = await classifyAddress(input.address, this.deps.resolve);
-    const done = this.apply(c, { address: target, key: input.key ?? null }, actor, 'saved').finally(() => this.busy.delete(id));
-    this.busy.set(id, done);
-    return { state: 'restarting', private: target.kind === 'private' };
+    // Taken before the first await and held through the whole save, so two saves cannot both pass the guard.
+    this.locked = true;
+    try {
+      const answer = await this.check(id, input);
+      if (answer.result !== 'ok') throw new KeeperRefusedError(answer.message);
+      const target = await classifyAddress(input.address, this.deps.resolve);
+      const done = this.apply(c, { address: target, key: input.key ?? null }, actor, 'saved').finally(() => { this.busy.delete(id); this.locked = false; });
+      this.busy.set(id, done);
+      return { state: 'restarting', private: target.kind === 'private' };
+    } catch (error) { if (!this.busy.has(id)) this.locked = false; throw error; }
   }
   async disconnect(id: string, actor: string): Promise<{ state: 'restarting' }> {
     const c = this.connector(id);
     if (!c.disconnectable) throw new KeeperRefusedError('This service cannot be disconnected from here; it does not run without its key.');
     if (this.anyBusy()) throw new KeeperRefusedError('Another connector change is still in progress.');
-    const done = this.apply(c, { address: null, key: null, disconnect: true }, actor, 'disconnected').finally(() => this.busy.delete(id));
+    this.locked = true;
+    const done = this.apply(c, { address: null, key: null, disconnect: true }, actor, 'disconnected').finally(() => { this.busy.delete(id); this.locked = false; });
     this.busy.set(id, done);
     return { state: 'restarting' };
   }
@@ -191,9 +200,9 @@ export class ConnectorSettings {
   private get journalPath() { return join(this.deps.stateDir, 'connector-journal.json'); }
   /** Written before the first change and removed once the change has settled. A keeper that stops in between
    * finds it at the next start and puts the previous values back. */
-  private writeJournal(id: string, previousKey: string | null, before: State) {
+  private writeJournal(id: string, previousKey: string | null, before: State, phase: 'applying' | 'committed' = 'applying') {
     const fd = openSync(`${this.journalPath}.partial`, constants.O_WRONLY | constants.O_CREAT | constants.O_TRUNC | constants.O_NOFOLLOW, 0o600);
-    try { writeFileSync(fd, JSON.stringify({ id, previousKey, before })); fsyncSync(fd); } finally { closeSync(fd); }
+    try { writeFileSync(fd, JSON.stringify({ id, previousKey, before, phase })); fsyncSync(fd); } finally { closeSync(fd); }
     renameSync(`${this.journalPath}.partial`, this.journalPath);
   }
   private clearJournal() { try { unlinkSync(this.journalPath); } catch { /* already gone */ } }
@@ -201,14 +210,20 @@ export class ConnectorSettings {
   async recover(): Promise<void> {
     if (!existsSync(this.journalPath)) return;
     try {
-      const j = z.strictObject({ id: z.string(), previousKey: z.string().nullable(), before: stateSchema }).parse(JSON.parse(readFileSync(this.journalPath, 'utf8')));
+      const j = z.strictObject({ id: z.string(), previousKey: z.string().nullable(), before: stateSchema, phase: z.enum(['applying', 'committed']).default('applying') }).parse(JSON.parse(readFileSync(this.journalPath, 'utf8')));
       const c = this.connector(j.id);
+      if (j.phase === 'committed') {
+        // The change had fully applied; only the journal was left. Nothing is put back.
+        this.clearJournal(); await this.deps.holdConsumers?.(c, false);
+        this.log(`keeper: connector ${j.id}: a finished change left its journal; removed, nothing put back`);
+        return;
+      }
       this.writeKey(c, j.previousKey);
       this.writeState(j.before);
       await this.deps.reseal();
       const { failed } = await this.deps.restartConsumers(c);
       if (failed.length) throw new Error('restart failed after put-back');
-      this.clearJournal();
+      this.clearJournal(); await this.deps.holdConsumers?.(c, false);
       this.log(`keeper: connector ${j.id}: an unfinished change was put back at start`);
     } catch (error) { this.log(`keeper: a connector change left unfinished could not be put back (${(error as Error).name}); the journal is kept`); }
   }
@@ -221,6 +236,7 @@ export class ConnectorSettings {
     try {
       previousKey = this.readKey(c);
       this.writeJournal(c.id, previousKey, before);
+      await this.deps.holdConsumers?.(c, true);
       if (next.key !== null) this.writeKey(c, next.key);
       if (next.disconnect) this.writeKey(c, null);
       const state: State = { version: 1, connectors: { ...before.connectors, [c.id]: { address: next.address, changedAt: (this.deps.now?.() ?? new Date()).toISOString(), changedBy: actor } } };
@@ -229,7 +245,10 @@ export class ConnectorSettings {
       const { failed } = await this.deps.restartConsumers(c);
       if (failed.length) throw new Error(`restart failed for ${failed.length} consumer(s)`);
       this.rows.delete(c.id);
-      this.clearJournal();
+      await this.deps.holdConsumers?.(c, true); // a restart may have recreated them with the usual policy
+      // Durable "fully applied" mark first: a stop before the journal is removed must not roll this back.
+      this.writeJournal(c.id, previousKey, before, 'committed');
+      this.clearJournal(); await this.deps.holdConsumers?.(c, false);
       this.log(`keeper: connector ${c.id} ${word} (${fields}) by ${actor}: ok`);
     } catch (cause) {
       try {
@@ -238,7 +257,7 @@ export class ConnectorSettings {
         await this.deps.reseal();
         const again = await this.deps.restartConsumers(c);
         if (again.failed.length) throw new Error('restart failed after put-back');
-        this.clearJournal();
+        this.clearJournal(); await this.deps.holdConsumers?.(c, false);
         this.rows.set(c.id, { state: 'put-back', note: 'The change did not work, so the previous setting was put back.' });
         this.log(`keeper: connector ${c.id} change (${fields}) by ${actor}: put back (${(cause as Error).name})`);
       } catch {

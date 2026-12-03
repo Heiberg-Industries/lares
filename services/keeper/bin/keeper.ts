@@ -239,7 +239,8 @@ async function main(): Promise<void> {
                 startingAddress: id => CONNECTORS.find(c => c.id === id) ? config.lifecycle?.egress.endpoints[CONNECTORS.find(c => c.id === id)!.addressEnv] : undefined,
                 resolve: async name => (await lookup(name, { family: 4 })).address, proxyUrl: config.lifecycle?.runtime.proxyUrl,
                 withCheckRoute: (target, run) => lifecycle.withCheckRoute(target, run), reseal: () => lifecycle.resealNow(),
-                restartConsumers: connector => lifecycle.restartConnectorConsumers(connector) });
+                restartConsumers: connector => lifecycle.restartConnectorConsumers(connector),
+                holdConsumers: (connector, hold) => lifecycle.holdConnectorConsumers(connector, hold) });
             lifecycle.attachConnectors(settings);
             registerConnectorActions({ pool, settings, designatedOwnerId: config.designatedOwnerId });
         }

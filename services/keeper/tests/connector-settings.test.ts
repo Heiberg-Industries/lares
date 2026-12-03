@@ -140,6 +140,36 @@ describe('a save cut short by a keeper stop', () => {
   });
 });
 
+describe('the lock and the journal phase', () => {
+  it('refuses a second save that arrives while the first is still in its Check', async () => {
+    let finish!: () => void;
+    const { settings } = make({ check: () => new Promise(r => { finish = () => r('ok'); }) });
+    const first = settings.save('readability', { address: 'https://r.example.com', key: 'good' }, 'Ada');
+    await expect(settings.save('readability', { address: 'https://r.example.com', key: 'good' }, 'Bo')).rejects.toThrow(/in progress/);
+    finish(); await first; await settings.settled('readability');
+  });
+  it('frees the lock when a Check fails', async () => {
+    const { settings } = make();
+    await expect(settings.save('readability', { address: 'https://r.example.com', key: 'nope' }, 'Ada')).rejects.toThrow();
+    await settings.save('readability', { address: 'https://r.example.com', key: 'good' }, 'Ada'); await settings.settled('readability');
+  });
+  it('holds Docker auto-start while a change runs and releases it after', async () => {
+    const holds: boolean[] = [];
+    const { settings } = make({ holdConsumers: async (_c, hold) => { holds.push(hold); } });
+    await settings.save('readability', { address: 'https://r.example.com', key: 'good' }, 'Ada'); await settings.settled('readability');
+    expect(holds[0]).toBe(true); expect(holds[holds.length - 1]).toBe(false);
+  });
+  it('does not roll back a change whose journal says it fully applied', async () => {
+    const { settings, calls } = make();
+    writeFileSync(keyFile(), 'new\n');
+    writeFileSync(join(stateDir, 'connector-journal.json'), JSON.stringify({ id: 'readability', previousKey: 'old', before: { version: 1, connectors: {} }, phase: 'committed' }));
+    await settings.recover();
+    expect(readFileSync(keyFile(), 'utf8')).toBe('new\n');
+    expect(existsSync(join(stateDir, 'connector-journal.json'))).toBe(false);
+    expect(calls).not.toContain('restart');
+  });
+});
+
 describe('the starting value', () => {
   it('applies until the first console save', async () => {
     const { settings } = make({ resolve: async () => undefined });
