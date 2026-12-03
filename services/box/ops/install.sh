@@ -2151,6 +2151,8 @@ run_keeper() {
     if ! "${compose_cmd[@]}" up -d --force-recreate lares-keeper; then
       die "the keeper could not be restarted with its new settings (docker's own message is above). $keeper_config has been updated and everything else is left exactly as it is; fix what it named, then run this again." "$EX_REFUSED"
     fi
+    # The keeper now runs on the current settings, so the recreate is no longer owed, even if a later step fails.
+    [ -L "$keeper_recreate_pending" ] || rm -f -- "$keeper_recreate_pending"
   fi
   if ! do_or_say "${compose_cmd[@]}" up -d; then
     die "the keeper did not come up (docker's own message is above). Everything generated so far — every secret, $INSTALL_ENV, the stack, the database, the owner and $keeper_config — is left exactly as it is; fix what it named, then run this again." "$EX_REFUSED"

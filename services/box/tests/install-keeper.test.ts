@@ -937,6 +937,22 @@ describe("the keeper the installer configures and starts", () => {
       expect(readdirSync(keeperLogDir()).filter((f) => f.startsWith("keeper-before-recreate-"))).not.toHaveLength(0);
     }, 60_000);
 
+    it("clears the recreate note once the keeper is recreated, even when a later step fails", () => {
+      expect(install().code).toBe(0);
+      setRuntime("google", google());
+      // The keeper is recreated, then bringing the rest of its compose up fails.
+      stub("docker", 'case "$*" in *" ps -q lares-keeper"*) echo abc123 ;; *"keeper.env up -d") exit 1 ;; esac\nexit 0');
+      const r = install();
+      expect(r.code).toBe(78);
+      expect(r.stderr).toContain("the keeper did not come up");
+      expect(recreates()).toBe(1);
+      expect(existsSync(recreatePending())).toBe(false);
+      // The next run does not recreate the keeper again: nothing is owed.
+      keeperIsRunning();
+      expect(install().code).toBe(0);
+      expect(recreates()).toBe(1);
+    }, 60_000);
+
     it("refuses to write the recreate note or the log through a symbolic link", () => {
       expect(install().code).toBe(0);
       setRuntime("google", google());
