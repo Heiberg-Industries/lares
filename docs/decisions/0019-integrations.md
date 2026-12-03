@@ -250,6 +250,10 @@ Many servers offer their own sign-in page and also accept a token, usually an AP
 
 ADR-0038 adds contacts to rule 5's list of typed core concepts: mailbox, calendar, accounting, Tracks and contacts. The CRM is the connector that implements the Tracks and contacts contracts; it is not a separate core concept. Connection, field mapping and the one-CRM rule are in ADR-0038.
 
+## Amendment 2 Dec 2026 — three levels replace "run without asking" for lookups
+
+ADR-0037 replaces the "run without asking" switch for lookups with three levels per outside tool: Public lookup, Private lookup and Changes something. Public lookups may answer in shared rooms; Private lookups answer in private chats and web chat, and never in a shared room. Every tool starts as approval-required, also one the server marks read-only: the hint only suggests Private lookup, and the tool skips approval only after the owner confirms it on the connector page. A change to the tool's pin drops the confirmation. A lookup chains without a card after a Public lookup on the same connection only. The `trusted` list is retired and replaced by `levels`. The rule that a changing tool always asks, and ADR-0029's danger zone, are unchanged.
+
 ## Amendment 2 Dec 2026 — a context source is an integration kind
 
 Rule 5 names mailbox, calendar, accounting and Tracks as typed core concepts. A **context source** is added as a kind: something that can tell who a person is, what was exchanged with them, or facts about them, that can be asked by email, phone, chat handle, name or organisation, and that answers with `found | empty | failed | not-applicable` and its freshness. Built-in sources (mail, calendar, CRM, notes, transcripts) are typed; any other source comes in through MCP under the same unreviewed-tools rule, not as engine code. See ADR-0039.
