@@ -48,6 +48,8 @@ Facts that bound the design:
 2. The list is written by Keeper in the same way as the existing trusted list. It is stamped by the owner's console session only, as the danger zone is (ADR-0029). Each change writes an audit entry.
 3. `levels` is not part of the definition hash or the access fingerprint (ADR-0019 and the access fingerprint work). It is read live at each use, and Keeper re-reads it on every outside call.
 4. The old `trusted` list is retired. Lookups in private chats no longer need a card, so the list has no further purpose. The schema accepts and ignores `trusted` until Keeper's next save drops it.
+5. The old `read` list (the lookup subset of a tool's grant) is retired in the same change. `levels` is the only classification of a tool as a lookup or a change. The runtime and Keeper both read a tool's level from `levels` (or its starting level), so they cannot disagree about whether a tool is a lookup. Until the build lands, `read` is not used to decide anything new.
+6. A level is bound to the tool's read-only hint as well as to its name, description and schema. Discovery keeps the hint with the tool. When a server changes the hint (for example, it drops `readOnlyHint` and keeps the name, description and schema), the tool's `levels` entry is cleared, the tool drops back to its starting level (Changes something, with a card every time), and the tool pauses until the owner confirms its level again. A description change pauses the tool the same way.
 
 ### 3. Rooms are door data in Keeper
 
@@ -105,6 +107,8 @@ Facts that bound the design:
 - **A Public lookup sends private text out.** A Public lookup may follow only Public lookups.
 - **Someone runs up the bill.** Mentions in rooms with "Others may ask" on are charged to the owner, within the spending limit, step by step.
 - **A level is widened by someone other than the owner.** Only the designated owner's console session can change a level. Each change is recorded. A description change voids a Public lookup.
+- **A server quietly makes a changing tool look like a lookup.** A server that drops its read-only hint without changing the tool's name, description or schema does not keep the old level. The level is cleared and the tool pauses until the owner confirms it (section 2.6).
+- **Two classifications disagree.** The runtime and Keeper read one list, `levels`. The old `read` list is retired, so a tool cannot be a lookup in one place and a change in another (section 2.5).
 
 ## Consequences
 
