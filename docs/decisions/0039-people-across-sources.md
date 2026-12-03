@@ -35,7 +35,7 @@
    - **What it answers with:** one of the four states `found | empty | failed | not-applicable`, each with when the answer was fresh. The four states are the shape the lookup uses today, kept for every source. The freshness time is new: today's result has no such field, so adding it is a contract change in follow-up work (item 2 below), with tests. A failed source never reads as "no such person".
 4. **Built-in sources are typed:** mail, calendar, CRM, notes and transcripts. Anything else comes in through MCP, under the same rule as every owner-added tool (ADR-0019 rule 10, on tools that have not been reviewed): outside the engine, sandboxed, and never running as engine code. There is no plug-in folder.
 5. **How links are made.**
-   - Automatically, only on an exact email address or an exact phone number.
+   - Automatically, only on an exact email address or an exact phone number that one candidate claims alone. If two or more records claim the same address or number, or an address moves from one person to another, nothing is linked automatically: the owner is asked, and until then they stay separate.
    - Otherwise, only when the owner confirms, for example "these two addresses are the same person", even when both are in one mailbox, or "that chat handle is her".
    - Never from a name. Two different people with the same name stay two people.
    - A saved link can be undone by the owner. Undoing it removes the link and nothing else.
@@ -43,7 +43,7 @@
 7. **Writes go to the source that owns that kind of information.** Deals, outreach state, do-not-contact and notes on a CRM person go to the CRM (ADR-0035). Facts the agent learned about someone, where no source owns that kind of fact, go to Lares's own facts. Address-book sources are read-only unless a later record says otherwise.
 8. **Member privacy.** A member's private sources, such as their own mailbox or their phone's contacts, are read only for that member's agent. A link never turns one member's private record into shared knowledge: if a link joins a shared record to a private one, another member's agent sees the shared record and does not see the private one or that it exists.
 9. **Other people's words are read for the task, not learned.** Messages from outside people are read for one task inside the flagged outside-text blocks and are never learned from (ADR-0018 §4, which never promotes a third-party observation to a fact).
-10. **Erasing an outside person** removes the links and Lares's own facts about them. The routine then reports which sources still hold the person, because Lares cannot delete from them. Today erasure covers members only (`erase-person`); extending it is follow-up work.
+10. **Erasing an outside person** walks every Lares-owned store that holds them, as ADR-0017 §8 and ADR-0020 §7 already require: the links, Lares's own facts, the conversation record, imported archives, Vault pages and notes, and sync state. It is not limited to links and facts. The routine then reports which outside sources still hold the person, because Lares cannot delete from those. Today erasure covers members only (`erase-person`); extending it is follow-up work.
 
 ## Amendment to ADR-0018 §7
 
@@ -60,9 +60,9 @@ Each is its own change. None is part of this record.
 1. **The link table**, and saving the owner's "same person" answer, which today is forgotten after one lookup. It also defines the subject reference that ties a fact about an outside person to that person, including a person who is in only one source and has no link.
 2. **Lookup resolves identity from every source**, not just the CRM. It also adds the freshness time to each source's result, and tests it.
 3. **Sources registered from the agent's definition** (ADR-0015), with the Mac contacts and messages helper as the first MCP source.
-4. **Erasing an outside person**, with the report of which sources still hold them. It uses the subject reference to find and delete Lares's own facts about them.
+4. **Erasing an outside person** from every Lares-owned store, with the report of which outside sources still hold them. It uses the subject reference to find the person's facts and links, and it is tested against each store that can carry them (conversation record, archive, Vault, sync state).
 
-Cases these changes must test: a person linked across two sources; two different people with the same name; a chat handle not linked to anyone; a person only in the CRM; a missing or stale import; a member denied another member's private sources. Later, an organisation can be matched to a project from meetings, notes and colleagues at the same domain; that builds on this and is not decided here.
+Cases these changes must test: a person linked across two sources; two different people with the same name; a chat handle not linked to anyone; a person only in the CRM; a missing or stale import; a member denied another member's private sources; two records claiming the same address, which stay unlinked until the owner confirms; erasing an outside person who also appears in the conversation record and the archive. Later, an organisation can be matched to a project from meetings, notes and colleagues at the same domain; that builds on this and is not decided here.
 
 ## Consequences
 
