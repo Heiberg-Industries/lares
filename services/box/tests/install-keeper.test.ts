@@ -909,6 +909,44 @@ describe("the keeper the installer configures and starts", () => {
       expect(recreates()).toBe(1);
     }, 60_000);
 
+    const keeperLogDir = () => join(prefix, "var", "log", "lares");
+    const recreatePending = () => join(prefix, "etc", "lares", "keeper.recreate-pending");
+
+    it("stops without recreating the keeper when docker cannot read its log, and recreates it on the next run", () => {
+      expect(install().code).toBe(0);
+      setRuntime("google", google());
+      // The keeper is running, but asking docker for its log fails.
+      stub("docker", 'case "$*" in *" ps -q lares-keeper"*) echo abc123 ;; *" logs --no-color lares-keeper"*) echo "log read failed" >&2; exit 1 ;; esac\nexit 0');
+      const r = install();
+      expect(r.code).toBe(78);
+      expect(r.stderr).toMatch(/the keeper's log could not be saved to \S+keeper-before-recreate-\S+\.log/);
+      expect(r.stderr).toContain("The keeper was NOT restarted");
+      expect(r.stdout).not.toContain("saved the keeper's log");
+      expect(recreates()).toBe(0);
+      expect(existsSync(recreatePending())).toBe(true);
+      // keeper.json now matches what a run renders, so only the note makes the next run recreate.
+      keeperIsRunning();
+      expect(install().code).toBe(0);
+      expect(recreates()).toBe(1);
+      expect(existsSync(recreatePending())).toBe(false);
+      expect(readdirSync(keeperLogDir()).filter((f) => f.startsWith("keeper-before-recreate-"))).not.toHaveLength(0);
+    }, 60_000);
+
+    it("stops without recreating the keeper when its log folder cannot be written", () => {
+      expect(install().code).toBe(0);
+      setRuntime("google", google());
+      keeperIsRunning();
+      // A plain file where the log folder should be: the folder cannot be made, so no log is written.
+      mkdirSync(dirname(keeperLogDir()), { recursive: true });
+      writeFileSync(keeperLogDir(), "not a folder\n");
+      const r = install();
+      expect(r.code).toBe(78);
+      expect(r.stderr).toContain(`the keeper's log could not be saved to ${keeperLogDir()}/keeper-before-recreate-`);
+      expect(r.stderr).toContain(`make ${keeperLogDir()} writable`);
+      expect(calls()).not.toMatch(/logs --no-color lares-keeper/);
+      expect(recreates()).toBe(0);
+    }, 60_000);
+
     it("mounts exactly the Google files its settings name, read-only, at the same path", () => {
       expect(install().code).toBe(0);
       expect(existsSync(personalCompose())).toBe(false);
