@@ -1,7 +1,7 @@
 # ADR 0037 — Outside tools in channels and on every door, at three levels
 
 **Date:** 2026-12-02
-**Status:** Accepted 2026-12-02; revised 2026-12-03 after the owner's ruling on the review threads (starting levels; no Private lookups in rooms; a read-only hint needs the owner's confirmation; chaining on the same connection only); build pending
+**Status:** Accepted 2026-12-02; revised 2026-12-03 after the owner's ruling on the review threads (starting levels; no Private lookups in rooms; a read-only hint needs the owner's confirmation; chaining on the same connection only); revised 3 December 2026 again: Private lookup results chain on the same connection too, but only to another Private lookup that is not open-world; build pending
 **Supersedes:** —
 **Amends / reconciles:** ADR-0019 (a lookup's "run without asking" switch is replaced by three levels), ADR-0025 (a shared room may start a turn; room and sender identity travel with the door's verified identity), ADR-0026 (the owner pays for a turn another person starts in a shared room). ADR-0029 (the danger zone) is unchanged.
 
@@ -48,8 +48,8 @@ Facts that bound the design:
 2. The list is written by Keeper in the same way as the existing trusted list. It is stamped by the owner's console session only, as the danger zone is (ADR-0029). Each change writes an audit entry.
 3. `levels` is not part of the definition hash or the access fingerprint (ADR-0019 and the access fingerprint work). It is read live at each use, and Keeper re-reads it on every outside call.
 4. The old `trusted` list is retired. A confirmed level does its job. The schema accepts and ignores `trusted` until Keeper's next save drops it.
-5. The old `read` list (the lookup subset of a tool's grant) is retired in the same change. `levels` is the only classification of a tool as a lookup or a change. The runtime and Keeper both read a tool's level from `levels` (no entry means Changes something), so they cannot disagree about whether a tool is a lookup. Until the build lands, `read` is not used to decide anything new.
-6. The pin covers the tool's name, description, input shape and read-only hint, and a level is bound to that pin. Discovery keeps the hint with the tool. When any of these changes, the tool's `levels` entry is cleared and the tool is approval-required again until the owner confirms its level, also when the server still marks it read-only. For example, a server that drops `readOnlyHint` and keeps everything else loses the level. A change to the description or input shape also pauses the tool until the owner has reviewed it, as ADR-0019 says.
+5. The old `read` list (the lookup subset of a tool's grant) is retired in the same change. `levels` is the only classification of a tool as a lookup or a change. The runtime and Keeper both read a tool's level from `levels` (no entry means Changes something), so they cannot disagree about whether a tool is a lookup. Until the build lands, `read` is not used to decide anything new. The new schema still accepts and ignores `read`, as it does `trusted`, until Keeper's next save writes the definition in the new form, so a saved definition still loads after an upgrade.
+6. The pin covers the tool's name, description, input shape, read-only hint and open-world mark (`openWorldHint`), and a level is bound to that pin. Discovery keeps both hints with the tool. When any of these changes, the tool's `levels` entry is cleared and the tool is approval-required again until the owner confirms its level, also when the server still marks it read-only. For example, a server that drops `readOnlyHint` and keeps everything else loses the level. A change to the description or input shape also pauses the tool until the owner has reviewed it, as ADR-0019 says.
 
 ### 3. Rooms are door data in Keeper
 
@@ -67,7 +67,7 @@ Facts that bound the design:
    - web chat;
    - a private door chat with a claimed person;
    - a room with the claimed person;
-   - a room with someone else (their platform id is kept for audit only).
+   - a room with someone else (their platform, workspace and user id are kept for audit only).
 2. Keeper checks the place in one function, next to the existing door-claim check. It then applies the same rule to the tool's level and the room switch.
 3. The rule, in words:
 
@@ -85,9 +85,9 @@ Facts that bound the design:
 ### 5. Others may speak in a room; the owner pays
 
 1. A person who is not on the allow-list may start a turn only by mentioning the agent in a shared room. They may not start one in a direct message, and a bot never may.
-2. Such a turn is a new kind of turn, "someone else in a room". Keeper accepts it with the door, the room and the speaker's id. It checks "Others may ask", and charges the designated owner (ADR-0026).
+2. Such a turn is a new kind of turn, "someone else in a room". Keeper accepts it with the door, the room and the speaker's platform, workspace and user id. It checks "Others may ask", and charges the designated owner (ADR-0026).
 3. Within such a turn, the agent may give general knowledge and Public lookups. It never gives contacts, notes, mail, deadlines, reminders, Private lookups or anything that changes something.
-4. Turns started by someone else are stored, but never learned from. Erasure (ADR-0020) covers them by platform id.
+4. Turns started by someone else are stored, but never learned from. The speaker is identified by platform, workspace and user id together (ADR-0023 §2), never by the user id alone. Audit, export and erasure (ADR-0020) use all three, so two people in different workspaces are never mixed up.
 5. Telegram still admits private chats only.
 
 ### 6. Cards for Changes something reuse the door's exact card
@@ -98,14 +98,19 @@ Facts that bound the design:
 
 ### 7. Chaining
 
-1. Chaining stays on one connection. When all the outside text a turn has read came from Public lookups on one connection, another lookup on that same connection runs without a card.
+1. Chaining stays on one connection. The exemption stays on one connection and one level. It covers exactly two cases, and the placement rule in section 4 still applies:
+   - all the outside text the turn has read came from Public lookups on one connection, and the next call is a Public lookup on that connection;
+   - all of it came from Private lookups on one connection, and the next call is a Private lookup on that connection that is not open-world.
+
+   A Private lookup's result that would feed a Public lookup or an open-world lookup always asks, also on the same connection. A tool counts as open-world unless its server says it is not (`openWorldHint: false`); a tool with no mark is open-world. A change to the mark drops the owner's confirmation (section 2.6).
 2. A call to a different connection after outside text asks with a card, as `asksAfterUntrustedTextUnlessSameConnection` does today. So does a Changes something tool on any connection, and anything else that follows text from an outside source.
 3. A card is shown where a card can be shown. In a room the call is refused in words.
 
 ### 8. Attacks ruled out
 
 - **A colleague reads private data.** Private lookups are never offered in a room, to a colleague or to the owner, and Keeper refuses them anyway.
-- **One server's result sends private text to another.** A Public lookup's result can lead to a further lookup without a card only on the same connection. Any other connection asks.
+- **One server's result sends private text to another.** A lookup's result can lead to a further lookup without a card only on the same connection and level. Any other connection asks.
+- **A private result leaves through a lookup that reaches outside.** After a Private lookup's result, a Public or open-world lookup always asks, also on the same connection.
 - **A server calls a changing tool read-only.** The hint only suggests a level. The tool asks with a card until the owner confirms it.
 - **Someone runs up the bill.** Mentions in rooms with "Others may ask" on are charged to the owner, within the spending limit, step by step.
 - **A level is widened by someone other than the owner.** Only the designated owner's console session can change a level. Each change is recorded. A description change voids a Public lookup.
@@ -115,9 +120,11 @@ Facts that bound the design:
 ## Consequences
 
 - **Good:** shared channels get useful, safe lookups. A lookup the owner has confirmed no longer needs a card. Every door follows one rule, and one check in Keeper decides it.
-- **Cost:** a new list in the definition, a new Keeper table for rooms, a new kind of turn, a new Keeper check, and changes to the connector page and the Slack connection page. Tests: the placement table row by row, a colleague's Public lookup, a colleague's refused Private lookup, the owner's Private lookup refused in a room with the direct-message offer, the owner's Private lookup in a private chat, a Changes something card in a direct message, a tool without hints starting as Changes something, a read-only tool asking until the owner confirms it, a changed pin dropping the confirmation, a call to a second connection asking after the first one's result, and a description change voiding a Public lookup.
+- **Cost:** a new list in the definition, a new Keeper table for rooms, a new kind of turn, a new Keeper check, and changes to the connector page and the Slack connection page. Tests: the placement table row by row, a colleague's Public lookup, a colleague's refused Private lookup, the owner's Private lookup refused in a room with the direct-message offer, the owner's Private lookup in a private chat, a Changes something card in a direct message, a tool without hints starting as Changes something, a read-only tool asking until the owner confirms it, a changed pin (the open-world mark included) dropping the confirmation, an unmarked tool counted as open-world, a call to a second connection asking after the first one's result, a Private lookup's result followed by a same-connection Private lookup without a card, and by a Public or open-world lookup with one, and a description change voiding a Public lookup.
 - **Risk:** a read-only tool the owner has not opened to Public lookup does not answer in any shared channel. That is safe, but the owner must open it to make it useful there.
 - **Risk:** every tool asks with a card until the owner confirms it, read-only ones included. Tools switched on under the old `trusted` list ask again until the owner confirms them.
+- **Risk:** a server that does not mark its tools as closed has them counted as open-world, so every call that follows a Private lookup's result asks with a card.
+- **Risk:** text a service returns can steer further lookups of the same level on that same service with no card, and can send conversation text to it as query input. It cannot reach another connection or a changing tool without the usual card.
 - **Not decided here:** Slack could later be given read-history permissions, so that Keeper can tell who else wrote in a room, and Private lookups could then be reconsidered. That would need its own decision record. It is not part of this one.
 
 ## Open questions for the build
