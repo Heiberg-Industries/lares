@@ -46,7 +46,7 @@ export const budgetNativeReviewedPolicySchema=z.object({capability,pricing:gatew
   if(gatewayHash(gatewayCanonical(p.capability))!==p.pricing.capabilityHash||p.pricing.format!==routeFormat(p.capability,p.key.models[0])||p.pricing.limits.outputTokens>p.capability.maxOutputTokens||gatewayMaximumLiability(p.pricing)!==p.maximumLiability||[...p.team.models,...p.membership.allowedModels,...p.key.models].some(a=>!p.capability.aliases.includes(a)))ctx.addIssue({code:'custom',message:'Reviewed policy mismatch'});
 });
 export type BudgetNativeReviewedPolicy=z.infer<typeof budgetNativeReviewedPolicySchema>;
-const receipt=z.object({journalId:uuid,operationId:uuid,operation:z.enum(['prepare','provision','native-activation','admit','grant','unknown','settle','member-remove','erase-person','native-cleanup-recovery']),proposalSequence:z.number().int().positive().safe(),proposalDigest:hash}).strict();
+const receipt=z.object({journalId:uuid,operationId:uuid,operation:z.enum(['prepare','provision','native-activation','admit','grant','unknown','settle','member-remove','erase-person','native-cleanup-recovery','agent-retire']),proposalSequence:z.number().int().positive().safe(),proposalDigest:hash}).strict();
 const activationIntent=z.object({financialOperationId:uuid,journalId:uuid,originalBindingReceiptHash:hash,installationAccountId:uuid,memberAccountId:uuid,endpointHash:hash,installationCap:money,memberWindowCap:money,
   installationWindowId:uuid,memberWindowId:uuid,endpointGeneration:generation,recoveryEpochHash:hash,monthStartsAt:instant,monthEndsAt:instant,unblockAttempt:writeAttempt}).strict();
 const team=z.object({kind:z.literal('team'),ownershipId:uuid,installationAccountId:uuid,endpoint,nativeTeamId:nativeId,capabilityHash:hash,policy:teamPolicy,createAttempt:writeAttempt}).strict();
@@ -93,6 +93,35 @@ const refused=()=>new Error('Native custody operation refused');
 export class NativeCustodyBusy extends Error {constructor(){super('Native custody busy');this.name='NativeCustodyBusy';}}
 /** The longest a caller may wait in line for the gate. */
 export const NATIVE_CUSTODY_MAX_WAIT_MS=30_000;
+/** A key that is switched off and verified deleted at the gateway: it can never spend again and is not at the gateway, so it
+ *  neither blocks a person's next key, counts toward their ten, nor is expected among their keys there. */
+export function switchedOffOperation(op:{kind:string;phase?:string;nativeDeletion?:string;revocationReceipt?:unknown}):boolean {
+  return op.kind==='operation'&&op.phase==='revoked'&&op.nativeDeletion==='verified'&&!!op.revocationReceipt;
+}
+/** A key only recorded (`prepared`) and never sent to the gateway, that can never be made under the reviewed policy, so no rule
+ *  waits for it: recorded under another fingerprint than the reviewed one (a change of the gateway's models replaced it before it
+ *  was made) or, when the reviewed policy of a model name is given, recorded for that model name under any other policy than
+ *  exactly that one (prices are not in the fingerprint, so a model set used again can come back at other prices). */
+export function abandonedPreparedOperation(op:{kind:string;phase?:string;keyCreateAttempt?:string;reviewedPolicy?:unknown;association?:{purposeAlias?:string}},
+  reviewed:string|{pricing:{capabilityHash:string};key:{models:readonly string[]}}):boolean {
+  if(op.kind!=='operation'||op.phase!=='prepared'||op.keyCreateAttempt!=='not-attempted')return false;
+  const recorded=(op.reviewedPolicy as {pricing?:{capabilityHash?:unknown}}|undefined)?.pricing?.capabilityHash;
+  if(typeof recorded!=='string')return false;
+  if(typeof reviewed==='string')return recorded!==reviewed;
+  if(recorded!==reviewed.pricing.capabilityHash)return true;
+  return op.association?.purposeAlias===reviewed.key.models[0]&&!same(op.reviewedPolicy,reviewed);
+}
+/** A key only recorded (`prepared`) and never sent to the gateway: nothing of it is at the gateway or in the ledger. */
+export function neverMadeOperation(op:{kind:string;phase?:string;keyCreateAttempt?:string}):boolean {
+  return op.kind==='operation'&&op.phase==='prepared'&&op.keyCreateAttempt==='not-attempted';
+}
+/** A switched-off key made under another model set's fingerprint than the one now reviewed: replaced by a change of the
+ *  gateway's models. A new key for the same agent and model name may be made beside it. */
+export function supersededOperation(op:{kind:string;phase?:string;nativeDeletion?:string;revocationReceipt?:unknown;reviewedPolicy?:unknown},capabilityHash:string):boolean {
+  if(!switchedOffOperation(op))return false;
+  const recorded=(op.reviewedPolicy as {pricing?:{capabilityHash?:unknown}}|undefined)?.pricing?.capabilityHash;
+  return typeof recorded==='string'&&recorded!==capabilityHash;
+}
 interface GateTurn {start:()=>void;refuse:(error:Error)=>void;timer:ReturnType<typeof setTimeout>}
 const same=(a:unknown,b:unknown)=>gatewayCanonical(a).equals(gatewayCanonical(b));
 const digest=(value:Uint8Array)=>createHash('sha256').update(value).digest('hex');
@@ -103,6 +132,9 @@ const commitment=(domain:string,...values:string[])=>gatewayHash(gatewayCanonica
 export interface NativeCustodyGate {
   reserveTeam(installationAccountId:string,target:z.infer<typeof endpoint>,policy:BudgetNativeReviewedPolicy):NativeTeamOwnership;
   reserveUser(accountId:string,teamOwnershipId:string,policy:BudgetNativeReviewedPolicy):NativeUserOwnership;
+  /** Moves a team to a new model set's fingerprint once every key of it has been switched off and deleted at the gateway.
+   *  Nothing at the gateway changes: the team, its users and memberships keep their limits and model names. */
+  moveTeamCapability(teamOwnershipId:string,policy:BudgetNativeReviewedPolicy):NativeTeamOwnership;
   prepareOperation(input:{bindingId:string;credentialGeneration:string;userOwnershipId:string;association:NativeOperation['association'];reviewedPolicy:BudgetNativeReviewedPolicy},plaintext:string):NativeOperation;
   readOperation(operationId:string):NativeOperation;
   readKey(operationId:string):string;
@@ -447,6 +479,7 @@ export class BudgetNativeCustodyStore {
     const call=<T>(fn:()=>T):T=>{if(!active||this.closed||this.frozen)throw unavailable();try{this.verify();return fn();}catch(error){if(error instanceof Error&&error.message==='Native custody operation refused')throw error;this.freeze();throw unavailable();}};
     const gate:NativeCustodyGate={
       reserveTeam:(a,e,p)=>call(()=>this.reserveTeam(a,e,p)),reserveUser:(a,t,p)=>call(()=>this.reserveUser(a,t,p)),
+      moveTeamCapability:(t,p)=>call(()=>this.moveTeamCapability(t,p)),
       prepareOperation:(i,k)=>call(()=>this.prepareOperation(i,k)),readOperation:id=>call(()=>clone(this.operation(id))),readKey:id=>call(()=>this.readKey(id)),
       claimTeamCreate:id=>call(()=>this.claimTeamCreate(id)),verifyTeamCreated:id=>call(()=>this.verifyTeamCreated(id)),
       claimUserCreate:id=>call(()=>this.claimUserCreate(id)),verifyUserCreated:id=>call(()=>this.verifyUserCreated(id)),
@@ -504,6 +537,20 @@ export class BudgetNativeCustodyStore {
     if(found){if(found.teamOwnershipId!==t.ownershipId||!same(found.policy,p.user)||!same(found.membership,p.membership))throw refused();return clone(found);}
     const row:NativeUserOwnership={kind:'user',ownershipId:randomUUID(),installationAccountId:t.installationAccountId,accountId,endpoint:t.endpoint,teamOwnershipId:t.ownershipId,nativeUserId:randomUUID(),policy:p.user,membership:p.membership,userCreateAttempt:'not-attempted',membershipCreateAttempt:'not-attempted'};
     this.publish({...this.snapshot,users:[...this.snapshot.users,row]});return clone(row);
+  }
+  private moveTeamCapability(teamOwnershipId:string,raw:BudgetNativeReviewedPolicy):NativeTeamOwnership {
+    try{uuid.parse(teamOwnershipId);}catch{throw refused();}const p=this.checkedPolicy(raw),t=this.snapshot.teams.find(t=>t.ownershipId===teamOwnershipId);
+    // Only the fingerprint moves. Limits and model names are the gateway's own records, and they must stay as they are.
+    if(!t||t.createAttempt!=='verified'||!same(t.policy,p.team))throw refused();
+    if(t.capabilityHash===p.pricing.capabilityHash)return clone(t);
+    const users=this.snapshot.users.filter((u):u is NativeUserOwnership=>u.kind==='user'&&u.teamOwnershipId===t.ownershipId);
+    if(users.some(u=>!same(u.policy,p.user)||!same(u.membership,p.membership)||u.userCreateAttempt==='attempted'||u.membershipCreateAttempt==='attempted'))throw refused();
+    const owners=new Set(users.map(u=>u.ownershipId));
+    // Every key of the team is switched off and verified gone at the gateway: none can still spend at the old prices.
+    // (A key only recorded, never sent to the gateway, cannot spend either and stays behind as an abandoned record.)
+    if(this.snapshot.operations.some(o=>o.kind==='operation'&&owners.has(o.userOwnershipId)&&o.phase!=='revoked'&&!(o.phase==='prepared'&&o.keyCreateAttempt==='not-attempted')))throw refused();
+    const moved:NativeTeamOwnership={...t,capabilityHash:p.pricing.capabilityHash};
+    this.publish({...this.snapshot,teams:this.snapshot.teams.map(row=>row.ownershipId===t.ownershipId?moved:row)});return clone(moved);
   }
   private prepareOperation(input:Parameters<NativeCustodyGate['prepareOperation']>[0],plaintext:string):NativeOperation {
     const p=this.checkedPolicy(input.reviewedPolicy);let association:NativeOperation['association'];
@@ -717,9 +764,9 @@ export class BudgetNativeCustodyStore {
       if(op.kind==='cleanup'){uniqueId('operation-coordinate:'+op.coordinateCommitment);uniqueId('cleanup-operation:'+op.operationCommitment);uniqueId('key:'+op.keyFingerprint);if((op.phase==='revoked')!==(op.nativeDeletion==='verified')||!this.snapshot.users.some(u=>u.kind==='erased-user'&&u.accountCommitment===op.accountCommitment&&u.erasureReceiptHash===op.erasureReceiptHash))throw unavailable();continue;}
       uniqueId('operation:'+op.operationId);uniqueId('operation-coordinate:'+this.operationCoordinate(op.bindingId,op.credentialGeneration));uniqueId('key:'+op.keyFingerprint);
       const u=this.snapshot.users.find((u):u is NativeUserOwnership=>u.kind==='user'&&u.ownershipId===op.userOwnershipId),t=u&&this.snapshot.teams.find(t=>t.ownershipId===u.teamOwnershipId),p=this.checkedPolicy(op.reviewedPolicy);
-      if((op.financialOperationId===null)!==(op.financialJournalId===null)||op.bindingReceipt&&(op.bindingReceipt.operation!=='provision'||op.bindingReceipt.journalId!==op.financialJournalId)||op.revocationReceipt&&(!['member-remove','erase-person','native-cleanup-recovery'].includes(op.revocationReceipt.operation)||op.financialJournalId!==null&&op.revocationReceipt.journalId!==op.financialJournalId))throw unavailable();
+      if((op.financialOperationId===null)!==(op.financialJournalId===null)||op.bindingReceipt&&(op.bindingReceipt.operation!=='provision'||op.bindingReceipt.journalId!==op.financialJournalId)||op.revocationReceipt&&(!['member-remove','erase-person','native-cleanup-recovery','agent-retire'].includes(op.revocationReceipt.operation)||op.financialJournalId!==null&&op.revocationReceipt.journalId!==op.financialJournalId))throw unavailable();
       const activation=op.activationIntent,activationPhases=['activation-pending','active'].includes(op.phase);
-      if(!u||!t||op.keyCreateAttempt!=='not-attempted'&&u.membershipCreateAttempt!=='verified'||op.keyCreateAttempt!=='not-attempted'&&!['provisioning','native-blocked-verified','bound-closed','activation-pending','active','uncertain','revoke-pending','revoked'].includes(op.phase)||['native-blocked-verified','bound-closed','activation-pending','active'].includes(op.phase)&&(op.keyCreateAttempt!=='verified'||u.membershipCreateAttempt!=='verified'||u.userCreateAttempt!=='verified'||t.createAttempt!=='verified')||op.policyDigest!==gatewayHash(gatewayCanonical(p))||!same(t.policy,p.team)||!same(u.policy,p.user)||!same(u.membership,p.membership)||t.capabilityHash!==p.pricing.capabilityHash||p.key.models.length!==1||p.key.models[0]!==op.association.purposeAlias||(op.phase==='revoked')!==(op.nativeDeletion==='verified')||op.phase==='revoked'&&op.plaintext!=='removed'||op.phase==='bound-closed'&&(!op.bindingReceipt||op.bindingReceipt.operationId!==op.financialOperationId)||op.bindingReceipt&&op.bindingReceipt.operationId!==op.financialOperationId||['revoke-pending','revoked'].includes(op.phase)&&!op.revocationReceipt||op.plaintext!=='present'&&(!['revoke-pending','revoked'].includes(op.phase)||!op.revocationReceipt)||
+      if(!u||!t||op.keyCreateAttempt!=='not-attempted'&&u.membershipCreateAttempt!=='verified'||op.keyCreateAttempt!=='not-attempted'&&!['provisioning','native-blocked-verified','bound-closed','activation-pending','active','uncertain','revoke-pending','revoked'].includes(op.phase)||['native-blocked-verified','bound-closed','activation-pending','active'].includes(op.phase)&&(op.keyCreateAttempt!=='verified'||u.membershipCreateAttempt!=='verified'||u.userCreateAttempt!=='verified'||t.createAttempt!=='verified')||op.policyDigest!==gatewayHash(gatewayCanonical(p))||!same(t.policy,p.team)||!same(u.policy,p.user)||!same(u.membership,p.membership)||t.capabilityHash!==p.pricing.capabilityHash&&op.phase!=='revoked'&&!(op.phase==='prepared'&&op.keyCreateAttempt==='not-attempted')||p.key.models.length!==1||p.key.models[0]!==op.association.purposeAlias||(op.phase==='revoked')!==(op.nativeDeletion==='verified')||op.phase==='revoked'&&op.plaintext!=='removed'||op.phase==='bound-closed'&&(!op.bindingReceipt||op.bindingReceipt.operationId!==op.financialOperationId)||op.bindingReceipt&&op.bindingReceipt.operationId!==op.financialOperationId||['revoke-pending','revoked'].includes(op.phase)&&!op.revocationReceipt||op.plaintext!=='present'&&(!['revoke-pending','revoked'].includes(op.phase)||!op.revocationReceipt)||
         activationPhases&&!activation||!activation&&op.activationReceipt!==null||activation&&!['activation-pending','active','uncertain','revoke-pending','revoked'].includes(op.phase)||
         op.phase==='active'&&op.activationReceipt===null||op.activationReceipt!==null&&!['active','revoke-pending','revoked'].includes(op.phase)||
         activation&&(!op.bindingReceipt||activation.financialOperationId===op.financialOperationId||activation.journalId!==op.financialJournalId||activation.journalId!==op.bindingReceipt.journalId||

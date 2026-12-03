@@ -122,17 +122,17 @@ describe("morning-brief.ts / evening-brief.ts read the hour from the setting", (
   const read = async (rel: string) =>
     (await import("node:fs/promises")).readFile(new URL(rel, import.meta.url), "utf8");
 
-  it("morning-brief.ts carries no MORNING_HOUR constant, and asks scheduleHours before slotIn", async () => {
+  it("morning-brief.ts carries no MORNING_HOUR constant, and asks scheduleHours before briefSlotIn", async () => {
     const src = await read("../agent/schedules/morning-brief.ts");
     expect(src).not.toContain("MORNING_HOUR");
     expect(src.indexOf("scheduleHours(")).toBeGreaterThan(-1);
-    expect(src.indexOf("scheduleHours(")).toBeLessThan(src.indexOf("slotIn("));
+    expect(src.indexOf("scheduleHours(")).toBeLessThan(src.indexOf("briefSlotIn("));
   });
 
-  it("evening-brief.ts carries no EVENING_HOUR constant, and asks scheduleHours before slotIn", async () => {
+  it("evening-brief.ts carries no EVENING_HOUR constant, and asks scheduleHours before briefSlotIn", async () => {
     const src = await read("../agent/schedules/evening-brief.ts");
     expect(src).not.toContain("EVENING_HOUR");
     expect(src.indexOf("scheduleHours(")).toBeGreaterThan(-1);
-    expect(src.indexOf("scheduleHours(")).toBeLessThan(src.indexOf("slotIn("));
+    expect(src.indexOf("scheduleHours(")).toBeLessThan(src.indexOf("briefSlotIn("));
   });
 });

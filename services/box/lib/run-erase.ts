@@ -32,6 +32,7 @@ import {runJournaledPersonErasure,type PersonErasureFinancialContext} from "../.
 import {isJournaledAbort,type HostFinancialJournal} from "../../keeper/lib/financial-journal.js";
 import type {BudgetNativeCustodyStore} from "../../keeper/lib/budget-native-custody.js";
 import {recordCommittedNativeRetirement,type NativeCleanupStatus} from "../../keeper/lib/budget-native-cleanup.js";
+import {replacementHold} from "../../keeper/lib/budget-key-replacement.js";
 import {
   resolvePerson,
   IdentityRegisterMissing,
@@ -146,6 +147,9 @@ export async function runErase(opts: RunEraseOptions): Promise<RunEraseResult> {
       };
       if(opts.nativeCustody){
         const gated=await opts.nativeCustody.withGate(async gate=>{
+          // Switching this person's keys off would take room a replacement under way holds for the keys it still has to make.
+          const held=await replacementHold(db,gate.inventory());
+          if(held)return {kind:'done' as const,result:{dbReport:refusalReport(person,held),vaults:[],noVaultGiven,transactionOutcome:'not-started' as const}};
           try{return {kind:'done' as const,result:await execute(gate)};}
           catch(error){
             if(isJournaledAbort(error,{journalId:opts.journal!.id,operation:'erase-person'}))return {kind:'aborted' as const,error};

@@ -30,6 +30,7 @@ import { ownerPrincipalId } from "./principals.js";
 import {
   CARD_NO_LONGER_WAITING,
   CARD_REFUSED,
+  CARD_REFUSED_OWNER_ONLY,
   CARD_UNCHECKED,
   CONSOLE_WAITING_PAGE_NAME,
   DOOR_NAMES,
@@ -290,7 +291,10 @@ export async function decideTap(tap: Tap, deps: CardLayerDeps = {}): Promise<Tap
       : card.kind === "question"
         ? card.putTo !== null ? card.putTo === tapper : isOwner
         : isOwner;
-    if (!mayAnswer) return REFUSED;
+    if (!mayAnswer) {
+      // An approval on a door where the owner answers: say who can, in plain words.
+      return ownerAnswers && card.kind === "approval" ? { deliver: false, why: "refused", sentence: CARD_REFUSED_OWNER_ONLY } : REFUSED;
+    }
   }
   return { deliver: true };
 }

@@ -12,6 +12,10 @@
  *  question, a stranger and a member alike: it says only what happened. */
 export const CARD_REFUSED = "You cannot answer this request. Nothing was done.";
 
+/** Said privately to a person who tapped an APPROVAL card on a door where only the owner answers
+ *  approvals. True only for an approval, so it is never used for a question. */
+export const CARD_REFUSED_OWNER_ONLY = "Only the owner can answer this request. Nothing was done.";
+
 /** Said when the card has already been answered or closed. The answer that came too late is not
  *  used, and the sentence does not say anything else happened or did not happen. */
 export const CARD_NO_LONGER_WAITING = "This request is no longer waiting, so this answer was not used.";

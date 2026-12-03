@@ -39,3 +39,35 @@ describe("lares doctor: the read-only login signs in", () => {
     expect(() => parseArgs(["--diagnostic-connect", "maybe"])).toThrow(/ok", "failed" or "skipped/);
   });
 });
+
+describe("lares doctor: the agent stores' permissions", () => {
+  const stores = async (agentStores?: Parameters<typeof runDoctor>[0]["agentStores"], installed = true) =>
+    find(await runDoctor({ db, ledgerDb: db, env: {}, sqlDir: SQL_DIR, now: new Date(), installed, ...(agentStores ? { agentStores } : {}) }), "agent-stores");
+
+  it("is ok when every store passed, and says how many", async () => {
+    const result = await stores([{ agent: "alpha", ok: true }, { agent: "beta", ok: true }]);
+    expect(result.state).toBe("ok");
+    expect(result.say).toContain("(2)");
+  });
+
+  it("fails and names the agent whose store did not pass", async () => {
+    const result = await stores([{ agent: "alpha", ok: true }, { agent: "beta", ok: false, reason: "missing a grant" }]);
+    expect(result.state).toBe("fail");
+    expect(result.say).toContain("beta (missing a grant)");
+    expect(result.say).not.toContain("alpha");
+    expect(result.fix).toContain("lares update");
+  });
+
+  it("is unknown, not ok, when the stores could not be looked at", async () => {
+    expect((await stores()).state).toBe("unknown");
+  });
+
+  it("does not run on a checkout, which has no agent stores", async () => {
+    const rs = await runDoctor({ db, env: {}, sqlDir: SQL_DIR, now: new Date() });
+    expect(rs.find((r) => r.id === "agent-stores")).toBeUndefined();
+  });
+
+  it("reads the credential file flag", () => {
+    expect(parseArgs(["--workflow-password-file", "/x/y"]).workflowPasswordFile).toBe("/x/y");
+  });
+});

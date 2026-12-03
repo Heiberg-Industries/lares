@@ -1,17 +1,17 @@
 // Flag a person do-not-contact. GATED WRITE: requires the owner to tap Approve on the card until ratcheted.
 //
-// PATCH /people/{id} { doNotContact: true, doNotContactReason }.
+// Flagging goes through the connected CRM's `doNotContact` extra; a CRM without one says so.
 import { defineTool } from "eve/tools";
 import { z } from "zod";
 
-import { twentyPatch } from "../lib/twenty-client.js";
+import { connectedCrm } from "@lares/crm";
 import { assertApproval } from "../lib/approvals.js";
 import { approvalFor } from "../lib/board.js";
 
 export default defineTool({
   description: "Flag a person do-not-contact with a reason (unsubscribe, bounce). Requires approval until ratcheted.",
   // `reason` is LEGITIMATELY free-form. Twenty's `doNotContactReason` is a TEXT
-  // field, not a SELECT (verified against the live schema, `GET /rest/metadata/fields`), so there
+  // field, not a SELECT (verified against the live schema), so there
   // is no enum to constrain it to. `doNotContact` is a BOOLEAN and is set
   // by this tool, never taken from the model.
   inputSchema: z.object({ recordId: z.string(), reason: z.string() }),
@@ -19,7 +19,8 @@ export default defineTool({
   async execute(input, ctx) {
     await assertApproval(ctx, "twenty_do_not_contact", input);
     const { recordId, reason } = input;
-    await twentyPatch(`/people/${recordId}`, { doNotContact: true, doNotContactReason: reason });
-    return { ok: true } as const;
+    const flag = connectedCrm().extras.doNotContact;
+    if (!flag) return { ok: false, reason: "not_supported" } as const;
+    return flag.flag(recordId, reason);
   },
 });

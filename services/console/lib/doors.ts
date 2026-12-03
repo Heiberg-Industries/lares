@@ -6,13 +6,15 @@ export function publicDoorOrigin(value: string): string {
   return url.origin;
 }
 /** The Slack app's bot permissions, by role. Every role reads and answers direct messages and hears
- * a mention of the app in a channel (`app_mentions:read`). No permission to read a channel's other
+ * a mention of the app in a channel (`app_mentions:read`). `files:read` is for a file a person sends
+ * and `files:write` for a long reply sent as a snippet, which the framework's Slack guide lists
+ * even for direct messages. No permission to read a channel's other
  * messages is asked for. `assistant:write` is what lets Slack label the app an agent. Only a
  * role that starts conversations on a schedule (the chief of staff) also gets `im:write`: Slack's
  * `conversations.open`, which looks up the owner's direct-message channel before such a
  * conversation starts, needs it. Any other role, including one added later, does not. */
 export function slackBotScopes(role:string):string[] {
-  const base=['chat:write','im:history','app_mentions:read','assistant:write'];
+  const base=['chat:write','im:history','app_mentions:read','assistant:write','files:read','files:write'];
   return role==='chief-of-staff'?[...base,'im:write']:base;
 }
 /** Shown on the app's Slack profile. `agent_view` is the manifest setting that makes Slack label the

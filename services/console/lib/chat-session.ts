@@ -5,6 +5,11 @@ export function chatSessionKey(memberId: string, name: string): string {
   return `lares:private-chat:v2:${encodeURIComponent(memberId)}:${encodeURIComponent(name)}`;
 }
 
+/** Where Home leaves a typed message for Chat to send: this tab's session storage, read once. */
+export function homeHandoffKey(storageKey: string): string {
+  return `${storageKey}:handoff`;
+}
+
 /** The longest `inbox` value the framework itself issues or accepts (its own handle limit). */
 const MAX_INBOX_CHARS = 8192;
 

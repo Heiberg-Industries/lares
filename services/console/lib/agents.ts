@@ -77,10 +77,11 @@ export function savedAgentFolder(name: string, definition: unknown): AgentFolder
   };
 }
 
-/** Valid definitions with no registry row yet. An unreadable table hides nothing it can show. */
-export async function listSavedAgentsNotStarted(): Promise<AgentFolder[]> {
-  const { rows } = await pool.query<{ name: string; definition: unknown }>(`SELECT d.name,d.definition FROM agent_definitions d
-    LEFT JOIN agent_registry g ON g.name=d.name WHERE g.name IS NULL AND d.status='valid' ORDER BY d.name`).catch(() => ({ rows: [] }));
+/** Valid definitions with no registry row yet. An unreadable table hides nothing it can show, unless `strict` asks for the error. */
+export async function listSavedAgentsNotStarted(options: { strict?: boolean } = {}): Promise<AgentFolder[]> {
+  const query = pool.query<{ name: string; definition: unknown }>(`SELECT d.name,d.definition FROM agent_definitions d
+    LEFT JOIN agent_registry g ON g.name=d.name WHERE g.name IS NULL AND d.status='valid' ORDER BY d.name`);
+  const { rows } = options.strict ? await query : await query.catch(() => ({ rows: [] }));
   return rows.map((row) => savedAgentFolder(row.name, row.definition));
 }
 

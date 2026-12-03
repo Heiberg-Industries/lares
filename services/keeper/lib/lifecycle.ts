@@ -507,7 +507,10 @@ export class AgentLifecycle {
         name: string;
         definition: AgentDefinition;
     }, omit?: string) {
-        await this.apply(await this.plan(override, omit));
+        // Plan AND apply under one definition lock (the lock is re-entrant): a plan made before a
+        // definition change finishes would install a seal that misses that change, leaving the new
+        // agent off the firewall list.
+        await withDefinitionNamespace(this.pool, async () => { await this.apply(await this.plan(override, omit)); });
     }
     private async apply(e: ReturnType<typeof generateEgress> & { outsideRoute?: OutsideRouteConsumer }) {
         await withDefinitionNamespace(this.pool, async () => {

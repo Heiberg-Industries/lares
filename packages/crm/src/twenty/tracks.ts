@@ -1,7 +1,7 @@
 import type { FindWhoResult, Track, TrackItem, TrackWho, TracksHome } from '@lares/agent-kit/tracks';
-import { twentyGet, twentyPatch, twentyPost } from './twenty-client.js';
-import { crmBrands } from './crm-brands.js';
-import { twentyLookup } from '../catalogue/twenty_lookup.js';
+import { twentyGet, twentyPatch, twentyPost } from './client.js';
+import { crmBrands } from './brands.js';
+import { twentyLookup } from './contacts.js';
 
 const METADATA_TTL_MS = 30_000;
 
@@ -176,6 +176,12 @@ export class TwentyTracksHome implements TracksHome {
       .filter((opportunity) => opportunity.brand === track.id)
       .filter((opportunity) => !track.closingSteps.includes(opportunity.stage ?? ''))
       .map((opportunity) => itemFromOpportunity(track.id, opportunity));
+  }
+
+  async listItemsForPerson(personId: string): Promise<TrackItem[]> {
+    const items: TrackItem[] = [];
+    for (const track of await this.listTracks()) items.push(...(await this.listItems(track.id, { personId })));
+    return items;
   }
 
   async addItem(trackId: string, who: TrackWho, step: string, note: string, _sourceSignal: string): Promise<TrackItem> {

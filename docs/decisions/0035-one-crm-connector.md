@@ -1,0 +1,25 @@
+# ADR 0035 — One CRM connector: a contract in its own package, one adapter per CRM
+
+**Date:** 2026-12-02
+**Status:** Accepted (first step built: the contract package and the Twenty adapter)
+**Amends / reconciles:** ADR-0019 (integrations: typed core concepts), ADR-0024 (Tracks). Tracks replaced `crm` as a core concept; "CRM" here means the connector that supplies the pipelines and the contacts.
+
+## In plain language
+
+1. Whatever CRM an owner uses, every feature that needs it asks "the connected CRM" through one contract. Nothing outside a CRM's own adapter knows that CRM's addresses or field names.
+2. The contract has two parts. **Pipelines** (Tracks, ADR-0024) now also answer "which deals does this person have, across all pipelines". **Contacts** is new: find a person or company, read a person and their company, list everyone, log a note on a person.
+3. Things only some CRMs have, such as an outreach state, a do-not-contact flag, a relationship-warmth score or the CRM's own synced mail, are declared as extras. Without one, that feature is off and the agent says so.
+4. The Notion People sync gets a separate read-only entry that can only list people. It cannot write to a CRM.
+5. Every change to a CRM goes through one neutral write helper. The write-shape check treats a call to it as a write.
+6. Nothing visible changes in this step. Tool names, the `twenty` capability, the `twenty` home and the `TWENTY_*` settings are unchanged; renaming them is the next step.
+
+## Rules every adapter keeps
+
+- Stage ids are scoped to their pipeline.
+- `createTrack` and `setSteps` refuse on a CRM home; the CRM owns its pipelines.
+- Errors are the four kinds of ADR-0019 (down, not authorised, rate limited) plus not found. Text carries no key and no full address. A rate-limit answer is retried a little, then surfaces as rate limited so a scan can defer.
+- Where a CRM's own MCP server exists it may add extra look-ups under Outside tools; it never replaces the contract for writes.
+
+## Where it lives
+
+`packages/crm`: contract types, one folder per adapter, the connected-CRM function, the neutral write helper, and the read-only entry. It is imported by the chief of staff and by notion-sync, and its package is copied into those images.

@@ -109,3 +109,7 @@ the area again.
 - The risk is the one this record already accepts for money: an agent program that was taken over
   could ask for passes and read the claimant's private notes. Keeper checking the platform event
   itself would remove it, and stays left for later.
+
+## Amendment 2 Dec 2026 — the owner pays for others' room turns
+
+A turn started by someone other than the claimed person in a shared room is paid by the designated owner, within the spending limit. Keeper accepts it only with "Others may ask" on for that room (ADR-0037).

@@ -26,7 +26,7 @@
 
 import type { RouteStage, RouteDecision, RouteActivity, OpenOpportunity, RoutedTrack } from "./route-classify.js";
 import type { Track } from "@lares/agent-kit/tracks";
-import { TwentyRateLimitedError } from "./twenty-client.js";
+import { CrmRateLimitedError } from "@lares/crm";
 
 // ─── Policy constants ─────────────────────────────────────────────────────────
 
@@ -203,7 +203,7 @@ export function makeRouteEngine(deps: {
         ]);
       } catch (err) {
         // Nothing read yet, nothing processed: leave the cursor where it is.
-        if (err instanceof TwentyRateLimitedError) return { proposals: [], deferredReason: err.message };
+        if (err instanceof CrmRateLimitedError) return { proposals: [], deferredReason: err.message };
         throw err;
       }
 
@@ -393,7 +393,7 @@ export function makeRouteEngine(deps: {
           });
       
         } catch (err) {
-          if (!(err instanceof TwentyRateLimitedError)) throw err;
+          if (!(err instanceof CrmRateLimitedError)) throw err;
           // Stop here. This person (and everyone after) is unprocessed: put the cursor just before
           // their first signal (`createdAt[gt]` is exclusive), never before where it already was.
           // Earlier people are not lost: a recorded proposal is deduped, the rest are simply re-read.

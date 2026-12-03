@@ -95,6 +95,7 @@ installation's value.
 7. **Facts about the world versus how the agent should behave stay in different homes.** A
    learned fact about a person or a company goes to that entity's page (the personal or shared area of the Vault, per ADR-0017); a learned instruction about how the agent itself should act goes to the agent's own
    definition notes (`duties.md`/`voice.md`, ADR-0015), never into the same preferences table.
+   *Amendment (ADR-0039): for an outside person, the dated fact is a row in Lares's own facts, which is the one writable home; the person's Vault page may show it but is not a second place to write it.*
    `promote.ts`'s `isIdentityShift` check is the existing first cut at this split —
    it already routes persona-level text to `needsConfirm` instead of the preferences table; this
    rule generalises it so the routing decision, not just the gate, is made for every observation.

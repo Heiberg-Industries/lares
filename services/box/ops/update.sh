@@ -220,6 +220,14 @@ validate_target() {
   fi
 }
 if ! validate_target; then
+  # Old layout: no operator account and no maintenance records either. A newer server that has
+  # only lost its operator password file still has those records and keeps the generic message.
+  if [ -e "$SECRETS_DIR/database-password" ] && [ ! -e "$OPERATOR_PASSWORD_FILE" ] \
+      && [ ! -e "${ADMISSION_PREFIX%/}/var/lib/lares-maintenance/custody" ]; then
+    echo "update: this server looks older than the earliest release that can be updated in place (rc.12 or earlier has no operator database account)." >&2
+    echo "update: nothing was changed. To move to this release, do a fresh install of it on a new server, then bring your agents and notes across with: sudo lares agent import <dir> and sudo lares vault import <folder>. A backup of the old server cannot be restored onto the new release. The full steps, which include more than these two commands, are in the rc.14 release notes (docs/releases/rc.14-notes.md), section \"Moving from rc.12 or earlier\"." >&2
+    exit "$EX_REFUSED"
+  fi
   echo "update: the requested Compose, credentials, or database do not match one installed Lares target." >&2
   exit "$EX_REFUSED"
 fi
@@ -335,8 +343,9 @@ workflow_apply_one() { # KIND DATABASE ERRFILE
       --host "$UPDATE_PGHOST" --port "$UPDATE_PGPORT" --provisioner-password-file "$WORKFLOW_PROVISIONER_PASSWORD_FILE" \
       --runtime-password-file "$WORKFLOW_PASSWORD_FILE" > /dev/null 2> "$3"
   else
-    workflow_engine --ro "$WORKFLOW_PROVISIONER_PASSWORD_FILE" --ro "$WORKFLOW_PASSWORD_FILE" bin/workflow-template.ts apply-database \
-      --host "$UPDATE_PGHOST" --port "$UPDATE_PGPORT" --database "$2" \
+    # The operator login lets the program prove the store's ownership again right before the repair.
+    workflow_engine --ro "$WORKFLOW_PROVISIONER_PASSWORD_FILE" --ro "$WORKFLOW_PASSWORD_FILE" --ro "$OPERATOR_PASSWORD_FILE" bin/workflow-template.ts apply-database \
+      --host "$UPDATE_PGHOST" --port "$UPDATE_PGPORT" --database "$2" --operator-password-file "$OPERATOR_PASSWORD_FILE" \
       --provisioner-password-file "$WORKFLOW_PROVISIONER_PASSWORD_FILE" \
       --runtime-password-file "$WORKFLOW_PASSWORD_FILE" > /dev/null 2> "$3"
   fi

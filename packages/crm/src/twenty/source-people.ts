@@ -22,7 +22,14 @@
 //                 → { data: { people: [...] }, pageInfo: { hasNextPage, endCursor } }
 //   - 429:        honour `Retry-After` (seconds), retry once, then throw
 
-import type { SourcePerson } from "../people-sync.js";
+/** The shape the Notion People sync reads. Kept structurally identical to its `SourcePerson`. */
+export interface SourcePerson {
+  sourceId: string;
+  source: string;
+  name: string;
+  email: string;
+  otherEmails: string[];
+}
 
 export interface TwentyPeopleOptions {
   /** Base URL of the Twenty instance, e.g. `https://crm.example.com`. No default — a

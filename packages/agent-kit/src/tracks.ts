@@ -30,8 +30,11 @@ export interface TracksHome {
   listTracks(): Promise<Track[]>;
   findWho(query: string): Promise<FindWhoResult>;
   listItems(trackId: string, who?: TrackWho): Promise<TrackItem[]>;
+  /** Open items for a person across every track of this home. */
+  listItemsForPerson(personId: string): Promise<TrackItem[]>;
   addItem(trackId: string, who: TrackWho, step: string, note: string, sourceSignal: string): Promise<TrackItem>;
-  moveItem(itemId: string, step: string, note: string, sourceSignal: string): Promise<TrackItem>;
+  /** `expectedTrackId`, when given, refuses the move if the item has since moved to another track. */
+  moveItem(itemId: string, step: string, note: string, sourceSignal: string, expectedTrackId?: string): Promise<TrackItem>;
   createTrack(track: Track): Promise<Track>;
   setSteps(trackId: string, steps: string[], closingSteps: string[]): Promise<Track>;
 }
@@ -132,6 +135,11 @@ export class VaultTracksHome implements TracksHome {
       if (!track.closingSteps.includes(item.step) && (!who || (who.personId === undefined || who.personId === item.who.personId) && (who.organisationId === undefined || who.organisationId === item.who.organisationId))) result.push(item);
     }
     return result.sort((a, b) => a.since.localeCompare(b.since) || a.id.localeCompare(b.id));
+  }
+  async listItemsForPerson(personId: string): Promise<TrackItem[]> {
+    const items: TrackItem[] = [];
+    for (const track of await this.listTracks()) items.push(...(await this.listItems(track.id, { personId })));
+    return items;
   }
   async createTrack(track: Track): Promise<Track> {
     validateTrack(track);

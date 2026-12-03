@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { TwentyTracksHome } from '../lib/twenty-tracks.js';
+import { TwentyTracksHome } from '../../../packages/crm/src/twenty/tracks.js';
 import { tracksApprovalAdapter, twentyTracksApprovalAdapter } from '../lib/tracks-approval.js';
 import { runApprovedTwentyTrackOnce } from '../lib/approvals.js';
 

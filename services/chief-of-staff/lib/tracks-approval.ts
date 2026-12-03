@@ -4,7 +4,7 @@ import type { AuthorityDatabase } from '@lares/agent-kit/console-turn-authority'
 import { autonomyOf, canWriteVaultArea, grantFor, scopeAtLeast } from '@lares/agent-kit/manifest';
 import { parseDefinition } from '@lares/agent-kit/definition';
 import { tracksHome } from './tracks.js';
-import { TwentyTracksHome } from './twenty-tracks.js';
+import { connectedCrm } from '@lares/crm';
 import { stampFor, turnKeyFrom } from '@lares/agent-kit/origin-taint';
 import { currentMember } from '@lares/agent-kit/member-store';
 
@@ -97,7 +97,7 @@ export const twentyTracksApprovalAdapter: ExactApprovalAdapter = {
     const raw = input as Record<string, unknown>;
     if (raw.home !== 'twenty' || typeof raw.trackId !== 'string' || raw.trackId.length < 1 || raw.trackId.length > 128)
       throw new Error('Exact Twenty track target is unavailable');
-    const home = new TwentyTracksHome(), track = (await home.listTracks()).find((candidate) => candidate.id === raw.trackId);
+    const home = connectedCrm().tracks(), track = (await home.listTracks()).find((candidate) => candidate.id === raw.trackId);
     if (!track) throw new Error('Exact Twenty track target is unavailable');
     let id: string, targetData: unknown;
     if (tool === 'track_add_item') {

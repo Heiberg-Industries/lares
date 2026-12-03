@@ -8,6 +8,7 @@ import {JournalBudgetFinancialWriter,collectFinancialAtoms} from './budget-finan
 import {HostFinancialJournal,isJournaledAbort,type FinancialAtom} from './financial-journal.js';
 import type {BudgetNativeCustodyStore} from './budget-native-custody.js';
 import {recordCommittedNativeRetirement,type NativeCleanupStatus} from './budget-native-cleanup.js';
+import {replacementHold} from './budget-key-replacement.js';
 
 const token=z.string().regex(/^[A-Za-z0-9_-]{43}$/),memberId=z.string().min(1).max(128).refine(value=>!/[\u0000-\u001f\u007f]/.test(value));
 export const memberRemovalInput=z.strictObject({sessionToken:token,targetMemberId:memberId});
@@ -97,6 +98,8 @@ export function registerMemberRemovalAction(options:{pool:Pool;journal:HostFinan
     try{
       if(!options.nativeCustody){const result=await writer.run('member-remove',work);return {removed:result.removed};}
       const gated=await options.nativeCustody.withGate(async gate=>{
+        // Switching this person's keys off would take room a replacement under way holds for the keys it still has to make.
+        const held=await replacementHold(options.pool,gate.inventory());if(held)return {kind:'replacement-under-way' as const,message:held};
         try{
           let nativeCleanup:NativeCleanupStatus|undefined;
           const result=await writer.runWithReceipt('member-remove',work,(receipt,value)=>{
@@ -111,6 +114,7 @@ export function registerMemberRemovalAction(options:{pool:Pool;journal:HostFinan
         }
       });
       if(gated.kind==='aborted')throw gated.error;
+      if(gated.kind==='replacement-under-way')throw new KeeperRefusedError(gated.message);
       return gated.result;
     }catch(error){
       if(committed)return {removed:true,nativeCleanup:{status:'blocked',remaining:null}};

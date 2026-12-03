@@ -826,7 +826,7 @@ export const SETTINGS: readonly SettingDef[] = [
     secret: false,
     breaksWithout:
       "Twenty supplies workflow records, track values, labels and step order; it does not declare owner-specific purpose or terminal meaning. Those annotations stay here. Routing proposes nothing when metadata-backed tracks are absent or any annotation is missing or stale. Set a JSON array of { \"id\": \"EXACT_TRACK_OPTION_VALUE\", \"description\": \"one line\", \"closingSteps\": [\"EXACT_STAGE_OPTION_VALUE\"] }. Entries annotate tracks already returned by Twenty and never create tracks or steps; every closer must exactly match a current Twenty stage option.",
-    readAt: ["services/chief-of-staff/lib/crm-brands.ts:16"],
+    readAt: ["packages/crm/src/twenty/brands.ts:16"],
   },
   {
     name: "DEADLINE_CALENDAR_FILE",
@@ -1369,7 +1369,7 @@ export const SETTINGS: readonly SettingDef[] = [
     fallback: null,
     secret: false,
     breaksWithout: "The Twenty CRM client has no base URL to call; the sync job's CLI throws on startup.",
-    readAt: ["services/chief-of-staff/lib/twenty-client.ts:66", "services/notion-sync/lib/cli.ts:977"],
+    readAt: ["packages/crm/src/twenty/client.ts:56", "services/notion-sync/lib/cli.ts:977"],
   },
   {
     name: "TWENTY_KEY_FILE",
@@ -1379,7 +1379,7 @@ export const SETTINGS: readonly SettingDef[] = [
     fallback: null,
     secret: false,
     breaksWithout: "The Twenty CRM client cannot authenticate to the CRM's API.",
-    readAt: ["services/chief-of-staff/lib/twenty-client.ts:54"],
+    readAt: ["packages/crm/src/twenty/client.ts:44"],
   },
   {
     name: "TWENTY_KEY",
@@ -1399,7 +1399,7 @@ export const SETTINGS: readonly SettingDef[] = [
     fallback: "orgNumber",
     secret: false,
     breaksWithout: "Nothing breaks — the org number is read from the company field `orgNumber`; a CRM that keeps it in another custom field shows no org number in person briefs.",
-    readAt: ["services/chief-of-staff/catalogue/twenty_company_for_person.ts:30"],
+    readAt: ["packages/crm/src/twenty/contacts.ts:211"],
   },
   {
     name: "TWENTY_REQUEST_TIMEOUT_MS",
@@ -1409,7 +1409,7 @@ export const SETTINGS: readonly SettingDef[] = [
     fallback: null,
     secret: false,
     breaksWithout: "Nothing breaks — the Twenty CRM client falls back to its own built-in request timeout.",
-    readAt: ["services/chief-of-staff/lib/twenty-client.ts:46"],
+    readAt: ["packages/crm/src/twenty/client.ts:36"],
   },
 
   // ── Karakeep integration (read-it-later) ───────────────────────────────────────────────────

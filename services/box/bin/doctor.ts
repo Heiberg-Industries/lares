@@ -17,11 +17,12 @@
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { readFileSync } from "node:fs";
-import type { Pool } from "pg";
+import { Pool } from "pg";
+import { verifyWorkflowRuntimePrivileges } from "../lib/workflow-database-privileges.js";
 import { operatorPoolFromFile, poolFromEnv } from "../lib/db.js";
 import { parseReleaseManifest } from "../lib/release-manifest.js";
 import { parseProvenanceRecord, type ContainerRow, type ParityInput } from "../lib/doctor-parity.js";
-import { runDoctor, doctorReport, doctorExitCode, testModel as probeModel, type ModelTestDeps, type ProviderKeyTestDeps } from "../lib/doctor.js";
+import { runDoctor, doctorReport, doctorExitCode, testModel as probeModel, type ModelTestDeps, type ProviderKeyTestDeps, type DoctorDeps } from "../lib/doctor.js";
 
 const SQL_DIR = join(dirname(fileURLToPath(import.meta.url)), "..", "sql");
 
@@ -66,13 +67,14 @@ export interface ParsedDoctorArgs {
   keeperRenderedFile: string | undefined;
   outsideRoute: "ready" | "not-ready" | undefined;
   diagnosticConnect: "ok" | "failed" | "skipped" | undefined;
+  workflowPasswordFile: string | undefined;
   laresProjects: string[];
 }
 
 const VALUE_FLAGS = new Set([
   "--gateway", "--alias", "--key-file", "--installed-settings-file", "--ledger-password-file",
   "--release-file", "--containers-file", "--keeper-config-file", "--keeper-rendered-file", "--outside-route", "--diagnostic-connect", "--lares-project",
-  "--gateway-profile-file", "--provider-key-file",
+  "--gateway-profile-file", "--provider-key-file", "--workflow-password-file",
 ]);
 
 /** Refuses an unknown flag rather than silently ignoring it. `--gateway`/`--alias`/`--key-file`
@@ -94,6 +96,7 @@ export function parseArgs(argv: readonly string[]): ParsedDoctorArgs {
   let keeperRenderedFile: string | undefined;
   let outsideRoute: "ready" | "not-ready" | undefined;
   let diagnosticConnect: "ok" | "failed" | "skipped" | undefined;
+  let workflowPasswordFile: string | undefined;
   const laresProjects: string[] = [];
 
   for (let i = 0; i < argv.length; i++) {
@@ -125,6 +128,7 @@ export function parseArgs(argv: readonly string[]): ParsedDoctorArgs {
       else if (arg === "--lares-project") laresProjects.push(value);
       else if (arg === "--gateway-profile-file") gatewayProfileFile = value;
       else if (arg === "--provider-key-file") providerKeyFile = value;
+      else if (arg === "--workflow-password-file") workflowPasswordFile = value;
       else installedSettingsFile = value;
       i++;
     } else {
@@ -137,7 +141,7 @@ export function parseArgs(argv: readonly string[]): ParsedDoctorArgs {
   if (modelOnly && !testModel) throw new Error("doctor: --model-only requires --test-model.");
   return {
     help, testModel, modelOnly, installedSettingsFile, ledgerPasswordFile, gatewayUrl, alias, keyFile,
-    gatewayProfileFile, providerKeyFile, releaseFile, containersFile, keeperConfigFile, keeperRenderedFile, outsideRoute, diagnosticConnect, laresProjects,
+    gatewayProfileFile, providerKeyFile, releaseFile, containersFile, keeperConfigFile, keeperRenderedFile, outsideRoute, diagnosticConnect, workflowPasswordFile, laresProjects,
   };
 }
 
@@ -265,6 +269,8 @@ export async function main(
     readKeyFile?: (path: string) => string;
     fetch?: typeof globalThis.fetch;
     openLedger?: (passwordFile: string) => Promise<Pick<Pool, "query" | "end">>;
+    /** Looks at every agent store as the agents' own login; undefined when it cannot be done. */
+    probeAgentStores?: (ledger: Pick<Pool, "query">, workflowPasswordFile: string) => Promise<DoctorDeps["agentStores"]>;
   },
 ): Promise<number> {
   let args: ParsedDoctorArgs;
@@ -326,9 +332,13 @@ export async function main(
   // Unreadable or refused: the migrations check says so; every other check still runs.
   const ledger = args.ledgerPasswordFile === undefined || !deps.openLedger ? undefined
     : await deps.openLedger(args.ledgerPasswordFile).catch(() => undefined);
+  const agentStores = ledger && args.workflowPasswordFile !== undefined && deps.probeAgentStores
+    ? await deps.probeAgentStores(ledger, args.workflowPasswordFile).catch(() => undefined)
+    : undefined;
   const results = await runDoctor({
     db: deps.db,
     ledgerDb: ledger,
+    ...(agentStores !== undefined ? { agentStores } : {}),
     ...(args.diagnosticConnect !== undefined ? { diagnosticConnect: args.diagnosticConnect } : {}),
     installed: args.installedSettingsFile !== undefined,
     env: (() => {
@@ -352,12 +362,38 @@ export async function main(
 }
 
 
+/** The real look at the agent stores: the list comes from the engine database (as the operator),
+ *  each store is opened as the agents' login and run through the same check an update ends with. */
+async function probeAgentStoresForReal(ledger: Pick<Pool, "query">, workflowPasswordFile: string): Promise<DoctorDeps["agentStores"]> {
+  const password = readFileSync(workflowPasswordFile, "utf8").trim();
+  if (!/^[A-Za-z0-9_-]{32,128}$/.test(password)) return undefined;
+  const rows = (await ledger.query<{ name: string; workflow_database: string }>(
+    "SELECT name,workflow_database FROM agent_resources WHERE workflow_database IS NOT NULL AND state<>'deleting' ORDER BY name")).rows;
+  const out: Array<{ agent: string; ok: boolean; reason?: string }> = [];
+  for (const row of rows) {
+    if (!/^lares_[a-f0-9]{32}$/.test(row.workflow_database)) { out.push({ agent: row.name, ok: false, reason: "its store name is not one this release knows" }); continue; }
+    const store = new Pool({
+      host: process.env.PGHOST ?? "db", port: Number(process.env.PGPORT ?? 5432), database: row.workflow_database,
+      user: "lares_workflow", password, max: 1, connectionTimeoutMillis: 5_000,
+    });
+    try {
+      await verifyWorkflowRuntimePrivileges(store);
+      out.push({ agent: row.name, ok: true });
+    } catch (err) {
+      out.push({ agent: row.name, ok: false, reason: messageOf(err).slice(0, 200) });
+    } finally {
+      await store.end().catch(() => undefined);
+    }
+  }
+  return out;
+}
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const pool = poolFromEnv();
   const openLedger = (passwordFile: string) => operatorPoolFromFile(passwordFile, {
     host: process.env.PGHOST ?? "db", port: Number(process.env.PGPORT ?? 5432), database: process.env.PGDATABASE ?? "lares_state",
   });
-  main(process.argv.slice(2), { db: pool, openLedger, out: (s) => process.stdout.write(`${s}\n`) })
+  main(process.argv.slice(2), { db: pool, openLedger, probeAgentStores: probeAgentStoresForReal, out: (s) => process.stdout.write(`${s}\n`) })
     .then((code) => {
       process.exitCode = code;
     })
