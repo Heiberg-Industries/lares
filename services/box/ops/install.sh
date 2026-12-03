@@ -2045,6 +2045,9 @@ run_keeper() {
     chmod 0600 "$keeper_config"
     rm -f "$tmp"
   else
+    # A symlink is replaced by a real file here; the sums are read through the link, so they would
+    # still match. The running keeper is bound to the old target, so it must be recreated.
+    [ ! -L "$keeper_config" ] || personal_changed=1
     do_or_say mv "$tmp" "$keeper_config"
   fi
   # 0640 for the env file: `docker compose` reads it on this host, as root, and it holds only

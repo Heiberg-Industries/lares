@@ -887,8 +887,11 @@ describe("the keeper the installer configures and starts", () => {
       const target = `${keeperConfigPath()}.target`;
       renameSync(keeperConfigPath(), target);
       symlinkSync(target, keeperConfigPath());
+      keeperIsRunning();
       expect(install().code).toBe(0);
       expect(lstatSync(keeperConfigPath()).isSymbolicLink()).toBe(false);
+      // The running keeper is bound to the old link target, so it is recreated.
+      expect(recreates()).toBe(1);
     }, 60_000);
 
     it("mounts exactly the Google files its settings name, read-only, at the same path", () => {
