@@ -35,7 +35,9 @@ Before this record, Twenty was wired directly into many places: its own tool set
    - **A CRM track may therefore have no closing steps:** every Pipedrive track, and a Twenty track whose pair is not picked yet. No stage is invented to fill the gap. This amends ADR-0024 rule 1 for CRM homes only.
    - Every other stage is used as the CRM names it, never mapped. Lares may propose closing a deal in any CRM. Every close is a gated write and waits for an approval card.
 
-6. **Switching CRM.** Switching is disconnect, then connect. Record ids from the old CRM become stale: proposals that point at them are marked stale and refused.
+6. **Switching CRM.** Switching, to another CRM or to another address of the same one, is one save on the connector form, not a disconnect followed by a connect. The new choice, address and key are one journaled replacement (ADR-0033): the old connection stays until the new one has passed its Check and restarted, and comes back if it does not.
+   - **Field choices start empty.** The field mapping (Decision 4) and the won and lost stages (Decision 5) belong to one connection. A switch that succeeds clears them and the owner picks again. A switch that fails leaves them as they were.
+   - **Record ids from the old CRM become stale** once the switch has succeeded: proposals that point at them are marked stale and refused.
    - **A match** is an exact email address that one record in the new CRM claims alone, or a link the owner has confirmed (ADR-0039 Decision 5).
    - **Facts follow the person** (ADR-0039 Decision 2(b)). Standing facts about a matched person move with them. Only facts with no match are marked stale and refused.
    - **Notion People pages** created from the old CRM are kept and marked as coming from the previous CRM. A matched contact takes over the page: the page's source and record id become the new CRM's, so no one is listed twice. Pages with no match stay frozen as coming from the previous CRM and are no longer updated.
