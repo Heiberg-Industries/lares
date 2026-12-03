@@ -343,8 +343,9 @@ workflow_apply_one() { # KIND DATABASE ERRFILE
       --host "$UPDATE_PGHOST" --port "$UPDATE_PGPORT" --provisioner-password-file "$WORKFLOW_PROVISIONER_PASSWORD_FILE" \
       --runtime-password-file "$WORKFLOW_PASSWORD_FILE" > /dev/null 2> "$3"
   else
-    workflow_engine --ro "$WORKFLOW_PROVISIONER_PASSWORD_FILE" --ro "$WORKFLOW_PASSWORD_FILE" bin/workflow-template.ts apply-database \
-      --host "$UPDATE_PGHOST" --port "$UPDATE_PGPORT" --database "$2" \
+    # The operator login lets the program prove the store's ownership again right before the repair.
+    workflow_engine --ro "$WORKFLOW_PROVISIONER_PASSWORD_FILE" --ro "$WORKFLOW_PASSWORD_FILE" --ro "$OPERATOR_PASSWORD_FILE" bin/workflow-template.ts apply-database \
+      --host "$UPDATE_PGHOST" --port "$UPDATE_PGPORT" --database "$2" --operator-password-file "$OPERATOR_PASSWORD_FILE" \
       --provisioner-password-file "$WORKFLOW_PROVISIONER_PASSWORD_FILE" \
       --runtime-password-file "$WORKFLOW_PASSWORD_FILE" > /dev/null 2> "$3"
   fi

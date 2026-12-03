@@ -85,6 +85,9 @@ export interface DoctorDeps {
    *  gateway. When set, the `provider-key` check asks the model provider for its free model list
    *  with the installation's provider key; when absent, that check stays `unknown`. */
   readonly testProviderKey?: ProviderKeyTestDeps;
+  /** What the agents' own login found on each agent store, looked at by `lares doctor` on an installed
+   *  server that could read the stores' list. `ok: false` carries the reason. Absent: not looked. */
+  readonly agentStores?: ReadonlyArray<{ readonly agent: string; readonly ok: boolean; readonly reason?: string }>;
   /** Present only on an installed server, where `lares doctor` has listed the running containers
    *  and found the release record. When absent (a checkout), the parity check is not run. */
   readonly parity?: ParityInput;
@@ -233,6 +236,24 @@ async function checkPermissions(operatorDb: Queryable | undefined): Promise<Chec
     state: "fail",
     say: "The database logins' permissions differ from what this release names, so some database reads or writes are refused (a chat can be refused with \"I could not verify permission to spend\").",
     fix: "Update to a release whose update repairs them: `sudo lares update --release <name>`. If this keeps failing after an update, do not change anything by hand; ask for help.",
+  };
+}
+
+/** Every agent store must give the agents' login exactly the permissions this release names; a
+ *  store restored from an older backup, or left by a failed repair, can differ. */
+export function checkAgentStores(stores: DoctorDeps["agentStores"]): CheckResult {
+  if (!stores) {
+    return { id: "agent-stores", state: "unknown", say: "The agent stores' permissions can only be checked with the root-only database login and the agents' database login.", fix: "Run `sudo lares doctor`." };
+  }
+  const bad = stores.filter((store) => !store.ok);
+  if (bad.length === 0) {
+    return { id: "agent-stores", state: "ok", say: stores.length === 0 ? "There are no agent stores to check." : `Every agent store (${stores.length}) has exactly the permissions this release names.`, fix: null };
+  }
+  return {
+    id: "agent-stores",
+    state: "fail",
+    say: `${bad.length} agent store${bad.length === 1 ? "" : "s"} did not pass the permissions check: ${bad.map((store) => `${store.agent}${store.reason ? ` (${store.reason})` : ""}`).join("; ")}. That agent can fail to start or to run its jobs.`,
+    fix: "Run the same update again: `sudo lares update --release <name>` re-applies this release's permissions to any store that fails. If this keeps failing, do not change anything by hand; ask for help.",
   };
 }
 
@@ -890,6 +911,7 @@ export async function runDoctor(deps: DoctorDeps): Promise<CheckResult[]> {
   const migrations = db ? await checkMigrations(deps.ledgerDb ?? db, deps.sqlDir, installed) : unknownBecauseNoDatabase("migrations");
   // Only an installed server has the four managed database logins; a checkout's database does not.
   const permissions = installed ? (db ? await checkPermissions(deps.ledgerDb) : unknownBecauseNoDatabase("permissions")) : undefined;
+  const agentStores = installed ? checkAgentStores(deps.agentStores) : undefined;
   const owner = db ? await checkOwner(db, deps.sqlDir, installed) : unknownBecauseNoDatabase("owner");
   const backup = db ? await checkBackup(db, deps.now, installed) : unknownBecauseNoDatabase("backup");
   const repairs = db ? await checkRepairs(db, installed) : unknownBecauseNoDatabase("repairs");
@@ -900,7 +922,7 @@ export async function runDoctor(deps: DoctorDeps): Promise<CheckResult[]> {
     : await checkGateway(deps.testModel);
 
   const diagnostic = installed ? (db ? await checkDiagnosticLogin(deps.ledgerDb, deps.diagnosticConnect) : unknownBecauseNoDatabase("diagnostic")) : undefined;
-  return [settings, database, migrations, ...(permissions ? [permissions] : []), ...(diagnostic ? [diagnostic] : []), owner, backup, repairs, gateway, ...(deps.parity ? [checkParity(deps.parity), checkOutsideTools(deps.parity)] : [])];
+  return [settings, database, migrations, ...(permissions ? [permissions] : []), ...(diagnostic ? [diagnostic] : []), ...(agentStores ? [agentStores] : []), owner, backup, repairs, gateway, ...(deps.parity ? [checkParity(deps.parity), checkOutsideTools(deps.parity)] : [])];
 }
 
 const CHECK_NAME: Record<string, string> = {
@@ -909,6 +931,7 @@ const CHECK_NAME: Record<string, string> = {
   migrations: "Database migrations",
   permissions: "Database permissions",
   diagnostic: "Diagnostic database login",
+  "agent-stores": "Agent store permissions",
   owner: "Installation owner",
   backup: "Backups",
   repairs: "Known issues",
