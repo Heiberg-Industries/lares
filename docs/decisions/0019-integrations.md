@@ -248,4 +248,4 @@ Many servers offer their own sign-in page and also accept a token, usually an AP
 
 ## Amendment 2 Dec 2026 — three levels replace "run without asking" for lookups
 
-ADR-0037 replaces the "run without asking" switch for lookups with three levels per outside tool: Public lookup, Private lookup and Changes something. Public lookups may answer in shared rooms; Private lookups answer in private chats, and in a room only where the owner allows it. The `trusted` list is retired and replaced by `public`. The rule that a changing tool always asks, and ADR-0029's danger zone, are unchanged.
+ADR-0037 replaces the "run without asking" switch for lookups with three levels per outside tool: Public lookup, Private lookup and Changes something. Public lookups may answer in shared rooms; Private lookups answer in private chats and web chat, and never in a shared room. A read-only tool starts at Private lookup; a tool without a read-only hint starts as Changes something. The `trusted` list is retired and replaced by `levels`. The rule that a changing tool always asks, and ADR-0029's danger zone, are unchanged.

@@ -112,4 +112,4 @@ the area again.
 
 ## Amendment 2 Dec 2026 — the owner pays for others' room turns
 
-A turn started by someone other than the claimed person in a shared room is paid by the designated owner, within the spending limit, and is marked on the conversation. Keeper accepts it only with "Others may ask" on for that room (ADR-0037).
+A turn started by someone other than the claimed person in a shared room is paid by the designated owner, within the spending limit. Keeper accepts it only with "Others may ask" on for that room (ADR-0037).

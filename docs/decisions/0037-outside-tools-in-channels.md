@@ -1,7 +1,7 @@
 # ADR 0037 — Outside tools in channels and on every door, at three levels
 
 **Date:** 2026-12-02
-**Status:** Accepted 2026-12-02; build pending
+**Status:** Accepted 2026-12-02; revised 2026-12-03 after the owner's ruling on the review threads (starting levels; no Private lookups in rooms); build pending
 **Supersedes:** —
 **Amends / reconciles:** ADR-0019 (a lookup's "run without asking" switch is replaced by three levels), ADR-0025 (a shared room may start a turn; room and sender identity travel with the door's verified identity), ADR-0026 (the owner pays for a turn another person starts in a shared room). ADR-0029 (the danger zone) is unchanged.
 
@@ -10,11 +10,11 @@
 1. An outside tool is a tool from a connected server, such as a company registry, a mailbox or a notes app. Today such tools work only in the web chat and in private Slack or Telegram chats. A shared Slack channel never gets them.
 2. Every outside tool gets one of three levels, set by the owner:
    - **Public lookup**: finds information that anyone may see, such as public registry data or prices. It may answer in a shared channel, for anyone who can talk to the agent there.
-   - **Private lookup**: finds the owner's own information, such as contacts, mail, notes or internal numbers. It answers only in private chats, and in a shared channel only where the owner has allowed that channel. Never by default.
+   - **Private lookup**: finds the owner's own information, such as contacts, mail, notes or internal numbers. It answers in web chat and in private chats. It never answers in a shared channel. There the agent says the answer is private and offers to answer in a direct message.
    - **Changes something**: sends, writes, pays or deletes. It always shows a card first, in a private chat. It is never offered in a shared channel.
-3. A server that gives no hints about a tool starts that tool at Private lookup, with a warning. The owner can change any tool's level on the connector page.
+3. A server's read-only hint starts a tool at Private lookup, even when the tool reaches outside. A server that gives no read-only hint starts its tools at Changes something, with a card every time. The owner can open a read-only tool up to Public lookup, or mark a tool without hints as a lookup, tool by tool. Marking a tool without hints shows a warning. The owner can change any tool's level on the connector page.
 4. Anyone in a shared channel may trigger Public lookups. The owner pays for those turns, within the spending limit. Private lookups and Changes something stay limited to the people the agent already answers privately.
-5. Each shared channel has two switches on the Slack connection page: **Private lookups may answer here** (off by default) and **Others may ask here** (on by default, with an off switch per channel). A channel can include guests and people from other companies; the owner accepts that knowing it.
+5. Each shared channel has one switch on the Slack connection page: **Others may ask here** (on by default, with an off switch per channel). Private lookups never run in a shared channel, so there is no switch for them, and no Slack read-history permission is added for this. A channel can include guests and people from other companies; the owner accepts that knowing it.
 6. Each door behaves the same way. Slack, Telegram and web chat use one rule, written once in the shared kit. No door file decides who may use what.
 
 ## Context
@@ -38,17 +38,15 @@ Facts that bound the design:
 2. Changes something is the existing rule: the tool is allowed and not marked as read-only in the agent's grant. It always asks with a card in a private chat, unless the owner has put that tool in the danger zone (ADR-0029).
 3. Public lookup and Private lookup are both read-only lookups. The difference is where they may run (section 4).
 4. Starting levels come from the server's hints when a server is connected:
-   - reads from an open-world source → Public lookup;
-   - reads from a closed source → Private lookup;
-   - changes or deletes → Changes something;
-   - no hints at all → Private lookup, marked "The server did not say whether this tool changes anything. Check before you accept."
+   - a tool the server marks read-only (`readOnlyHint`) → Private lookup, whether its source is open-world or closed. An open-world read reaches outside, which does not make its results safe to show to a room. The owner may open such a tool up to Public lookup, tool by tool;
+   - changes or deletes, or any tool the server does not mark read-only → Changes something, with a card every time. The owner may mark such a tool as a lookup (Private lookup), tool by tool, with the warning "The server did not say whether this tool changes anything. Check before you accept."
 5. The owner changes a tool's level on the connector page, in a small menu. Each change is recorded with the owner and the time. A description change pauses the tool, as before.
 
 ### 2. Where the levels are stored
 
-1. The levels live in the agent's definition beside the existing switches. A new list, `public`, holds each Public lookup as {tool, by, at, pin}. Each entry is a read-only tool. A lookup that is not on the list is Private lookup.
+1. The levels live in the agent's definition beside the existing switches, in one list, `levels`. Each entry is {tool, level, by, at, pin} for a tool whose level the owner has set. A tool with no entry takes its starting level from section 1.4.
 2. The list is written by Keeper in the same way as the existing trusted list. It is stamped by the owner's console session only, as the danger zone is (ADR-0029). Each change writes an audit entry.
-3. `public` is not part of the definition hash or the access fingerprint (ADR-0019 and the access fingerprint work). It is read live at each use, and Keeper re-reads it on every outside call.
+3. `levels` is not part of the definition hash or the access fingerprint (ADR-0019 and the access fingerprint work). It is read live at each use, and Keeper re-reads it on every outside call.
 4. The old `trusted` list is retired. Lookups in private chats no longer need a card, so the list has no further purpose. The schema accepts and ignores `trusted` until Keeper's next save drops it.
 
 ### 3. Rooms are door data in Keeper
@@ -56,10 +54,9 @@ Facts that bound the design:
 1. Keeper keeps one row per agent, door and room:
    - the platform's room id and, when known, its display name;
    - when it was first and last seen;
-   - "Private lookups may answer here" (by whom, when; off by default);
    - "Others may ask here" (by whom, when; on by default).
-2. Each conversation also carries a mark: "someone other than the claimed person spoke here". Keeper sets the mark and never clears it.
-3. The two switches can be changed only by an owner action in the console, and each change is audited.
+2. Keeper does not track who else has written in a room. It sees only messages that mention the agent, so it cannot know. That is why Private lookups never run in a room (section 4).
+3. The switch can be changed only by an owner action in the console, and each change is audited.
 4. The room's display name is shown only. It is never used for a decision.
 
 ### 4. One placement rule, checked by Keeper
@@ -69,25 +66,24 @@ Facts that bound the design:
    - a private door chat with a claimed person;
    - a room with the claimed person;
    - a room with someone else (their platform id is kept for audit only).
-2. Keeper checks the place in one function, next to the existing door-claim check. It then applies the same rule to the tool's level, the room switch and the conversation mark.
+2. Keeper checks the place in one function, next to the existing door-claim check. It then applies the same rule to the tool's level and the room switch.
 3. The rule, in words:
 
 | Where | Public lookup | Private lookup | Changes something | Danger zone |
 | --- | --- | --- | --- | --- |
 | Web chat | runs | runs | card | runs |
 | Private door chat, claimed person | runs | runs | card | runs |
-| Room, claimed person, room allows Private, no one else has written in this conversation | runs | runs | not offered | not offered |
-| Room, claimed person, otherwise | runs | not offered | not offered | not offered |
+| Room, claimed person | runs | not offered | not offered | not offered |
 | Room, someone else, "Others may ask" on | runs | not offered | not offered | not offered |
 
-   "Runs" still needs the tool's grant, its level on the list, a matching description and the payer's spending limit.
-4. In a room, a refused request gets a plain sentence. For a colleague: "That is not available here." For the owner: the agent sends the owner to a direct message.
-5. In a thread where someone else has also written, Private lookups are not used, even for the owner.
+   "Runs" still needs the tool's grant, its level in `levels` (or its starting level), a matching description and the payer's spending limit.
+4. In a room, a refused request gets a plain sentence. For a colleague: "That is not available here." For the owner, a Private lookup: the agent says the answer is private and offers to answer in a direct message. For the owner, a Changes something request: the agent sends the owner to a direct message.
+5. Private lookups never run in a shared room, even for the owner. So no other person in a room can read a private answer, and no thread needs tracking for that.
 
 ### 5. Others may speak in a room; the owner pays
 
 1. A person who is not on the allow-list may start a turn only by mentioning the agent in a shared room. They may not start one in a direct message, and a bot never may.
-2. Such a turn is a new kind of turn, "someone else in a room". Keeper accepts it with the door, the room and the speaker's id. It checks "Others may ask", charges the designated owner (ADR-0026), and sets the conversation mark.
+2. Such a turn is a new kind of turn, "someone else in a room". Keeper accepts it with the door, the room and the speaker's id. It checks "Others may ask", and charges the designated owner (ADR-0026).
 3. Within such a turn, the agent may give general knowledge and Public lookups. It never gives contacts, notes, mail, deadlines, reminders, Private lookups or anything that changes something.
 4. Turns started by someone else are stored, but never learned from. Erasure (ADR-0020) covers them by platform id.
 5. Telegram still admits private chats only.
@@ -105,8 +101,7 @@ Facts that bound the design:
 
 ### 8. Attacks ruled out
 
-- **A colleague reads private data.** Private lookups are never offered to someone else, and Keeper refuses them anyway.
-- **A colleague steers the owner's next turn.** A conversation that anyone else has written in never uses Private lookups.
+- **A colleague reads private data.** Private lookups are never offered in a room, to a colleague or to the owner, and Keeper refuses them anyway.
 - **A Public lookup sends private text out.** A Public lookup may follow only Public lookups.
 - **Someone runs up the bill.** Mentions in rooms with "Others may ask" on are charged to the owner, within the spending limit, step by step.
 - **A level is widened by someone other than the owner.** Only the designated owner's console session can change a level. Each change is recorded. A description change voids a Public lookup.
@@ -114,9 +109,10 @@ Facts that bound the design:
 ## Consequences
 
 - **Good:** shared channels get useful, safe lookups. A harmless lookup no longer needs a card. Every door follows one rule, and one check in Keeper decides it.
-- **Cost:** a new list in the definition, a new Keeper table for rooms, a new kind of turn, a new Keeper check, and changes to the connector page and the Slack connection page. Tests: the placement table row by row, a colleague's Public lookup, a colleague's refused Private lookup, the owner's Private lookup in an unallowed room, a thread with a second writer, a Changes something card in a direct message, and a description change voiding a Public lookup.
-- **Risk:** an owner may allow a busy channel for Private lookups and forget it. The switch is off by default, and the room list on the Slack connection page shows the channels and when each was last used.
-- **Risk:** a server with no hints starts at Private lookup. That is safe, but the owner must set a level before the tool answers in any room.
+- **Cost:** a new list in the definition, a new Keeper table for rooms, a new kind of turn, a new Keeper check, and changes to the connector page and the Slack connection page. Tests: the placement table row by row, a colleague's Public lookup, a colleague's refused Private lookup, the owner's Private lookup refused in a room with the direct-message offer, the owner's Private lookup in a private chat, a Changes something card in a direct message, a tool without hints starting as Changes something, and a description change voiding a Public lookup.
+- **Risk:** a read-only tool the owner has not opened to Public lookup does not answer in any shared channel. That is safe, but the owner must open it to make it useful there.
+- **Risk:** a server with no read-only hints starts its tools as changing tools, so each call asks with a card until the owner marks a tool as a lookup.
+- **Not decided here:** Slack could later be given read-history permissions, so that Keeper can tell who else wrote in a room, and Private lookups could then be reconsidered. That would need its own decision record. It is not part of this one.
 
 ## Open questions for the build
 
