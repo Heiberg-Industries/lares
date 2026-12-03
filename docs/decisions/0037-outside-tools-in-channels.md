@@ -76,7 +76,7 @@ Facts that bound the design:
 | Room, claimed person | runs | not offered | not offered | not offered |
 | Room, someone else, "Others may ask" on | runs | not offered | not offered | not offered |
 
-   "Runs" still needs the tool's grant, its level in `levels` (or its starting level), a matching description and the payer's spending limit.
+   "Runs" still needs the tool's grant, its level in `levels` (or its starting level), a matching description and the payer's spending limit. A Private lookup also runs only when the caller has authority over the data it reads under ADR-0023 (section 5 of that record); the owner's own data is the owner's, and no other member gets it by standing in a private chat.
 4. In a room, a refused request gets a plain sentence. For a colleague: "That is not available here." For the owner, a Private lookup: the agent says the answer is private and offers to answer in a direct message. For the owner, a Changes something request: the agent sends the owner to a direct message.
 5. Private lookups never run in a shared room, even for the owner. So no other person in a room can read a private answer, and no thread needs tracking for that.
 
