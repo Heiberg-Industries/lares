@@ -14,8 +14,7 @@
    them. The exception is a save that only changes how the agent talks, which keeps them open
    (ADR-0036). The page says so before Save.
 4. Spending stays bound by what already bound it: the agent's model name, the prices reviewed at
-   budget setup, and the monthly limits. *Amended by ADR-0034: a job the owner marked Not counted
-   is not held to a monthly limit.*
+   budget setup, and the monthly limits.
 
 ## Context
 
@@ -95,14 +94,6 @@ planned to change it. Edits that are not a model change do not cause it.
 **Known limit:** a save made while the spending-key store is busy does not stop an agent that has
 in fact lost its spending permission. The agent goes on running until a later check sees the loss.
 No money moves meanwhile, because each model call is refused on its own.
-
-## Amendment, 3 December 2026: a job marked "Not counted"
-
-This record names per-call admission against the person's monthly limit as the money protection.
-ADR-0034 makes one exception: a job the owner marked Not counted. Its calls are still admitted by
-Keeper (who is calling, which agent, the stop switch, the agent's key) and still recorded in the
-ledger with their token counts. Only the comparison with the spending limit is skipped. Budgets
-show such a job as "Not counted", never as zero.
 
 ## Cross-references
 

@@ -113,10 +113,3 @@ the area again.
 ## Amendment 2 Dec 2026 — the owner pays for others' room turns
 
 A turn started by someone other than the claimed person in a shared room is paid by the designated owner, within the spending limit. Keeper accepts it only with "Others may ask" on for that room (ADR-0037).
-
-## Amendment, 3 December 2026: a job marked "Not counted"
-
-ADR-0034 amends rules 1 to 3 for a job the owner marked Not counted. A call for such a job still
-needs Keeper's permission (who is calling, which agent, the stop switch, the agent's key) and is
-still recorded in the ledger with its token counts. Only the comparison with the spending limit is
-skipped. Every other call is checked against the payer's limit as before.

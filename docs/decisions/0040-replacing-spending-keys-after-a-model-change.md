@@ -10,7 +10,7 @@
 1. Each agent has a spending key for each model name (job) it uses. A key is tied to a fingerprint of the whole set of models the gateway serves: the main model and each job's own model.
 2. Moving one job to another model (for example Utility from one model to another) changes that fingerprint for every job. From that moment no existing key can spend: the reviewed prices no longer match.
 3. So after the reviewed policy names the new model set, `sudo lares budget replace-keys` gives every agent new keys. It switches the old ones off, moves the installation's budget team to the new model set, makes each key again and switches it on, and starts again the agents that were running. Agents cannot use a model between the change and the end of this command.
-4. Nothing about money moves. The installation's limit, each person's limit and what was spent this month stay exactly as they were. A job whose model did not change keeps its prices. If the new policy also changed any of those, the command refuses before switching anything off. *Amended by ADR-0034: a price or counting change the owner confirmed is allowed.*
+4. Nothing about money moves. The installation's limit, each person's limit and what was spent this month stay exactly as they were. A job whose model did not change keeps its prices. If the new policy also changed any of those, the command refuses before switching anything off. *Amended by ADR-0034: a price change the owner confirmed is allowed.*
 
 ## Decision
 
@@ -32,12 +32,12 @@
 - While a replacement waits for keys, agents cannot be deleted, members cannot be removed or erased and new agents cannot get a key (rule 9). Run `sudo lares budget replace-keys` to the end first; it is normally a matter of minutes.
 - A person whose only agent was deleted can start a new agent: its key joins their open account. Before, the deleted agent's switched-off key blocked every new key for that person.
 
-## Amendment, 3 December 2026: a confirmed price or counting change
+## Amendment, 3 December 2026: a confirmed price change
 
-ADR-0034 lets the owner correct an entered price and switch a job's "Not counted" setting without
-changing its model. This amends rule 4 for that case only. For a job whose price or counting change
-the owner confirmed, the replacement is allowed although the model route is unchanged: its prices,
-largest cost per call and counting may differ from what the old keys carried. The keys are replaced
+ADR-0034 lets the owner correct an entered price without changing the job's model. This amends rule 4
+for that case only. For a job whose price change the owner confirmed, the replacement is allowed
+although the model route is unchanged: its prices and largest cost per call may differ from what
+the old keys carried. The keys are replaced
 as in any other case, never re-priced (rule 1). The team, user, membership and key limits and what
-was spent this month stay exactly as they were. Any price or counting change the owner did not
+was spent this month stay exactly as they were. Any price change the owner did not
 confirm is still refused before anything is switched off.
