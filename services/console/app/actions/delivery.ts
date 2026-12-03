@@ -18,7 +18,7 @@ import {
   ASKED, TEST_BRIEF_REFUSALS, agentIsOwnersAlone, askForTestBrief, dndOn, latestTestBrief, testBriefRefusal, testBriefView,
   type TestBriefFacts, type TestBriefView,
 } from "../../lib/test-brief";
-import { HOURLY_KINDS, briefConflicts, doorFor, loadConflictInputs, type RoutingFact } from "../../lib/delivery-check";
+import { loadConflictInputs, routingConflicts, type RoutingFact } from "../../lib/delivery-check";
 import type { DeliveryMap } from "../../lib/delivery";
 
 export type DeliveryResult = { ok: true } | { ok: false; message: string };
@@ -38,24 +38,15 @@ export async function saveDelivery(input: { name: string; delivery: DeliveryMap 
   }
   const definition = JSON.parse(saved.definition) as Record<string, unknown> & { doors?: RoutingFact["doors"]; channels?: string[]; delivery?: DeliveryMap };
 
-  // Quiet hours: refuse a routing that would hold a brief back every day. Only the kinds whose door
-  // actually changes are looked at, so an old, unrelated clash never blocks an unrelated edit.
-  const data = await loadConflictInputs(ownerId(), email);
-  if (data) {
-    const doors = (definition.doors ?? (definition.channels ?? []).map((kind) => ({ kind, enabled: true })))
-      .map((d) => ({ kind: d.kind, enabled: d.enabled }));
-    const before: RoutingFact = { agent: input.name, delivery: definition.delivery, doors };
-    const after: RoutingFact = { agent: input.name, delivery: input.delivery, doors };
-    const changed = Object.entries(HOURLY_KINDS)
-      .filter(([, kind]) => doorFor(before, kind) !== doorFor(after, kind))
-      .map(([schedule]) => schedule);
-    if (changed.length > 0) {
-      const conflicts = briefConflicts({
-        ...data, facts: [after], onlySchedules: changed,
-      });
-      if (conflicts.length > 0) return { ok: false, message: conflicts.join(" ") };
-    }
-  }
+  // Quiet hours: refuse a routing that would hold a brief back every day (shared with switching a chat door on).
+  const doors = (definition.doors ?? (definition.channels ?? []).map((kind) => ({ kind, enabled: true })))
+    .map((d) => ({ kind: d.kind, enabled: d.enabled }));
+  const conflicts = routingConflicts(
+    await loadConflictInputs(ownerId(), email),
+    { agent: input.name, delivery: definition.delivery, doors },
+    { agent: input.name, delivery: input.delivery, doors },
+  );
+  if (conflicts.length > 0) return { ok: false, message: conflicts.join(" ") };
 
   try {
     await keeper("definition.save", {

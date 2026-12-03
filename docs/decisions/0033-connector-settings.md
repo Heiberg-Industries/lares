@@ -101,3 +101,7 @@ Anti-goals:
 - Any Check that calls a third-party API ships with a live probe, `tests/live/<api>.live.mts`, that is run by hand. A fixture alone does not prove what the API does.
 - The private-address exception widens what the whole server can reach, on one address and port. It is recorded here so that it is a known choice, not an accident.
 - Notion's machinery stays as it is. Two key-handling paths will exist until a later decision folds them together.
+
+## Amendment 2026-12-03 — the CRM row has a "which CRM" choice
+
+The CRM row on the form (ADR-0038) adds one choice to the parts in item 3: which CRM is connected (for example Twenty or Pipedrive). The choice is saved with the connector's address and key in the keeper-owned settings store, under item 15. One function reads that saved choice to say which CRM is connected. Every other connector's form is unchanged, and the rules in items 1 to 19 apply to the CRM row as they do to the rest.

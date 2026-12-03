@@ -130,6 +130,20 @@ export function slotKey(now: Date, tz: string, hour: number): string | null {
   return minute === 0 && h === hour ? `${date}T${h}` : null;
 }
 
+/**
+ * `slotKey`, but still true for `windowMinutes` minutes after minute 0 of `hour`: the same
+ * `"<date>T<hour>"` key, so a once-a-day send keeps one dedupe key however late it runs.
+ *
+ * A schedule that polls every minute and only acts on minute 0 loses its whole day when that one
+ * poll never runs (the scheduler hangs, or the process restarts, across the minute). This gives such
+ * a schedule a catch-up window. The caller still owns "have I already done this slot" (its last-slot
+ * memory, and the once-per-day ledger check), which is what stops the extra minutes sending twice.
+ */
+export function slotKeyWithin(now: Date, tz: string, hour: number, windowMinutes: number): string | null {
+  const { date, hour: h, minute } = clockParts(now, tz);
+  return h === hour && minute >= 0 && minute < Math.max(1, Math.floor(windowMinutes)) && minute < 60 ? `${date}T${h}` : null;
+}
+
 /** Is `tz` a zone this runtime knows? `Intl` throws on anything else, and that throw would reach
  *  every schedule at once, so no candidate is believed before it passes here. */
 export function isValidTimeZone(tz: string): boolean {

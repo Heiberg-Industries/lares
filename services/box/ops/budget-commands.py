@@ -725,9 +725,6 @@ def describe_blocker(name: str, status: dict[str, Any], owner_asked: bool, alias
     if not member["canUse"]:
         return (f"You have not adopted {name} yet. Adopt it on its Access tab in the console, then run this again." if owner_asked else
                 f"That person has no access to {name}. Give them access on its Access tab in the console, then run this again.")
-    if status.get("account") and status["account"]["state"] != "closed" and not status.get("binding"):
-        return ("This person is already connected to another agent. Today one person can be connected to one agent only, "
-                "because their budget account can be opened once.")
     return None
 
 
@@ -877,7 +874,15 @@ def agent_start(installation: Installation, options: argparse.Namespace) -> int:
         if not status["binding"]:
             raise Stop("The keeper reported the key but it is not on record. Nothing else was changed. Run this command again.")
 
-    if status["account"]["state"] == "closed":
+    # The account is shared by all of this person's agents, so it may be open while this agent's new key is still
+    # blocked. Go by this agent's own key when the keeper reports it; otherwise by the account.
+    own_key = next((entry for entry in status.get("bindings") or [] if entry.get("id") == status["binding"]["id"]), None)
+    own_active = own_key.get("active") if own_key else None
+    if own_key and own_active is None:
+        # The keeper listed this key but could not read its phase. The shared account says nothing about it.
+        raise Stop(f"The keeper could not tell whether the key for {name} is switched on, so nothing more was done. "
+                   "Run this command again in a minute: it continues from where it stopped.")
+    if own_active is False or (own_active is None and status["account"]["state"] == "closed"):
         say("Opening spending for this person and agent.")
         try:
             installation.host_action("budget.activate-native", {"bindingId": status["binding"]["id"],
@@ -1005,11 +1010,11 @@ def agent_import(installation: Installation, options: argparse.Namespace) -> int
         capacity = installation.host_action("definition.capacity", {})
         limit, active = capacity.get("ceiling"), capacity.get("activeCount", 0)
         if limit is None:
-            raise Stop("This server's agent limit has not been set yet. Set it in Settings > Agents in the console, then run this again. Nothing was imported.")
+            raise Stop("This server's agent limit has not been set yet. Set it in Settings → Advanced → Models and keys in the console, then run this again. Nothing was imported.")
         needed = active + len(ready)
         if needed > limit:
             raise Stop(f"This server's agent limit is {limit} and it already has {active}. To import {len(ready)} more, "
-                       f"raise the agent limit to {needed} in Settings > Agents in the console, then run this again. Nothing was imported.")
+                       f"raise the agent limit to {needed} in Settings → Advanced → Models and keys in the console, then run this again. Nothing was imported.")
     say(f"Found {len(folders)} agent folder{'s' if len(folders) != 1 else ''} in {options.directory}.")
     for folder in ready:
         say(f"  will create  {folder.name}  ({folder.role or 'no role'}, model {folder.model or 'none'})")

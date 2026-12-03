@@ -29,6 +29,7 @@ import { conversationTooLongOf, limitReplyOf } from "../lib/limit-reply";
 import { CARD_NO_LONGER_WAITING, CARD_UNCHECKED } from "@lares/agent-kit/card-sentences";
 import {
   chatSessionKey,
+  homeHandoffKey,
   CONSOLE_REFUSAL_HEADER,
   ENDED_SAY,
   CONVERSATION_GONE,
@@ -357,6 +358,34 @@ function ChatSession({
       // a message here or tell the user that it was not dispatched.
     }
   }
+
+  // A message typed on Home arrives in this tab's storage. It is read once, removed, and sent
+  // after the first paint, and only once a saved conversation has finished resuming (the
+  // composer is disabled until then and a send would be lost). The timer is cleared if the
+  // effect is torn down first, so a repeated mount sends it once.
+  const resuming = agent.status === "resuming";
+  useEffect(() => {
+    if (resuming) return;
+    const timer = setTimeout(() => {
+      let message: string | null = null;
+      try {
+        const storage = tabStorage();
+        message = storage?.getItem(homeHandoffKey(storageKey)) ?? null;
+        storage?.removeItem(homeHandoffKey(storageKey));
+      } catch {}
+      if (!message || !message.trim()) return;
+      if (broken) {
+        // The saved conversation could not be resumed. Keep the message as the draft for the
+        // fresh conversation the member is offered, rather than sending it into a closed one.
+        preserveFailedDraft.current = true;
+        try { tabStorage()?.setItem(`${storageKey}:draft`, message); } catch {}
+        return;
+      }
+      void sendMessage(message, draftRevision.current);
+    }, 0);
+    return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [resuming]);
 
   return (
     <div className="lares-stack lares-chat">

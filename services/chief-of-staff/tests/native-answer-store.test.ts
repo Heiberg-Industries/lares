@@ -67,6 +67,12 @@ describe("the native answer store", () => {
     expect(takeNativeAnswerer("int_1", "sess_a")).toBeUndefined();
   });
 
+  it("refuses an answer that carries no turn to mark, and keeps nothing", () => {
+    const noTurn = { ...answer("sess_a", "int_1"), session: { id: "sess_a" } };
+    expect(nativeAnswerDecision(noTurn)).toMatchObject({ status: "rejected" });
+    expect(takeNativeAnswerer("int_1", "sess_a")).toBeUndefined();
+  });
+
   it("refuses an answer it could not tie to a card in a conversation", () => {
     const noSession = { ...answer("x", "int_1"), session: {} };
     expect(nativeAnswerDecision(noSession)).toMatchObject({ status: "rejected" });

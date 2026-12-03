@@ -79,6 +79,8 @@ export interface DefinitionOptions {
     secretsDir: string;
     /** Where an agent's own model-provider key file lives; deleting the agent removes it. Defaults to the keeper-owned directory. */
     providerKeys?: ProviderKeyFiles;
+    /** Switches off an agent's spending keys (ledger, key store, gateway) when it is deleted. Absent: the installation has no spending keys. */
+    spendingKeys?: { retire(name: string, incarnation: string): Promise<{ revoked: number; gateway: { status: 'complete' | 'pending' | 'blocked'; remaining: number | null } }> };
     ceiling(): Promise<number>;
     /** The installation's designated owner: the only member who may widen an agent's outside access. Absent: nobody may. */
     designatedOwnerId?: string;
@@ -262,7 +264,7 @@ export function registerDefinitionActions(o: DefinitionOptions): void {
                 refused('agent capacity has not been measured and configured');
             const count = readdirSync(o.agentsDir, { withFileTypes: true }).filter(entry => !entry.name.startsWith('.') && (entry.isDirectory() || entry.isSymbolicLink())).length;
             if (count >= ceiling)
-                refused(`this box's agent limit is ${ceiling}; the installation owner can raise it in General → Agents after reviewing the RAM estimate, or retire an agent`);
+                refused(`this box's agent limit is ${ceiling}; the installation owner can raise it in Settings → Advanced → Models and keys after reviewing the RAM estimate, or retire an agent`);
         }
         else {
             if (!hasPath(path) || previous?.status === 'retired')
@@ -877,6 +879,12 @@ export function registerDefinitionActions(o: DefinitionOptions): void {
                         refused('owned secret path is not a file');
                 }
             const plan = await o.storage.prepareDelete(name,ctx.actor);
+            // The spending keys are switched off before the storage row (which names the incarnation) goes.
+            // A ledger failure refuses the delete with nothing lost; a gateway failure does not, the cleanup command finishes it.
+            // prepareDelete has verified the ownership token, which names the incarnation even after runtime control was cleared.
+            const resource = (await db().query('SELECT ownership_token FROM agent_resources WHERE name=$1', [name])).rows[0];
+            const incarnation = resource?.ownership_token ? String(resource.ownership_token) : undefined;
+            const spending = o.spendingKeys && incarnation ? await o.spendingKeys.retire(name, incarnation).catch(() => refused('The agent was not deleted: its spending keys could not be switched off in the ledger. Nothing was removed; try again.')) : undefined;
             await plan.delete();
             rmSync(path, { recursive: true, force:true });
             syncDefinitionDirectory(o.retiredDir);
@@ -892,7 +900,11 @@ export function registerDefinitionActions(o: DefinitionOptions): void {
             await db().query("DELETE FROM agent_definitions WHERE name=$1 AND status='retired'", [name]);
             await o.compose.deleted?.(name);
             // Backup history is deliberately retained; deletion never calls git rm.
-            return { name, deleted: true };
+            const spendingKeys = !spending || spending.revoked === 0 && spending.gateway.status === 'complete' ? undefined
+                : spending.gateway.status === 'complete' ? `${spending.revoked} spending key(s) switched off`
+                : spending.gateway.status === 'pending' ? `${spending.revoked} spending key(s) switched off; ${spending.gateway.remaining ?? 'some'} gateway clean-up item(s) still pending, run the native key cleanup to finish`
+                : 'spending keys switched off in the ledger; the gateway clean-up needs inspection, run the native key cleanup and recovery commands';
+            return { name, deleted: true, ...(spendingKeys ? { spendingKeys } : {}) };
         }) });
     registerAction({ name: 'door.connect', input: z.discriminatedUnion('kind', [
         z.strictObject({name:z.string().regex(NAME_RE),kind:z.literal('slack'),secret:z.string().regex(/^xoxb-[A-Za-z0-9-]+$/),signingSecret:z.string().regex(/^[a-f0-9]{32}$/)}),

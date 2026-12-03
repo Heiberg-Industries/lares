@@ -55,7 +55,7 @@ export interface JournalOptions {ownershipUid?:number;lock?:(fd:number)=>void;sy
 const FREEZE_REASONS={restore:'a restore froze it before replacing the database',continuity:'the database and the ledger disagree',uncertain:'an interrupted step could not be settled'} as const;
 export type FinancialFreezeReason=keyof typeof FREEZE_REASONS;
 export interface InterruptedFinancialOperation {operationId:string;operation?:BudgetFinancialOperation;proposed:boolean;publishes:boolean}
-const operation=z.enum(['prepare','provision','native-activation','admit','grant','unknown','settle','member-remove','erase-person','native-cleanup-recovery']);
+const operation=z.enum(['prepare','provision','native-activation','admit','grant','unknown','settle','member-remove','erase-person','native-cleanup-recovery','agent-retire']);
 const base={version:z.literal(1),sequence:z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),operationId:id,previousDigest:hash};
 export const FINANCIAL_JOURNAL_RECORD_SCHEMA=z.discriminatedUnion('kind',[
   z.object({...base,kind:z.literal('genesis'),journalId:id,suppressionKeyFingerprint:hash}).strict(),
@@ -273,6 +273,7 @@ export function committedFinancialEvidence(receipt:CommittedFinancialReceipt,req
     // Pending custody may never have reached INSERT. Erasure may omit already-revoked
     // historical rows; its irreversible member retirement plus matching erased tombstone
     // covers them. A present but mismatching binding never receives this fallback.
+    else if(evidence.operation==='agent-retire')covered=binding.state==='revoked'&&exact;
     else covered=['member-remove','erase-person'].includes(evidence.operation)&&binding.state==='revoked'&&(exact||!atoms.some(a=>a.kind==='binding'&&a.id===binding.id)&&retired(binding.memberAccountId,binding.installationAccountId,false)&&(requirement.kind==='pending-revocation'||evidence.operation==='erase-person'&&erasedTombstone(binding.memberAccountId)));
   }
   return covered?{...evidence}:undefined;

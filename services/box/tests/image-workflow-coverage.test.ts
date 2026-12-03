@@ -218,7 +218,7 @@ function nativeFirstUseWorkflowErrors(testsWorkflow: any, imageWorkflow: any): s
   const testCheck = testSteps[testCheckIndex];
   if (installIndex < 0 || testSteps[installIndex]?.run !== "pnpm install --frozen-lockfile")
     errors.push("ordinary CI must install the frozen full workspace dependency graph");
-  if (testCheckIndex < 0 || testCheck?.if !== "matrix.name == 'keeper'")
+  if (testCheckIndex < 0 || testCheck?.if !== "startsWith(matrix.name, 'keeper') && matrix.first")
     errors.push("ordinary CI must run the first-use config check in the Keeper matrix job");
   if (installIndex < 0 || testCheckIndex <= installIndex || keeperTestsIndex < 0 || testCheckIndex >= keeperTestsIndex)
     errors.push("ordinary CI must run the first-use config check after install and before Keeper tests");

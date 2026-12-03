@@ -673,6 +673,29 @@ describe('on a server in UTC, as a fresh install leaves it', () => {
     expect(await schemas()).toEqual(untouched);
   }, 600_000);
 
+  it('right before a repair, proves the store is still owned, and changes nothing when it is not', async () => {
+    await twoAgents();
+    await upgradeStores();
+    const withProof = (database: string) => [...applyArgs(database), '--operator-password-file', secret('operator')];
+    // Owned as recorded: the repair runs and the store passes as the agent login.
+    const owned = await engine(withProof(STORE_A));
+    expect(owned.code, owned.stderr).toBe(0);
+    // The record no longer says owned: refused, and nothing is applied.
+    await asOperator('lares_state', (state) => state.query("UPDATE agent_resources SET ownership='legacy' WHERE name='example-agent'"));
+    await asOwner(STORE_A, (owner) => owner.query('REVOKE EXECUTE ON FUNCTION graphile_worker.complete_jobs(bigint[]) FROM lares_workflow'));
+    const refused = await engine(withProof(STORE_A));
+    expect(refused.code).toBe(1);
+    expect(refused.stderr).toContain('no longer has a store this installation owns');
+    expect((await engine(verifyArgs(STORE_A))).code).toBe(1);       // still broken: nothing was applied
+    await asOperator('lares_state', (state) => state.query("UPDATE agent_resources SET ownership='owned' WHERE name='example-agent'"));
+    // The marker on the database no longer matches the record: refused.
+    await admin.query(`COMMENT ON DATABASE "${STORE_A}" IS 'lares-owned:99999999-1111-4111-8111-111111111111'`);
+    const marker = await engine(withProof(STORE_A));
+    expect(marker.code).toBe(1);
+    expect(marker.stderr).toContain("does not carry this installation's ownership marker");
+    expect((await engine(verifyArgs(STORE_A))).code).toBe(1);
+  }, 600_000);
+
   it('refuses a time zone setting on one database, and changes nothing', async () => {
     await twoAgents();
     await seedConversations(STORE_B);
