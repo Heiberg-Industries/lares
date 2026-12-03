@@ -212,3 +212,14 @@ describe("invites always ask for a card", () => {
     expect(await cardWhenInviting(async () => denied)(withGuests)).toBe(denied);
   });
 });
+
+describe("changes and cancellations that notify guests ask for a card", () => {
+  it("turns a pass into a card unless notify is false", async () => {
+    const { cardWhenNotifying } = await import("../lib/board.js");
+    expect(await cardWhenNotifying(async () => "approved")({ toolInput: { eventId: "e" } })).toBe("user-approval");
+    expect(await cardWhenNotifying(async () => "not-applicable")({ toolInput: { notify: true } })).toBe("user-approval");
+    expect(await cardWhenNotifying(async () => "approved")({ toolInput: { notify: false } })).toBe("approved");
+    const denied = { type: "denied", reason: "no" };
+    expect(await cardWhenNotifying(async () => denied)({ toolInput: {} })).toBe(denied);
+  });
+});

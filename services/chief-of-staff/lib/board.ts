@@ -47,6 +47,15 @@ export const cardWhenInviting = <C extends { toolInput?: unknown }>(decide: (ctx
     return inviting && (status === "approved" || status === "not-applicable") ? "user-approval" : status;
   };
 
+/** A change or cancellation tells the guests unless `notify` is false, so it is a send too: whenever it
+ * would notify, a pass becomes a card whatever the calendar level says. A refusal stays a refusal. */
+export const cardWhenNotifying = <C extends { toolInput?: unknown }>(decide: (ctx: C) => unknown | Promise<unknown>) =>
+  async (ctx: C): Promise<any> => {
+    const status = await decide(ctx);
+    const notifying = (ctx?.toolInput as { notify?: unknown } | undefined)?.notify !== false;
+    return notifying && (status === "approved" || status === "not-applicable") ? "user-approval" : status;
+  };
+
 /** Draft-only writes contact nobody, but they still write to the owner's real mailbox, so they
  * follow the definition's mail level like every other gated write: gated means a card first.
  * The board can still set either action by itself. A fixed "autonomous" default here once
