@@ -139,6 +139,13 @@ export function followupApproval(deps: FollowupApprovalDeps) {
   };
 }
 
+/** The approval this tool really runs: the series policy above, and then, because sending is switched on only on
+ *  the owner's promise of one card per send, every pass becomes a card (lib/board.ts `cardForEverySend`).
+ *  Exported so the schedule's pre-check asks this SAME function and can never expect a send without a card. */
+export function followupSendApproval(deps: FollowupApprovalDeps) {
+  return cardForEverySend(followupApproval(deps));
+}
+
 export default defineTool({
   description:
     "Send a meeting follow-up email (summary + action items) to the meeting's participants. " +
@@ -157,10 +164,10 @@ export default defineTool({
     from: z.string(),
     account: z.string().optional(),
   }),
-  approval: cardForEverySend(followupApproval({
+  approval: followupSendApproval({
     level: (seriesKey) => new KitRatchet(getPool()).level(agentName(), FOLLOWUP_CAPABILITY, seriesKey),
     lastFingerprint: (seriesKey) => lastRecipientsFingerprint(getPool(), seriesKey),
-  })),
+  }),
   async execute(input, ctx) {
     // Re-check WHO approved — but only when a human could have. A send the policy approved
     // autonomously is dispatched by the app principal and has no tapper to verify: its

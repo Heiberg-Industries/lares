@@ -2,6 +2,9 @@ import { describe, it, expect, vi } from "vitest";
 import { finishedCounts, makeFollowupTick, notionKeyDelivered, recordSkipOnce, skipWithoutMeetingsDatabase, type FollowupDeps } from "../agent/schedules/meeting-followup.js";
 import { MEETING_FOLLOWUP_SKIPS, meetingFollowupJob } from "@lares/agent-kit/meeting-followup-outcome";
 import { hashSummaryBlock } from "../lib/meeting-followup.js";
+import { computeAutonomousPreCheck } from "../agent/schedules/meeting-followup.js";
+import { followupSendApproval, type FollowupApprovalDeps } from "../catalogue/meeting_followup_send.js";
+import { fingerprintRecipients } from "../lib/meeting-followup-store.js";
 
 const NOW = new Date("2026-08-24T11:00:00.000Z");
 
@@ -177,6 +180,33 @@ describe("makeFollowupTick", () => {
     const d = deps({ send: async () => ({ autonomous: true }) });
     await makeFollowupTick(d.impl).tick(NOW);
     expect(d.notified.join(" ")).toContain("Weekly Sync");
+  });
+
+  it("a Slack or Telegram follow-up for an opted-in series is one card and no send without it", async () => {
+    // A fully opted-in series whose recipients match the last approved send: the series policy alone would let it go out.
+    const recipients = ["sam@example.com"];
+    const approvalDeps: FollowupApprovalDeps = { level: async () => "autonomous", lastFingerprint: async () => fingerprintRecipients(recipients) };
+    const cards: unknown[] = [];
+    let directSends = 0;
+    // What the send-turn does on Slack or Telegram: the tool asks its real approval; a card waits for the owner,
+    // only an "approved" answer would send at once. The schedule's pre-check is asked the same way makeLiveSend does.
+    const d = deps({
+      send: async (payload) => {
+        const autonomous = await computeAutonomousPreCheck(payload, approvalDeps);
+        const decision = await followupSendApproval(approvalDeps)({ toolInput: payload } as never);
+        if (decision === "approved") directSends += 1; else cards.push(payload);
+        return { autonomous };
+      },
+      getOutcome: async () => { throw new Error("a gated follow-up is never read back as a send"); },
+    });
+    const res = await makeFollowupTick(d.impl).tick(NOW);
+    expect(cards).toHaveLength(1);
+    expect(directSends).toBe(0);
+    // The gated branch: recorded queued while the card waits, no failure, no retry signal, no "sent" line.
+    expect(res).toMatchObject({ queued: 1, errored: 0 });
+    expect(d.outcomes).toEqual([["page-1", "queued"]]);
+    expect(d.autonomousFailures).toEqual([]);
+    expect(d.notified).toEqual([]);
   });
 
   describe("a failed autonomous send must not be reported as sent", () => {
