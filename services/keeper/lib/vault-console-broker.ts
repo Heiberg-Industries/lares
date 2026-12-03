@@ -8,7 +8,7 @@ import { consoleSourceTransaction, checkConsoleSourceDeadlines, retainSourceTran
 import { isValidDoorClaim, requireDoorClaim } from '@lares/agent-kit/door-claim';
 import { managedIdentity } from '@lares/agent-kit/door-authority';
 import { captureConsoleVaultSources, withConsoleVaultSourceRead } from '@lares/agent-kit/console-turn-authority';
-import { definitionSchema, accessHashOf, hashOf, parseDefinition } from '@lares/agent-kit/definition';
+import { definitionSchema, accessHashOf, approvalPolicyDefinition, hashOf, parseDefinition } from '@lares/agent-kit/definition';
 import { canWriteVaultArea, grantedVaultAreas } from '@lares/agent-kit/manifest';
 import { currentMember } from '@lares/agent-kit/member-store';
 import { PgGrantStore } from '@lares/agent-kit/grant-store';
@@ -123,7 +123,7 @@ function trackTargetPath(tool:string,raw:unknown,reserved:unknown):string{
 // A save that came through a chat door: the claim the card was raised under, and the member Keeper's own configuration names (never the agent).
 type DoorWrite={claim:{door:string;principal:string;claimRevision:string};env:NodeJS.ProcessEnv};
 type ApprovedWrite={tools:ReadonlySet<string>;area:'shared'|'private';policy:string;targetPath:(tool:string,raw:unknown,reserved:unknown)=>string;requestedArea:(tool:string,raw:Record<string,unknown>)=>string|undefined};
-const TRACK_WRITE:ApprovedWrite={tools:TRACK_WRITE_TOOLS,area:'shared',policy:'tracks-write-policy-v1',targetPath:trackTargetPath,
+const TRACK_WRITE:ApprovedWrite={tools:TRACK_WRITE_TOOLS,area:'shared',policy:'tracks-write-policy-v2',targetPath:trackTargetPath,
  requestedArea:(tool,raw)=>tool==='track_add_item'||tool==='track_move_item'?String(raw.home).slice('vault:'.length):undefined};
 const NOTE_WRITE:ApprovedWrite={tools:new Set([VAULT_NOTE_WRITE_TOOL]),area:'private',policy:VAULT_NOTE_WRITE_POLICY,requestedArea:()=>undefined,
  targetPath:(_tool,raw,reserved)=>{const target=object(reserved),path=vaultNotePath(parseVaultNoteInput(raw).title);
@@ -161,11 +161,11 @@ async function trackArea(db:AuthorityPool,agent:string,incarnation:string,proof:
    const currentBinding=await requireConsoleSessionBinding({agent,incarnation,sessionId,memberId,admissionNonce:nonce as string},client);
    if(currentBinding.placeId!==original.placeId||currentBinding.audienceRevision!==original.audience.revision||currentBinding.policyRevision!==original.policyRevision)throw new Error('approval');
   }
-  const defRows=await client.query(`SELECT r.applied_definition,a.hash FROM agent_resources r JOIN agent_definitions a ON a.name=r.name
+  const defRows=await client.query(`SELECT r.applied_definition,a.hash,a.access_hash FROM agent_resources r JOIN agent_definitions a ON a.name=r.name
     WHERE r.name=$1 AND r.ownership_token=$2::uuid AND r.runtime_control_token=r.ownership_token AND r.state='ready' AND NOT r.pending
     AND a.status='valid' AND r.applied_definition IS NOT NULL FOR SHARE OF r,a`,[agent,incarnation]);
   if(defRows.rows.length!==1)throw new Error('policy');const definition=parseDefinition(defRows.rows[0]!.applied_definition);
-  if(!canWriteVaultArea(definition,write.area)||payloadFingerprint(write.policy,{definition,hash:defRows.rows[0]!.hash})!==reservation.policyHash)throw new Error('policy');
+  if(!canWriteVaultArea(definition,write.area)||payloadFingerprint(write.policy,approvalPolicyDefinition(definition,defRows.rows[0]!))!==reservation.policyHash)throw new Error('policy');
   if(!['agent','synced','third_party'].includes(String(storedTarget.approvedOrigin)))throw new Error('approval');
   const member=await currentMember(client as never,memberId);if(!member)throw new Error('member');
   const inventory=loadVaultStorageInventory();await verifyVaultStorageMetadata(client as never,inventory,true);

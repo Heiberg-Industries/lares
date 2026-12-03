@@ -211,9 +211,26 @@ export const TALK_ONLY_FIELDS = ["display", "description", "gender", "language",
  *  without the duties and personality texts. The run-without-asking switches STAY IN: turning one
  *  on or off is a "may use" edit and ends open web chats. */
 export function accessHashOf(loaded: Pick<LoadedDefinition, "definition">): string {
-  const identity: Record<string, unknown> = { ...loaded.definition };
-  for (const key of TALK_ONLY_FIELDS) delete identity[key];
-  return digestOf(identity, null, null);
+  return digestOf(accessViewOf(loaded.definition), null, null);
+}
+
+/** The definition without its talk-only fields: the part a conversation's access depends on. */
+export function accessViewOf(definition: AgentDefinition): Record<string, unknown> {
+  const view: Record<string, unknown> = { ...definition };
+  for (const key of TALK_ONLY_FIELDS) delete view[key];
+  return view;
+}
+
+/** What a waiting approval card's policy fingerprint binds to (ADR-0036 rule 7): the access view of the applied
+ *  definition and the stored access fingerprint, so a talk-only edit keeps the card and any "may use" edit,
+ *  a run-without-asking switch included, ends it. A row with no access fingerprint yet binds the whole
+ *  definition and its whole hash, as before (stricter, never looser). */
+export function approvalPolicyDefinition(definition: AgentDefinition, row: { hash: unknown; access_hash?: unknown }):
+    { definition: Record<string, unknown>; accessHash: string } | { definition: AgentDefinition; hash: string } {
+  if (typeof row.access_hash === "string" && /^[a-f0-9]{64}$/.test(row.access_hash))
+    return { definition: accessViewOf(definition), accessHash: row.access_hash };
+  if (typeof row.hash !== "string" || row.hash === "") throw new Error("definition: approval policy has no fingerprint");
+  return { definition, hash: row.hash };
 }
 
 async function readOr(path: string, fallback: string | null): Promise<string> {

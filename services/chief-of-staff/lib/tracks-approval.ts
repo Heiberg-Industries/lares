@@ -2,13 +2,15 @@ import { payloadFingerprint } from '@lares/agent-kit/approval-ledger';
 import type { ExactApprovalAdapter, ExactApprovalTarget } from '@lares/agent-kit/approval-execution';
 import type { AuthorityDatabase } from '@lares/agent-kit/console-turn-authority';
 import { autonomyOf, canWriteVaultArea, grantFor, scopeAtLeast } from '@lares/agent-kit/manifest';
-import { parseDefinition } from '@lares/agent-kit/definition';
+import { approvalPolicyDefinition, parseDefinition } from '@lares/agent-kit/definition';
 import { tracksHome } from './tracks.js';
 import { connectedCrm } from '@lares/crm';
 import { stampFor, turnKeyFrom } from '@lares/agent-kit/origin-taint';
 import { currentMember } from '@lares/agent-kit/member-store';
 
 const TRACK_TOOLS = ['track_add_item','track_move_item','track_create','track_set_steps'] as const;
+/** Keeper recomputes this fingerprint at write, under the same name (`TRACK_WRITE` in its Vault broker). */
+export const TRACKS_WRITE_POLICY = 'tracks-write-policy-v2';
 function trackPathFor(input: unknown): string {
   const i = input as Record<string, unknown>;
   if (typeof i.trackId === 'string' && /^[a-z0-9][a-z0-9-]{0,62}$/.test(i.trackId)) {
@@ -22,13 +24,13 @@ function trackPathFor(input: unknown): string {
 export const tracksApprovalAdapter: ExactApprovalAdapter = {
   toolNames: TRACK_TOOLS,
   async readPolicyHash(db: AuthorityDatabase, agent: string, incarnation: string) {
-    const { rows } = await db.query(`SELECT r.applied_definition,a.hash FROM agent_resources r JOIN agent_definitions a ON a.name=r.name
+    const { rows } = await db.query(`SELECT r.applied_definition,a.hash,a.access_hash FROM agent_resources r JOIN agent_definitions a ON a.name=r.name
       WHERE r.name=$1 AND r.ownership_token=$2::uuid AND r.runtime_control_token=r.ownership_token AND r.state='ready'
       AND NOT r.pending AND a.status='valid' AND r.applied_definition IS NOT NULL FOR SHARE OF r,a`, [agent, incarnation]);
     if (rows.length !== 1) throw new Error('Exact Tracks policy is unavailable');
     const definition = parseDefinition(rows[0].applied_definition);
     if (!canWriteVaultArea(definition, 'shared')) throw new Error('Exact Tracks policy is unavailable');
-    return payloadFingerprint('tracks-write-policy-v1', { definition, hash: rows[0].hash });
+    return payloadFingerprint(TRACKS_WRITE_POLICY, approvalPolicyDefinition(definition, rows[0]));
   },
   async readTarget(db, input, memberId, tool, ctx, reservedTarget) {
     if (!tool || !TRACK_TOOLS.includes(tool as typeof TRACK_TOOLS[number])) throw new Error('Exact Tracks target is unavailable');
@@ -77,7 +79,7 @@ export async function canApproveCompanyTrack(db: AuthorityDatabase, memberId: st
 export const twentyTracksApprovalAdapter: ExactApprovalAdapter = {
   toolNames: ['track_add_item','track_move_item'],
   async readPolicyHash(db: AuthorityDatabase, agent: string, incarnation: string) {
-    const { rows } = await db.query(`SELECT r.applied_definition,a.hash FROM agent_resources r JOIN agent_definitions a ON a.name=r.name
+    const { rows } = await db.query(`SELECT r.applied_definition,a.hash,a.access_hash FROM agent_resources r JOIN agent_definitions a ON a.name=r.name
       WHERE r.name=$1 AND r.ownership_token=$2::uuid AND r.runtime_control_token=r.ownership_token AND r.state='ready'
       AND NOT r.pending AND a.status='valid' AND r.applied_definition IS NOT NULL FOR SHARE OF r,a`, [agent, incarnation]);
     if (rows.length !== 1) throw new Error('Exact Twenty track policy is unavailable');
@@ -87,7 +89,7 @@ export const twentyTracksApprovalAdapter: ExactApprovalAdapter = {
     const { rows: board } = await db.query("SELECT level,updated_at::text AS updated_at FROM ratchet WHERE agent=$1 AND capability='twenty' AND action='' FOR SHARE", [agent]);
     const level = board[0]?.level ?? autonomyOf(definition, 'twenty');
     if (level === 'never' || !['gated','autonomous'].includes(level)) throw new Error('Exact Twenty track policy is unavailable');
-    return payloadFingerprint('tracks-twenty-write-policy-v1', { definition, hash: rows[0].hash, board: board[0] ?? null, level });
+    return payloadFingerprint('tracks-twenty-write-policy-v2', { ...approvalPolicyDefinition(definition, rows[0]), board: board[0] ?? null, level });
   },
   async readTarget(db, input, memberId, tool, ctx, reservedTarget) {
     if ((tool !== 'track_add_item' && tool !== 'track_move_item') || !input || typeof input !== 'object' || Array.isArray(input))

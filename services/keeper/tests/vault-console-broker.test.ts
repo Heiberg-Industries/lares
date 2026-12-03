@@ -7,7 +7,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { readFileSync, mkdirSync, writeFileSync, symlinkSync, linkSync, rmSync } from 'node:fs';
+import { existsSync, readFileSync, mkdirSync, writeFileSync, symlinkSync, linkSync, rmSync } from 'node:fs';
 import { quiet } from '../../../packages/agent-kit/tests/helpers/quiet-pool.js';
 import { PgGrantStore } from '../../../packages/agent-kit/src/grant-store.js';
 import { PgVaultStore } from '../../../packages/agent-kit/src/vault-area-store.js';
@@ -274,7 +274,7 @@ const trackAdapter = {
   async readTarget(_db: unknown, _input: unknown, memberId: string) {
     return { kind: 'track-create', id: 'tracks/follow-up/track.md', ownerMemberId: memberId, fingerprint: payloadFingerprint('tracks-vault-target-v1', null), approvedOrigin: 'agent' };
   },
-  async readPolicyHash() { return payloadFingerprint('tracks-write-policy-v1', { definition: roleDefinition, hash: definitionHash }); },
+  async readPolicyHash() { return payloadFingerprint('tracks-write-policy-v2', { definition: roleDefinition, hash: definitionHash }); },
 };
 
 it('scheduled routing can read only visible shared track files for the current owner and cannot write', async () => {
@@ -434,6 +434,29 @@ it('writes one approved private note through Keeper and the real writer, once', 
   await expect(runtime('vault.write', { sessionId: session, memberId: ids.member, admissionNonce, approval: proof, input: noteInput })).rejects.toThrow('Vault reader unavailable');
 });
 
+/** A save as the keeper makes one: the stored definition with both fingerprints, and the applied definition. */
+async function savedAndApplied(definition: typeof roleDefinition, hash: string) {
+  await pool.query('UPDATE agent_definitions SET hash=$1,definition=$2::jsonb,access_hash=$3 WHERE name=$4', [hash, JSON.stringify(definition), accessHashOf({ definition }), agent]);
+  await pool.query('UPDATE agent_resources SET applied_definition=$1::jsonb WHERE name=$2', [JSON.stringify(definition), agent]);
+}
+it('writes an approved note after an edit to only how the agent talks, made between the Approve and the write', async () => {
+  const { notePath } = await realAreasAndTurn();
+  await pool.query('UPDATE agent_definitions SET access_hash=$1 WHERE name=$2', [accessHashOf({ definition: roleDefinition }), agent]);
+  const approved = await approvedExactTrack('agent-kit__vault_write', noteInput, vaultNoteApprovalAdapter);
+  await savedAndApplied(definitionSchema.parse({ ...roleDefinition, description: 'A different description', language: 'no' }), 'e'.repeat(64));
+  const result = await runtime('vault.write', { sessionId: session, memberId: ids.member, admissionNonce, approval: noteProof(approved), input: noteInput });
+  expect(result.path).toBe('_inbox/oslo.md');
+  expect(readFileSync(notePath, 'utf8')).toContain('Trip to Oslo Wednesday');
+});
+it('refuses an approved note after an edit to what the agent may use, made between the Approve and the write', async () => {
+  const { notePath } = await realAreasAndTurn();
+  await pool.query('UPDATE agent_definitions SET access_hash=$1 WHERE name=$2', [accessHashOf({ definition: roleDefinition }), agent]);
+  const approved = await approvedExactTrack('agent-kit__vault_write', noteInput, vaultNoteApprovalAdapter);
+  await savedAndApplied(definitionSchema.parse({ ...roleDefinition, model: 'other-brain' }), 'f'.repeat(64));
+  await expect(runtime('vault.write', { sessionId: session, memberId: ids.member, admissionNonce, approval: noteProof(approved), input: noteInput })).rejects.toThrow('Vault reader unavailable');
+  expect(existsSync(notePath)).toBe(false);
+  expect(await noteUses()).toBe(0);
+});
 it('raises no card for a title that already has a note, and leaves that note alone', async () => {
   const { notePath } = await realAreasAndTurn();
   mkdirSync(dirname(notePath), { recursive: true }); writeFileSync(notePath, 'the first Oslo note');

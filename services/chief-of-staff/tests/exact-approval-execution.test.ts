@@ -7,6 +7,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { PostgreSqlContainer, type StartedPostgreSqlContainer } from '@testcontainers/postgresql';
 import { getPool, closePool } from '@lares/agent-kit/db';
+import { accessHashOf } from '@lares/agent-kit/definition';
 import { PgGrantStore } from '@lares/agent-kit/grant-store';
 import { bindConsoleSession, consoleAdmission, consoleRouteAdmission, requireConsoleTurnAuthority } from '@lares/agent-kit/console-turn-authority';
 import { assertPrivateConsoleRequest } from '@lares/agent-kit/private-console-envelope';
@@ -309,6 +310,37 @@ describe('exact private approval execution',()=>{
   // The approved call runs once, as the owner, and the row is dismissed.
   expect(await dismiss.execute(input,context('resolver'))).toMatchObject({dismissed:true,id:input.id});
   expect((await getPool().query('SELECT status,owner,status_reason FROM deadlines WHERE id=$1',[input.id])).rows[0]).toEqual({status:'dismissed',owner:'member-a',status_reason:input.reason});
+ });
+ describe('an edit between the card and the answer',()=>{
+  const pinned=accessHashOf({definition:def as never});
+  const restore=async()=>{await getPool().query("UPDATE agent_definitions SET access_hash=NULL WHERE name='helper'");
+   await getPool().query("UPDATE agent_definitions SET hash='fixture-hash',definition=$1::jsonb WHERE name='helper'",[def]);};
+  const editTo=async(next:Record<string,unknown>,hash:string,access:string)=>{
+   await getPool().query("UPDATE agent_definitions SET hash=$1,access_hash=$2,definition=$3::jsonb WHERE name='helper'",[hash,access,next]);
+   await getPool().query("UPDATE agent_resources SET applied_definition=$1::jsonb WHERE name='helper'",[next]);};
+  it('a talk-only edit keeps the waiting card: the Approve is accepted and the approved call runs',async()=>{
+   // The agent's first start filled its access fingerprint; that ends nothing.
+   await getPool().query("UPDATE agent_definitions SET access_hash=$1 WHERE name='helper'",[pinned]);
+   try{
+    await reserved();
+    const talked={...def,description:'Keeps the filings in order',language:'nb'};
+    expect(accessHashOf({definition:talked as never})).toBe(pinned);
+    await editTo(talked,'fixture-hash-talked',pinned);
+    await approveExactResponse(response(),opts());
+    await dismissExactDeadline(getPool(),context('resolver'),input);
+    expect((await getPool().query('SELECT status FROM deadlines WHERE id=$1',[input.id])).rows[0].status).toBe('dismissed');
+   }finally{await restore();}
+  });
+  it('a "may use" edit after the Approve ends the card: the approved call is refused and the deadline stays open',async()=>{
+   await getPool().query("UPDATE agent_definitions SET access_hash=$1 WHERE name='helper'",[pinned]);
+   try{
+    await approved();
+    const widened={...def,grants:[...def.grants,{capability:'signals',scope:'read'}]};
+    await editTo(widened,'fixture-hash-widened',accessHashOf({definition:widened as never}));
+    await expect(dismissExactDeadline(getPool(),context('resolver'),input)).rejects.toThrow();
+    await stillOpen();
+   }finally{await restore();}
+  });
  });
  it('a fresh process (cold start: no memo, no module state) runs the approved call only with its responder',async()=>{
   await approved();
