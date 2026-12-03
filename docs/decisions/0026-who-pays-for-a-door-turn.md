@@ -110,6 +110,10 @@ the area again.
   could ask for passes and read the claimant's private notes. Keeper checking the platform event
   itself would remove it, and stays left for later.
 
+## Amendment 2 Dec 2026 — the owner pays for others' room turns
+
+A turn started by someone other than the claimed person in a shared room is paid by the designated owner, within the spending limit. Keeper accepts it only with "Others may ask" on for that room (ADR-0037).
+
 ## Amendment, 3 December 2026: a job marked "Not counted"
 
 ADR-0034 amends rules 1 to 3 for a job the owner marked Not counted. A call for such a job still
