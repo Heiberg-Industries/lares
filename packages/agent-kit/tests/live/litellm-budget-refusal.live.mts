@@ -212,7 +212,8 @@ try {
   }
 
   if (refusalStatus === undefined) {
-    fail(`the key was never refused within ${MAX_ATTEMPTS} calls — raise max_budget's bite point or this cap, and re-run.`);
+    // Throw, never `fail()`: `fail()` exits the process and would skip the `finally` below, leaving the key undeleted.
+    throw new Error(`the key was never refused within ${MAX_ATTEMPTS} calls — raise max_budget's bite point or this cap, and re-run.`);
   }
 
   // ── step 3: print what was measured, never the full body ─────────────────────────────────

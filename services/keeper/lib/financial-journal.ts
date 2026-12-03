@@ -212,6 +212,10 @@ function atomMap(atoms:readonly FinancialAtom[]):Map<string,FinancialAtom>|undef
   catch{return undefined;}
   return result;
 }
+function allSwitchedOff(atoms:readonly FinancialAtom[],memberAccountId:string,bindingId:string):boolean{
+  const own=atoms.filter(atom=>atom.kind==='binding'&&atom.memberAccountId===memberAccountId&&atom.id!==bindingId);
+  return own.length>0&&own.every(atom=>atom.kind==='binding'&&atom.state==='revoked');
+}
 function activeProvisionProjectionCovers(beforeAtoms:readonly FinancialAtom[],afterAtoms:readonly FinancialAtom[],proposal:readonly FinancialAtom[],binding:BindingAtom):boolean{
   if(binding.state!=='active')return false;
   const before=atomMap(beforeAtoms),after=atomMap(afterAtoms),proposed=atomMap(proposal);if(!before||!after||!proposed||after.size!==before.size+1)return false;
@@ -226,8 +230,11 @@ function activeProvisionProjectionCovers(beforeAtoms:readonly FinancialAtom[],af
   if(!member||member.kind!=='account'||member.id===installation.id||member.accountKind!=='member'||member.installationAccountId!==installation.id||
     // A person's first key is bound while their account is closed. An extra key is bound beside an active one, so the
     // account is already open: that is accepted only when the account already holds an active binding of its own.
+    // When every earlier binding of the person is switched off (their agents were deleted), the account stays open, and the
+    // first key made again joins it.
     !(member.state==='closed'&&member.reason==='unreconciled'||member.state==='open'&&member.reason==='approved'&&
-      [...before.values()].some(atom=>atom.kind==='binding'&&atom.memberAccountId===member.id&&atom.state==='active'&&atom.id!==binding.id))||
+      ([...before.values()].some(atom=>atom.kind==='binding'&&atom.memberAccountId===member.id&&atom.state==='active'&&atom.id!==binding.id)||
+        allSwitchedOff([...before.values()],member.id,binding.id)))||
     member.selectedEndpointHash!==null||member.recoveryEpochHash!==null||!member.activeWindowId)return false;
   const installationWindow=before.get(`window:${installation.activeWindowId}`),memberWindow=before.get(`window:${member.activeWindowId}`);
   if(!installationWindow||installationWindow.kind!=='window'||installationWindow.id!==installation.activeWindowId||installationWindow.accountId!==installation.id||
