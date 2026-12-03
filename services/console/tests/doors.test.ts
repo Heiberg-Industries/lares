@@ -10,7 +10,7 @@ describe('door setup', () => {
   });
   it('requests exactly the scopes and events for direct messages and mentions, and nothing that reads a channel', () => {
     const {manifest}=slackManifest({name:'b',display:'B',role:'creative'},'https://c.example.com');
-    expect(manifest.oauth_config.scopes.bot).toEqual(['chat:write','im:history','app_mentions:read','assistant:write']);
+    expect(manifest.oauth_config.scopes.bot).toEqual(['chat:write','im:history','app_mentions:read','assistant:write','files:read','files:write']);
     expect(manifest.settings.event_subscriptions.bot_events).toEqual(['message.im','app_mention']);
   });
   it('makes Slack label the app an agent, with a description, and tells the owner to upload the icon', () => {
@@ -46,14 +46,14 @@ describe('door setup', () => {
   });
   it('lets only the chief of staff open the direct-message conversation for its scheduled messages', () => {
     const {manifest}=slackManifest({name:'b',display:'B',role:'chief-of-staff'},'https://c.example.com');
-    expect(manifest.oauth_config.scopes.bot).toEqual(['chat:write','im:history','app_mentions:read','assistant:write','im:write']);
+    expect(manifest.oauth_config.scopes.bot).toEqual(['chat:write','im:history','app_mentions:read','assistant:write','files:read','files:write','im:write']);
     expect(manifest.settings.event_subscriptions.bot_events).toEqual(['message.im','app_mention']);
-    expect(slackBotScopes('chief-of-staff')).toEqual(['chat:write','im:history','app_mentions:read','assistant:write','im:write']);
-    expect(slackBotScopes('creative')).toEqual(['chat:write','im:history','app_mentions:read','assistant:write']);
+    expect(slackBotScopes('chief-of-staff')).toEqual(['chat:write','im:history','app_mentions:read','assistant:write','files:read','files:write','im:write']);
+    expect(slackBotScopes('creative')).toEqual(['chat:write','im:history','app_mentions:read','assistant:write','files:read','files:write']);
   });
   it.each(['bookkeeper','','Chief-of-staff'])('gives an unknown or future role %j no im:write by default', role => {
     expect(slackBotScopes(role)).not.toContain('im:write');
-    expect(slackManifest({name:'b',display:'B',role},'https://c.example.com').manifest.oauth_config.scopes.bot).toEqual(['chat:write','im:history','app_mentions:read','assistant:write']);
+    expect(slackManifest({name:'b',display:'B',role},'https://c.example.com').manifest.oauth_config.scopes.bot).toEqual(['chat:write','im:history','app_mentions:read','assistant:write','files:read','files:write']);
   });
   it('gives ordered BotFather instructions naming the agent', () => {
     const steps=telegramSteps('Bookkeeper');

@@ -84,7 +84,7 @@ export interface ApprovalPolicyConfig {
   readonly needsExactCard: (tool: string) => boolean;
   /** Keeps an accepted native answer's answerer until the card settles; returns why it cannot, or
    *  null once kept. An answer that cannot be kept is refused. */
-  readonly keepAnswer?: (requestId: unknown, sessionId: unknown, principal: unknown) => string | null;
+  readonly keepAnswer?: (requestId: unknown, sessionId: unknown, principal: unknown, turnId?: unknown) => string | null;
   /** Whether the person in a web chat conversation is the agent's current owner, asked for the
    *  tools only an owner may use. Without it nobody is. */
   readonly callerIsOwner?: (ctx: unknown) => Promise<boolean>;
@@ -314,7 +314,8 @@ export function approvalPolicy(config: ApprovalPolicyConfig): ApprovalPolicy {
       if (answerer.absent === true || !principals.isOwnerPrincipal(answerer.authenticator, answerer.userId)) return refused("only the agent's owner can answer this card");
       if (config.keepAnswer) {
         const notKept = config.keepAnswer((ctx as { request?: { interactionId?: unknown } }).request?.interactionId,
-          (ctx as { session?: { id?: unknown } }).session?.id, c.response.principal);
+          (ctx as { session?: { id?: unknown } }).session?.id, c.response.principal,
+          (ctx as { session?: { turn?: { id?: unknown } } }).session?.turn?.id);
         // An answer whose answerer cannot be kept until the card settles is not accepted.
         if (notKept) return refused(notKept);
       }

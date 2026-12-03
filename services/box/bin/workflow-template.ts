@@ -29,6 +29,33 @@ function password(path: string): string {
   return value;
 }
 
+/**
+ * Right before an agent store's permissions are repaired: prove again, as the operator, that this
+ * installation still owns that store. The agent record must say `owned` and not be removed, and
+ * the database must carry the record's own ownership marker and the workflow owner. The plan an
+ * update reads at its start can be minutes old by the time a repair runs.
+ */
+async function recheckOwnership(host: string, port: number, database: string, operatorPasswordFile: string): Promise<void> {
+  const operatorPassword = password(operatorPasswordFile);
+  const open = (name: string) => new Pool({ host, port, database: name, user: OPERATOR, password: operatorPassword, max: 1, connectionTimeoutMillis: 5000 });
+  const admin = open("postgres");
+  const engine = open(ENGINE);
+  try {
+    const records = (await engine.query<{ name: string; ownership: string; ownership_token: string | null; state: string }>(
+      "SELECT name,ownership,ownership_token::text AS ownership_token,state FROM agent_resources WHERE workflow_database=$1", [database])).rows;
+    const record = records[0];
+    if (records.length !== 1 || !record) throw new Refused(`no single agent record names the store ${database}, so I cannot prove this installation owns it`);
+    if (record.ownership !== "owned" || !record.ownership_token || record.state === "deleting")
+      throw new Refused(`agent ${record.name} no longer has a store this installation owns (${record.ownership}, ${record.state}), so its permissions were not changed`);
+    const row = (await admin.query<{ owner: string; marker: string | null; is_template: boolean }>(
+      "SELECT pg_get_userbyid(d.datdba) AS owner,shobj_description(d.oid,'pg_database') AS marker,d.datistemplate AS is_template FROM pg_database d WHERE d.datname=$1", [database])).rows[0];
+    if (!row || row.owner !== OWNER || row.is_template || row.marker !== `lares-owned:${record.ownership_token}`)
+      throw new Refused(`the store of agent ${record.name} does not carry this installation's ownership marker, so its permissions were not changed`);
+  } finally {
+    await Promise.all([admin.end(), engine.end()]);
+  }
+}
+
 async function identity(pool: Pool, expectedUser: string, database: string): Promise<void> {
   const result = await pool.query<{ current_user: string; session_user: string; database: string }>(
     "SELECT current_user,session_user,current_database() AS database",
@@ -163,6 +190,10 @@ async function run(): Promise<void> {
   });
   try {
     if (applying) {
+      // A store (not the template) is only repaired after its ownership is proven again, when the
+      // caller has the operator login to prove it with.
+      if (mode === "apply-database" && process.argv.includes("--operator-password-file"))
+        await recheckOwnership(host, port, database, option("--operator-password-file"));
       await identity(provisionerPool!, PROVISIONER, database);
       const owner = await provisionerPool!.connect();
       try {

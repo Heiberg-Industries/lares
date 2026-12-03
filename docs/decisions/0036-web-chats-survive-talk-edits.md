@@ -35,8 +35,15 @@ this record is that ruling.
 1. **Two fingerprints, side by side.** The **full fingerprint** is the existing hash of the whole
    definition and stays unchanged for every other guard. The new **access fingerprint** hashes the
    definition with only the talk parts removed (see rule 2). Web-chat conversations and their
-   waiting approvals bind to the access fingerprint. Every other guard is unchanged: member, policy,
-   use grants, note-area grants and their revisions, expiry, and agent ready.
+   waiting approvals bind to the access fingerprint. So does the private-notes binding: a
+   conversation that has already read a Vault note binds to the access fingerprint, not the full
+   one, so it survives a talk-only save. This moves a guard that ADR-0017 says must not weaken; the
+   owner ruled it on 3 December 2026. The note-area revision checks stay exactly as they are, so any
+   widening or change of note areas still ends the conversation. Every other guard is unchanged:
+   member, policy, use grants, note-area grants and their revisions, expiry, and agent ready.
+   The code change (the captured `session_definition_hash` check in
+   `packages/agent-kit/src/console-vault-source-history.ts`, moved to the access fingerprint) is
+   follow-up work, not part of this record.
 1a. **A revision counter for the access fingerprint.** Each agent keeps a counter that goes up only
    when its access fingerprint changes, never on a talk-only save. A web-chat conversation binds to
    the counter as well as to the fingerprint. So an edit that goes A to B to A moves the counter

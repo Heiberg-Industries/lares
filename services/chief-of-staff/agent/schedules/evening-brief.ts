@@ -50,9 +50,9 @@ import { scheduleHours } from "../../lib/schedule-hours.js";
 import { ownerTz } from "../../lib/owner-clock.js";
 import { homeTzFromEnv } from "@lares/agent-kit/owner-clock";
 import type { BriefRender } from "../../lib/brief-strings.js";
-import { googleClients, listEnrolledMailboxes } from "../../lib/google.js";
+import { googleClients, googleConnectionStatus, listEnrolledMailboxes } from "../../lib/google.js";
 import { listEventsEverywhere, sourceGapLine } from "../../lib/calendar-fanout.js";
-import { dateIn, slotIn } from "../../lib/recurrence.js";
+import { briefNominalTime, briefSlotIn, dateIn } from "../../lib/recurrence.js";
 import { labeledContext } from "@lares/compose-contract";
 import {
   buildEveningBrief,
@@ -91,6 +91,8 @@ import { emitSignal } from "../../lib/signal-emit.js";
 import { errorDetail } from "../../lib/error-detail.js";
 import { STANDING_FACTS_TIMEOUT_MS, listActiveFacts, type StandingFact } from "../../lib/standing-facts.js";
 import { agentName } from "../../lib/agent-name.js";
+import { briefBlock, tellOwnerOnce } from "../../lib/brief-notice.js";
+import { ownerJobsMayRun } from "@lares/agent-kit/owner-only-agent";
 
 // Logged once per process: the schedule ticks every minute, and a missing principal does not change between ticks.
 let warnedNoPrincipal = false;
@@ -255,7 +257,8 @@ export default defineSchedule({
     // See morning-brief.ts's own note: the hour is a setting now, cached in-process
     // for a few minutes (lib/schedule-hours.ts).
     const [hour] = await scheduleHours("evening-brief");
-    const slot = slotIn(now, tz, hour);
+    // Minute 0 to 29 of the hour: a scheduler that hangs across minute 0 still sends the brief, once.
+    const slot = briefSlotIn(now, tz, hour);
     if (!slot || slot === lastSlot) return;      // not in slot, or already fired today
     if (running) return;                          // previous turn still running
 
@@ -287,6 +290,22 @@ export default defineSchedule({
           console.warn("evening-brief: no door to deliver through (Telegram is not connected); skipping");
         }
         return;
+      }
+
+      // Nothing to brief on, or a brief the owner could not be charged for: send no brief, and tell the
+      // owner once, in plain words, why (lib/brief-notice.ts).
+      {
+        const blocked = await briefBlock({
+          ownerAlone: () => ownerJobsMayRun(pool, ownerId(), agentName()),
+          googleStatus: () => googleConnectionStatus(),
+        });
+        if (blocked) {
+          console.log(`evening-brief: not sending (${blocked.key}) — telling the owner once`);
+          const told = await tellOwnerOnce(routed, blocked, { now, tz }, "evening-brief");
+          // A notice whose send threw is a failed delivery, not a completed pass: leave the heartbeat unstamped.
+          if (told !== null) await recordSchedulePass(pool, HEARTBEAT_KEY);
+          return;
+        }
       }
 
       await ensureObligationsTableOnce(pool);
@@ -425,7 +444,7 @@ export default defineSchedule({
       let initiation: InitiationOutcome;
       try {
         initiation = await routed.gate(
-          { cls: "scheduled", itemKey: `evening-brief/${slot}`, now, tz },
+          { cls: "scheduled", itemKey: `evening-brief/${slot}`, now: briefNominalTime(now, tz), tz },
           () => sendTurn(routed, { to, waitUntil, appAuth, telegram, slack }, prompt, {
             lane: "evening-brief", itemKey: `evening-brief/${slot}`, title: "Evening brief",
           }),

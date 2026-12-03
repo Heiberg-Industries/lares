@@ -799,12 +799,14 @@ proof.archive_from_dump(pathlib.Path(sys.argv[2]), pathlib.Path(sys.argv[3]))
 `, join(repo, "services/keeper/tests/import-preview-image.probe.py"), dump, archive]);
     const runtimeTmp = join(harness.root, "runtime-tmp");
     mkdirSync(runtimeTmp);
+    const pinnedDbImage: string = JSON.parse(readFileSync(join(dirname(fileURLToPath(import.meta.url)), "..", "third-party-images.json"), "utf8")).db;
     const env: NodeJS.ProcessEnv = {
       ...process.env, LARES_PREFIX: harness.prefix, TMPDIR: harness.privateTmp,
       PATH: `${harness.bin}:${process.env.PATH}`, DOCKER_LOG: harness.dockerLog,
       OWNED_COPY_DIR: harness.ownedCopyDir,
       DOCKER_MODE: "inspect", LEDGER_PAYLOAD: ledgerCopy(), PREVIEW_RUNTIME_TMP: runtimeTmp, PREVIEW_NODE: process.execPath,
       PREVIEW_SCRIPT: join(repo, "services/box/bin/import-preview.ts"),
+      LARES_PROBE_DB_IMAGE: pinnedDbImage,
     };
     const guardBin = execFileSync("python3", ["-B", "-c", String.raw`
 import importlib.util, pathlib, sys

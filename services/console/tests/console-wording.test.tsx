@@ -85,13 +85,13 @@ it("says why the box has a limit and, for the administrator, where to change it"
   const admin = renderToStaticMarkup(
     <CeilingNotice capacity={{ ceiling: 1, activeCount: 1, approved: true, creationAvailable: false, canChange: true }} />,
   );
-  expect(admin).toContain("Open General → Agents");
-  expect(admin).toContain('href="/settings/general"');
+  expect(admin).toContain("Open Models and keys");
+  expect(admin).toContain('href="/settings/models-and-keys"');
   const member = renderToStaticMarkup(
     <CeilingNotice capacity={{ ceiling: 1, activeCount: 1, approved: true, creationAvailable: false, canChange: false }} />,
   );
-  expect(member).toContain("Ask the installation owner to review General → Agents");
-  expect(member).not.toContain('href="/settings/general"');
+  expect(member).toContain("Ask the installation owner to review Settings → Advanced → Models and keys");
+  expect(member).not.toContain('href="/settings/models-and-keys"');
 });
 
 it("explains that instructions and personality are added to a built-in default, and shows it", () => {

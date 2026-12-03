@@ -6,6 +6,7 @@ import { Pool } from 'pg';
 import { quiet } from './helpers/quiet-pool.js';
 import { beforeAll,afterAll,beforeEach,it,expect,vi } from 'vitest';
 import { AgentLifecycle, NATIVE_KEY_STORE_BUSY } from '../lib/lifecycle.js';
+import { withDefinitionNamespace } from '../lib/definition-namespace.js';
 import { WorkflowStorage } from '../lib/workflow-storage.js';
 import type { WorkflowDatabaseConnections, WorkflowPrivilegeContract } from '../lib/workflow-storage.js';
 import type { LifecycleConfig } from '../lib/lifecycle-config.js';
@@ -710,6 +711,21 @@ it('derives the outside route hosts from saved outside tools and nothing else',a
  await l.saved('bookkeeper',definition);
  expect(routeAcl()).toBe('acl dst_outside-route dstdomain static.example.org');
  expect(squid()).not.toContain('tools.example.org');
+});
+it('a reseal that waits behind a definition change plans after it, so the new agent is in the firewall and the proxy',async()=>{
+ const l=lifecycle();
+ const squid=()=>readFileSync(join(config.egressDir,'squid.conf'),'utf8');
+ let release!:()=>void,locked!:()=>void;
+ const held=new Promise<void>(r=>{release=r;}),isLocked=new Promise<void>(r=>{locked=r;});
+ const holder=withDefinitionNamespace(pool,async()=>{locked();await held;await l.create('bookkeeper',definition);});
+ await isLocked;
+ const reseal=l.resealNow();
+ await new Promise(r=>setTimeout(r,200));
+ release();
+ await holder;await reseal;
+ const address=String((await l.storage.row('bookkeeper')).address).split('/')[0];
+ expect(squid()).toContain('dst_bookkeeper');
+ expect(readFileSync(join(config.egressDir,readFileSync(join(config.egressDir,'installed-stage'),'utf8').trim()+'.nft'),'utf8')).toContain(address);
 });
 it('opens the route to a saved directory connector with no agent yet, exactly its host, and closes it when the connector is retired',async()=>{
  config.egress.legacyConsumers.push({name:'outside-route',address:'172.18.0.24',hosts:['static.example.org']});

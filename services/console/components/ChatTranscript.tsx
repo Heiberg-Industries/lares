@@ -350,6 +350,35 @@ interface CardState {
   readonly onAnswer?: (interactionId: string, optionId: AnswerOption) => void;
 }
 
+/** Housekeeping steps the agent takes on its own, said in plain words instead of by tool name.
+ *  Only `set_language` so far. A failure, a refusal or a stop is still said, in the same plain
+ *  words; a tool this does not know falls back to its own name and outcome. The language comes
+ *  from the call's input and is shown as text, short and trimmed. */
+export function housekeepingLine(part: ToolPart): string | null {
+  if (part.name !== "set_language") return null;
+  const input = part.input as { language?: unknown } | null | undefined;
+  const raw = typeof input?.language === "string" ? input.language.trim() : "";
+  const language = raw !== "" && raw.length <= 40 ? raw : "";
+  switch (part.state) {
+    case "completed":
+      return language === "" ? "Set language" : `Set language to ${language}`;
+    case "failed":
+      return "Setting the language failed";
+    case "rejected":
+      return "Setting the language was refused";
+    case "cancelled":
+      return "Setting the language was stopped";
+    case "streaming":
+    case "requested":
+    case "approval":
+    case "running":
+    case "blocked":
+      return "Setting the language…";
+    default:
+      return null;
+  }
+}
+
 /** How one tool line ends. A state a later framework adds claims nothing. */
 function toolOutcome(state: ToolPart["state"]): string {
   switch (state) {
@@ -430,9 +459,10 @@ function renderPart(part: EveMessagePart, index: number, cards: CardState, role:
       if (question !== undefined) return renderQuestion(question, key);
       // The tool's own name and how it ended. Never its output, and never its label: a label can
       // come from what the tool returned.
+      const quiet = housekeepingLine(part);
       return (
         <p key={key} className="mono lares-tool-line">
-          {part.name}{toolOutcome(part.state)}
+          {quiet ?? `${part.name}${toolOutcome(part.state)}`}
         </p>
       );
     }

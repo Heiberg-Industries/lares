@@ -159,3 +159,23 @@ export async function loadConflictInputs(owner: string, actor: string): Promise<
 export function knownKind(kind: string): kind is DeliveryKind {
   return isDeliveryKind(kind);
 }
+
+/**
+ * The quiet-hours check for ONE routing change, shared by every save that can move a brief to another
+ * door: saving "Where messages go", and switching a chat door on (which can move a new agent's messages
+ * to that door). Only the kinds whose door actually changes are looked at, so an old, unrelated clash
+ * never blocks an unrelated edit. Empty = fine, or the check could not see (`data` is null: the save then goes ahead).
+ */
+export function routingConflicts(
+  data: ConflictData | null, before: RoutingFact, after: RoutingFact,
+  /** The agent's `schedules` map when it has one: a schedule switched off cannot be held back, so it is not checked; one the definition does not mention counts as on. */
+  schedules?: Record<string, { on?: boolean } | undefined>,
+): string[] {
+  if (!data) return [];
+  const changed = Object.entries(HOURLY_KINDS)
+    .filter(([schedule]) => !schedules || schedules[schedule]?.on !== false)
+    .filter(([, kind]) => doorFor(before, kind) !== doorFor(after, kind))
+    .map(([schedule]) => schedule);
+  if (changed.length === 0) return [];
+  return briefConflicts({ ...data, facts: [after], onlySchedules: changed });
+}
