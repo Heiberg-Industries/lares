@@ -140,4 +140,4 @@ without introducing a new identity or permission system.
 
 ## Amendment 2026-12-02 — the CRM connector implements Tracks and contacts
 
-ADR-0038 sets how a connected CRM supplies Tracks (pipelines and deals, read live) alongside the contacts contract. It replaces the per-connection MCP track home this record used to allow, with approval-gated writes. Pipelines and stages are never mapped by the owner. Switching CRM and closing deals (won and lost are gated closing steps, with the owner's one choice of stage) are also set there.
+ADR-0038 sets how a connected CRM supplies Tracks (pipelines and deals, read live) alongside the contacts contract. It replaces the per-connection MCP track home this record used to allow, with approval-gated writes. Pipelines and stages are never mapped by the owner. Switching CRM and closing deals (won and lost are gated closing steps, with the owner's choice of stage per pipeline) are also set there.
