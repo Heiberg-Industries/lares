@@ -35,7 +35,7 @@
  *      settles) — it reads that probe's own "LAST RUN" note instead. If that file has never been
  *      run either, run it first; `doctor.ts`'s `over-budget` verdict rests on its result.
  *
- * This file settles the other three: shape 1 by making one real, tiny, BILLED completion; shape 2
+ * This file settles the other three: shape 1 by making two real, tiny, BILLED completions (one raw, one through `testModel()` itself); shape 2
  * by sending the request again with a deliberately wrong key (never a real value that ever
  * worked — fabricated once, in this file, for this purpose); shape 3 by sending it again with a
  * deliberately unknown alias. Each answer is fed through the REAL `readModelTestResult`, and the run asserts the verdict is the one `doctor.ts` promises.
@@ -99,7 +99,7 @@ function fail(message: string): never {
 // ── guard: the "good" call below is real and billed ─────────────────────────────────────────
 if (process.env["I_UNDERSTAND_THIS_SPENDS_MONEY"] !== "1") {
   fail(
-    "refusing to run: this probe makes one real, tiny, BILLED completion against the gateway " +
+    "refusing to run: this probe makes two real, tiny, BILLED completions against the gateway " +
       "(plus two calls expected to be refused before any model runs). Set " +
       "I_UNDERSTAND_THIS_SPENDS_MONEY=1 to proceed.",
   );
@@ -186,12 +186,14 @@ async function rawCall(key: string, model: string): Promise<{ status: number; bo
 console.log(`Gateway: ${redactUrl(gatewayUrl)}`);
 console.log(`Model alias under test: ${probeModel}\n`);
 
-// ── call 1: the good request — real key, real alias, one real billed completion ─────────────
+// ── call 1: the good request — real key, real alias, two real billed completions ─────────────
 console.log("=== Call 1: a good request (real key, real alias) ===");
 const good = await rawCall(realKey, probeModel);
 const goodKeys = envelopeKeys(good.body);
 console.log(`  status=${good.status}`);
 console.log(`  envelope keys: ${JSON.stringify(goodKeys.top)}`);
+const answeredBy = typeof good.body === "object" && good.body !== null ? (good.body as Record<string, unknown>)["model"] : undefined;
+console.log(`  model that answered behind the alias: ${JSON.stringify(answeredBy ?? null)}`);
 if (goodKeys.error) console.log(`  error keys: ${JSON.stringify(goodKeys.error)}`);
 const goodVerdict = readModelTestResult(good.status, good.bodyText);
 report(goodVerdict.verdict === "ok", `readModelTestResult reads the real answer as "ok" (got "${goodVerdict.verdict}")`);

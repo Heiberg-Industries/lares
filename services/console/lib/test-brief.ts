@@ -141,7 +141,7 @@ const NOT_SENT: Record<Exclude<TestBriefOutcome, "sent" | "send-unknown">, (door
   "send-failed": (door) => `Not sent: ${DOOR_LABEL[door]} did not accept it. Check the door above and try again.`,
   "pass-failed": () => "Not sent: something went wrong before it was sent. The agent's log says more.",
 };
-export const OUTCOME_UNKNOWN = "Outcome unknown. Check the chat; it will not be sent again.";
+export const outcomeUnknown = (door: TestBriefDoor) => `Outcome unknown: it may or may not have reached ${DOOR_LABEL[door]}. Look there; it will not be sent again.`;
 export const ASKED = "Asked. It arrives within about two minutes.";
 export const NOT_PICKED_UP = "The agent did not pick this up, so nothing was sent. It may be stopped, or its schedules switched off on this server.";
 
@@ -166,14 +166,14 @@ export function testBriefView(row: TestBriefRow | null, now: Date, tz: string): 
   if (row.status === "running") {
     return minutesSince(row.updatedAt, now) < TEST_BRIEF_STALE_MINUTES
       ? { door, waiting: true, text: ASKED }
-      : { door, waiting: false, text: OUTCOME_UNKNOWN };
+      : { door, waiting: false, text: outcomeUnknown(door) };
   }
   const outcome = row.result?.outcome;
   if (row.status === "done" && outcome === "sent") {
     const at = row.result?.sentAt ? new Date(row.result.sentAt) : row.updatedAt;
     return { door, waiting: false, text: `Sent to ${DOOR_LABEL[door]} ${when(at, now, tz)}.` };
   }
-  if (outcome === "send-unknown" || !outcome || outcome === "sent") return { door, waiting: false, text: OUTCOME_UNKNOWN };
+  if (outcome === "send-unknown" || !outcome || outcome === "sent") return { door, waiting: false, text: outcomeUnknown(door) };
   const sentence = NOT_SENT[outcome](door);
   return { door, waiting: false, text: sentence.startsWith("Not sent") ? sentence : `Not sent: ${sentence}` };
 }

@@ -47,7 +47,7 @@ vi.mock("../lib/keeper-client", async (importOriginal) => ({
 
 import { sendTestBrief, testBriefStatus } from "../app/actions/delivery";
 import {
-  ASKED, NOT_PICKED_UP, OUTCOME_UNKNOWN, TEST_BRIEF_REFUSALS, testBriefRefusal, testBriefView, type TestBriefFacts,
+  ASKED, NOT_PICKED_UP, outcomeUnknown, TEST_BRIEF_REFUSALS, testBriefRefusal, testBriefView, type TestBriefFacts,
 } from "../lib/test-brief";
 
 const CONNECTED = { kind: "telegram", enabled: true, configured: true, claimed: true, pending: false, applied: true };
@@ -184,7 +184,7 @@ describe("what the page shows", () => {
   it("not picked up after five minutes; outcome unknown after ten minutes claimed", () => {
     expect(testBriefView(row({ createdAt: ago(6) }), now, "UTC")?.text).toBe(NOT_PICKED_UP);
     expect(testBriefView(row({ createdAt: ago(11) }), now, "UTC")).toMatchObject({ waiting: false, text: NOT_PICKED_UP });
-    expect(testBriefView(row({ status: "running", updatedAt: ago(11) }), now, "UTC")).toEqual({ door: "telegram", waiting: false, text: OUTCOME_UNKNOWN });
+    expect(testBriefView(row({ status: "running", updatedAt: ago(11) }), now, "UTC")).toEqual({ door: "telegram", waiting: false, text: outcomeUnknown("telegram") });
   });
 
   it("each outcome the agent writes has its sentence", () => {
@@ -193,7 +193,24 @@ describe("what the page shows", () => {
     expect(failed("too-slow")).toBe("Not sent: the brief took too long to prepare, so nothing was sent. Try again.");
     expect(failed("send-failed")).toBe("Not sent: Telegram did not accept it. Check the door above and try again.");
     expect(failed("pass-failed")).toBe("Not sent: something went wrong before it was sent. The agent's log says more.");
-    expect(failed("send-unknown")).toBe(OUTCOME_UNKNOWN);
+    expect(failed("send-unknown")).toBe(outcomeUnknown("telegram"));
+  });
+
+  it("the unknown line names the door and does not promise a resend", () => {
+    expect(outcomeUnknown("slack")).toBe("Outcome unknown: it may or may not have reached Slack. Look there; it will not be sent again.");
+  });
+
+  it("the page's time comes from the owner's home time zone (OWNER_HOME_TZ), not the browser's or the server's", async () => {
+    const prev = process.env["OWNER_HOME_TZ"];
+    mocks.latest = { status: "done", state: { door: "telegram" }, result: { outcome: "sent", sentAt: "2026-09-16T08:42:05Z" }, created_at: new Date(), updated_at: new Date("2026-09-16T08:42:10Z") };
+    try {
+      process.env["OWNER_HOME_TZ"] = "Asia/Tokyo";
+      expect((await testBriefStatus("chief")).view?.text).toMatch(/^Sent to Telegram (at|on \d{4}-\d{2}-\d{2} at) 17:42\.$/);
+      process.env["OWNER_HOME_TZ"] = "America/New_York";
+      expect((await testBriefStatus("chief")).view?.text).toMatch(/ 04:42\.$/);
+    } finally {
+      if (prev === undefined) delete process.env["OWNER_HOME_TZ"]; else process.env["OWNER_HOME_TZ"] = prev;
+    }
   });
 
   it("nothing asked yet shows nothing; do-not-disturb is reported", async () => {
