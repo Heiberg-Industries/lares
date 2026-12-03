@@ -860,6 +860,18 @@ describe("the keeper the installer configures and starts", () => {
       // three times slower, so three runs land near 19 s: slow by nature, not a wait.
     }, 60_000);
 
+    it("leaves keeper.json on the same file when a run renders it byte-identical", () => {
+      expect(install().code).toBe(0);
+      const before = statSync(keeperConfigPath()).ino;
+      const text = readFileSync(keeperConfigPath(), "utf8");
+      keeperIsRunning();
+      expect(install().code).toBe(0);
+      expect(readFileSync(keeperConfigPath(), "utf8")).toBe(text);
+      // Same inode: the running keeper's bind mount still points at the current file.
+      expect(statSync(keeperConfigPath()).ino).toBe(before);
+      expect(recreates()).toBe(0);
+    }, 60_000);
+
     it("mounts exactly the Google files its settings name, read-only, at the same path", () => {
       expect(install().code).toBe(0);
       expect(existsSync(personalCompose())).toBe(false);

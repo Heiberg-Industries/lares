@@ -2035,7 +2035,14 @@ run_keeper() {
     do_or_say chmod 0600 "$tmp.rendered"
     do_or_say mv "$tmp.rendered" "$keeper_config.rendered"
   fi
-  do_or_say mv "$tmp" "$keeper_config"
+  # A byte-identical result leaves the file where it is. Moving a new file over it gives the path a
+  # new inode, and the running keeper keeps reading the old, deleted one (doctor reports that)
+  # while the sums say nothing changed and so no restart happens.
+  if [ "$DRY" -eq 0 ] && [ -f "$keeper_config" ] && cmp -s "$tmp" "$keeper_config"; then
+    rm -f "$tmp"
+  else
+    do_or_say mv "$tmp" "$keeper_config"
+  fi
   # 0640 for the env file: `docker compose` reads it on this host, as root, and it holds only
   # image digests and paths — no secret value, here or anywhere else in this script.
   do_or_say chmod 0640 "$env_tmp"
