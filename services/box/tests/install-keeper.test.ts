@@ -20,7 +20,7 @@ import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
 import {
   mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, chmodSync, rmSync, statSync, realpathSync,
-  symlinkSync, cpSync, readdirSync, lstatSync, renameSync,
+  symlinkSync, linkSync, cpSync, readdirSync, lstatSync, renameSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
@@ -134,7 +134,7 @@ beforeEach(() => {
   log = join(dir, "stubs.log"); writeFileSync(log, "");
   releaseFile = join(dir, "release.json"); writeFileSync(releaseFile, release());
   for (const name of ["docker", "systemctl", "useradd", "groupadd", "chown", "chmod", "ufw", "curl", "openssl"]) stub(name);
-  stub("stat", 'case "$*" in *database-password*) echo 0:600 ;; *) echo 0:700 ;; esac');
+  stub("stat", 'case "$*" in *%h*) /usr/bin/stat "$@" ;; *database-password*) echo 0:600 ;; *) echo 0:700 ;; esac');
   stub("lares-doctor");
   // Only the box's own renderers run for real; migrate and first-owner are logged and skipped.
   stub("pnpm", `case "$*" in *render-stack*|*render-keeper-config*) exec ${REAL_PNPM} "$@" ;; esac\nexit 0`);
@@ -891,6 +891,17 @@ describe("the keeper the installer configures and starts", () => {
       expect(install().code).toBe(0);
       expect(lstatSync(keeperConfigPath()).isSymbolicLink()).toBe(false);
       // The running keeper is bound to the old link target, so it is recreated.
+      expect(recreates()).toBe(1);
+    }, 60_000);
+
+    it("replaces a hard-linked keeper.json with its own file even when the bytes match", () => {
+      expect(install().code).toBe(0);
+      const old = statSync(keeperConfigPath()).ino;
+      linkSync(keeperConfigPath(), `${keeperConfigPath()}.other`);
+      keeperIsRunning();
+      expect(install().code).toBe(0);
+      expect(statSync(keeperConfigPath()).nlink).toBe(1);
+      expect(statSync(keeperConfigPath()).ino).not.toBe(old);
       expect(recreates()).toBe(1);
     }, 60_000);
 

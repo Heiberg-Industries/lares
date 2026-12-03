@@ -2038,16 +2038,18 @@ run_keeper() {
   # A byte-identical result leaves the file where it is. Moving a new file over it gives the path a
   # new inode, and the running keeper keeps reading the old, deleted one (doctor reports that)
   # while the sums say nothing changed and so no restart happens.
-  if [ "$DRY" -eq 0 ] && [ -f "$keeper_config" ] && [ ! -L "$keeper_config" ] && cmp -s "$tmp" "$keeper_config"; then
+  if [ "$DRY" -eq 0 ] && [ -f "$keeper_config" ] && [ ! -L "$keeper_config" ] && [ "$(stat -c %h "$keeper_config" 2>/dev/null || echo 0)" = 1 ] && cmp -s "$tmp" "$keeper_config"; then
     # Owner and mode are still repaired in place (both keep the inode), as the move used to do.
-    # A symlink is never kept: the move below replaces it with a real file.
+    # A symlink or a file with other hard links is never kept: the move below replaces it with a
+    # file only this path names.
     chown 0:0 "$keeper_config"
     chmod 0600 "$keeper_config"
     rm -f "$tmp"
   else
     # A symlink is replaced by a real file here; the sums are read through the link, so they would
-    # still match. The running keeper is bound to the old target, so it must be recreated.
-    [ ! -L "$keeper_config" ] || personal_changed=1
+    # still match. The running keeper is bound to the old target, so it must be recreated. The same
+    # holds for a hard-linked file: its other names keep the old inode.
+    if [ -L "$keeper_config" ] || { [ -f "$keeper_config" ] && [ "$(stat -c %h "$keeper_config" 2>/dev/null || echo 1)" != 1 ]; }; then personal_changed=1; fi
     do_or_say mv "$tmp" "$keeper_config"
   fi
   # 0640 for the env file: `docker compose` reads it on this host, as root, and it holds only
