@@ -72,7 +72,7 @@ const ownedColumns = {
 } as const;
 const agentLinkColumns = {
   agent_registry: "name, display_name, role, grants, autonomy, skills, doors, tools, started_at",
-  agent_definitions: "name, definition, duties, voice, hash, status, status_reason, valid_at, checked_at, retired_folder, access_hash",
+  agent_definitions: "name, definition, duties, voice, hash, status, status_reason, valid_at, checked_at, retired_folder",
   agent_avatars: "name, image, updated_at",
   agent_resources: "name, address, workflow_database, ownership, ownership_token, state, applied_definition, pending, pending_reason, updated_at, runtime_control_token",
   agent_doors: "agent, kind, enabled, secret_set_at, settings, updated_at",
@@ -84,7 +84,7 @@ const agentLinkCopies = (): Record<keyof typeof agentLinkColumns, Buffer> => Obj
   table,
   framed(copy(table, columns, ({
     agent_registry: ["agent-a\tPRIVATE_AGENT_LABEL_SENTINEL\trole\t{}\t{}\t[]\t[]\t\\N\t2026-10-21 00:00:00+00"],
-    agent_definitions: ["agent-a\t{\"persona\":\"PRIVATE_PERSONA_SENTINEL\"}\tPRIVATE_DUTIES_SENTINEL\tPRIVATE_VOICE_SENTINEL\thash\tvalid\t\\N\t2026-10-21 00:00:00+00\t2026-10-21 00:00:00+00\t\\N\t\\N"],
+    agent_definitions: ["agent-a\t{\"persona\":\"PRIVATE_PERSONA_SENTINEL\"}\tPRIVATE_DUTIES_SENTINEL\tPRIVATE_VOICE_SENTINEL\thash\tvalid\t\\N\t2026-10-21 00:00:00+00\t2026-10-21 00:00:00+00\t\\N"],
     agent_avatars: ["agent-a\tPRIVATE_AVATAR_SENTINEL\t2026-10-21 00:00:00+00"],
     agent_resources: ["agent-a\tPRIVATE_RESOURCE_ENDPOINT_SENTINEL\tworkflow\towned\tPRIVATE_OWNERSHIP_TOKEN_SENTINEL\tready\tPRIVATE_APPLIED_DEFINITION_SENTINEL\tf\t\\N\t2026-10-21 00:00:00+00\tPRIVATE_RUNTIME_CONTROL_TOKEN_SENTINEL"],
     agent_doors: ["agent-a\tslack\tt\t2026-10-21 00:00:00+00\t{\"secret\":\"PRIVATE_DOOR_SETTINGS_SENTINEL\"}\t2026-10-21 00:00:00+00"],
