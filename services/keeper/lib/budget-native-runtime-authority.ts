@@ -10,7 +10,7 @@ import {definitionSchema,hashOf,parseDefinition} from '@lares/agent-kit/definiti
 import {restartPartsApplied} from './restart-parts.js';
 import {currentMember} from '@lares/agent-kit/member-store';
 import type {BudgetNativeReviewedPolicy,BudgetNativeCustodyStore,NativeOperation} from './budget-native-custody.js';
-import {budgetNativeReviewedPolicySchema,NativeCustodyBusy,NATIVE_CUSTODY_MAX_WAIT_MS} from './budget-native-custody.js';
+import {budgetNativeReviewedPolicySchema,NativeCustodyBusy,NATIVE_CUSTODY_MAX_WAIT_MS,abandonedPreparedOperation,switchedOffOperation} from './budget-native-custody.js';
 import type {HostFinancialJournal,FinancialAtom} from './financial-journal.js';
 import {financialAtomFromRow,FINANCIAL_UTC_TIMESTAMP} from './financial-projection.js';
 
@@ -94,7 +94,9 @@ export function createNativeRuntimeAuthority(options:NativeRuntimeAuthorityOptio
         const snapshot=gate.inventory();
         const matches=snapshot.operations.filter((row):row is NativeOperation=>row.kind==='operation'&&
           row.association.agent===identity.agent&&row.association.incarnation===identity.incarnation&&
-          row.association.purposeAlias===identity.purposeAlias);
+          row.association.purposeAlias===identity.purposeAlias&&
+          // A key switched off and deleted at the gateway can never spend again; its replacement is the one to judge.
+          !switchedOffOperation(row)&&!abandonedPreparedOperation(row,policy));
         if(matches.length===0)return noMatchingKey();
         const candidates=matches.map(op=>{
           const candidate=snapshot.users.find(row=>row.kind==='user'&&row.ownershipId===op.userOwnershipId);
@@ -165,7 +167,7 @@ export function createNativeRuntimeAuthority(options:NativeRuntimeAuthorityOptio
           const projectedBinding=expected('binding',op.bindingId);
           if(!matchesCurrentFinancialAtom(projectedBinding,financialAtomFromRow('binding',binding)))throw refuse();
           const conflicts=(await db.query(`SELECT id FROM budget_gateway_bindings WHERE
-            (installation_account_id=$1 AND member_account_id=$2 AND agent=$3 AND incarnation=$4 AND purpose_alias=$5 AND id<>$6)
+            (installation_account_id=$1 AND member_account_id=$2 AND agent=$3 AND incarnation=$4 AND purpose_alias=$5 AND id<>$6 AND state<>'revoked')
             OR (key_fingerprint=$7 AND id<>$6) LIMIT 2 FOR SHARE`,[installation.id,member.id,identity.agent,identity.incarnation,identity.purposeAlias,op.bindingId,op.keyFingerprint])).rows;
           if(conflicts.length)throw refuse();
           const now=(await db.query(`WITH m AS (SELECT date_trunc('month',clock_timestamp() AT TIME ZONE 'UTC') AS s)
