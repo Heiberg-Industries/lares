@@ -194,11 +194,15 @@ area-scoped grants make a separate mount unnecessary.
 | Vault track workflow state | Markdown track and item files under `shared/tracks/`, git (ADR-0024) | Obsidian or an owner-facing view | Git history |
 | Taste (places, tracks, dishes, playlists) | Markdown in `taste/`, OKF-typed (`packages/taste/src/index.ts`) | Console Taste page, Obsidian | Same as above |
 | Dated facts, standing preferences | Postgres tables (`standing_facts`, `dream_preferences`) with `valid_from`/`valid_to`/`recorded_at`/`source`/`superseded_by`/`origin` | Console Facts page, "why did you say that?" lookup | Nightly one-way export to markdown/CSV |
-| People, relationships | Postgres tables (existing identity/network stores) | Console People page | Same |
+| People, relationships | **Not a Lares store** (amended by ADR-0039): each source owns its own records. Lares keeps confirmed links between identities (a source record, or an address, phone number or chat handle, in the same or different sources), and its own facts about a person, in the dated-facts tables above | Console People page | Same |
 | Deadlines, bookings, approvals | Postgres tables (existing deadline/reminder/obligation stores) | Console pages | Same |
 | Large imported archives (mail, message history) | Append-only Postgres table + full-text index | Search results only, never presented as memory | Export command (rule 8) |
 | Indexes, embeddings, summaries | Rebuildable, derived, never truth | Indirectly, through search results | Not exported — regenerated on demand |
 | The agent's own working record | Markdown under `_meta/`, excluded from search (`notes-store.ts`) | Not surfaced as knowledge; included in vault backup | Included in the full vault backup, not in the "what the agent knows" export |
+
+## Amendment 2 Dec 2026 — people are not a Lares store
+
+The ownership row for people named stores that do not exist. Lares keeps no copy of anyone's contact details. It keeps confirmed links between identities, in the same source or in different ones, and the facts it learned itself, which are dated-facts rows under §2. The §2 line "Dated facts, people, relationships" applies to those facts only. See ADR-0039.
 
 ## Cross-references
 
