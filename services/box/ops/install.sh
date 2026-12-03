@@ -2133,6 +2133,12 @@ run_keeper() {
   if [ "$DRY" -eq 0 ] && { { [ -n "$before_sum" ] && [ "$before_sum" != "$after_sum" ]; } || [ "$personal_changed" -eq 1 ] || [ -e "$keeper_recreate_pending" ]; }; then
     # A failed question is not "not running": the note then stays, so a later run asks again.
     keeper_running=$("${compose_cmd[@]}" ps -q lares-keeper 2>/dev/null) || { keeper_running=""; keeper_probed=0; }
+    # A recreate may be owed and could not be checked: write the note, so the next run asks again even though
+    # keeper.json will no longer differ then.
+    if [ "$keeper_probed" -eq 0 ] && [ ! -L "$keeper_recreate_pending" ]; then
+      : > "$keeper_recreate_pending" || die "docker could not say whether the keeper is running, and $keeper_recreate_pending, the note that it may still have to be restarted with its new settings, could not be written. $keeper_config has been updated. Make $(dirname "$keeper_recreate_pending") writable, then run this again." "$EX_REFUSED"
+      say "docker could not say whether the keeper is running; the next run of this installer checks again and restarts it if needed."
+    fi
   fi
   if [ -n "$keeper_running" ]; then
     say "keeper.json changed and the keeper is running, so it is being restarted to read it."

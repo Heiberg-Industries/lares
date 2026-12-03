@@ -937,6 +937,20 @@ describe("the keeper the installer configures and starts", () => {
       expect(readdirSync(keeperLogDir()).filter((f) => f.startsWith("keeper-before-recreate-"))).not.toHaveLength(0);
     }, 60_000);
 
+    it("writes the recreate note when docker cannot say whether the keeper runs, so the next run recreates it", () => {
+      expect(install().code).toBe(0);
+      setRuntime("google", google());
+      stub("docker", 'case "$*" in *" ps -q lares-keeper"*) exit 1 ;; esac\nexit 0');
+      expect(install().code).toBe(0);
+      expect(recreates()).toBe(0);
+      expect(existsSync(recreatePending())).toBe(true);
+      // keeper.json no longer differs, but the note makes this run ask again and recreate.
+      keeperIsRunning();
+      expect(install().code).toBe(0);
+      expect(recreates()).toBe(1);
+      expect(existsSync(recreatePending())).toBe(false);
+    }, 60_000);
+
     it("clears the recreate note once the keeper is recreated, even when a later step fails", () => {
       expect(install().code).toBe(0);
       setRuntime("google", google());
