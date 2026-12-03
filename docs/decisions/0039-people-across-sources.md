@@ -33,7 +33,7 @@
    - **What it can tell:** who someone is, what was exchanged with them, facts about them.
    - **What it can be asked by:** email address, phone number, chat handle, name, organisation. A source declares which of these it accepts.
    - **What it answers with:** one of the four states `found | empty | failed | not-applicable`, each with when the answer was fresh. The four states are the shape the lookup uses today, kept for every source. The freshness time is new: today's result has no such field, so adding it is a contract change in follow-up work (item 2 below), with tests. A failed source never reads as "no such person".
-4. **Built-in sources are typed:** mail, calendar, CRM, notes and transcripts. Anything else comes in through MCP, under the same rule as every owner-added tool (ADR-0019 rule 5 of the unreviewed-tools list): outside the engine, sandboxed, and never running as engine code. There is no plug-in folder.
+4. **Built-in sources are typed:** mail, calendar, CRM, notes and transcripts. Anything else comes in through MCP, under the same rule as every owner-added tool (ADR-0019 rule 10, on tools that have not been reviewed): outside the engine, sandboxed, and never running as engine code. There is no plug-in folder.
 5. **How links are made.**
    - Automatically, only on an exact email address or an exact phone number.
    - Otherwise, only when the owner confirms, for example "these two addresses are the same person", even when both are in one mailbox, or "that chat handle is her".
@@ -42,7 +42,7 @@
 6. **Identity does not depend on the CRM.** A person found only in mail, contacts or another source is a real person to the lookup. An installation with no CRM still resolves people. Each field in an answer says which source supports it.
 7. **Writes go to the source that owns that kind of information.** Deals, outreach state, do-not-contact and notes on a CRM person go to the CRM (ADR-0035). Facts the agent learned about someone, where no source owns that kind of fact, go to Lares's own facts. Address-book sources are read-only unless a later record says otherwise.
 8. **Member privacy.** A member's private sources, such as their own mailbox or their phone's contacts, are read only for that member's agent. A link never turns one member's private record into shared knowledge: if a link joins a shared record to a private one, another member's agent sees the shared record and does not see the private one or that it exists.
-9. **Other people's words are read for the task, not learned.** Messages from outside people are read for one task inside the flagged outside-text blocks and are never learned from (ADR-0020).
+9. **Other people's words are read for the task, not learned.** Messages from outside people are read for one task inside the flagged outside-text blocks and are never learned from (ADR-0018 §4, which never promotes a third-party observation to a fact).
 10. **Erasing an outside person** removes the links and Lares's own facts about them. The routine then reports which sources still hold the person, because Lares cannot delete from them. Today erasure covers members only (`erase-person`); extending it is follow-up work.
 
 ## Amendment to ADR-0017
@@ -77,5 +77,5 @@ Cases these changes must test: a person linked across two sources; two different
 
 - ADR-0017 — the ownership row is corrected; §2 holds for Lares's own facts.
 - ADR-0019 — "context source" added as an integration kind.
-- ADR-0020 — outside text is read for one task and never learned from.
+- ADR-0018 — outside text is read for one task and never learned from (§4 and its operational rules).
 - ADR-0035 — the CRM is one context source and keeps what it owns.
