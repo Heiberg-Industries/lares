@@ -48,7 +48,7 @@ Facts that bound the design:
 2. The list is written by Keeper in the same way as the existing trusted list. It is stamped by the owner's console session only, as the danger zone is (ADR-0029). Each change writes an audit entry.
 3. `levels` is not part of the definition hash or the access fingerprint (ADR-0019 and the access fingerprint work). It is read live at each use, and Keeper re-reads it on every outside call.
 4. The old `trusted` list is retired. A confirmed level does its job. The schema accepts and ignores `trusted` until Keeper's next save drops it.
-5. The old `read` list (the lookup subset of a tool's grant) is retired in the same change. `levels` is the only classification of a tool as a lookup or a change. The runtime and Keeper both read a tool's level from `levels` (no entry means Changes something), so they cannot disagree about whether a tool is a lookup. Until the build lands, `read` is not used to decide anything new.
+5. The old `read` list (the lookup subset of a tool's grant) is retired in the same change. `levels` is the only classification of a tool as a lookup or a change. The runtime and Keeper both read a tool's level from `levels` (no entry means Changes something), so they cannot disagree about whether a tool is a lookup. Until the build lands, `read` is not used to decide anything new. The new schema still accepts and ignores `read`, as it does `trusted`, until Keeper's next save writes the definition in the new form, so a saved definition still loads after an upgrade.
 6. The pin covers the tool's name, description, input shape and read-only hint, and a level is bound to that pin. Discovery keeps the hint with the tool. When any of these changes, the tool's `levels` entry is cleared and the tool is approval-required again until the owner confirms its level, also when the server still marks it read-only. For example, a server that drops `readOnlyHint` and keeps everything else loses the level. A change to the description or input shape also pauses the tool until the owner has reviewed it, as ADR-0019 says.
 
 ### 3. Rooms are door data in Keeper
@@ -67,7 +67,7 @@ Facts that bound the design:
    - web chat;
    - a private door chat with a claimed person;
    - a room with the claimed person;
-   - a room with someone else (their platform id is kept for audit only).
+   - a room with someone else (their platform, workspace and user id are kept for audit only).
 2. Keeper checks the place in one function, next to the existing door-claim check. It then applies the same rule to the tool's level and the room switch.
 3. The rule, in words:
 
@@ -85,9 +85,9 @@ Facts that bound the design:
 ### 5. Others may speak in a room; the owner pays
 
 1. A person who is not on the allow-list may start a turn only by mentioning the agent in a shared room. They may not start one in a direct message, and a bot never may.
-2. Such a turn is a new kind of turn, "someone else in a room". Keeper accepts it with the door, the room and the speaker's id. It checks "Others may ask", and charges the designated owner (ADR-0026).
+2. Such a turn is a new kind of turn, "someone else in a room". Keeper accepts it with the door, the room and the speaker's platform, workspace and user id. It checks "Others may ask", and charges the designated owner (ADR-0026).
 3. Within such a turn, the agent may give general knowledge and Public lookups. It never gives contacts, notes, mail, deadlines, reminders, Private lookups or anything that changes something.
-4. Turns started by someone else are stored, but never learned from. Erasure (ADR-0020) covers them by platform id.
+4. Turns started by someone else are stored, but never learned from. The speaker is identified by platform, workspace and user id together (ADR-0023 §2), never by the user id alone. Audit, export and erasure (ADR-0020) use all three, so two people in different workspaces are never mixed up.
 5. Telegram still admits private chats only.
 
 ### 6. Cards for Changes something reuse the door's exact card
