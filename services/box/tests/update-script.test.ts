@@ -1054,7 +1054,9 @@ describe("updating a box whose engine is an image", { timeout: 60_000 }, () => {
     const apply = storeRuns.find((l) => /apply-database/.test(l))!;
     expect(apply).toContain(readOnly(`${secrets}/workflow-provisioner-password`));
     expect(apply).toContain(readOnly(`${secrets}/workflow-password`));
-    expect(apply).not.toContain(operatorPasswordFile);
+    // The repair proves the store's ownership again right before it, with the operator login.
+    expect(apply).toContain(readOnly(operatorPasswordFile));
+    expect(apply).toContain(`--operator-password-file ${operatorPasswordFile}`);
     expect(apply).toContain(`--database ${STORE_A}`);
     const verify = storeRuns.find((l) => /verify-database/.test(l))!;
     expect(verify).toContain(readOnly(`${secrets}/workflow-password`));

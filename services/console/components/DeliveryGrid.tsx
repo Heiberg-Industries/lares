@@ -2,7 +2,7 @@
 /**
  * "Where messages go" - one row per kind of message the agent starts on its own, one column per
  * door. In each cell the owner numbers the doors in the order they should be tried: 1st, then (if
- * wanted) 2nd and 3rd as backups. Nothing is lost when a door is not connected: the message tries
+ * wanted) 2nd and 3rd as backups. Nothing is lost when a door is switched off: the message tries
  * the next one and finally web chat, which always exists.
  *
  * Rows nobody has saved yet are pre-filled with what happens today (the "today" marker), so the
@@ -64,7 +64,7 @@ export function DeliveryGrid({ agent, delivery, connected, notes = {}, running }
   return (
     <div className="lares-stack">
       <p className="lares-muted">
-        Number the doors in the order each message should try them. If a door is not connected, the
+        Number the doors in the order each message should try them. If a door is switched off, the
         message tries the next one, and web chat is always the last resort - so nothing is dropped.
         {!saved && " Rows marked “today” show where the message goes now; saving makes the choice explicit."}
       </p>
@@ -73,7 +73,7 @@ export function DeliveryGrid({ agent, delivery, connected, notes = {}, running }
           <tr>
             <th>Message</th>
             {DELIVERY_DOORS.map((d) => (
-              <th key={d}>{DOOR_LABEL[d]}{doorOn(d) ? "" : " (not connected)"}</th>
+              <th key={d}>{DOOR_LABEL[d]}{doorOn(d) ? "" : " (switched off)"}</th>
             ))}
           </tr>
         </thead>

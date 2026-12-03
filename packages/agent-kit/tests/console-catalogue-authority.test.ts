@@ -73,7 +73,7 @@ describe('both catalogues guard their callbacks before underlying execution or a
       const slack = (id: string) => ({ authenticator: 'slack-webhook', principalId: id, principalType: 'user', attributes: { user_id: id } });
       const app = { authenticator: 'app', principalId: 'eve:app', principalType: 'runtime', attributes: {} };
       for (const decision of ['approve', 'deny']) {
-        const answer = (requester: unknown, who: string) => ({ request: { interactionId: 'i1', callId: 'call-1', toolName: 'fixture', principal: requester }, response: { decision, principal: slack(who) }, session: { id: 'wrun_native', initiator: null } });
+        const answer = (requester: unknown, who: string) => ({ request: { interactionId: 'i1', callId: 'call-1', toolName: 'fixture', principal: requester }, response: { decision, principal: slack(who) }, session: { id: 'wrun_native', turn: { id: 'turn-1', sequence: 0 }, initiator: null } });
         for (const requester of [slack('U_OWNER'), app, null]) {
           expect(await t.approval.response(answer(requester, 'U_OWNER')), decision).toEqual({ status: 'allowed' });
           expect(await t.approval.response(answer(requester, 'U_SECOND')), decision).toMatchObject({ status: 'rejected' });

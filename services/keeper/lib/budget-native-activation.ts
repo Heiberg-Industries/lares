@@ -10,9 +10,10 @@ import {restartPartsApplied} from './restart-parts.js';
 import {HostFinancialJournal} from './financial-journal.js';
 import {JournalBudgetFinancialWriter} from './budget-financial-writer.js';
 import {BudgetNativeCredentialClient,type NativeKeyExpectation,type NativeRead,type NativeTeamExpectation,type NativeTeamPolicyExpectation,type NativeUserExpectation} from './budget-native-client.js';
-import {BudgetNativeCustodyStore,budgetNativeReviewedPolicySchema,NativeCustodyBusy,NATIVE_CUSTODY_MAX_WAIT_MS,type BudgetNativeReviewedPolicy,type NativeCustodyGate,type NativeOperation} from './budget-native-custody.js';
+import {BudgetNativeCustodyStore,budgetNativeReviewedPolicySchema,NativeCustodyBusy,NATIVE_CUSTODY_MAX_WAIT_MS,abandonedPreparedOperation,neverMadeOperation,switchedOffOperation,type BudgetNativeReviewedPolicy,type NativeCustodyGate,type NativeOperation} from './budget-native-custody.js';
 import {nativeKeyGateWait,NATIVE_KEY_WORK_AFTER_WAIT_MS} from './budget-native-provisioning.js';
 import {KeeperRefusedError} from './actions.js';
+import {refusedBeforeAnyChange,replacementHold} from './budget-key-replacement.js';
 
 const uuid=z.string().uuid(),generation=z.string().regex(/^(0|[1-9][0-9]{0,18})$/).refine(v=>BigInt(v)<=9_223_372_036_854_775_807n);
 const requestSchema=z.object({bindingId:uuid,credentialGeneration:generation}).strict();
@@ -28,7 +29,10 @@ type Month={startsAt:string;endsAt:string};
 type Prepared={operation:NativeOperation;month:Month;installationWindowId:string;memberWindowId:string;endpointGeneration:string;recoveryEpoch:string;firstOpen:boolean;installationCap:string;memberWindowCap:string;extra:boolean;joining:boolean;brainBindingId:string|null};
 /** The installation's configured owner, set by the host. Only that person may hold more than one key per agent.
  * `gateWaitMs` shortens the wait at the key store (tests); it can never lengthen it past NATIVE_KEY_GATE_WAIT_MS. */
-export interface BudgetNativeActivatorOptions {designatedOwnerId?:string;gateWaitMs?:number}
+export interface BudgetNativeActivatorOptions {designatedOwnerId?:string;gateWaitMs?:number;
+  /** Run with the key store's gate held, before anything is switched on: why the reviewed policy the caller pinned no longer
+   *  holds, or undefined. The file can change while the call waits for the gate. */
+  policyCheck?:()=>string|undefined}
 const hash=(value:string)=>createHash('sha256').update(value).digest('hex');
 function moneyNumber(value:string):number {const canonical=canonicalBudgetMoney(value),number=Number(canonical);if(!Number.isFinite(number)||number<=0||number>1_000_000_000||canonicalBudgetMoney(String(number))!==canonical)throw refuse();return number;}
 function nativeKeyExpectation(op:NativeOperation,gate:NativeCustodyGate):NativeKeyExpectation {
@@ -131,8 +135,9 @@ async function prepareSource(db:SourceDatabase,journal:HostFinancialJournal,op:N
     brainBindingId=String(brain[0]!.id);
   }
   const grant=await new PgGrantStore().captureUseWithExpiry(liveMemberId,op.association.agent,{db:db as never});if(!grant)throw refuse();if(grant.validUntil)retainSourceTransactionDeadline(db,grant.validUntil);
+  // A switched-off binding never blocks switching on its replacement.
   const conflicts=(await db.query(`SELECT id FROM budget_gateway_bindings WHERE (installation_account_id=$1 AND member_account_id=$2 AND agent=$3 AND incarnation=$4 AND purpose_alias=$5)
-    AND id<>$6 LIMIT 2 FOR UPDATE`,[installation.id,member.id,op.association.agent,op.association.incarnation,op.association.purposeAlias,op.bindingId])).rows;
+    AND id<>$6 AND state<>'revoked' LIMIT 2 FOR UPDATE`,[installation.id,member.id,op.association.agent,op.association.incarnation,op.association.purposeAlias,op.bindingId])).rows;
   if(conflicts.length)throw refuse();
   const installWindow=await accountWindow(db,installation,monthValue),memberWindow=await accountWindow(db,member,monthValue);
   const cap=canonicalBudgetMoney(String(installation.installation_cap));
@@ -148,13 +153,15 @@ export class BudgetNativeActivator {
     if(native.gatewayOrigin.length===0)throw publicRefuse();
   }
   async activate(raw:unknown):Promise<{state:'active';bindingId:string;credentialGeneration:string}> {
-    const request=requestSchema.parse(raw),deadline=Date.now()+20_000;
+    const request=requestSchema.parse(raw),deadline=Date.now()+20_000;let lateChange:string|undefined;
     if(!this.journal.prepared)throw refuse();const writer=new JournalBudgetFinancialWriter(this.journal);let operationId='',unblockClaimed=false,entered=false,late=false;
     const waitMs=nativeKeyGateWait(deadline,this.options.gateWaitMs);
     try{const result=await this.custody.withGate(async gate=>{
       entered=true;
       // The turn came too late to finish in time: give it back before reading or switching on anything.
       if(deadline-Date.now()<NATIVE_KEY_WORK_AFTER_WAIT_MS){late=true;return {kind:'busy' as const};}
+      const policyChanged=this.options.policyCheck?.();
+      if(policyChanged)return {kind:'policy-changed' as const,message:policyChanged};
       const matches=gate.inventory().operations.filter((value):value is NativeOperation=>value.kind==='operation'&&value.bindingId===request.bindingId&&value.credentialGeneration===request.credentialGeneration);
       if(matches.length!==1)throw refuse();const op=matches[0]!;operationId=op.operationId;
       const nativeUser=gate.inventory().users.find(v=>v.kind==='user'&&v.ownershipId===op.userOwnershipId);
@@ -162,12 +169,19 @@ export class BudgetNativeActivator {
       if(op.phase!=='bound-closed'||op.plaintext!=='present'||!op.bindingReceipt||!op.financialOperationId||!op.financialJournalId||
         op.bindingReceipt.operationId!==op.financialOperationId||op.bindingReceipt.journalId!==op.financialJournalId||op.financialJournalId!==this.journal.id||
         op.bindingReceipt.operation!=='provision'||this.native.gatewayOrigin!==nativeUser.endpoint.origin)throw refuse();
+      // While a replacement waits for keys to make, the room it checked is held for them: only one of those keys is switched on.
+      const held=await replacementHold(this.pool,gate.inventory(),{account:nativeUser.accountId,agent:op.association.agent,incarnation:op.association.incarnation,alias:op.association.purposeAlias});
+      if(held)return {kind:'replacement-under-way' as const,message:held};
       const committed=await writer.runWithReceipt('native-activation',async(boundary,financialOperationId)=>consoleSourceTransaction(this.pool,async db=>{
         const user=nativeUser;
         const prepared=await prepareSource(db,this.journal,op,user.installationAccountId,user.accountId,user.endpoint.hash,deadline,this.options.designatedOwnerId);const nativeExpected=nativeExpectations(op,gate);
         if(prepared.operation.operationId!==op.operationId||op.phase!=='bound-closed')throw refuse();
         checkDeadline(deadline,gate,op);await db.query("SELECT set_config('idle_in_transaction_session_timeout','6000ms',true)");
-        const inventory=gate.inventory(),related=inventory.operations.filter((v):v is NativeOperation=>v.kind==='operation'&&v.userOwnershipId===op.userOwnershipId);
+        const inventory=gate.inventory();
+        // Keys switched off and verified deleted at the gateway are not read by any rule below.
+        const own=inventory.operations.filter((v):v is NativeOperation=>v.kind==='operation'&&v.userOwnershipId===op.userOwnershipId);
+        const reviewed=budgetNativeReviewedPolicySchema.parse(op.reviewedPolicy);
+        const related=own.filter(v=>!switchedOffOperation(v)&&!abandonedPreparedOperation(v,reviewed));
         // An extra key, or a further agent's main key, is activated beside active ones: they are settled and their keys
         // are known. A person's first main key still needs every other key of this person to be closed.
         const besideActive=prepared.extra||prepared.joining;
@@ -176,7 +190,10 @@ export class BudgetNativeActivator {
         if(related.some(v=>v.operationId!==op.operationId&&!settledPhases.includes(v.phase)))throw refuse();
         if(prepared.extra&&!related.some(v=>v.bindingId===prepared.brainBindingId&&v.phase==='active'))throw refuse();
         // An open account means an earlier key of this person is on; a key store that does not show one disagrees.
-        if(prepared.joining&&!related.some(v=>v.operationId!==op.operationId&&v.phase==='active'))throw refuse();
+        // The one exception: every other key of this person is switched off and gone, so their account stays open with none
+        // of them on. The first key made again joins it; a key of theirs only recorded and never made is no key on.
+        const rejoining=prepared.joining&&own.some(v=>switchedOffOperation(v))&&!related.some(v=>v.operationId!==op.operationId&&!neverMadeOperation(v));
+        if(prepared.joining&&!rejoining&&!related.some(v=>v.operationId!==op.operationId&&v.phase==='active'))throw refuse();
         const known=[...new Set(related.filter(v=>knownPhases.includes(v.phase)).map(v=>v.keyFingerprint))].filter(v=>v!==op.keyFingerprint).sort();
         if(known.length>=10)throw refuse();
         const afterRemote=async(expected:NativeOperation)=>{checkDeadline(deadline,gate,expected);await checkConsoleSourceDeadlines(db);};
@@ -186,6 +203,10 @@ export class BudgetNativeActivator {
         checkRead(await this.native.readUser(nativeExpected.user));await afterRemote(op);
         checkRead(await this.native.readTeam(nativeExpected.membership));await afterRemote(op);
         const blocked=await this.native.lookupKey(op.keyFingerprint,nativeExpected.key);await afterRemote(op);checkRead(blocked);
+        // Checked again right before anything is recorded or sent to unblock the key: the reads above take time, and the file can
+        // change meanwhile. The plain refusal leaves the key store open and the key made but off; its message is passed on below.
+        lateChange=this.options.policyCheck?.();
+        if(lateChange)throw refuse();
         const pending=gate.beginActivation(op.operationId,{financialOperationId,journalId:this.journal.id,installationWindowId:prepared.installationWindowId,memberWindowId:prepared.memberWindowId,
           endpointGeneration:prepared.endpointGeneration,recoveryEpochHash:hash(prepared.recoveryEpoch),monthStartsAt:prepared.month.startsAt,monthEndsAt:prepared.month.endsAt,
           installationCap:prepared.installationCap,memberWindowCap:prepared.memberWindowCap});
@@ -230,11 +251,16 @@ export class BudgetNativeActivator {
       return {kind:'active' as const,value:committed.value};
     },{waitMs});
     if(result.kind==='busy')throw new NativeCustodyBusy();
+    if(result.kind==='replacement-under-way')throw new KeeperRefusedError(result.message);
+    if(result.kind==='policy-changed')throw new KeeperRefusedError(result.message);
     return result.value;
     }catch(error){
       // Busy is told apart only when nothing was started: the wait ran out, or the turn came too late. Every other
       // error, a closed or frozen store among them, keeps the refusal below.
       if(error instanceof NativeCustodyBusy&&(!entered||late))throw new KeeperRefusedError(NATIVE_KEY_STORE_BUSY_NOT_SWITCHED_ON);
+      // Refused before anything was recorded or switched on.
+      if(refusedBeforeAnyChange(error))throw error;
+      if(lateChange&&!unblockClaimed)throw new KeeperRefusedError(lateChange);
       // Waits its turn: the gate may have passed straight to someone in line, and this record must not be turned away.
       if(operationId&&unblockClaimed){try{await this.custody.withGate(gate=>{gate.recordUncertain(operationId);return Promise.resolve();},{waitMs:NATIVE_CUSTODY_MAX_WAIT_MS});}catch{/* Keep the frozen or uncertain custody result. */}}
       throw publicRefuse();

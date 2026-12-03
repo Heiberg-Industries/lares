@@ -46,6 +46,8 @@ const wouldSendMock = vi.fn(async (_db: unknown, _req: unknown) => ({
 
 // PARTIAL: `owner-clock.ts`'s `clockParts` (and so every slot in this service) reads this module's
 // own `ownerDay`/`wallClock`. Only the two functions the schedules call are replaced.
+// The brief checks, before anything else, that the agent is the owner's alone (lib/brief-notice.ts).
+vi.mock("@lares/agent-kit/owner-only-agent", () => ({ ownerJobsMayRun: async () => true }));
 vi.mock("@lares/agent-kit/proactivity", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   gatedSend: gatedSendMock,
@@ -254,6 +256,7 @@ vi.mock("../lib/google.js", () => ({
     calendar: async () => ({}),
   }),
   listEnrolledMailboxes: async () => ["owner@owner.example"],
+  googleConnectionStatus: async () => "connected",
 }));
 
 vi.mock("../lib/calendar-fanout.js", () => ({ listEventsEverywhere: async () => [] }));

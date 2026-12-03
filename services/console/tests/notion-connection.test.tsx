@@ -141,6 +141,17 @@ describe('1. Connect', () => {
     expect(markup(of(status({ rollback: [{ name: 'chief', revision: active, state: 'complete' }] })))).toContain('That did not work, so Lares went back to the previous key.');
     expect(markup(of(status()))).not.toContain('went back');
   });
+  it('an old failure is not shown once the keeper reports a different key in use', () => {
+    const old = [{ name: 'chief', revision: 'b'.repeat(64), state: 'complete' as const }];
+    expect(markup(of(status({ state: 'applied', rollback: old })))).not.toContain('went back');
+  });
+  it('a switch that finished all its agents and was then rolled back still shows the failure', () => {
+    const done = [{ name: 'chief', revision: active, state: 'complete' as const }];
+    expect(markup(of(status({ state: 'applied', rollback: done, activation: done })))).toContain('went back');
+  });
+  it('a rolled-back grant that left no mounted revision for its agent still shows the failure', () => {
+    expect(markup(of(status({ state: 'applied', rollback: [{ name: 'chief', revision: null, state: 'complete' as const }] })))).toContain('went back');
+  });
   it('while it switches, the page asks again every few seconds and stops once it is done', async () => {
     vi.useFakeTimers();
     const request = vi.fn()

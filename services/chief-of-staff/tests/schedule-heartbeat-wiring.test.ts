@@ -46,6 +46,10 @@ const MIGRATION = readFileSync(join(here, "..", "..", "box", "sql", "001_baselin
 const SHARED_SYNC_MIGRATION = readFileSync(join(here, "..", "..", "box", "sql", "027_shared_sync_schema.sql"), "utf8");
 const TRACK_ROUTING_MIGRATION = readFileSync(join(here, "..", "..", "box", "sql", "032_track_routing.sql"), "utf8");
 
+// The brief checks, before anything else, that the agent is the owner's alone (lib/brief-notice.ts).
+vi.mock("@lares/agent-kit/owner-only-agent", () => ({ ownerJobsMayRun: async () => true }));
+// Nothing here connects Google; these cases are about the failure paths after the brief is allowed to run.
+vi.mock("../lib/brief-notice.js", async (importOriginal) => ({ ...(await importOriginal<typeof import("../lib/brief-notice.js")>()), briefBlock: async () => null }));
 vi.mock("../lib/signal-emit.js", () => ({ emitSignal: vi.fn(async () => {}) }));
 
 /**

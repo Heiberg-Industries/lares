@@ -365,8 +365,8 @@ async function testBrief(page, kind) {
   }
   console.log(`the ${DOOR_LABEL[kind]} test brief ended as: ${seen.final ?? `(still "${last}" after ${BRIEF_MS / 1000} seconds)`}`);
   save();
-  // What the console's overview says about the agent's work afterwards.
-  await page.goto(`${origin}/`);
+  // What the console's agents list says about the agent's work afterwards.
+  await page.goto(`${origin}/settings/personality?list=1`);
   const cell = page.locator("li.lares-row", { has: page.locator(`a[href="/settings/personality/${settings.agent}"]`) }).locator('.lares-row-control [data-slot="badge"]');
   seen.overview = (await cell.first().innerText({ timeout: 30_000 }).catch(() => "")).trim() || null;
   save();

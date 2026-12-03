@@ -8,8 +8,10 @@ import {budgetNativeProvisionRequestSchema} from './budget-native-provisioning.j
 
 const hash=z.string().regex(/^[a-f0-9]{64}$/);
 const policyFileSchema=z.object({endpointHash:hash,policies:z.array(budgetNativeReviewedPolicySchema).min(1).max(16)}).strict();
+/** `expectedPolicyDigest`, when given, pins the reviewed policy file the caller checked: the key is switched on only while that
+ *  file is still the reviewed one. */
 export const budgetNativeActivationRequestSchema=z.object({bindingId:z.string().uuid(),credentialGeneration:z.string().regex(/^(0|[1-9][0-9]{0,18})$/)
-  .refine(value=>BigInt(value)<=9_223_372_036_854_775_807n)}).strict();
+  .refine(value=>BigInt(value)<=9_223_372_036_854_775_807n),expectedPolicyDigest:hash.optional()}).strict();
 export type BudgetNativePolicyDocument=z.infer<typeof policyFileSchema>;
 type ProvisionRequest=z.infer<typeof budgetNativeProvisionRequestSchema>;
 type ActivationRequest=z.infer<typeof budgetNativeActivationRequestSchema>;

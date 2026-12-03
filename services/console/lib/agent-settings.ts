@@ -21,3 +21,6 @@ export async function getAgentSettingsView(): Promise<AgentSettingsView | null> 
   try { return await keeper<AgentSettingsView>('settings.agent_environment_get', {}, actor); }
   catch { return null; }
 }
+
+/** The sections of the installation's agent settings that describe the business's own records. They have their own page. */
+export const BUSINESS_DATA_SECTIONS = ["Business data", "CRM"];

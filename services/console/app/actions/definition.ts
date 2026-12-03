@@ -4,6 +4,8 @@ import { actingAddress } from '../../lib/auth';
 import type { Capacity, DefinitionResult, RetirementResult, Role, RuntimeState } from '../../lib/builder';
 import type { NotionSyncView } from '../../lib/notion-sync';
 import { deliveryFollowingFirstChatDoor } from '../../lib/delivery';
+import { loadConflictInputs, routingConflicts } from '../../lib/delivery-check';
+import { ownerId } from '../../lib/proactivity';
 /** Every action in this file stays with the owner. The keeper does what these ask without a check of
  * its own: it trusts the console to have let only the owner in. Saving or creating an agent can give
  * the agent more access, change how freely it acts and rewrite what it is told to do with the owner's
@@ -127,10 +129,14 @@ export async function setDoorEnabled(name:string,kind:'slack'|'telegram',enabled
   const definition=JSON.parse(saved.definition);
   // In the same save as the door: a new chief of staff's starting list follows its first chat app.
   const followed=enabled?deliveryFollowingFirstChatDoor(definition,kind):undefined;
-  if(followed)definition.delivery=followed;
   const doors=definition.doors??definition.channels.map((kind:string)=>({kind,enabled:true,settings:{}}));
+  const routingBefore={agent:name,delivery:definition.delivery,doors:doors.map((d:{kind:string;enabled:boolean})=>({kind:d.kind,enabled:d.enabled}))};
+  if(followed)definition.delivery=followed;
   definition.doors=[...doors.filter((d:{kind:string})=>d.kind!==kind),{kind,enabled,settings:doors.find((d:{kind:string})=>d.kind===kind)?.settings??{}}];
   definition.channels=definition.doors.filter((d:{enabled:boolean})=>d.enabled).map((d:{kind:string})=>d.kind);
+  // The same quiet-hours check saving "Where messages go" runs: a door switched on can move a brief to a door whose quiet hours cover it.
+  const conflicts=routingConflicts(await loadConflictInputs(ownerId(),email),routingBefore,{agent:name,delivery:definition.delivery,doors:definition.doors.map((d:{kind:string;enabled:boolean})=>({kind:d.kind,enabled:d.enabled}))},definition.schedules);
+  if(conflicts.length>0)return {ok:false,error:{message:conflicts.join(' '),outcomeMayBeUnknown:false}};
   const result=await call<DefinitionResult>('definition.save',{name,definition,duties:saved.duties,voice:saved.voice},email,SAVE_TIMEOUT_MS);
   return result.ok&&followed?{ok:true,result:{...result.result,messagesFollow:kind}}:result;
   } catch(error) {
