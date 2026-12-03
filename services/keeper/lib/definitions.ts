@@ -884,7 +884,7 @@ export function registerDefinitionActions(o: DefinitionOptions): void {
             // prepareDelete has verified the ownership token, which names the incarnation even after runtime control was cleared.
             const resource = (await db().query('SELECT ownership_token FROM agent_resources WHERE name=$1', [name])).rows[0];
             const incarnation = resource?.ownership_token ? String(resource.ownership_token) : undefined;
-            const spending = o.spendingKeys && incarnation ? await o.spendingKeys.retire(name, incarnation).catch(() => refused('The agent was not deleted: its spending keys could not be switched off in the ledger. Nothing was removed; try again.')) : undefined;
+            const spending = o.spendingKeys && incarnation ? await o.spendingKeys.retire(name, incarnation).catch(error => refused(error instanceof KeeperRefusedError ? `The agent was not deleted. ${error.message}` : 'The agent was not deleted: its spending keys could not be switched off in the ledger. Nothing was removed; try again.')) : undefined;
             await plan.delete();
             rmSync(path, { recursive: true, force:true });
             syncDefinitionDirectory(o.retiredDir);

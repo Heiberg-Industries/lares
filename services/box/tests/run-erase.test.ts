@@ -29,6 +29,17 @@ import {runJournaledPersonErasure} from '../../keeper/lib/person-erasure.js';
 import {platformTestJournalLock,testJournalUid} from '../../keeper/tests/helpers/financial-journal.js';
 import {addUnboundNativeCredential,createNativeTestCustody} from '../../keeper/tests/helpers/native-cleanup.js';
 import type {BudgetNativeCustodyStore} from '../../keeper/lib/budget-native-custody.js';
+import {REPLACEMENT_UNDER_WAY} from '../../keeper/lib/budget-key-replacement.js';
+
+// The hold itself is tested with the replacement it belongs to, in the keeper's provisioning tests. Here: that an erase asks it,
+// with the key store held, and changes nothing when a replacement is under way.
+const hold=vi.hoisted(()=>({underWay:false,inventories:[] as unknown[]}));
+vi.mock('../../keeper/lib/budget-key-replacement.js',async importOriginal=>{
+  const real=await importOriginal<typeof import('../../keeper/lib/budget-key-replacement.js')>();
+  return {...real,replacementHold:async(...args:Parameters<typeof real.replacementHold>)=>{
+    hold.inventories.push(args[1]);return hold.underWay?real.REPLACEMENT_UNDER_WAY:real.replacementHold(...args);
+  }};
+});
 
 let db: TestDb;
 let vaultRoot: string;
@@ -72,7 +83,7 @@ beforeEach(async () => {
 }, 180_000);
 
 afterEach(async () => {
-  vi.restoreAllMocks();
+  vi.restoreAllMocks();hold.underWay=false;hold.inventories=[];
   try{nativeCustody?.close();}catch{}nativeCustody=undefined;
   journal?.close();
   if(custodyParent)rmSync(custodyParent, { recursive: true, force: true });
@@ -220,6 +231,28 @@ describe("runErase — the order of operations", () => {
     expect(activeResult.dbReport.refusals).toEqual([]);
     expect((await db.pool.query("SELECT state,reason,policy_generation::text,live_member_id FROM budget_accounts WHERE id=$1",[activeMember])).rows[0])
       .toEqual({state:'retired',reason:'member_erased',policy_generation:'5',live_member_id:null});
+  },240_000);
+
+  it("refuses while a spending-key replacement is under way, before any file, row or key record changes",async()=>{
+    const member="a2222222-2222-4222-8222-222222222222";
+    nativeCustody=createNativeTestCustody(join(custodyParent,'native'));
+    await addUnboundNativeCredential(nativeCustody,member,'a1111111-1111-4111-8111-111111111111');
+    hold.underWay=true;
+    const before=readFileSync(join(vaultRoot,'people/vera.md')),head=git('rev-parse','HEAD');
+    const store=()=>readFileSync(join(custodyParent,'native','snapshot.json'),'utf8'),storeBefore=store();
+    const journalBefore=readFileSync(join(custodyRoot,'journal.jsonl'),'utf8');
+    const result=await runErase({db:db.pool,person:FIXTURE_OWNER,vaults:[vaultRoot],apply:true,journal,nativeCustody});
+    expect(result.dbReport.refusals).toEqual([REPLACEMENT_UNDER_WAY]);
+    expect(result.transactionOutcome).toBe('not-started');expect(result.vaults).toEqual([]);
+    expect(hold.inventories).toHaveLength(1);expect(hold.inventories[0]).toMatchObject({operations:[expect.objectContaining({kind:'operation'})]});
+    expect(readFileSync(join(vaultRoot,'people/vera.md')).equals(before)).toBe(true);expect(git('rev-parse','HEAD')).toBe(head);
+    expect((await db.pool.query("SELECT status FROM users WHERE id=$1",[FIXTURE_OWNER])).rows[0]).toEqual({status:'active'});
+    expect(store()).toBe(storeBefore);expect(readFileSync(join(custodyRoot,'journal.jsonl'),'utf8')).toBe(journalBefore);
+    expect(journal.isFrozen).toBe(false);
+    // With no replacement under way, the same erase goes ahead.
+    hold.underWay=false;
+    const after=await runErase({db:db.pool,person:FIXTURE_OWNER,vaults:[vaultRoot],apply:true,journal,nativeCustody});
+    expect(after.dbReport.refusals).toEqual([]);expect(after.transactionOutcome).toBe('commit-acknowledged');
   },240_000);
 
   it("refuses more than 128 active target bindings before file or Git changes",async()=>{

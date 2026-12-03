@@ -22,6 +22,7 @@ import { deployedToolsFor } from "@lares/agent-kit/persona";
 import { toolSourcesFor } from "@lares/agent-kit/definition-validate";
 import { registerDefinitionActions } from "../lib/definitions.js";
 import { AgentSpendingKeyRetirer } from "../lib/budget-agent-retirement.js";
+import { BudgetKeyReplacement, POLICY_CHANGED, assertPinnedPolicy, pinnedPolicyRefusal, registerBudgetKeyReplacementActions } from "../lib/budget-key-replacement.js";
 import { GitBackup } from "../lib/git-backup.js";
 import { readSetting } from "../lib/settings.js";
 import { ownedDocker } from "../lib/docker.js";
@@ -50,6 +51,17 @@ import {BudgetNativeProvisioner} from '../lib/budget-native-provisioning.js';
 import {BudgetNativeActivator} from '../lib/budget-native-activation.js';
 import {createNativeCredentialClient,readBudgetNativePolicyDocument,selectBudgetNativeReviewedPolicy,registerBudgetNativeHostActions} from '../lib/budget-native-host.js';
 import {createKeeperNativeRuntimeReader} from '../lib/native-runtime-reader.js';
+
+/** The pinned-policy check a key step runs with the key store's gate held: the file is read again there, as it can change while
+ *  the step waits for the gate. A file that cannot be read counts as changed. */
+function pinnedPolicyCheck(file:string,expected:string|undefined,outcome:string):(()=>string|undefined)|undefined {
+    if(expected===undefined)return undefined;
+    return ()=>{
+        try{return pinnedPolicyRefusal(readBudgetNativePolicyDocument(file),expected,outcome);}
+        catch{return `${POLICY_CHANGED}, so ${outcome}.`;}
+    };
+}
+
 async function main(): Promise<void> {
     if (process.argv[2] !== "serve")
         throw new Error("usage: keeper serve");
@@ -171,15 +183,29 @@ async function main(): Promise<void> {
         },successDetail:result=>`closed unreconciled accounts provisioned for ${result.members} members`});
         registerBudgetNativeHostActions({provision:async input=>{
             if(!financialPool||!financialJournal?.prepared||!nativeCustody||!config.budgetNative?.reviewedPolicyFile)throw new Error('Native budget provisioning is unavailable');
-            const document=readBudgetNativePolicyDocument(config.budgetNative.reviewedPolicyFile);
+            const policyFile=config.budgetNative.reviewedPolicyFile,document=readBudgetNativePolicyDocument(policyFile);
+            assertPinnedPolicy(document,input.expectedPolicyDigest);
             const policy=selectBudgetNativeReviewedPolicy(document,input.purposeAlias);
             const native=createNativeCredentialClient(config.lifecycle?.runtime.gatewayUrl,config.lifecycle?.runtime.gatewayMasterKeyFile);
-            return new BudgetNativeProvisioner(financialPool,financialJournal,nativeCustody,native,{origin:native.gatewayOrigin,hash:document.endpointHash},policy,{designatedOwnerId:config.designatedOwnerId}).provision(input);
-        },activate:async input=>{
+            return new BudgetNativeProvisioner(financialPool,financialJournal,nativeCustody,native,{origin:native.gatewayOrigin,hash:document.endpointHash},policy,
+                {designatedOwnerId:config.designatedOwnerId,policyCheck:pinnedPolicyCheck(policyFile,input.expectedPolicyDigest,'no key was made')}).provision(input);
+        },activate:async ({expectedPolicyDigest,...input})=>{
             if(!financialPool||!financialJournal?.prepared||!nativeCustody)throw new Error('Native budget activation is unavailable');
+            let policyCheck:(()=>string|undefined)|undefined;
+            if(expectedPolicyDigest!==undefined){
+                if(!config.budgetNative?.reviewedPolicyFile)throw new Error('Native budget activation is unavailable');
+                assertPinnedPolicy(readBudgetNativePolicyDocument(config.budgetNative.reviewedPolicyFile),expectedPolicyDigest,'no key was switched on');
+                policyCheck=pinnedPolicyCheck(config.budgetNative.reviewedPolicyFile,expectedPolicyDigest,'no key was switched on');
+            }
             const native=createNativeCredentialClient(config.lifecycle?.runtime.gatewayUrl,config.lifecycle?.runtime.gatewayMasterKeyFile);
-            return new BudgetNativeActivator(financialPool,financialJournal,nativeCustody,native,{designatedOwnerId:config.designatedOwnerId}).activate(input);
+            return new BudgetNativeActivator(financialPool,financialJournal,nativeCustody,native,{designatedOwnerId:config.designatedOwnerId,policyCheck}).activate(input);
         }});
+        // Moving every key onto a new model set after the reviewed policy changed (lares budget replace-keys).
+        if(financialPool&&nativeCustody&&config.budgetNative?.reviewedPolicyFile){
+            const policyFile=config.budgetNative.reviewedPolicyFile;
+            registerBudgetKeyReplacementActions(new BudgetKeyReplacement(financialPool,nativeCustody,()=>readBudgetNativePolicyDocument(policyFile),
+                ()=>financialJournal?.prepared?new AgentSpendingKeyRetirer(financialPool!,financialJournal,nativeCustody!,{gatewayUrl:config.lifecycle?.runtime.gatewayUrl,masterKeyFile:config.lifecycle?.runtime.gatewayMasterKeyFile}):undefined));
+        }
         if(financialPool)registerMemberRemovalAction({pool:financialPool,journal:financialJournal,designatedOwnerId:config.designatedOwnerId,nativeCustody});
         registerDefinitionActions({
             namespaceGuard, administrator: config.credentials?.administrator, designatedOwnerId: config.designatedOwnerId,

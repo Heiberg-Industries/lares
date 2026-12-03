@@ -472,6 +472,16 @@ class BudgetCommandTests(unittest.TestCase):
         self.assertEqual(requests["budget.activate-native"], {"bindingId": "b1", "credentialGeneration": "0"})
         self.assertEqual(requests["definition.reconcile"], {"name": "my-agent", "hash": "d" * 64})
 
+    def test_a_new_agent_of_a_person_whose_only_agent_was_deleted_joins_their_open_account_and_is_switched_on(self) -> None:
+        self.mark_setup_done()
+        bound = status(account={"state": "open"}, binding={"id": "b3", "credentialGeneration": "0"},
+                       bindings=[{"id": "b3", "credentialGeneration": "0", "alias": "lares-brain", "active": False}])
+        self.start_flow(status(account={"state": "open"}), bound)
+        code, output = self.run_command("agent-start", "my-agent")
+        self.assertEqual(code, 0, output)
+        self.assertEqual(self.keeper.actions(), ["budget.agent-start-status", "budget.provision-accounts", "budget.provision-native",
+                         "budget.agent-start-status", "budget.activate-native", "definition.list", "definition.get", "definition.reconcile"])
+
     def test_a_person_with_an_open_account_gets_a_key_for_a_further_agent(self) -> None:
         self.mark_setup_done()
         bound = status(account={"state": "open"}, binding={"id": "b2", "credentialGeneration": "0"},
@@ -941,6 +951,450 @@ class BudgetCommandTests(unittest.TestCase):
             code, output = self.run_command("agent-refresh")
         self.assertNotEqual(code, 0, output)
         self.assertIn("first: the keeper could not confirm the restart in time. Check it with: sudo lares agent start first", output)
+
+    # budget replace-keys
+
+    NEW_HASH = "c" * 64
+
+    def replacement(self, **overrides: object) -> dict:
+        value = {"capabilityHash": self.NEW_HASH, "policyDigest": "d" * 64, "team": "old", "refusal": None, "toSwitchOff": [], "callsUnderWay": 0,
+                 "cleanupPending": 0, "unsettled": 0, "toIssue": [], "toActivate": []}
+        value.update(overrides)
+        return value
+
+    def replacement_sequence(self, *answers: dict) -> None:
+        """Each status request gets the next answer; the last one repeats."""
+        queue = list(answers)
+        self.keeper.answers["budget.replacement-status"] = lambda request: ok(queue.pop(0) if len(queue) > 1 else queue[0])
+
+    def owner_identity(self, *aliases: str) -> dict:
+        return {"agent": "chief", "incarnation": INCARNATION, "memberId": OWNER, "aliases": list(aliases or ["lares-brain"])}
+
+    def test_replace_keys_switches_off_moves_the_team_makes_the_keys_again_and_starts_the_running_agent(self) -> None:
+        self.mark_setup_done()
+        identity = self.owner_identity("lares-brain", "lares-utility")
+        self.replacement_sequence(self.replacement(toSwitchOff=[identity]), self.replacement(cleanupPending=1), self.replacement(),
+                                  self.replacement(team="current", toIssue=[identity]), self.replacement(team="current"))
+        self.keeper.answers["definition.get"] = ok({"runtime": {"running": True}})
+        self.keeper.answers["budget.agent-start-status"] = ok(status(agent={"model": "lares-brain", "incarnation": INCARNATION}))
+        self.keeper.answers["budget.cleanup-native"] = ok({"status": "complete", "remaining": 0})
+        self.keeper.answers["definition.list"] = ok([{"name": "chief", "hash": "h" * 64, "status": "valid"}])
+        self.keeper.answers["definition.reconcile"] = ok({"running": True, "healthy": True})
+        code, output = self.run_command("replace-keys", "--yes")
+        self.assertEqual(code, 0, output)
+        self.assertEqual(self.keeper.actions(), [
+            "budget.replacement-status", "definition.get", "budget.retire-replaced-keys",
+            "budget.replacement-status", "budget.cleanup-native", "budget.replacement-status",
+            "budget.move-team", "budget.replacement-status",
+            "budget.agent-start-status", "budget.provision-native", "budget.activate-native", "budget.provision-native", "budget.activate-native",
+            "budget.replacement-status", "definition.list", "budget.agent-start-status", "budget.replacement-status", "definition.reconcile",
+            "budget.replacement-status"])
+        provisions = [request["input"] for request in self.keeper.requests if request["action"] == "budget.provision-native"]
+        # The agent's own model name first, then the owner's other one; each a new key, never an old binding id.
+        self.assertEqual([entry["purposeAlias"] for entry in provisions], ["lares-brain", "lares-utility"])
+        self.assertEqual(len({entry["bindingId"] for entry in provisions}), 2)
+        saved = json.loads((self.prefix / "etc/lares/budget-setup.json").read_text())
+        self.assertNotIn("replacement", saved)
+        self.assertIn("Limits and what was spent this month are unchanged.", output)
+        self.assertEqual(self.docker_calls(), [])
+
+    def test_replace_keys_changes_nothing_when_the_change_also_moves_a_limit_or_an_unchanged_jobs_price(self) -> None:
+        self.mark_setup_done()
+        before = (self.prefix / "etc/lares/budget-setup.json").read_text()
+        self.replacement_sequence(self.replacement(toSwitchOff=[self.owner_identity()],
+                                                   refusal="The reviewed policy changes the per-person limit. Only the models and their prices may change."))
+        code, output = self.run_command("replace-keys", "--yes")
+        self.assertEqual(code, budget.EX_REFUSED, output)
+        self.assertIn("per-person limit", output)
+        self.assertIn("Nothing was changed.", output)
+        self.assertEqual(self.keeper.actions(), ["budget.replacement-status"])
+        self.assertEqual((self.prefix / "etc/lares/budget-setup.json").read_text(), before)
+
+    def test_replace_keys_after_an_interrupted_key_carries_the_same_binding_id_and_restarts_the_same_agents(self) -> None:
+        self.mark_setup_done()
+        identity = self.owner_identity()
+        self.replacement_sequence(self.replacement(toSwitchOff=[identity]), self.replacement(), self.replacement(team="current", toIssue=[identity]))
+        self.keeper.answers["definition.get"] = ok({"runtime": {"running": True}})
+        self.keeper.answers["budget.agent-start-status"] = ok(status(agent={"model": "lares-brain", "incarnation": INCARNATION}))
+        self.keeper.answers["budget.provision-native"] = {"ok": False, "error": "lost"}
+        code, output = self.run_command("replace-keys", "--yes")
+        self.assertEqual(code, budget.EX_REFUSED, output)
+        first = [request["input"]["bindingId"] for request in self.keeper.requests if request["action"] == "budget.provision-native"]
+        saved = json.loads((self.prefix / "etc/lares/budget-setup.json").read_text())
+        self.assertEqual(saved["replacement"]["restart"], [{"name": "chief", "incarnation": INCARNATION}])
+        # The second run finds the old keys already off and the team moved, and carries on with the same key.
+        self.keeper.requests.clear()
+        self.keeper.answers["budget.provision-native"] = ok({"state": "bound-closed"})
+        self.keeper.answers["definition.get"] = ok({"runtime": {"running": False}})
+        self.keeper.answers["definition.list"] = ok([{"name": "chief", "hash": "h" * 64, "status": "valid"}])
+        self.keeper.answers["definition.reconcile"] = ok({"running": True, "healthy": True})
+        self.replacement_sequence(self.replacement(team="current", toIssue=[identity]), self.replacement(team="current", toIssue=[identity]),
+                                  self.replacement(team="current"))
+        code, output = self.run_command("replace-keys", "--yes")
+        self.assertEqual(code, 0, output)
+        second = [request["input"]["bindingId"] for request in self.keeper.requests if request["action"] == "budget.provision-native"]
+        self.assertEqual(second, first)
+        self.assertNotIn("budget.retire-replaced-keys", self.keeper.actions())
+        self.assertNotIn("budget.move-team", self.keeper.actions())
+        # The agent that ran before the change is started again, even though this run found it stopped.
+        self.assertIn("definition.reconcile", self.keeper.actions())
+
+    def test_replace_keys_makes_no_key_when_the_policy_was_edited_after_the_team_moved(self) -> None:
+        self.mark_setup_done()
+        identity = self.owner_identity()
+        edited = "The reviewed policy changes the prices of lares-brain, whose model did not change. Only a job whose model changed may get new prices."
+        self.replacement_sequence(self.replacement(toSwitchOff=[identity]), self.replacement(), self.replacement(team="current", toIssue=[identity], refusal=edited))
+        self.keeper.answers["definition.get"] = ok({"runtime": {"running": False}})
+        code, output = self.run_command("replace-keys", "--yes")
+        self.assertEqual(code, budget.EX_REFUSED, output)
+        self.assertIn("No key was made", output)
+        self.assertNotIn("budget.provision-native", self.keeper.actions())
+
+    def test_replace_keys_crosses_off_each_agent_it_started_so_a_rerun_never_restarts_it_again(self) -> None:
+        self.mark_setup_done()
+        state_file = self.prefix / "etc/lares/budget-setup.json"
+        state = json.loads(state_file.read_text())
+        state["replacement"] = {"capabilityHash": self.NEW_HASH, "restart": ["first", "second"], "bindings": {}}
+        state_file.write_text(json.dumps(state))
+        self.replacement_sequence(self.replacement(team="current"))
+        self.keeper.answers["definition.list"] = ok([{"name": "first", "hash": "h" * 64}, {"name": "second", "hash": "i" * 64}])
+        self.keeper.answers["definition.reconcile"] = ok({"running": True, "healthy": True})
+        # The run is cut off (Ctrl-C) while the second agent starts, after the first is running again.
+        real = budget.Installation.host_action
+        def cut_off(installation: object, action: str, payload: dict, *rest: object) -> object:
+            if action == "definition.reconcile" and payload["name"] == "second":
+                raise KeyboardInterrupt
+            return real(installation, action, payload, *rest)
+        with mock.patch.object(budget.Installation, "host_action", cut_off):
+            code, output = self.run_command("replace-keys", "--yes")
+        self.assertEqual(code, budget.EX_REFUSED, output)
+        self.assertEqual(json.loads(state_file.read_text())["replacement"]["restart"], ["second"])
+        # The next run starts only the one that did not come back.
+        self.keeper.requests.clear()
+        self.keeper.answers["definition.reconcile"] = ok({"running": True, "healthy": True})
+        code, output = self.run_command("replace-keys", "--yes")
+        self.assertEqual(code, 0, output)
+        self.assertEqual([request["input"]["name"] for request in self.keeper.requests if request["action"] == "definition.reconcile"], ["second"])
+        self.assertNotIn("replacement", json.loads(state_file.read_text()))
+
+    def test_replace_keys_does_not_restart_again_an_agent_whose_restart_finished_before_the_run_was_cut_off(self) -> None:
+        self.mark_setup_done()
+        state_file = self.prefix / "etc/lares/budget-setup.json"
+        state = json.loads(state_file.read_text())
+        state["replacement"] = {"capabilityHash": self.NEW_HASH, "restart": ["first"], "bindings": {}}
+        state_file.write_text(json.dumps(state))
+        self.replacement_sequence(self.replacement(team="current"))
+        self.keeper.answers["definition.list"] = ok([{"name": "first", "hash": "h" * 64}])
+        self.keeper.answers["definition.reconcile"] = ok({"running": True, "healthy": True})
+        # The restart finishes, then the run is cut off before the agent is crossed off the saved list.
+        real = budget.Installation.host_action
+        def cut_off(installation: object, action: str, payload: dict, *rest: object) -> object:
+            answer = real(installation, action, payload, *rest)
+            if action == "definition.reconcile":
+                raise KeyboardInterrupt
+            return answer
+        with mock.patch.object(budget.Installation, "host_action", cut_off):
+            code, output = self.run_command("replace-keys", "--yes")
+        self.assertEqual(code, budget.EX_REFUSED, output)
+        self.assertEqual(json.loads(state_file.read_text())["replacement"]["restart"], ["first"])
+        # The next run reads the agent's state first: it runs and is healthy, so it is not restarted a second time.
+        self.keeper.requests.clear()
+        self.keeper.answers["definition.get"] = ok({"runtime": {"running": True, "healthy": True, "pending": False, "reason": None}})
+        code, output = self.run_command("replace-keys", "--yes")
+        self.assertEqual(code, 0, output)
+        self.assertIn("first is already running again.", output)
+        self.assertNotIn("definition.reconcile", self.keeper.actions())
+        self.assertNotIn("replacement", json.loads(state_file.read_text()))
+
+    def test_a_second_change_keeps_the_note_of_a_restart_already_sent(self) -> None:
+        self.mark_setup_done()
+        state_file = self.prefix / "etc/lares/budget-setup.json"
+        state = json.loads(state_file.read_text())
+        # An earlier change sent the restart of chief, then stopped before crossing it off; the policy then moved on to another set.
+        state["replacement"] = {"capabilityHash": "b" * 64, "policyDigest": "f" * 64, "restart": ["chief"], "restarting": "chief", "bindings": {}}
+        state_file.write_text(json.dumps(state))
+        self.replacement_sequence(self.replacement(team="current"))
+        self.keeper.answers["definition.list"] = ok([{"name": "chief", "hash": "h" * 64}])
+        self.keeper.answers["definition.get"] = ok({"runtime": {"running": True, "healthy": True, "pending": False, "reason": None}})
+        self.keeper.answers["definition.reconcile"] = ok({"running": True, "healthy": True})
+        code, output = self.run_command("replace-keys", "--yes")
+        self.assertEqual(code, 0, output)
+        self.assertIn("chief is already running again.", output)
+        self.assertNotIn("definition.reconcile", self.keeper.actions())
+
+    def test_restarting_an_earlier_agent_does_not_hide_a_later_agent_whose_restart_already_finished(self) -> None:
+        self.mark_setup_done()
+        state_file = self.prefix / "etc/lares/budget-setup.json"
+        state = json.loads(state_file.read_text())
+        # An earlier run could not start first, then sent the restart of second and was cut off before crossing it off.
+        state["replacement"] = {"capabilityHash": self.NEW_HASH, "restart": ["first", "second"], "restarting": ["second"], "bindings": {}}
+        state_file.write_text(json.dumps(state))
+        self.replacement_sequence(self.replacement(team="current"))
+        self.keeper.answers["definition.list"] = ok([{"name": "first", "hash": "h" * 64}, {"name": "second", "hash": "i" * 64}])
+        self.keeper.answers["definition.get"] = ok({"runtime": {"running": True, "healthy": True, "pending": False, "reason": None}})
+        self.keeper.answers["definition.reconcile"] = ok({"running": True, "healthy": True})
+        # first is restarted now; second's note is kept while first's is written, so second is not restarted a second time.
+        real = budget.Installation.save_state
+        notes: list[object] = []
+        def watch(installation: object, saved: dict) -> object:
+            notes.append(json.loads(json.dumps((saved.get("replacement") or {}).get("restarting"))))
+            return real(installation, saved)
+        with mock.patch.object(budget.Installation, "save_state", watch):
+            code, output = self.run_command("replace-keys", "--yes")
+        self.assertEqual(code, 0, output)
+        self.assertEqual([request["input"]["name"] for request in self.keeper.requests if request["action"] == "definition.reconcile"], ["first"])
+        self.assertIn("second is already running again.", output)
+        self.assertIn(["second", "first"], notes)
+        self.assertNotIn("replacement", json.loads(state_file.read_text()))
+
+    def test_replace_keys_sends_the_restart_again_when_the_agent_is_not_running_after_a_cut_off_run(self) -> None:
+        self.mark_setup_done()
+        state_file = self.prefix / "etc/lares/budget-setup.json"
+        state = json.loads(state_file.read_text())
+        state["replacement"] = {"capabilityHash": self.NEW_HASH, "restart": ["first"], "restarting": "first", "bindings": {}}
+        state_file.write_text(json.dumps(state))
+        self.replacement_sequence(self.replacement(team="current"))
+        self.keeper.answers["definition.list"] = ok([{"name": "first", "hash": "h" * 64}])
+        self.keeper.answers["definition.get"] = ok({"runtime": {"running": False, "healthy": None, "pending": False, "reason": None}})
+        self.keeper.answers["definition.reconcile"] = ok({"running": True, "healthy": True})
+        code, output = self.run_command("replace-keys", "--yes")
+        self.assertEqual(code, 0, output)
+        self.assertEqual([request["input"]["name"] for request in self.keeper.requests if request["action"] == "definition.reconcile"], ["first"])
+        self.assertNotIn("replacement", json.loads(state_file.read_text()))
+
+    def test_replace_keys_starts_no_agent_when_the_policy_changed_after_the_last_key(self) -> None:
+        self.mark_setup_done()
+        identity = self.owner_identity()
+        drift = "The reviewed policy changed after some keys were made under it. Put it back as it was when those keys were made."
+        self.replacement_sequence(self.replacement(toSwitchOff=[identity]), self.replacement(), self.replacement(team="current", toIssue=[identity]),
+                                  self.replacement(team="current", refusal=drift))
+        self.keeper.answers["definition.get"] = ok({"runtime": {"running": True}})
+        self.keeper.answers["budget.agent-start-status"] = ok(status(agent={"model": "lares-brain", "incarnation": INCARNATION}))
+        code, output = self.run_command("replace-keys", "--yes")
+        self.assertEqual(code, budget.EX_REFUSED, output)
+        self.assertIn("No agent was started again", output)
+        self.assertNotIn("definition.reconcile", self.keeper.actions())
+        self.assertIn("replacement", json.loads((self.prefix / "etc/lares/budget-setup.json").read_text()))
+
+    def test_replace_keys_restarts_no_agent_when_the_policy_changed_after_the_last_check(self) -> None:
+        self.mark_setup_done()
+        state_file = self.prefix / "etc/lares/budget-setup.json"
+        state = json.loads(state_file.read_text())
+        state["replacement"] = {"capabilityHash": self.NEW_HASH, "policyDigest": "d" * 64, "restart": ["first"], "bindings": {}}
+        state_file.write_text(json.dumps(state))
+        # Every key is made under the confirmed policy; the file is edited just before the agent is restarted.
+        # Status reads: the start, the cleanup check, after the last key, then right before the restart.
+        self.replacement_sequence(self.replacement(team="current"), self.replacement(team="current"), self.replacement(team="current"),
+                                  self.replacement(team="current", policyDigest="e" * 64))
+        self.keeper.answers["definition.list"] = ok([{"name": "first", "hash": "h" * 64}])
+        self.keeper.answers["definition.reconcile"] = ok({"running": True, "healthy": True})
+        code, output = self.run_command("replace-keys", "--yes")
+        self.assertEqual(code, budget.EX_REFUSED, output)
+        self.assertIn("The reviewed spending policy changed after you confirmed this change", output)
+        self.assertNotIn("definition.reconcile", self.keeper.actions())
+        self.assertEqual(json.loads(state_file.read_text())["replacement"]["restart"], ["first"])
+
+    def test_replace_keys_is_not_called_finished_when_the_policy_changed_during_the_last_restart(self) -> None:
+        self.mark_setup_done()
+        state_file = self.prefix / "etc/lares/budget-setup.json"
+        state = json.loads(state_file.read_text())
+        state["replacement"] = {"capabilityHash": self.NEW_HASH, "policyDigest": "d" * 64, "restart": ["first"], "bindings": {}}
+        state_file.write_text(json.dumps(state))
+        # Status reads: the start, the cleanup check, after the last key, right before the restart, then once it is done.
+        self.replacement_sequence(self.replacement(team="current"), self.replacement(team="current"), self.replacement(team="current"),
+                                  self.replacement(team="current"), self.replacement(team="current", policyDigest="e" * 64))
+        self.keeper.answers["definition.list"] = ok([{"name": "first", "hash": "h" * 64}])
+        self.keeper.answers["definition.reconcile"] = ok({"running": True, "healthy": True})
+        code, output = self.run_command("replace-keys", "--yes")
+        self.assertEqual(code, budget.EX_REFUSED, output)
+        self.assertIn("The reviewed spending policy changed after you confirmed this change", output)
+        self.assertIn("definition.reconcile", self.keeper.actions())
+        self.assertNotIn("Every spending key is on the new model set", output)
+        self.assertIn("replacement", json.loads(state_file.read_text()))
+
+    def test_replace_keys_saves_nothing_until_the_owner_says_yes(self) -> None:
+        self.mark_setup_done()
+        before = (self.prefix / "etc/lares/budget-setup.json").read_text()
+        self.replacement_sequence(self.replacement(toSwitchOff=[self.owner_identity()]))
+        self.keeper.answers["definition.get"] = ok({"runtime": {"running": True}})
+        with mock.patch("builtins.input", side_effect=EOFError):
+            code, output = self.run_command("replace-keys")
+        self.assertEqual(code, budget.EX_REFUSED, output)
+        self.assertEqual((self.prefix / "etc/lares/budget-setup.json").read_text(), before)
+        self.assertNotIn("budget.retire-replaced-keys", self.keeper.actions())
+        # The next run asks again instead of carrying on.
+        with mock.patch("builtins.input", return_value="n") as asked:
+            code, output = self.run_command("replace-keys")
+        asked.assert_called_once_with("Move their keys now? [y/N] ")
+        self.assertIn("Nothing was changed.", output)
+        self.assertNotIn("budget.retire-replaced-keys", self.keeper.actions())
+
+    def test_replace_keys_never_calls_it_done_while_the_team_is_still_on_an_older_model_set(self) -> None:
+        self.mark_setup_done()
+        identity = self.owner_identity()
+        self.replacement_sequence(self.replacement(toSwitchOff=[identity]), self.replacement(), self.replacement(team="current", toIssue=[identity]),
+                                  self.replacement(team="old"))
+        self.keeper.answers["definition.get"] = ok({"runtime": {"running": True}})
+        self.keeper.answers["budget.agent-start-status"] = ok(status(agent={"model": "lares-brain", "incarnation": INCARNATION}))
+        code, output = self.run_command("replace-keys", "--yes")
+        self.assertEqual(code, budget.EX_REFUSED, output)
+        self.assertNotIn("definition.reconcile", self.keeper.actions())
+        self.assertIn("replacement", json.loads((self.prefix / "etc/lares/budget-setup.json").read_text()))
+
+    def test_replace_keys_makes_keys_only_under_the_policy_the_owner_confirmed(self) -> None:
+        self.mark_setup_done()
+        identity = self.owner_identity()
+        self.replacement_sequence(self.replacement(toSwitchOff=[identity]), self.replacement(), self.replacement(team="current", toIssue=[identity]),
+                                  self.replacement(team="current"))
+        self.keeper.answers["definition.get"] = ok({"runtime": {"running": False}})
+        self.keeper.answers["budget.agent-start-status"] = ok(status(agent={"model": "lares-brain", "incarnation": INCARNATION}))
+        code, output = self.run_command("replace-keys", "--yes")
+        self.assertEqual(code, 0, output)
+        for action in ("budget.retire-replaced-keys", "budget.move-team", "budget.provision-native", "budget.activate-native"):
+            sent = next(request["input"] for request in self.keeper.requests if request["action"] == action)
+            self.assertEqual(sent["expectedPolicyDigest"], "d" * 64, action)
+
+    def test_replace_keys_switches_on_a_key_made_earlier_only_under_the_policy_the_owner_confirmed(self) -> None:
+        self.mark_setup_done()
+        made = {"bindingId": "b9", "credentialGeneration": "0", "agent": "chief", "alias": "lares-brain"}
+        self.replacement_sequence(self.replacement(team="current", toActivate=[made]), self.replacement(team="current", toActivate=[made]),
+                                  self.replacement(team="current"))
+        self.keeper.answers["definition.get"] = ok({"runtime": {"running": False}})
+        code, output = self.run_command("replace-keys", "--yes")
+        self.assertEqual(code, 0, output)
+        sent = next(request["input"] for request in self.keeper.requests if request["action"] == "budget.activate-native")
+        self.assertEqual(sent, {"bindingId": "b9", "credentialGeneration": "0", "expectedPolicyDigest": "d" * 64})
+
+    def test_replace_keys_stops_when_the_policy_changed_since_the_owner_confirmed(self) -> None:
+        self.mark_setup_done()
+        identity = self.owner_identity()
+        edited = self.replacement(team="current", toIssue=[identity])
+        edited["policyDigest"] = "e" * 64
+        self.replacement_sequence(self.replacement(toSwitchOff=[identity]), self.replacement(), edited)
+        self.keeper.answers["definition.get"] = ok({"runtime": {"running": True}})
+        code, output = self.run_command("replace-keys", "--yes")
+        self.assertEqual(code, budget.EX_REFUSED, output)
+        self.assertIn("changed after you confirmed", output)
+        self.assertNotIn("budget.provision-native", self.keeper.actions())
+        self.assertEqual(json.loads((self.prefix / "etc/lares/budget-setup.json").read_text())["replacement"]["policyDigest"], "d" * 64)
+
+    def test_a_second_change_mid_run_keeps_the_agents_saved_to_start_again(self) -> None:
+        self.mark_setup_done()
+        state_file = self.prefix / "etc/lares/budget-setup.json"
+        state = json.loads(state_file.read_text())
+        state["replacement"] = {"capabilityHash": "b" * 64, "policyDigest": "f" * 64, "restart": ["chief"], "bindings": {}}
+        state_file.write_text(json.dumps(state))
+        # The policy now names yet another model set; no key is left on to switch off.
+        self.replacement_sequence(self.replacement(team="old"))
+        with mock.patch.object(budget, "REPLACE_CLEANUP_TRIES", 1):
+            self.run_command("replace-keys", "--yes")
+        self.assertEqual(json.loads(state_file.read_text())["replacement"]["restart"], ["chief"])
+        self.assertEqual(json.loads(state_file.read_text())["replacement"]["capabilityHash"], self.NEW_HASH)
+
+    def test_replace_keys_goes_on_when_the_last_cleanup_try_deleted_the_last_old_key(self) -> None:
+        self.mark_setup_done()
+        identity = self.owner_identity()
+        # Two old keys left at the gateway and two tries: each try deletes one, so the last try finishes the cleanup.
+        self.replacement_sequence(self.replacement(toSwitchOff=[identity]), self.replacement(cleanupPending=2),
+                                  self.replacement(cleanupPending=1), self.replacement(), self.replacement(team="current"))
+        self.keeper.answers["budget.cleanup-native"] = ok({"status": "pending", "remaining": 1})
+        self.keeper.answers["definition.get"] = ok({"runtime": {"running": False}})
+        with mock.patch.object(budget, "REPLACE_CLEANUP_TRIES", 2):
+            code, output = self.run_command("replace-keys", "--yes")
+        self.assertEqual(code, 0, output)
+        self.assertNotIn("has not confirmed every old key", output)
+        self.assertEqual(self.keeper.actions().count("budget.cleanup-native"), 2)
+        self.assertIn("budget.move-team", self.keeper.actions())
+
+    def test_agent_start_waits_while_a_change_of_the_models_is_unfinished(self) -> None:
+        self.mark_setup_done()
+        state_file = self.prefix / "etc/lares/budget-setup.json"
+        state = json.loads(state_file.read_text())
+        state["replacement"] = {"capabilityHash": self.NEW_HASH, "restart": [], "bindings": {}}
+        state_file.write_text(json.dumps(state))
+        code, output = self.run_command("agent-start", "my-agent")
+        self.assertEqual(code, budget.EX_REFUSED, output)
+        self.assertIn("replace-keys first", output)
+        self.assertEqual(self.keeper.actions(), [])
+
+    def test_replace_keys_switches_nothing_off_when_the_key_store_has_no_room(self) -> None:
+        self.mark_setup_done()
+        full = "The spending-key store has no room for 1 new key (it holds 128 of 128 records). Nothing was changed."
+        self.replacement_sequence(self.replacement(toSwitchOff=[self.owner_identity()], capacityRefusal=full))
+        self.keeper.answers["definition.get"] = ok({"runtime": {"running": True}})
+        code, output = self.run_command("replace-keys", "--yes")
+        self.assertEqual(code, budget.EX_REFUSED, output)
+        self.assertIn("no room", output)
+        self.assertNotIn("budget.retire-replaced-keys", self.keeper.actions())
+
+    def test_replace_keys_does_not_move_the_team_when_the_keys_still_to_make_would_not_fit(self) -> None:
+        self.mark_setup_done()
+        full = "The spending-key store has no room for 1 new key (it holds 128 of 128 records). Nothing was changed."
+        self.replacement_sequence(self.replacement(team="old", capacityRefusal=full))
+        code, output = self.run_command("replace-keys", "--yes")
+        self.assertEqual(code, budget.EX_REFUSED, output)
+        self.assertIn("no room", output)
+        self.assertNotIn("budget.move-team", self.keeper.actions())
+
+    def test_replace_keys_makes_no_key_when_the_store_has_no_room_after_the_team_moved(self) -> None:
+        self.mark_setup_done()
+        identity = self.owner_identity()
+        full = "The spending-key store has no room for 1 new key (it holds 128 of 128 records). Nothing was changed."
+        # A run after an interruption: the team is already on the new model set, and the store filled up meanwhile.
+        self.replacement_sequence(self.replacement(team="current", toIssue=[identity], capacityRefusal=full))
+        code, output = self.run_command("replace-keys", "--yes")
+        self.assertEqual(code, budget.EX_REFUSED, output)
+        self.assertIn("no room for 1 new key", output)
+        self.assertIn("No key was made", output)
+        self.assertNotIn("budget.provision-native", self.keeper.actions())
+        self.assertNotIn("budget.activate-native", self.keeper.actions())
+        self.assertIn("replacement", json.loads((self.prefix / "etc/lares/budget-setup.json").read_text()))
+
+    def test_replace_keys_makes_a_key_already_recorded_with_its_own_id(self) -> None:
+        self.mark_setup_done()
+        recorded = {"bindingId": "33333333-3333-4333-8333-333333333333", "credentialGeneration": "0"}
+        identity = {**self.owner_identity(), "recorded": {"lares-brain": recorded}}
+        self.replacement_sequence(self.replacement(team="current", toIssue=[identity]), self.replacement(team="current", toIssue=[identity]),
+                                  self.replacement(team="current"))
+        self.keeper.answers["budget.agent-start-status"] = ok(status(agent={"model": "lares-brain", "incarnation": INCARNATION}))
+        code, output = self.run_command("replace-keys", "--yes")
+        self.assertEqual(code, 0, output)
+        provision = next(request["input"] for request in self.keeper.requests if request["action"] == "budget.provision-native")
+        self.assertEqual(provision["bindingId"], recorded["bindingId"])
+
+    def test_replace_keys_does_not_start_an_agent_that_was_made_again_under_the_same_name(self) -> None:
+        self.mark_setup_done()
+        state_file = self.prefix / "etc/lares/budget-setup.json"
+        state = json.loads(state_file.read_text())
+        state["replacement"] = {"capabilityHash": self.NEW_HASH, "restart": [{"name": "chief", "incarnation": INCARNATION}], "bindings": {}}
+        state_file.write_text(json.dumps(state))
+        self.replacement_sequence(self.replacement(team="current"))
+        other = "22222222-2222-4222-8222-222222222222"
+        self.keeper.answers["budget.agent-start-status"] = ok(status(agent={"model": "lares-brain", "incarnation": other}))
+        self.keeper.answers["definition.list"] = ok([{"name": "chief", "hash": "h" * 64}])
+        code, output = self.run_command("replace-keys", "--yes")
+        self.assertEqual(code, budget.EX_REFUSED, output)
+        self.assertIn("made again during this change", output)
+        self.assertNotIn("definition.reconcile", self.keeper.actions())
+
+    def test_replace_keys_says_so_and_changes_nothing_when_every_key_is_already_current(self) -> None:
+        self.mark_setup_done()
+        self.replacement_sequence(self.replacement(team="current"))
+        code, output = self.run_command("replace-keys", "--yes")
+        self.assertEqual(code, 0, output)
+        self.assertIn("already on the reviewed model set", output)
+        self.assertEqual(self.keeper.actions(), ["budget.replacement-status"])
+
+    def test_replace_keys_stops_with_the_old_keys_off_when_the_gateway_cannot_confirm_them_deleted(self) -> None:
+        self.mark_setup_done()
+        self.replacement_sequence(self.replacement(toSwitchOff=[self.owner_identity()]), self.replacement(cleanupPending=1))
+        self.keeper.answers["definition.get"] = ok({"runtime": {"running": False}})
+        self.keeper.answers["budget.cleanup-native"] = ok({"status": "blocked", "remaining": None})
+        code, output = self.run_command("replace-keys", "--yes")
+        self.assertEqual(code, budget.EX_REFUSED, output)
+        self.assertIn("cannot spend", output)
+        self.assertNotIn("budget.move-team", self.keeper.actions())
+        self.assertNotIn("budget.provision-native", self.keeper.actions())
 
     def test_agent_start_needs_a_finished_setup_and_a_real_name(self) -> None:
         code, output = self.run_command("agent-start", "my-agent")
