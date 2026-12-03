@@ -82,8 +82,9 @@ export default defineDynamic(async (ctx) => {
     const mailboxPolicy = await currentMailboxPolicy(loaded.definition);
     // The owner changed the send switch since the registry was written: refresh it so the board shows the real tools.
     if (registryNeedsRefresh(mailboxPolicy)) {
-      noteRegisteredPolicy(mailboxPolicy);
-      void registerAgent({ manifest: loaded.definition, dynamicTools: grantedToolNames(CATALOGUE, loaded.definition, { mailboxPolicy }) });
+      // Noted only after a refresh that worked, so a failed one is tried again at the next conversation.
+      void Promise.resolve(registerAgent({ manifest: loaded.definition, dynamicTools: grantedToolNames(CATALOGUE, loaded.definition, { mailboxPolicy }) }))
+        .then(ok => { if (ok !== false) noteRegisteredPolicy(mailboxPolicy); }, () => undefined);
     }
     const names = grantedToolNames(CATALOGUE, loaded.definition, { mailboxPolicy }).filter(name => privateSession
       ? privateToolAllowed("chief-of-staff", name, { callerIsOwner })

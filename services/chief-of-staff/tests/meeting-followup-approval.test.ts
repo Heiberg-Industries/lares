@@ -199,3 +199,16 @@ describe("send tools always ask for a card", () => {
     expect(await cardForEverySend(async () => denied)({})).toBe(denied);
   });
 });
+
+describe("invites always ask for a card", () => {
+  it("turns a pass into a card only when guests are named", async () => {
+    const { cardWhenInviting } = await import("../lib/board.js");
+    const withGuests = { toolInput: { attendees: ["sam@example.com"] } };
+    expect(await cardWhenInviting(async () => "approved")(withGuests)).toBe("user-approval");
+    expect(await cardWhenInviting(async () => "not-applicable")(withGuests)).toBe("user-approval");
+    expect(await cardWhenInviting(async () => "approved")({ toolInput: { attendees: [] } })).toBe("approved");
+    expect(await cardWhenInviting(async () => "approved")({ toolInput: {} })).toBe("approved");
+    const denied = { type: "denied", reason: "no" };
+    expect(await cardWhenInviting(async () => denied)(withGuests)).toBe(denied);
+  });
+});
