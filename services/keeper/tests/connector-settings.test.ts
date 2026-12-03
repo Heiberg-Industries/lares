@@ -228,6 +228,8 @@ describe('startup recovery', () => {
       expect(readFileSync(join(stateDir, aside[0]!), 'utf8')).not.toContain('"old"');
       // A keeper that starts again before the repair still holds it: the mark is on disk, not only in memory.
       const { settings: restarted } = make();
+      // Until startup recovery has read the mark, no change can start and race it.
+      await expect(restarted.save('readability', { address: 'https://r.example.com', key: 'good' }, 'Ada')).rejects.toThrow(/in progress/);
       expect(await restarted.recover()).toBe(true);
       expect(restarted.notWorkingAtStart().map(c => c.id)).toEqual(['readability']);
       expect(restarted.status().find(s => s.id === 'readability')).toMatchObject({ state: 'not-working' });

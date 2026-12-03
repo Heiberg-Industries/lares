@@ -74,9 +74,15 @@ export class ConnectorSettings {
   private locked = false;
   private anyBusy() { return this.locked; }
   private readonly rows = new Map<string, { state: RowState; note?: string }>();
-  /** A journal left by an earlier run means an unfinished change: connector actions are refused from the first
-   * moment the sockets serve, until `recover()` has put it back. */
-  constructor(private readonly deps: ConnectorDeps) { if (existsSync(join(deps.stateDir, 'connector-journal.json'))) this.locked = true; }
+  /** A journal left by an earlier run means an unfinished change, and a not-working mark means a connector startup
+   * recovery must hold again: connector actions are refused from the first moment the sockets serve, until
+   * `recover()` has dealt with them. */
+  constructor(private readonly deps: ConnectorDeps) {
+    if (existsSync(join(deps.stateDir, 'connector-journal.json'))) this.locked = true;
+    else if (CONNECTORS.some(c => existsSync(this.notWorkingPath(c.id)))) this.locked = this.marksPending = true;
+  }
+  /** True while the startup lock above is held only for not-working marks; `recover()` releases exactly that. */
+  private marksPending = false;
   /** Keeps connector actions refused for the rest of this run (startup could not make the settings safe). */
   refuseChanges() { this.locked = true; }
   private get statePath() { return join(this.deps.stateDir, STATE_FILE); }
@@ -236,7 +242,7 @@ export class ConnectorSettings {
   async recover(): Promise<boolean> {
     // A connector an earlier start left "Not working" stays so across restarts, until a save repairs it.
     for (const c of CONNECTORS) if (existsSync(this.notWorkingPath(c.id))) await this.markNotWorkingAtStart(c);
-    if (!existsSync(this.journalPath)) return true;
+    if (!existsSync(this.journalPath)) { if (this.marksPending) { this.marksPending = false; this.locked = false; } return true; }
     let raw: unknown;
     try { raw = JSON.parse(readFileSync(this.journalPath, 'utf8')); }
     catch (error) { this.log(`keeper: the connector change journal cannot be read (${(error as Error).name}); the journal is kept`); return false; }
