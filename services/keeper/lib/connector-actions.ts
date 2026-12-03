@@ -1,9 +1,15 @@
 import { createHash } from 'node:crypto';
 import type { Pool } from 'pg';
 import { z } from 'zod';
-import { KeeperRefusedError, registerAction } from './actions.js';
+import { KeeperRefusedError, registerAction, type ActionContext } from './actions.js';
 import { CONNECTORS } from './connectors.js';
-import { PRIVATE_NOTE, type ConnectorSettings } from './connector-settings.js';
+import { PRIVATE_NOTE, type ConnectorOutcome, type ConnectorSettings } from './connector-settings.js';
+
+const RESULT: Record<ConnectorOutcome, string> = {
+  ok: 'connector change held',
+  'put-back': 'connector change did not work; the previous setting was put back',
+  'not-working': 'connector change did not work and the previous setting could not be put back; the connector is not working',
+};
 
 const sessionToken = z.string().regex(/^[A-Za-z0-9_-]{43}$/);
 const id = z.enum(CONNECTORS.map(c => c.id) as [string, ...string[]]);
@@ -27,6 +33,16 @@ export function registerConnectorActions(options: { pool: Pool; settings: Connec
       throw new KeeperRefusedError('Only the designated owner can change a connection.');
     return row.display_name.slice(0, 200);
   }
+  /** A save or disconnect is accepted at once and applied in the background (ADR-0033 item 17), so the action's
+   * own audit row only says it was accepted. How it ended is written to the owner's action trail when it settles,
+   * naming the accepted attempt: the trail never says a change held when it was put back or left not working. */
+  function recordResult(ctx: ActionContext, action: string, id: string, fields: string) {
+    void settings.settled(id)
+      .then(outcome => outcome && ctx.audit({ action: `${action}.result`, actor: ctx.actor,
+        input: { id, fields, ...(ctx.operationId ? { accepted: ctx.operationId } : {}) },
+        outcome: outcome === 'ok' ? 'ok' : 'failed', detail: RESULT[outcome] }))
+      .catch(() => console.error(`keeper: how the connector ${id} change ended could not be written to the action trail; the keeper log has it`));
+  }
   registerAction({
     name: 'connector.status', input: z.strictObject({ sessionToken }), secretFields: ['sessionToken'],
     run: async ({ sessionToken: token }) => {
@@ -42,16 +58,23 @@ export function registerConnectorActions(options: { pool: Pool; settings: Connec
   });
   registerAction({
     name: 'connector.save', input: z.strictObject({ sessionToken, id, address, key: key.optional() }), secretFields: ['sessionToken', 'key'],
-    run: async input => {
+    run: async (input, ctx) => {
       const who = await requireOwner(input.sessionToken);
-      return settings.save(input.id, { address: input.address, ...(input.key ? { key: input.key } : {}) }, who);
+      const accepted = await settings.save(input.id, { address: input.address, ...(input.key ? { key: input.key } : {}) }, who);
+      // Which fields changed, never a value.
+      recordResult(ctx, 'connector.save', input.id, input.key ? 'address+key' : 'address');
+      return accepted;
     },
-    // Which fields changed, never a value.
-    successDetail: () => 'connector saved from the console',
+    successDetail: () => 'connector change accepted from the console; how it ended follows as connector.save.result',
   });
   registerAction({
     name: 'connector.disconnect', input: z.strictObject({ sessionToken, id }), secretFields: ['sessionToken'],
-    run: async input => { const who = await requireOwner(input.sessionToken); return settings.disconnect(input.id, who); },
-    successDetail: () => 'connector disconnected from the console',
+    run: async (input, ctx) => {
+      const who = await requireOwner(input.sessionToken);
+      const accepted = await settings.disconnect(input.id, who);
+      recordResult(ctx, 'connector.disconnect', input.id, 'disconnect');
+      return accepted;
+    },
+    successDetail: () => 'connector disconnect accepted from the console; how it ended follows as connector.disconnect.result',
   });
 }

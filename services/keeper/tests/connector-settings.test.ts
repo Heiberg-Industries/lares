@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync, existsSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync, existsSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -193,6 +193,56 @@ describe('startup recovery', () => {
     const { settings } = make({ restart: async () => ({ failed: ['chief'] }) });
     expect(await settings.recover()).toBe(false);
     expect(existsSync(join(stateDir, 'connector-journal.json'))).toBe(true);
+    await expect(settings.save('readability', { address: 'https://r.example.com', key: 'good' }, 'Ada')).rejects.toThrow(/in progress/);
+  });
+  it('reports how an accepted change ended', async () => {
+    let n = 0;
+    const { settings } = make({ restart: async () => (++n === 1 ? { failed: ['chief'] } : { failed: [] }) });
+    await settings.save('readability', { address: 'https://r.example.com', key: 'good' }, 'Ada');
+    expect(await settings.settled('readability')).toBe('put-back');
+    await settings.save('readability', { address: 'https://r.example.com', key: 'good' }, 'Ada');
+    expect(await settings.settled('readability')).toBe('ok');
+    const { settings: broken } = make({ restart: async () => ({ failed: ['chief'] }) });
+    await broken.save('readability', { address: 'https://r.example.com', key: 'good' }, 'Ada');
+    expect(await broken.settled('readability')).toBe('not-working');
+  });
+  for (const [what, record] of [
+    ['an unknown phase', { id: 'readability', previousKey: 'old', before: { version: 1, connectors: {} }, phase: 'half-done' }],
+    ['a shape that does not match', { id: 'readability', previousKey: 42, before: 'nope' }],
+  ] as const) {
+    it(`marks only that connector not working for a journal with ${what}, and lets startup go on`, async () => {
+      writeFileSync(keyFile(), 'new\n');
+      writeFileSync(join(stateDir, 'connector-journal.json'), JSON.stringify(record));
+      const { settings, calls } = make();
+      expect(await settings.recover()).toBe(true);
+      // Nothing is put back: the record cannot say what to put back.
+      expect(readFileSync(keyFile(), 'utf8')).toBe('new\n');
+      expect(calls).toEqual([]);
+      expect(settings.status().find(s => s.id === 'readability')).toMatchObject({ state: 'not-working' });
+      expect(settings.notWorkingAtStart().map(c => c.id)).toEqual(['readability']);
+      // The journal is kept aside for inspection, and the connector can be repaired by saving it again.
+      expect(existsSync(join(stateDir, 'connector-journal.json'))).toBe(false);
+      expect(readdirSync(stateDir).some(f => f.startsWith('connector-journal.unrecognised-'))).toBe(true);
+      await settings.save('readability', { address: 'https://r.example.com', key: 'good' }, 'Ada');
+      expect(await settings.settled('readability')).toBe('ok');
+      expect(settings.notWorkingAtStart()).toEqual([]);
+      expect(settings.status().find(s => s.id === 'readability')).toMatchObject({ state: 'connected' });
+    });
+  }
+  it('lets every connector start when the journal names a connector this keeper does not know', async () => {
+    writeFileSync(join(stateDir, 'connector-journal.json'), JSON.stringify({ id: 'no-such-connector', previousKey: null, before: { version: 1, connectors: {} } }));
+    const { settings, calls } = make();
+    expect(await settings.recover()).toBe(true);
+    expect(calls).toEqual([]);
+    expect(settings.notWorkingAtStart()).toEqual([]);
+    expect(settings.status().every(s => s.state !== 'not-working')).toBe(true);
+    expect(existsSync(join(stateDir, 'connector-journal.json'))).toBe(false);
+  });
+  it('keeps the journal and keeps refusing when the journal is not readable at all', async () => {
+    writeFileSync(join(stateDir, 'connector-journal.json'), '{torn');
+    const { settings } = make();
+    expect(await settings.recover()).toBe(false);
+    expect(readFileSync(join(stateDir, 'connector-journal.json'), 'utf8')).toBe('{torn');
     await expect(settings.save('readability', { address: 'https://r.example.com', key: 'good' }, 'Ada')).rejects.toThrow(/in progress/);
   });
   it('can be told to keep refusing changes', async () => {

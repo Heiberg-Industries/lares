@@ -28,6 +28,9 @@ export interface ConnectorStatus {
   note?: string;
 }
 export type CheckAnswer = { result: CheckOutcome | 'invalid'; private?: boolean; message: string };
+/** How a change that was accepted ended: it held, it was put back, or it could not be put back. */
+export type ConnectorOutcome = 'ok' | 'put-back' | 'not-working';
+const journalSchema = z.strictObject({ id: z.string(), previousKey: z.string().nullable(), before: stateSchema, phase: z.enum(['applying', 'committed']).default('applying') });
 
 const CHECK_TEXT: Record<CheckOutcome, string> = {
   ok: 'The check passed.',
@@ -63,7 +66,10 @@ export interface ConnectorDeps {
 }
 
 export class ConnectorSettings {
-  private readonly busy = new Map<string, Promise<void>>();
+  private readonly busy = new Map<string, Promise<ConnectorOutcome>>();
+  /** Connectors whose unfinished-change record this keeper could not recognise at start: "Not working", their
+   * consumers are kept off until a save repairs them, and every other connector starts as normal. */
+  private readonly heldAtStart = new Set<string>();
   /** One save at a time across all connectors: they share the state file, the journal and the egress rebuild. */
   private locked = false;
   private anyBusy() { return this.locked; }
@@ -210,8 +216,11 @@ export class ConnectorSettings {
     this.busy.set(id, done);
     return { state: 'restarting' };
   }
-  /** Resolves when the change running for this connector (if any) has finished. Never rejects. */
-  settled(id: string): Promise<void> { return this.busy.get(id) ?? Promise.resolve(); }
+  /** Resolves when the change running for this connector (if any) has finished, with how it ended (nothing when
+   * no change was running). Never rejects. */
+  settled(id: string): Promise<ConnectorOutcome | undefined> { return this.busy.get(id) ?? Promise.resolve(undefined); }
+  /** The connectors startup recovery left "Not working": the keeper does not start their consumers at boot. */
+  notWorkingAtStart(): ConnectorDeclaration[] { return CONNECTORS.filter(c => this.heldAtStart.has(c.id)); }
 
   private get journalPath() { return join(this.deps.stateDir, 'connector-journal.json'); }
   /** Written before the first change and removed once the change has settled. A keeper that stops in between
@@ -226,8 +235,15 @@ export class ConnectorSettings {
    * false keeps the journal and keeps connector actions refused. */
   async recover(): Promise<boolean> {
     if (!existsSync(this.journalPath)) return true;
+    let raw: unknown;
+    try { raw = JSON.parse(readFileSync(this.journalPath, 'utf8')); }
+    catch (error) { this.log(`keeper: the connector change journal cannot be read (${(error as Error).name}); the journal is kept`); return false; }
+    const parsed = journalSchema.safeParse(raw);
+    // A journal this keeper does not recognise (an unknown phase, an unknown connector, or a shape that does not
+    // match) is "any other state" (ADR-0033): only that connector is affected.
+    if (!parsed.success || !connectorById(parsed.data.id)) return this.setAsideUnrecognised(raw);
     try {
-      const j = z.strictObject({ id: z.string(), previousKey: z.string().nullable(), before: stateSchema, phase: z.enum(['applying', 'committed']).default('applying') }).parse(JSON.parse(readFileSync(this.journalPath, 'utf8')));
+      const j = parsed.data;
       const c = this.connector(j.id);
       if (j.phase === 'committed') {
         // The change had fully applied; only the journal was left. Nothing is put back.
@@ -247,8 +263,26 @@ export class ConnectorSettings {
       return true;
     } catch (error) { this.log(`keeper: a connector change left unfinished could not be put back (${(error as Error).name}); the journal is kept`); return false; }
   }
+  /** Moves an unrecognised journal aside, kept for inspection, and marks the connector it names "Not working".
+   * Nothing is put back: the record cannot say what to put back. Other connectors start as normal, and the owner
+   * repairs this one by saving it again. If the journal cannot be moved aside, startup fails closed as before. */
+  private setAsideUnrecognised(raw: unknown): boolean {
+    const named = raw !== null && typeof raw === 'object' && typeof (raw as { id?: unknown }).id === 'string' ? connectorById((raw as { id: string }).id) : undefined;
+    const aside = join(this.deps.stateDir, `connector-journal.unrecognised-${(this.deps.now?.() ?? new Date()).toISOString().replace(/[:.]/g, '-')}.json`);
+    try { renameSync(this.journalPath, aside); }
+    catch (error) { this.log(`keeper: an unrecognised connector change journal could not be moved aside (${(error as Error).name}); the journal is kept`); return false; }
+    if (named) {
+      this.heldAtStart.add(named.id);
+      this.rows.set(named.id, { state: 'not-working', note: 'An unfinished change left a record this keeper does not recognise, so this service is not working. Save it again to repair it. Other services are not affected.' });
+      this.log(`keeper: connector ${named.id}: an unfinished change left a journal this keeper does not recognise; marked not working, its consumers are not started, journal kept as ${aside}`);
+    } else {
+      this.log(`keeper: an unfinished change left a journal for no connector this keeper knows; nothing put back, journal kept as ${aside}`);
+    }
+    this.locked = false;
+    return true;
+  }
 
-  private async apply(c: ConnectorDeclaration, next: { address: ClassifiedAddress | null; key: string | null; disconnect?: boolean }, actor: string, word: string): Promise<void> {
+  private async apply(c: ConnectorDeclaration, next: { address: ClassifiedAddress | null; key: string | null; disconnect?: boolean }, actor: string, word: string): Promise<ConnectorOutcome> {
     this.rows.set(c.id, { state: 'restarting' });
     const before = this.readState();
     let previousKey: string | null = null;
@@ -269,7 +303,9 @@ export class ConnectorSettings {
       // Durable "fully applied" mark first: a stop before the journal is removed must not roll this back.
       this.writeJournal(c.id, previousKey, before, 'committed');
       this.clearJournal(); await this.deps.holdConsumers?.(c, false);
+      this.heldAtStart.delete(c.id);
       this.log(`keeper: connector ${c.id} ${word} (${fields}) by ${actor}: ok`);
+      return 'ok';
     } catch (cause) {
       try {
         if (next.key !== null || next.disconnect) this.writeKey(c, previousKey);
@@ -280,9 +316,11 @@ export class ConnectorSettings {
         this.clearJournal(); await this.deps.holdConsumers?.(c, false);
         this.rows.set(c.id, { state: 'put-back', note: 'The change did not work, so the previous setting was put back.' });
         this.log(`keeper: connector ${c.id} change (${fields}) by ${actor}: put back (${(cause as Error).name})`);
+        return 'put-back';
       } catch {
         this.rows.set(c.id, { state: 'not-working', note: 'This service is not working and the previous setting could not be put back. Other services are not affected.' });
         this.log(`keeper: connector ${c.id} change (${fields}) by ${actor}: NOT working, put-back failed (${(cause as Error).name})`);
+        return 'not-working';
       }
     }
   }

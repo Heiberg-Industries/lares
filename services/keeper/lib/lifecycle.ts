@@ -727,7 +727,13 @@ export class AgentLifecycle {
             if (!this.docker.inspect) return;
             const rows = (await this.pool.query(`SELECT r.name FROM agent_resources r JOIN agent_definitions d ON d.name=r.name
                 WHERE r.state='ready' AND d.status='valid' ORDER BY r.name`)).rows;
+            // A connector startup recovery left "Not working" keeps its consumers off; every other agent starts.
+            const heldBy = new Map<string, string>();
+            for (const connector of this.connectors?.notWorkingAtStart() ?? [])
+                for (const name of await this.agentsHolding(connector.capability)) if (!heldBy.has(name)) heldBy.set(name, connector.label);
             for (const { name } of rows) {
+                const label = heldBy.get(name);
+                if (label) { console.error(`keeper: agent ${name} was not started at startup because the ${label} connection is not working; save it again in the console, then run: sudo lares agent start ${name}`); continue; }
                 try {
                     // A busy key store is tried again, not held; the namespace is free between tries.
                     let outcome: string;

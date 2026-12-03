@@ -6,6 +6,7 @@ import { Pool } from 'pg';
 import { quiet } from './helpers/quiet-pool.js';
 import { beforeAll,afterAll,beforeEach,it,expect,vi } from 'vitest';
 import { AgentLifecycle, NATIVE_KEY_STORE_BUSY } from '../lib/lifecycle.js';
+import { CONNECTORS } from '../lib/connectors.js';
 import { WorkflowStorage } from '../lib/workflow-storage.js';
 import type { WorkflowDatabaseConnections, WorkflowPrivilegeContract } from '../lib/workflow-storage.js';
 import type { LifecycleConfig } from '../lib/lifecycle-config.js';
@@ -1270,6 +1271,18 @@ it('does not start a retired agent, one never started, or one with changes waiti
   expect(events).toEqual(['start:scribe']);
   expect(error).toHaveBeenCalledTimes(1);
   expect(String(error.mock.calls[0]![0])).toContain('agent ledger was not started at startup because it has changes waiting');
+ }finally{error.mockRestore();}
+});
+it('leaves off the consumers of a connector startup recovery left not working, and starts every other agent',async()=>{
+ const l=await bootServer(['bookkeeper','ledger']);
+ const error=vi.spyOn(console,'error').mockImplementation(()=>{});
+ try{
+  l.attachConnectors({saved:()=>undefined,notWorkingAtStart:()=>[CONNECTORS[0]!]} as never);
+  vi.spyOn(l,'agentsHolding').mockResolvedValue(['ledger']);
+  await withInspect({bookkeeper:'stopped',ledger:'stopped'},()=>l.startAgentsAtBoot());
+  expect(events).toEqual(['start:bookkeeper']);
+  expect(error).toHaveBeenCalledTimes(1);
+  expect(String(error.mock.calls[0]![0])).toContain(`agent ledger was not started at startup because the ${CONNECTORS[0]!.label} connection is not working`);
  }finally{error.mockRestore();}
 });
 it('starts nothing at startup while a credential change is waiting to be finished, and says so once',async()=>{
