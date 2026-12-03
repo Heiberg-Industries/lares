@@ -23,3 +23,9 @@
 ## Where it lives
 
 `packages/crm`: contract types, one folder per adapter, the connected-CRM function, the neutral write helper, and the read-only entry. It is imported by the chief of staff and by notion-sync, and its package is copied into those images.
+
+## Amendment, 3 December 2026: closing a deal
+
+ADR-0038 adds one operation to the `Crm` contract: close a deal as won or lost. Twenty does it by
+moving the deal to its pipeline's mapped won or lost stage. Pipedrive does it by setting the deal's
+status. Like every change to a CRM, it goes through the neutral write helper.

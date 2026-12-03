@@ -2,8 +2,8 @@
 
 **Date:** 2026-12-02
 **Status:** Accepted
-**Amends:** ADR-0019 rule 5 (adds contacts to the typed core concepts) and ADR-0024 (the MCP track-home lines, see Decision 7). Reconciles with ADR-0024 (Tracks replaced `crm` as the core concept)
-**Builds on:** ADR-0035 (the contract package and the Twenty adapter, which this record does not change)
+**Amends:** ADR-0019 rule 5 (adds contacts to the typed core concepts) ADR-0024 (the MCP track-home lines, see Decision 7, and how a CRM deal is closed, Decision 5) and ADR-0035 (the `Crm` contract gains a close operation, Decision 5). Reconciles with ADR-0024 (Tracks replaced `crm` as the core concept)
+**Builds on:** ADR-0035 (the contract package and the Twenty adapter)
 **Depends on:** ADR-0033 (the shared console form for connector keys and addresses), which lands separately
 
 ## In plain language
@@ -28,9 +28,9 @@ Before this record, Twenty was wired directly into many places: its own tool set
 
 4. **Field mapping on the CRM page.** The owner maps three things to the CRM's real fields, each chosen from a drop-down of those fields: the organisation number, the do-not-contact flag, and the outreach state. An empty mapping switches its feature off. Pipelines and stages are read live from the CRM every time and are never mapped by the owner, with one exception: the won and lost choice in Decision 5.
 
-5. **Closing a deal is defined by each adapter.** The Crm contract has no fixed notion of "won" or "lost". Each adapter says how a deal is closed in its CRM, and the console says so in plain words.
-   - **Twenty closes by stage.** When a CRM is connected, the Crm contract gains a raw pipeline and stage discovery operation, so the console can list the live stages of each pipeline. For each Twenty pipeline the owner picks which stage means won and which means lost. Each Track's closing steps use its own pipeline's pair. The choices are saved and checked live against the CRM on every Check. If a picked stage no longer exists, closing a deal is refused with a message that names the stage to pick again.
-   - **Pipedrive closes by status.** In Pipedrive, won and lost are the deal's `status` values. Its stages are ordinary pipeline buckets, not closing steps, so there is no pair to pick and no stage to map. Closing sets the deal's status to won or lost.
+5. **Closing a deal is defined by each adapter.** The `Crm` contract gains one neutral operation: close a deal as won or lost. Callers say only which deal and which of the two. Each adapter says how that is done in its CRM, and the console says so in plain words. It is a named, gated write like every other.
+   - **Twenty closes by stage.** The adapter moves the deal to its pipeline's mapped won or lost stage. When a CRM is connected, the Crm contract gains a raw pipeline and stage discovery operation, so the console can list the live stages of each pipeline. For each Twenty pipeline the owner picks which stage means won and which means lost. Each Track's closing steps use its own pipeline's pair. The choices are saved and checked live against the CRM on every Check. If a picked stage no longer exists, closing a deal is refused with a message that names the stage to pick again.
+   - **Pipedrive closes by status.** In Pipedrive, won and lost are the deal's `status` values. Its stages are ordinary pipeline buckets, not closing steps, so there is no pair to pick and no stage to map. The close operation sets the deal's status to won or lost.
    - **A pipeline whose closing is not set up yet still lists as a track.** Only closing a deal in that pipeline is refused, with a message that says the owner must choose the pair. One unconfigured pipeline does not stop the other pipelines from listing.
    - Every other stage is used as the CRM names it, never mapped. Lares may propose closing a deal in any CRM. Every close is a gated write and waits for an approval card.
 
