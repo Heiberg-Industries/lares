@@ -140,4 +140,4 @@ without introducing a new identity or permission system.
 
 ## Amendment 2026-12-02 — the CRM connector implements Tracks and contacts
 
-ADR-0038 sets how a connected CRM supplies Tracks (pipelines and deals, read live) alongside the contacts contract. It replaces the per-connection MCP track home this record used to allow, with approval-gated writes. Pipelines and stages are never mapped by the owner. Switching CRM and closing deals (won and lost are gated closing steps, with the owner's choice of stage per pipeline) are also set there.
+ADR-0038 sets how a connected CRM supplies Tracks (pipelines and deals, read live) alongside the contacts contract. It replaces the per-connection MCP track home this record used to allow, with approval-gated writes. Pipelines and stages are never mapped by the owner. Switching CRM and closing deals are also set there. Closing a deal is a gated closing step, and each CRM adapter says how it is done (ADR-0038 Decision 5). On Twenty, won and lost are stages, and the owner picks the pair for each pipeline. On Pipedrive, closing sets the deal's status to won or lost, so no stage pair is asked for.
