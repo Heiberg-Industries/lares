@@ -113,14 +113,14 @@ export function asksAfterUntrustedTextUnlessSameConnection(connection: string): 
 
 /**
  * The chaining rule for a Public lookup: it does not ask when every piece of outside text this turn has read came only
- * from Public lookups, on any connection, or came from lookups of its own connection (as `asksAfterUntrustedTextUnlessSameConnection`).
+ * from Public lookups of its own connection, or came from lookups of its own connection (as `asksAfterUntrustedTextUnlessSameConnection`).
  * Anything else, mail, a link, an unattributed result, a Private lookup of another connection, asks.
  */
 export function asksAfterUntrustedTextUnlessPublicOnly(connection: string): (ctx?: unknown) => Promise<ApprovalStatus> {
   const sameConnection = asksAfterUntrustedTextUnlessSameConnection(connection);
   return async (ctx?: unknown): Promise<ApprovalStatus> => {
     const key = turnKeyFrom(ctx);
-    if (key && taintedOnlyByPublicLookups(key)) return "not-applicable";
+    if (key && taintedOnlyByPublicLookups(key) && taintedOnlyByTrustedLookupsOf(key, connection)) return "not-applicable";
     return sameConnection(ctx);
   };
 }

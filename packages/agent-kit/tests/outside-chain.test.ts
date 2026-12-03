@@ -129,16 +129,22 @@ describe("a tool that is not a lookup", () => {
   });
 });
 
-describe("a Public lookup chains on any connection, after text that came only from Public lookups", () => {
+describe("a Public lookup chains on the same connection, after text that came only from Public lookups", () => {
   const pub = (t: { name: string; description: string; inputSchema: unknown }) => trust(t);
   const open = () => def(conn("registry", [pub(lookup), pub(owners)]), conn("other", [pub(lookup)]));
 
   it.each(["web-chat" as const, "private-door-chat" as const])("on %s", async (place) => {
     const { ask, call } = await build(place, open());
     await call("registry__lookup", "c1");
-    expect(await ask("other__lookup", "c2")).toBe("not-applicable");
-    await call("other__lookup", "c2");
-    expect(await ask("registry__owners", "c3")).toBe("not-applicable");
+    expect(await ask("registry__owners", "c2")).toBe("not-applicable");
+    await call("registry__owners", "c2");
+    expect(await ask("registry__lookup", "c3")).toBe("not-applicable");
+  });
+
+  it("asks a Public lookup on a different connection", async () => {
+    const { ask, call } = await build("web-chat", open());
+    await call("registry__lookup", "c1");
+    expect(await ask("other__lookup", "c2")).toBe("user-approval");
   });
 
   it("asks when one of the earlier results came from a Private lookup", async () => {
