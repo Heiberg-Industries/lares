@@ -241,7 +241,7 @@ export class ConnectorSettings {
     const parsed = journalSchema.safeParse(raw);
     // A journal this keeper does not recognise (an unknown phase, an unknown connector, or a shape that does not
     // match) is "any other state" (ADR-0033): only that connector is affected.
-    if (!parsed.success || !connectorById(parsed.data.id)) return this.setAsideUnrecognised(raw);
+    if (!parsed.success || !connectorById(parsed.data.id)) return await this.setAsideUnrecognised(raw);
     try {
       const j = parsed.data;
       const c = this.connector(j.id);
@@ -263,15 +263,24 @@ export class ConnectorSettings {
       return true;
     } catch (error) { this.log(`keeper: a connector change left unfinished could not be put back (${(error as Error).name}); the journal is kept`); return false; }
   }
-  /** Moves an unrecognised journal aside, kept for inspection, and marks the connector it names "Not working".
-   * Nothing is put back: the record cannot say what to put back. Other connectors start as normal, and the owner
-   * repairs this one by saving it again. If the journal cannot be moved aside, startup fails closed as before. */
-  private setAsideUnrecognised(raw: unknown): boolean {
-    const named = raw !== null && typeof raw === 'object' && typeof (raw as { id?: unknown }).id === 'string' ? connectorById((raw as { id: string }).id) : undefined;
-    const aside = join(this.deps.stateDir, `connector-journal.unrecognised-${(this.deps.now?.() ?? new Date()).toISOString().replace(/[:.]/g, '-')}.json`);
-    try { renameSync(this.journalPath, aside); }
-    catch (error) { this.log(`keeper: an unrecognised connector change journal could not be moved aside (${(error as Error).name}); the journal is kept`); return false; }
+  /** Sets an unrecognised journal aside, kept for inspection without the key it held, and marks the connector it
+   * names "Not working". Nothing is put back: the record cannot say what to put back. Other connectors start as
+   * normal, and the owner repairs this one by saving it again. If the journal cannot be set aside, startup fails
+   * closed as before. */
+  private async setAsideUnrecognised(raw: unknown): Promise<boolean> {
+    const record = raw !== null && typeof raw === 'object' && !Array.isArray(raw) ? raw as Record<string, unknown> : undefined;
+    const named = typeof record?.id === 'string' ? connectorById(record.id) : undefined;
+    const aside = join(this.deps.stateDir, `connector-journal.unrecognised-${(this.deps.now?.() ?? new Date()).toISOString().replace(/[:.]/g, '-')}-${randomUUID()}.json`);
+    try {
+      // The previous key is never kept beyond the change it belonged to: the copy set aside leaves it out.
+      const kept = record && 'previousKey' in record ? { ...record, previousKey: '<removed>' } : raw;
+      const fd = openSync(aside, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
+      try { writeFileSync(fd, JSON.stringify(kept)); fsyncSync(fd); } finally { closeSync(fd); }
+      unlinkSync(this.journalPath);
+    } catch (error) { this.log(`keeper: an unrecognised connector change journal could not be set aside (${(error as Error).name}); the journal is kept`); return false; }
     if (named) {
+      // Docker must not start its consumers by itself either, whatever left this record.
+      await this.deps.holdConsumers?.(named, true);
       this.heldAtStart.add(named.id);
       this.rows.set(named.id, { state: 'not-working', note: 'An unfinished change left a record this keeper does not recognise, so this service is not working. Save it again to repair it. Other services are not affected.' });
       this.log(`keeper: connector ${named.id}: an unfinished change left a journal this keeper does not recognise; marked not working, its consumers are not started, journal kept as ${aside}`);

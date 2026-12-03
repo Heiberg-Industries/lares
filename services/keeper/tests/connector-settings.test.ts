@@ -222,7 +222,10 @@ describe('startup recovery', () => {
       expect(settings.notWorkingAtStart().map(c => c.id)).toEqual(['readability']);
       // The journal is kept aside for inspection, and the connector can be repaired by saving it again.
       expect(existsSync(join(stateDir, 'connector-journal.json'))).toBe(false);
-      expect(readdirSync(stateDir).some(f => f.startsWith('connector-journal.unrecognised-'))).toBe(true);
+      const aside = readdirSync(stateDir).filter(f => f.startsWith('connector-journal.unrecognised-'));
+      expect(aside).toHaveLength(1);
+      // The copy kept for inspection never holds the previous key.
+      expect(readFileSync(join(stateDir, aside[0]!), 'utf8')).not.toContain('"old"');
       await settings.save('readability', { address: 'https://r.example.com', key: 'good' }, 'Ada');
       expect(await settings.settled('readability')).toBe('ok');
       expect(settings.notWorkingAtStart()).toEqual([]);
