@@ -20,7 +20,7 @@ import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
 import {
   mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, chmodSync, rmSync, statSync, realpathSync,
-  symlinkSync, cpSync, readdirSync, lstatSync,
+  symlinkSync, cpSync, readdirSync, lstatSync, renameSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
@@ -879,6 +879,16 @@ describe("the keeper the installer configures and starts", () => {
       expect(statSync(keeperConfigPath()).ino).toBe(before);
       // chmod is stubbed here, so the recorded call is the proof: it names the existing file.
       expect(calls()).toContain(`chmod 0600 ${keeperConfigPath()}`);
+      expect(calls()).toContain(`chown 0:0 ${keeperConfigPath()}`);
+    }, 60_000);
+
+    it("replaces a symlinked keeper.json with a real file even when the bytes match", () => {
+      expect(install().code).toBe(0);
+      const target = `${keeperConfigPath()}.target`;
+      renameSync(keeperConfigPath(), target);
+      symlinkSync(target, keeperConfigPath());
+      expect(install().code).toBe(0);
+      expect(lstatSync(keeperConfigPath()).isSymbolicLink()).toBe(false);
     }, 60_000);
 
     it("mounts exactly the Google files its settings name, read-only, at the same path", () => {

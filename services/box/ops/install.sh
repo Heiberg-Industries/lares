@@ -2038,8 +2038,10 @@ run_keeper() {
   # A byte-identical result leaves the file where it is. Moving a new file over it gives the path a
   # new inode, and the running keeper keeps reading the old, deleted one (doctor reports that)
   # while the sums say nothing changed and so no restart happens.
-  if [ "$DRY" -eq 0 ] && [ -f "$keeper_config" ] && cmp -s "$tmp" "$keeper_config"; then
-    # The mode is still repaired in place (chmod keeps the inode), as the move used to do.
+  if [ "$DRY" -eq 0 ] && [ -f "$keeper_config" ] && [ ! -L "$keeper_config" ] && cmp -s "$tmp" "$keeper_config"; then
+    # Owner and mode are still repaired in place (both keep the inode), as the move used to do.
+    # A symlink is never kept: the move below replaces it with a real file.
+    chown 0:0 "$keeper_config"
     chmod 0600 "$keeper_config"
     rm -f "$tmp"
   else
