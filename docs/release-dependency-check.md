@@ -23,7 +23,10 @@ Run it from a clean checkout of the release branch, after `pnpm install`.
    pre-release that a newer one has replaced; anything past end of life (Node line, Postgres major,
    base image).
 6. **May wait:** everything else. Packages from one vendor move together as one set, followed by
-   the session and database proofs. A major version that waits gets a written reason.
+   the session and database proofs. When eve, the AI SDK, `@ai-sdk/anthropic` or the pinned gateway (LiteLLM) image changes version, a maintainer
+   also runs the prompt-cache live probe (`packages/agent-kit/tests/live/gateway-prompt-cache.live.mts`,
+   by hand, against a real gateway) and records its result in the release notes: a silent loss of prompt
+   caching raises the cost of every call and nothing else would show it. A major version that waits gets a written reason.
 7. **Record.** Put a "Dependency version check" section in the release's notes under
    `docs/releases/`: a table of ours, latest and decision for each, the advisory ids, the result
    of step 4, and the reason for every item that waits.

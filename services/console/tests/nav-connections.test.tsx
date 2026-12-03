@@ -191,7 +191,7 @@ describe("who is offered what", () => {
   it("OWNER_ONLY_PAGES is exactly the owner-only pages the menus offer", () => {
     const offered = [...MAIN_MENU, ...settingsPagesFor("owner")].map((page) => page.href);
     expect(OWNER_ONLY_PAGES.slice().sort()).toEqual(offered.filter((href) => level.get(href) === "owner").sort());
-    expect(OWNER_ONLY_PAGES.slice().sort()).toEqual(["/settings/backups", "/settings/general", "/settings/members", "/settings/models-and-keys", "/settings/updates"]);
+    expect(OWNER_ONLY_PAGES.slice().sort()).toEqual(["/settings/backups", "/settings/business-data-and-crm", "/settings/general", "/settings/members", "/settings/models-and-keys", "/settings/updates"]);
   });
 
   it("an admin is offered every page an admin may open from the menus, and a member only what a member may", () => {

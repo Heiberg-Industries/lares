@@ -10,8 +10,9 @@ import {gatewayCanonical,gatewayHash} from '@lares/agent-kit/gateway-admission-p
 import {PgGrantStore} from '@lares/agent-kit/grant-store';
 import {consoleSourceTransaction,gateConsoleOrganisation,noteBudgetFinancialChange,requireConsoleSourceOwner,retainSourceTransactionDeadline,type SourceDatabase,type SourcePool,type SourceTransactionBoundary} from '@lares/agent-kit/console-source-transaction';
 import {BudgetNativeCredentialClient,MAX_BUDGET_NATIVE_REQUEST_BYTES,type NativeKeyExpectation,type NativeTeamExpectation,type NativeTeamPolicyExpectation,type NativeTeamRosterExpectation,type NativeTeamRosterMemberExpectation,type NativeUserExpectation} from './budget-native-client.js';
-import {BudgetNativeCustodyStore,budgetNativeReviewedPolicySchema,NativeCustodyBusy,NATIVE_CUSTODY_MAX_WAIT_MS,type BudgetNativeReviewedPolicy,type NativeCustodyGate,type NativeOperation} from './budget-native-custody.js';
+import {BudgetNativeCustodyStore,budgetNativeReviewedPolicySchema,NativeCustodyBusy,NATIVE_CUSTODY_MAX_WAIT_MS,abandonedPreparedOperation,neverMadeOperation,switchedOffOperation,type BudgetNativeReviewedPolicy,type NativeCustodyGate,type NativeOperation} from './budget-native-custody.js';
 import {KeeperRefusedError} from './actions.js';
+import {refusedBeforeAnyChange,replacementHold} from './budget-key-replacement.js';
 import {HostFinancialJournal,isJournaledAbort} from './financial-journal.js';
 import {JournalBudgetFinancialWriter} from './budget-financial-writer.js';
 import {financialAtomFromRow,FINANCIAL_UTC_TIMESTAMP} from './financial-projection.js';
@@ -23,7 +24,9 @@ const endpointSchema=z.object({origin:z.string().max(512),hash}).strict().superR
   try{const url=new URL(value.origin);if(!['http:','https:'].includes(url.protocol)||url.origin!==value.origin||url.username||url.password||url.pathname!=='/'||url.search||url.hash)ctx.addIssue({code:'custom',message:'Invalid endpoint origin'});}
   catch{ctx.addIssue({code:'custom',message:'Invalid endpoint origin'});}
 });
-export const budgetNativeProvisionRequestSchema=z.object({bindingId:uuid,credentialGeneration:generation,memberId,agent,incarnation:uuid,purposeAlias:purpose}).strict();
+/** `expectedPolicyDigest`, when given, is the digest of the reviewed policy file the caller checked: the key is made only under
+ *  that exact file (lares budget replace-keys pins the policy the owner confirmed). */
+export const budgetNativeProvisionRequestSchema=z.object({bindingId:uuid,credentialGeneration:generation,memberId,agent,incarnation:uuid,purposeAlias:purpose,expectedPolicyDigest:hash.optional()}).strict();
 const refuse=()=>new Error('Native budget provisioning refused; reconciliation may be required');
 /** Making or switching on a key waits its turn at the key store at most this long. The time in line counts against
  * the call's own 20-second deadline, so the work starts only if at least NATIVE_KEY_WORK_AFTER_WAIT_MS of it is left. */
@@ -45,7 +48,10 @@ type Target=z.infer<typeof endpointSchema>;
 type Snapshot={installationId:string;memberAccountId:string;definitionHash:string;active:boolean;extra:boolean;joining:boolean;brainBindingId:string|null;authority:string;monthEndsAt:string;grantValidUntil:string;monotonicDeadline:number};
 /** Who may hold more than one key. The owner is the installation's configured owner, set by the host, never a request field.
  * `gateWaitMs` shortens the wait at the key store (tests); it can never lengthen it past NATIVE_KEY_GATE_WAIT_MS. */
-export interface BudgetNativeProvisionerOptions {designatedOwnerId?:string;gateWaitMs?:number}
+export interface BudgetNativeProvisionerOptions {designatedOwnerId?:string;gateWaitMs?:number;
+  /** Run with the key store's gate held, before anything is recorded or made: why the reviewed policy the caller pinned no
+   *  longer holds, or undefined. The file can change while the call waits for the gate. */
+  policyCheck?:()=>string|undefined}
 /** An owner's agent may hold its main key plus up to four more, one per other served model name. */
 const MAX_KEYS_PER_AGENT=5;
 type DispatchDeadline={wallDeadline:number;monotonicDeadline:number};
@@ -162,8 +168,10 @@ async function sourceState(db:SourceDatabase,journal:HostFinancialJournal,policy
   }
   const grant=await new PgGrantStore().captureUseWithExpiry(request.memberId,request.agent,{db:db as unknown as import('pg').PoolClient});
   if(!grant)throw refuse();if(grant.validUntil)retainSourceTransactionDeadline(db,grant.validUntil);
+  // One binding per agent, incarnation and model name that can still spend. A switched-off binding never blocks its replacement:
+  // after a change of the gateway's models (also back to a model set used before) the new key is the only one that can spend.
   const conflicts=(await db.query(`SELECT id FROM budget_gateway_bindings WHERE id=$1 OR
-    (installation_account_id=$2 AND member_account_id=$3 AND agent=$4 AND incarnation=$5 AND purpose_alias=$6) OR ($7::text IS NOT NULL AND key_fingerprint=$7)
+    (installation_account_id=$2 AND member_account_id=$3 AND agent=$4 AND incarnation=$5 AND purpose_alias=$6 AND state<>'revoked') OR ($7::text IS NOT NULL AND key_fingerprint=$7)
     LIMIT 2 FOR UPDATE`,[request.bindingId,installation.id,member.id,request.agent,request.incarnation,request.purposeAlias,keyFingerprint??null])).rows;
   if(conflicts.length)throw refuse();
   if(policy.pricing.capabilityHash!==gatewayHash(gatewayCanonical(policy.capability)))throw refuse();
@@ -235,6 +243,8 @@ export class BudgetNativeProvisioner {
         entered=true;
         // The turn came too late to finish in time: give it back before reading or making anything.
         if(Math.min(deadlineAtMs-Date.now(),dispatch.monotonicDeadline-performance.now())<NATIVE_KEY_WORK_AFTER_WAIT_MS){late=true;return {kind:'busy' as const};}
+        const policyChanged=this.options.policyCheck?.();
+        if(policyChanged)return {kind:'policy-changed' as const,message:policyChanged};
         fresh();
         const checkpointDeadline=()=>{fresh();if(performance.now()>=dispatch.monotonicDeadline)throw refuse();};
         const sourceTransaction=<T>(work:(db:SourceDatabase)=>Promise<T>,boundary:SourceTransactionBoundary)=>{
@@ -243,7 +253,14 @@ export class BudgetNativeProvisioner {
         let first:Snapshot;
         try{first=await writer.run('provision',boundary=>sourceTransaction(db=>sourceState(db,this.journal,this.policy,request,this.endpoint,dispatch,this.options.designatedOwnerId),boundary));checkpointDeadline();}
         catch(error){if(isJournaledAbort(error,{journalId:writer.journalId,operation:'provision'}))return {kind:'initial-preflight-refused' as const,error};throw error;}
-        const inventory=gate.inventory();
+        const full=gate.inventory();
+        // While a replacement waits for keys to make, the room it checked is held for them: only one of those keys is made.
+        const held=await replacementHold(this.pool,full,{account:first.memberAccountId,agent:request.agent,incarnation:request.incarnation,alias});
+        if(held)return {kind:'replacement-under-way' as const,message:held};
+        // Keys switched off and verified deleted at the gateway (a deleted agent's), and keys only recorded and never made under
+        // another model set, or for this model name under other prices, neither block, count nor are expected there. Every rule
+        // below reads only the others.
+        const inventory={...full,operations:full.operations.filter(o=>!switchedOffOperation(o)&&!abandonedPreparedOperation(o,this.policy))};
         // A person's first main key is made while every key of this person is still closed. An extra key, or the main
         // key of a further agent, is made beside active ones, so active keys count as settled and known; a
         // half-finished one never does.
@@ -262,7 +279,12 @@ export class BudgetNativeProvisioner {
           inventory.operations.some(o=>o.kind==='operation'&&o.userOwnershipId===existingUser.ownershipId&&!settledPhases.includes(o.phase))))throw new Error('Native custody operation refused');
         // An open account means an earlier agent's key of this person was switched on. If the key store does not show
         // that, the two disagree: make nothing.
-        if(first.joining&&(!existingUser||!inventory.operations.some(o=>o.kind==='operation'&&o.userOwnershipId===existingUser.ownershipId&&o.phase==='active')))throw new Error('Native custody operation refused');
+        // The one exception: every earlier key of this person is switched off and gone (their agents were deleted). Their
+        // account stays open, and the first key made again joins it, as long as nothing else of theirs is in the key store
+        // but keys only recorded and never made, which are neither at the gateway nor in the ledger.
+        const rejoining=first.joining&&!!existingUser&&full.operations.some(o=>o.kind==='operation'&&o.userOwnershipId===existingUser.ownershipId&&switchedOffOperation(o))&&
+          !inventory.operations.some(o=>o.kind==='operation'&&o.userOwnershipId===existingUser.ownershipId&&!neverMadeOperation(o)&&!(o.bindingId===request.bindingId&&o.credentialGeneration===request.credentialGeneration));
+        if(first.joining&&!rejoining&&(!existingUser||!inventory.operations.some(o=>o.kind==='operation'&&o.userOwnershipId===existingUser.ownershipId&&o.phase==='active')))throw new Error('Native custody operation refused');
         // Switching a key on refuses once the person already holds ten others, and a key that can never be switched
         // on has no clean-up command. Count the same keys now and refuse before anything is made or recorded; this
         // refusal leaves the key store open, as nothing is uncertain.
@@ -285,6 +307,10 @@ export class BudgetNativeProvisioner {
         const operation=gate.readOperation(operationId);
         if(operation.phase!=='prepared'||operation.keyCreateAttempt!=='not-attempted')throw refuse();
         checkpointDeadline();await writer.run('provision',boundary=>sourceTransaction(db=>sourceState(db,this.journal,this.policy,request,this.endpoint,dispatch,this.options.designatedOwnerId,first,operation.keyFingerprint),boundary));checkpointDeadline();
+        // Checked again right before the first write to the gateway: the reads above take time, and the file can change meanwhile.
+        // Stopped here, the key is only recorded, never sent anywhere: a later run makes it under the same policy, or leaves it.
+        const policyChangedLate=this.options.policyCheck?.();
+        if(policyChangedLate)return {kind:'policy-changed' as const,message:policyChangedLate};
         gate.beginProvisioning(operationId);
         const markUncertain=():never=>{try{gate.recordUncertain(operationId);}catch{}throw refuse();};
         const check=(result:{kind:string}):void=>{if(result.kind!=='match')markUncertain();};
@@ -356,12 +382,16 @@ export class BudgetNativeProvisioner {
       },{waitMs});
       if(result.kind==='busy')throw new NativeCustodyBusy();
       if(result.kind==='initial-preflight-refused')throw result.error;
+      if(result.kind==='replacement-under-way')throw new KeeperRefusedError(result.message);
+      if(result.kind==='policy-changed')throw new KeeperRefusedError(result.message);
       fresh();if(performance.now()>=dispatch.monotonicDeadline)throw refuse();
       return result.value;
     }catch(error){
       // Busy is told apart only when nothing was started: the wait ran out, or the turn came too late. Every other
       // error, a closed or frozen store among them, keeps the refusal below.
       if(error instanceof NativeCustodyBusy&&(!entered||late))throw new KeeperRefusedError(NATIVE_KEY_STORE_BUSY_NOT_MADE);
+      // Refused before anything was recorded or made.
+      if(refusedBeforeAnyChange(error))throw error;
       // Waits its turn: the gate may have passed straight to someone in line, and this record must not be turned away.
       if(operationId&&nativeWriteDispatched&&!bindingReceiptPublished){try{await this.custody.withGate(gate=>{gate.recordUncertain(operationId);return Promise.resolve();},{waitMs:NATIVE_CUSTODY_MAX_WAIT_MS});}catch{/* Existing custody remains frozen or records the uncertainty. */}}
       throw error instanceof Error&&error.message==='Native budget provisioning refused; reconciliation may be required'?error:refuse();
