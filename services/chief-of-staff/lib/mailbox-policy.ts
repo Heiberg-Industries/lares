@@ -17,7 +17,20 @@ export async function currentMailboxPolicy(definition: AgentDefinition): Promise
 }
 
 /** The policy the agent registry's tool list was last written for. The registry shows the locked tools on the
- *  permissions board, so a switch change must reach it without a restart. */
-let registeredPolicy: MailboxPolicy | undefined;
+ *  permissions board, so a switch change must reach it without a restart. `undefined`: no registration has been
+ *  tried yet (or there is no database); `null`: the start-up registration failed, so the registry is still owed. */
+let registeredPolicy: MailboxPolicy | null | undefined;
 export const noteRegisteredPolicy = (policy: MailboxPolicy): void => { registeredPolicy = policy; };
-export const registryNeedsRefresh = (policy: MailboxPolicy): boolean => registeredPolicy !== undefined && registeredPolicy !== policy;
+export const registryNeedsRefresh = (policy: MailboxPolicy): boolean =>
+  registeredPolicy === null || (registeredPolicy !== undefined && registeredPolicy !== policy);
+
+/** The start-up registration. The policy is noted only once `register` reports the write held; a failed write
+ *  (a database that was briefly unavailable) leaves the registry owed, so the next catalogue resolution writes
+ *  it again instead of trusting a tool list that was never stored. */
+export async function registerAtBoot(policy: MailboxPolicy, register: () => Promise<boolean>): Promise<boolean> {
+  let ok = false;
+  try { ok = (await register()) === true; } catch { ok = false; }
+  if (ok) registeredPolicy = policy;
+  else if (registeredPolicy === undefined) registeredPolicy = null;
+  return ok;
+}
