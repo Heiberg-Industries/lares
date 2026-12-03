@@ -266,6 +266,74 @@ describe('startup recovery', () => {
   });
 });
 
+describe('a change whose put-back failed', () => {
+  // A second connector, so the test can show that the others stay changeable.
+  const second = { ...CONNECTORS[0]!, id: 'second', label: 'Second', keyFile: 'second-token', disconnectable: true };
+  beforeEach(() => { (CONNECTORS as unknown as unknown[]).push(second); });
+  afterEach(() => { (CONNECTORS as unknown as unknown[]).splice(CONNECTORS.indexOf(second), 1); });
+  const kept = () => join(stateDir, 'connector-readability.kept-journal.json');
+  async function breakReadability() {
+    // Every restart of the Readability consumers fails, so the change and its put-back both fail.
+    let readabilityRestarts = true;
+    const made = make({ restartConsumers: async c => (c.id === 'readability' && readabilityRestarts ? { failed: ['chief'] } : { failed: [] }) });
+    writeFileSync(keyFile(), 'old\n');
+    await made.settings.save('readability', { address: 'https://r.example.com', key: 'good' }, 'Ada');
+    expect(await made.settings.settled('readability')).toBe('not-working');
+    return { ...made, heal: () => { readabilityRestarts = false; } };
+  }
+  it('refuses every change and Check of that connector, and keeps its journal with the previous key', async () => {
+    const { settings } = await breakReadability();
+    expect(existsSync(join(stateDir, 'connector-journal.json'))).toBe(false);
+    expect(JSON.parse(readFileSync(kept(), 'utf8'))).toMatchObject({ id: 'readability', previousKey: 'old' });
+    await expect(settings.save('readability', { address: 'https://r2.example.com', key: 'good' }, 'Ada')).rejects.toThrow(/could not be put back/);
+    await expect(settings.check('readability', { address: 'https://r2.example.com', key: 'good' })).rejects.toThrow(/could not be put back/);
+    (CONNECTORS[0] as { disconnectable: boolean }).disconnectable = true;
+    try { await expect(settings.disconnect('readability', 'Ada')).rejects.toThrow(/could not be put back/); }
+    finally { (CONNECTORS[0] as { disconnectable: boolean }).disconnectable = false; }
+    expect(JSON.parse(readFileSync(kept(), 'utf8'))).toMatchObject({ id: 'readability', previousKey: 'old' });
+  });
+  it('lets other connectors be checked, saved and disconnected, without touching the kept journal', async () => {
+    const { settings } = await breakReadability();
+    const before = readFileSync(kept(), 'utf8');
+    expect(await settings.check('second', { address: 'https://s.example.com', key: 'good' })).toMatchObject({ result: 'ok' });
+    await settings.save('second', { address: 'https://s.example.com', key: 'good' }, 'Ada');
+    expect(await settings.settled('second')).toBe('ok');
+    expect(readFileSync(join(secrets, 'second-token'), 'utf8')).toBe('good\n');
+    await settings.disconnect('second', 'Ada');
+    expect(await settings.settled('second')).toBe('ok');
+    expect(readFileSync(kept(), 'utf8')).toBe(before);
+    expect(settings.status().find(s => s.id === 'readability')).toMatchObject({ state: 'not-working' });
+  });
+  it('is put back at the next start, only for that connector, after which it can be changed again', async () => {
+    const { settings, heal } = await breakReadability();
+    await settings.save('second', { address: 'https://s.example.com', key: 'good' }, 'Ada');
+    expect(await settings.settled('second')).toBe('ok');
+    heal();
+    const { settings: restarted } = make();
+    // Until startup recovery has dealt with the kept journal, no change can start and race it.
+    await expect(restarted.save('second', { address: 'https://s2.example.com', key: 'good' }, 'Ada')).rejects.toThrow(/in progress/);
+    expect(await restarted.recover()).toBe(true);
+    expect(existsSync(kept())).toBe(false);
+    expect(readFileSync(keyFile(), 'utf8')).toBe('old\n');
+    expect(restarted.saved('readability')).toBeUndefined();
+    // The later change of the other connector is not undone.
+    expect(restarted.saved('second')?.address?.address).toBe('https://s.example.com');
+    await restarted.save('readability', { address: 'https://r.example.com', key: 'good' }, 'Ada');
+    expect(await restarted.settled('readability')).toBe('ok');
+  });
+  it('stays not working with its consumers held when the put-back fails again at the next start, and the others start', async () => {
+    await breakReadability();
+    const { settings: restarted } = make({ restartConsumers: async c => ({ failed: c.id === 'readability' ? ['chief'] : [] }) });
+    expect(await restarted.recover()).toBe(true);
+    expect(existsSync(kept())).toBe(true);
+    expect(restarted.notWorkingAtStart().map(c => c.id)).toEqual(['readability']);
+    expect(restarted.status().find(s => s.id === 'readability')).toMatchObject({ state: 'not-working' });
+    await expect(restarted.save('readability', { address: 'https://r.example.com', key: 'good' }, 'Ada')).rejects.toThrow(/could not be put back/);
+    await restarted.save('second', { address: 'https://s.example.com', key: 'good' }, 'Ada');
+    expect(await restarted.settled('second')).toBe('ok');
+  });
+});
+
 describe('the starting value', () => {
   it('applies until the first console save', async () => {
     const { settings } = make({ resolve: async () => undefined });

@@ -72,19 +72,22 @@ export class ConnectorSettings {
   private readonly heldAtStart = new Set<string>();
   /** One save at a time across all connectors: they share the state file, the journal and the egress rebuild. */
   private locked = false;
-  private anyBusy() { return this.locked; }
+  /** Set when startup could not make the settings safe, or a failed put-back's journal could not be kept apart:
+   * every connector change is refused for the rest of this run. */
+  private refused = false;
+  private anyBusy() { return this.locked || this.refused; }
   private readonly rows = new Map<string, { state: RowState; note?: string }>();
   /** A journal left by an earlier run means an unfinished change, and a not-working mark means a connector startup
    * recovery must hold again: connector actions are refused from the first moment the sockets serve, until
    * `recover()` has dealt with them. */
   constructor(private readonly deps: ConnectorDeps) {
     if (existsSync(join(deps.stateDir, 'connector-journal.json'))) this.locked = true;
-    else if (CONNECTORS.some(c => existsSync(this.notWorkingPath(c.id)))) this.locked = this.marksPending = true;
+    else if (CONNECTORS.some(c => existsSync(this.notWorkingPath(c.id)) || existsSync(this.keptJournalPath(c.id)))) this.locked = this.marksPending = true;
   }
   /** True while the startup lock above is held only for not-working marks; `recover()` releases exactly that. */
   private marksPending = false;
   /** Keeps connector actions refused for the rest of this run (startup could not make the settings safe). */
-  refuseChanges() { this.locked = true; }
+  refuseChanges() { this.refused = true; }
   private get statePath() { return join(this.deps.stateDir, STATE_FILE); }
   private keyPath(c: ConnectorDeclaration) { return join(this.deps.secretsDir, c.keyFile); }
   private log(line: string) { (this.deps.log ?? console.log)(line); }
@@ -175,6 +178,7 @@ export class ConnectorSettings {
   /** Validation and one harmless call with the candidate values. Changes nothing but the temporary check route. */
   async check(id: string, input: { address: string; key?: string }): Promise<CheckAnswer> {
     const c = this.connector(id);
+    this.refuseIfPutBackPending(c);
     let target: ClassifiedAddress;
     try { target = await classifyAddress(input.address, this.deps.resolve); }
     catch (error) { if (error instanceof AddressRefused) return { result: 'invalid', message: error.message }; throw error; }
@@ -199,6 +203,7 @@ export class ConnectorSettings {
    * Resolves when the change has been ACCEPTED (the row now reads "Restarting"); `settled(id)` resolves when it is done. */
   async save(id: string, input: { address: string; key?: string }, actor: string): Promise<{ state: 'restarting'; private: boolean }> {
     const c = this.connector(id);
+    this.refuseIfPutBackPending(c);
     if (this.anyBusy()) throw new KeeperRefusedError('Another connector change is still in progress.');
     this.refuseIfStateUnreadable();
     // Taken before the first await and held through the whole save, so two saves cannot both pass the guard.
@@ -215,6 +220,7 @@ export class ConnectorSettings {
   async disconnect(id: string, actor: string): Promise<{ state: 'restarting' }> {
     const c = this.connector(id);
     if (!c.disconnectable) throw new KeeperRefusedError('This service cannot be disconnected from here; it does not run without its key.');
+    this.refuseIfPutBackPending(c);
     if (this.anyBusy()) throw new KeeperRefusedError('Another connector change is still in progress.');
     this.refuseIfStateUnreadable();
     this.locked = true;
@@ -229,6 +235,41 @@ export class ConnectorSettings {
   notWorkingAtStart(): ConnectorDeclaration[] { return CONNECTORS.filter(c => this.heldAtStart.has(c.id)); }
 
   private get journalPath() { return join(this.deps.stateDir, 'connector-journal.json'); }
+  /** Where the journal of a change whose put-back failed is kept, apart from the shared journal, so a later change
+   * of another connector cannot write over it. While it exists, this connector refuses every change and Check. */
+  private keptJournalPath(id: string) { return join(this.deps.stateDir, `connector-${id}.kept-journal.json`); }
+  /** Connectors whose put-back failed in this run, also when no journal was left to keep. */
+  private readonly putBackFailed = new Set<string>();
+  private refuseIfPutBackPending(c: ConnectorDeclaration) {
+    if (this.putBackFailed.has(c.id) || existsSync(this.keptJournalPath(c.id)))
+      throw new KeeperRefusedError('This service is not working and its previous setting could not be put back. Restart the keeper to try the put-back again; other services can still be changed.');
+  }
+  /** Puts back only this connector's saved entry: other connectors may have been changed since. */
+  private restoreEntry(id: string, before: State) {
+    const connectors = { ...this.readStateStrict().connectors };
+    const entry = before.connectors[id];
+    if (entry) connectors[id] = entry; else delete connectors[id];
+    this.writeState({ version: 1, connectors });
+  }
+  /** At start: a change whose put-back failed in an earlier run is put back now. If that fails again, the
+   * connector stays "Not working", its consumers are not started and its journal is kept; others are not affected. */
+  private async recoverKept(c: ConnectorDeclaration) {
+    const path = this.keptJournalPath(c.id);
+    try {
+      const j = journalSchema.parse(JSON.parse(readFileSync(path, 'utf8')));
+      if (j.id !== c.id) throw new Error('journal names another connector');
+      this.writeKey(c, j.previousKey);
+      this.restoreEntry(c.id, j.before);
+      await this.deps.reseal();
+      const { failed } = await this.deps.restartConsumers(c);
+      if (failed.length) throw new Error('restart failed after put-back');
+      unlinkSync(path); await this.deps.holdConsumers?.(c, false);
+      this.log(`keeper: connector ${c.id}: a change an earlier run could not put back was put back at start`);
+    } catch (error) {
+      await this.markNotWorkingAtStart(c, 'This service is not working and its previous setting could not be put back. Restart the keeper to try again. Other services are not affected.');
+      this.log(`keeper: connector ${c.id}: the previous setting could still not be put back (${(error as Error).name}); its consumers are not started, its journal is kept`);
+    }
+  }
   /** Written before the first change and removed once the change has settled. A keeper that stops in between
    * finds it at the next start and puts the previous values back. */
   private writeJournal(id: string, previousKey: string | null, before: State, phase: 'applying' | 'committed' = 'applying') {
@@ -242,6 +283,7 @@ export class ConnectorSettings {
   async recover(): Promise<boolean> {
     // A connector an earlier start left "Not working" stays so across restarts, until a save repairs it.
     for (const c of CONNECTORS) if (existsSync(this.notWorkingPath(c.id))) await this.markNotWorkingAtStart(c);
+    for (const c of CONNECTORS) if (existsSync(this.keptJournalPath(c.id))) await this.recoverKept(c);
     if (!existsSync(this.journalPath)) { if (this.marksPending) { this.marksPending = false; this.locked = false; } return true; }
     let raw: unknown;
     try { raw = JSON.parse(readFileSync(this.journalPath, 'utf8')); }
@@ -261,7 +303,7 @@ export class ConnectorSettings {
         return true;
       }
       this.writeKey(c, j.previousKey);
-      this.writeState(j.before);
+      this.restoreEntry(c.id, j.before);
       await this.deps.reseal();
       const { failed } = await this.deps.restartConsumers(c);
       if (failed.length) throw new Error('restart failed after put-back');
@@ -277,11 +319,11 @@ export class ConnectorSettings {
    * closed as before. */
   /** The durable mark that a connector is "Not working" after startup recovery; removed by a save that works. */
   private notWorkingPath(id: string) { return join(this.deps.stateDir, `connector-${id}.not-working`); }
-  private async markNotWorkingAtStart(c: ConnectorDeclaration) {
+  private async markNotWorkingAtStart(c: ConnectorDeclaration, note = 'An unfinished change left a record this keeper does not recognise, so this service is not working. Save it again to repair it. Other services are not affected.') {
     // Docker must not start its consumers by itself either, whatever left this record.
     await this.deps.holdConsumers?.(c, true);
     this.heldAtStart.add(c.id);
-    this.rows.set(c.id, { state: 'not-working', note: 'An unfinished change left a record this keeper does not recognise, so this service is not working. Save it again to repair it. Other services are not affected.' });
+    this.rows.set(c.id, { state: 'not-working', note });
   }
   private async setAsideUnrecognised(raw: unknown): Promise<boolean> {
     const record = raw !== null && typeof raw === 'object' && !Array.isArray(raw) ? raw as Record<string, unknown> : undefined;
@@ -307,6 +349,18 @@ export class ConnectorSettings {
     }
     this.locked = false;
     return true;
+  }
+
+  /** After a failed put-back: moves the journal to this connector's own file, so the shared one is free for other
+   * connectors and nothing writes over the previous values. If it cannot be moved, every change stays refused. */
+  private keepJournal(c: ConnectorDeclaration) {
+    this.putBackFailed.add(c.id);
+    if (!existsSync(this.journalPath)) return;
+    try { renameSync(this.journalPath, this.keptJournalPath(c.id)); }
+    catch (error) {
+      this.refused = true;
+      this.log(`keeper: connector ${c.id}: the journal of the failed put-back could not be kept apart (${(error as Error).name}); no connector change is accepted until the keeper restarts`);
+    }
   }
 
   private async apply(c: ConnectorDeclaration, next: { address: ClassifiedAddress | null; key: string | null; disconnect?: boolean }, actor: string, word: string): Promise<ConnectorOutcome> {
@@ -350,6 +404,7 @@ export class ConnectorSettings {
       } catch {
         this.rows.set(c.id, { state: 'not-working', note: 'This service is not working and the previous setting could not be put back. Other services are not affected.' });
         this.log(`keeper: connector ${c.id} change (${fields}) by ${actor}: NOT working, put-back failed (${(cause as Error).name})`);
+        this.keepJournal(c);
         return 'not-working';
       }
     }

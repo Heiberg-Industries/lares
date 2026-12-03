@@ -180,11 +180,16 @@ export class AgentLifecycle {
         return turn;
     }
     /** At start: a marker means a Check was cut short. Seal again from the settings alone. Never throws.
-     * Resolves false when the route could not be removed. */
-    async clearStrandedCheckRoute(): Promise<boolean> {
-        try { lstatSync(this.checkMarker); } catch { return true; }
-        try { await this.seal(); unlinkSync(this.checkMarker); console.log('keeper: removed a temporary check route left by an earlier run'); return true; }
-        catch (error) { console.error(`keeper: could not remove a stranded check route (${(error as Error).message})`); return false; }
+     * Resolves false when the route could not be removed. It takes its turn in the same queue as the Checks, so
+     * a Check that arrives meanwhile never has its route or its marker removed under it. */
+    clearStrandedCheckRoute(): Promise<boolean> {
+        const turn = this.checking.then(async () => {
+            try { lstatSync(this.checkMarker); } catch { return true; }
+            try { await this.seal(); unlinkSync(this.checkMarker); console.log('keeper: removed a temporary check route left by an earlier run'); return true; }
+            catch (error) { console.error(`keeper: could not remove a stranded check route (${(error as Error).message})`); return false; }
+        });
+        this.checking = turn;
+        return turn;
     }
     private async notionRevision(): Promise<string | null | undefined> {
         const credential = await this.credentialState?.();

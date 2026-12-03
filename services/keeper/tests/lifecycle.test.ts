@@ -1240,6 +1240,40 @@ it('opens nothing for the keeper without outside custody, which is what names it
  expect(readFileSync(join(config.egressDir,'squid.conf'),'utf8')).not.toContain('keeper_check');
 });
 
+it('lets the startup clean-up of a stranded check route wait for a Check already running, never removing its route or marker',async()=>{
+ const marker=join(config.egressDir,'connector-check.pending');
+ // A fresh install, so the seal needs no registered agent.
+ await pool.query('DELETE FROM agent_definitions');
+ mkdirSync(config.egressDir,{recursive:true});writeFileSync(marker,'1\n');
+ const l=lifecycle();
+ const log=vi.spyOn(console,'log').mockImplementation(()=>{});
+ try{
+  let release!:()=>void;const gate=new Promise<void>(r=>{release=r;});
+  let checking=false;
+  const check=l.withCheckRoute({kind:'private',address:'http://10.0.0.5:8080',host:'10.0.0.5',port:8080,ip:'10.0.0.5'},async()=>{checking=true;await gate;return 'checked';});
+  let cleared:boolean|undefined;
+  const clear=l.clearStrandedCheckRoute().then(ok=>{cleared=ok;return ok;});
+  await new Promise(r=>setTimeout(r,200));
+  // The Check holds its route: the clean-up has not run, so the marker of the running Check is still there.
+  expect(checking).toBe(true);
+  expect(cleared).toBeUndefined();
+  expect(existsSync(marker)).toBe(true);
+  release();
+  expect(await check).toBe('checked');
+  expect(await clear).toBe(true);
+  expect(existsSync(marker)).toBe(false);
+  expect(readFileSync(join(config.egressDir,'squid.conf'),'utf8')).not.toContain('10.0.0.5');
+  // And the other way round: a Check that arrives during the clean-up waits for it.
+  writeFileSync(marker,'1\n');
+  const order:string[]=[];
+  const clean=l.clearStrandedCheckRoute().then(ok=>{order.push('cleared');return ok;});
+  const next=l.withCheckRoute({kind:'private',address:'http://10.0.0.5:8080',host:'10.0.0.5',port:8080,ip:'10.0.0.5'},async()=>{order.push('check');return 'checked';});
+  expect(await clean).toBe(true);expect(await next).toBe('checked');
+  expect(order).toEqual(['cleared','check']);
+  expect(existsSync(marker)).toBe(false);
+ }finally{log.mockRestore();}
+});
+
 // After a reboot Docker leaves agents whose runtime folder was missing at that moment off for good.
 async function bootServer(names:string[]){
  config.runtime.gatewayKeys=Object.fromEntries(names.map(n=>[n,join(root,'secrets','key-'+n)]));
