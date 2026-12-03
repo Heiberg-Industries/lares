@@ -28,6 +28,8 @@ import { Common, google } from 'googleapis';
 import { DatabaseError, type Pool } from 'pg';
 import { z } from 'zod';
 import { MAILBOX_SEND_REFUSAL } from '@lares/agent-kit/mailbox-policy';
+
+const CALENDAR_INVITE_REFUSAL = 'Sending is switched off for this agent, so it cannot invite people; ask the owner to switch sending on';
 import { AccountAccessError, PgAccountStore } from '@lares/agent-kit/account-store';
 import { AccountCredentialError, rotateAccountCredential } from '@lares/agent-kit/account-credentials';
 import { PgAgentMailboxStore, type AgentMailboxBinding, type AgentMailboxReason } from '@lares/agent-kit/agent-mailbox-store';
@@ -270,11 +272,17 @@ export async function agentMailbox(job: string, deps: AgentMailboxDeps = {}): Pr
       if (!opened.calendarWrites) refuse('To add calendar events, reconnect Google on Your accounts');
       await stillOrRefuse('the event was not changed');
     };
+    // Google emails the attendees on a calendar write, so with sending off an event may not carry guests
+    // and no change or cancellation may notify anyone (the switch gates invites as well as mail).
+    const quiet = <T extends { notify?: boolean }>(o: T): T => (opened.sendWrites ? o : { ...o, notify: false });
     const calendar: CalendarClient = {
       ...opened.calendar,
-      insertEvent: async o => { await writable(); return opened.calendar.insertEvent(o); },
-      updateEvent: async o => { await writable(); return opened.calendar.updateEvent(o); },
-      deleteEvent: async o => { await writable(); return opened.calendar.deleteEvent(o); },
+      insertEvent: async o => {
+        if (!opened.sendWrites && (o.attendees?.length ?? 0) > 0) refuse(CALENDAR_INVITE_REFUSAL);
+        await writable(); return opened.calendar.insertEvent(quiet(o));
+      },
+      updateEvent: async o => { await writable(); return opened.calendar.updateEvent(quiet(o)); },
+      deleteEvent: async o => { await writable(); return opened.calendar.deleteEvent(quiet(o)); },
     };
     const drive: DriveApi | null = opened.drive && {
       files: {

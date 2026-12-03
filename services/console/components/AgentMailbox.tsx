@@ -72,7 +72,7 @@ export function AgentMailbox({ name, initial }: { name: string; initial: AgentMa
       {canChoose && (view.state === 'choose' || view.state === 'working') && chooser(workingLabel)}
       {view.state === 'paused' && <>
         {view.confirm && <Button disabled={busy} onClick={() => void send({ operation: 'confirm' })}>Confirm</Button>}
-        {view.reconnect && <GoogleForm fields={{ intent: 'reconnect', accountId: view.reconnect.accountId, generation: view.reconnect.generation }}>
+        {view.reconnect && <GoogleForm fields={{ intent: 'reconnect', returnTo: name, accountId: view.reconnect.accountId, generation: view.reconnect.generation }}>
           <Button type="submit" variant="outline">Reconnect</Button>
         </GoogleForm>}
         {chooser(view.confirm ? 'Choose another' : 'Choose again')}
@@ -85,7 +85,7 @@ export function AgentMailbox({ name, initial }: { name: string; initial: AgentMa
     title="Sending"
     description={view.send.sentence}
     control={<>
-      {view.send.on && view.send.reconnect && <GoogleForm power="read+mail-draft+send" fields={{ intent: 'reconnect', accountId: view.send.reconnect.accountId, generation: view.send.reconnect.generation }}>
+      {view.send.on && view.send.reconnect && <GoogleForm power="read+mail-draft+send" fields={{ intent: 'reconnect', returnTo: name, accountId: view.send.reconnect.accountId, generation: view.send.reconnect.generation }}>
         <Button type="submit">Reconnect to allow sending</Button>
       </GoogleForm>}
       <Button variant={view.send.on ? 'outline' : 'default'} disabled={busy} aria-pressed={view.send.on}

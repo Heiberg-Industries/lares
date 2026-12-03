@@ -183,6 +183,13 @@ describe('agentMailbox', () => {
       await expect(am.gmail.send({ ...draftInput })).rejects.toThrow(/drafts only/);
       expect(gmailCalls.filter(c => c === 'send')).toEqual([]);
     });
+    it('refuses an event with guests while the switch is off, because Google would email them', async () => {
+      await withSend(false);
+      const am = await open();
+      if (!am.ok) throw new Error(am.reason);
+      await expect(am.calendar.insertEvent({ summary: 'Test', start: '2026-12-10T10:00:00Z', end: '2026-12-10T11:00:00Z', attendees: ['guest@example.com'] }))
+        .rejects.toThrow(/cannot invite people/);
+    });
     it('refuses a mailbox opened earlier once the owner switches sending off', async () => {
       await withSend(true);
       const am = await open();

@@ -38,6 +38,8 @@ async function handlePOST(req: Request): Promise<Response> {
     }
     const intent = form.get("intent");
     if (intent !== "new" && intent !== "reconnect") return fail();
+    const returnTo = form.get("returnTo");
+    if (returnTo !== null && (typeof returnTo !== "string" || !/^[a-z0-9][a-z0-9_-]{0,62}$/.test(returnTo))) return fail();
     const powers = form.getAll("power");
     if (powers.length > 1) return fail();
     const power = personalConsentPower(powers[0] ?? "read");
@@ -70,7 +72,7 @@ async function handlePOST(req: Request): Promise<Response> {
       org = wanted;
     }
     if (!googleOrgClientConfig(org)) return clientMissing();
-    const { flow, url } = await startAccountConsent({ memberId: member.id, session, org, power, update });
+    const { flow, url } = await startAccountConsent({ memberId: member.id, session, org, power, update, returnAgent: typeof returnTo === "string" ? returnTo : undefined });
     const response = NextResponse.redirect(url, { status: 303 });
     response.cookies.set(ACCOUNT_FLOW_COOKIE, await sealAccountFlow(flow), { httpOnly: true, sameSite: "lax",
       secure: origin.startsWith("https:"), path: "/api/accounts/google", maxAge: ACCOUNT_FLOW_MAX_AGE });
