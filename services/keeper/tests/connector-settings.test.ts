@@ -226,10 +226,19 @@ describe('startup recovery', () => {
       expect(aside).toHaveLength(1);
       // The copy kept for inspection never holds the previous key.
       expect(readFileSync(join(stateDir, aside[0]!), 'utf8')).not.toContain('"old"');
-      await settings.save('readability', { address: 'https://r.example.com', key: 'good' }, 'Ada');
-      expect(await settings.settled('readability')).toBe('ok');
-      expect(settings.notWorkingAtStart()).toEqual([]);
-      expect(settings.status().find(s => s.id === 'readability')).toMatchObject({ state: 'connected' });
+      // A keeper that starts again before the repair still holds it: the mark is on disk, not only in memory.
+      const { settings: restarted } = make();
+      expect(await restarted.recover()).toBe(true);
+      expect(restarted.notWorkingAtStart().map(c => c.id)).toEqual(['readability']);
+      expect(restarted.status().find(s => s.id === 'readability')).toMatchObject({ state: 'not-working' });
+      await restarted.save('readability', { address: 'https://r.example.com', key: 'good' }, 'Ada');
+      expect(await restarted.settled('readability')).toBe('ok');
+      expect(restarted.notWorkingAtStart()).toEqual([]);
+      expect(restarted.status().find(s => s.id === 'readability')).toMatchObject({ state: 'connected' });
+      // And once repaired, the next start holds nothing.
+      const { settings: again } = make();
+      expect(await again.recover()).toBe(true);
+      expect(again.notWorkingAtStart()).toEqual([]);
     });
   }
   it('lets every connector start when the journal names a connector this keeper does not know', async () => {

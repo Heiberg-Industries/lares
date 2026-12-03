@@ -234,6 +234,8 @@ export class ConnectorSettings {
   /** At start: an unfinished change is undone. Never throws. Resolves true when nothing is left unfinished;
    * false keeps the journal and keeps connector actions refused. */
   async recover(): Promise<boolean> {
+    // A connector an earlier start left "Not working" stays so across restarts, until a save repairs it.
+    for (const c of CONNECTORS) if (existsSync(this.notWorkingPath(c.id))) await this.markNotWorkingAtStart(c);
     if (!existsSync(this.journalPath)) return true;
     let raw: unknown;
     try { raw = JSON.parse(readFileSync(this.journalPath, 'utf8')); }
@@ -267,6 +269,14 @@ export class ConnectorSettings {
    * names "Not working". Nothing is put back: the record cannot say what to put back. Other connectors start as
    * normal, and the owner repairs this one by saving it again. If the journal cannot be set aside, startup fails
    * closed as before. */
+  /** The durable mark that a connector is "Not working" after startup recovery; removed by a save that works. */
+  private notWorkingPath(id: string) { return join(this.deps.stateDir, `connector-${id}.not-working`); }
+  private async markNotWorkingAtStart(c: ConnectorDeclaration) {
+    // Docker must not start its consumers by itself either, whatever left this record.
+    await this.deps.holdConsumers?.(c, true);
+    this.heldAtStart.add(c.id);
+    this.rows.set(c.id, { state: 'not-working', note: 'An unfinished change left a record this keeper does not recognise, so this service is not working. Save it again to repair it. Other services are not affected.' });
+  }
   private async setAsideUnrecognised(raw: unknown): Promise<boolean> {
     const record = raw !== null && typeof raw === 'object' && !Array.isArray(raw) ? raw as Record<string, unknown> : undefined;
     const named = typeof record?.id === 'string' ? connectorById(record.id) : undefined;
@@ -276,13 +286,15 @@ export class ConnectorSettings {
       const kept = record && 'previousKey' in record ? { ...record, previousKey: '<removed>' } : raw;
       const fd = openSync(aside, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
       try { writeFileSync(fd, JSON.stringify(kept)); fsyncSync(fd); } finally { closeSync(fd); }
+      // Written before the journal goes, so a restart in between still finds one of them: the hold is durable.
+      if (named) {
+        const mark = openSync(this.notWorkingPath(named.id), constants.O_WRONLY | constants.O_CREAT | constants.O_TRUNC | constants.O_NOFOLLOW, 0o600);
+        try { writeFileSync(mark, `${aside}\n`); fsyncSync(mark); } finally { closeSync(mark); }
+      }
       unlinkSync(this.journalPath);
     } catch (error) { this.log(`keeper: an unrecognised connector change journal could not be set aside (${(error as Error).name}); the journal is kept`); return false; }
     if (named) {
-      // Docker must not start its consumers by itself either, whatever left this record.
-      await this.deps.holdConsumers?.(named, true);
-      this.heldAtStart.add(named.id);
-      this.rows.set(named.id, { state: 'not-working', note: 'An unfinished change left a record this keeper does not recognise, so this service is not working. Save it again to repair it. Other services are not affected.' });
+      await this.markNotWorkingAtStart(named);
       this.log(`keeper: connector ${named.id}: an unfinished change left a journal this keeper does not recognise; marked not working, its consumers are not started, journal kept as ${aside}`);
     } else {
       this.log(`keeper: an unfinished change left a journal for no connector this keeper knows; nothing put back, journal kept as ${aside}`);
@@ -313,6 +325,9 @@ export class ConnectorSettings {
       this.writeJournal(c.id, previousKey, before, 'committed');
       this.clearJournal(); await this.deps.holdConsumers?.(c, false);
       this.heldAtStart.delete(c.id);
+      // The change worked, so a "Not working" left by startup recovery no longer applies. If the mark cannot be
+      // removed, the next start keeps the connector held (fails closed) and says so here.
+      try { unlinkSync(this.notWorkingPath(c.id)); } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') this.log(`keeper: connector ${c.id}: the not-working mark could not be removed (${(error as Error).name}); the next start keeps it held`); }
       this.log(`keeper: connector ${c.id} ${word} (${fields}) by ${actor}: ok`);
       return 'ok';
     } catch (cause) {
