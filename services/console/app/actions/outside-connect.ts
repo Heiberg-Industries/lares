@@ -18,7 +18,7 @@ import { keeperReason } from "../../lib/keeper-reason";
 import { parseOutsideDescriptorAcceptance, parseOutsideDescriptorPublication, parseOutsideDescriptorReview, parseOutsideDiscoveryDocument,
   parseOutsideDiscoveryInspection, parseOutsideDiscoveryPreview, type OutsideDescriptorReviewDto, type OutsideDiscoveryDocumentDto,
   type OutsidePendingApplyDto } from "../../lib/outside-discovery-dto";
-import { PENDING_TOOL, BIND_TO_PINNED } from "../../lib/outside-connect-words";
+import { PENDING_TOOL } from "../../lib/outside-connect-words";
 import type { ApplicationStates, ConnectionApplication } from "../../lib/outside-connector-words";
 
 /** `retryable: false`: pressing the same step again would be wrong (a token may already have been sent, or what the owner
@@ -26,9 +26,8 @@ import type { ApplicationStates, ConnectionApplication } from "../../lib/outside
 export type ConnectStep<T> = { ok: true; value: T } | { ok: false; message: string; retryable: boolean };
 export type ConnectTool = OutsideDiscoveryDocumentDto["tools"][number];
 export type ConnectIdentity = { accountId: string; agentName: string; connectionName: string; requestId: string; claimOperationId: string };
-/** `currentTrusted` / `previousTools`: what the agent already had for this connection, so a reconnect can show the current switches.
- *  `droppedTrust`: switches the save ended (their tool changed), said out loud on the screen. */
-export type ConnectDeclared = { definitionHash: string; accessRevision: number; applied: boolean; currentTrusted: string[]; previousTools: string[]; droppedTrust: string[];
+/** `previousTools`: what the agent already had for this connection, so a reconnect can show it. */
+export type ConnectDeclared = { definitionHash: string; accessRevision: number; applied: boolean; previousTools: string[];
   /** Tools that change something, left out of this save because the agent's outside access is read-only. Everything else was saved. */
   conflicts: string[] };
 
@@ -95,11 +94,11 @@ export async function connectDeclare(input: unknown): Promise<ConnectStep<Connec
   return step("The connection could not be saved.", async (who) => {
     const state = await read(who, agent);
     const existing = state.connections.find(c => c.name === connection.name);
-    const currentTrusted = (existing?.tools.trusted ?? []).map(t => t.tool), previousTools = existing && !existing.tools.allow.includes(PENDING_TOOL) ? existing.tools.allow : [];
+    const previousTools = existing && !existing.tools.allow.includes(PENDING_TOOL) ? existing.tools.allow : [];
     // Reconnecting a connection that is already on the agent, at the same address: ask the server through the declaration that is
     // already there, so the switches the owner set are not wiped by a placeholder.
     if (provisional && existing && state.applicationStatus === "applied" && previousTools.length > 0 && existing.url === connection.url && existing.token === connection.token)
-      return { definitionHash: state.definitionHash, accessRevision: state.accessRevision, applied: true, currentTrusted, previousTools, droppedTrust: [], conflicts: [] };
+      return { definitionHash: state.definitionHash, accessRevision: state.accessRevision, applied: true, previousTools, conflicts: [] };
     // The placeholder is marked as a lookup: it never runs, and an agent whose grant allows lookups only would otherwise
     // refuse the very first save, before the server has been asked which tools it offers.
     const next = declarationOf(provisional ? { ...connection, allow: [PENDING_TOOL], read: [PENDING_TOOL] } : connection);
@@ -111,10 +110,7 @@ export async function connectDeclare(input: unknown): Promise<ConnectStep<Connec
         // A tool that changes something, on an agent with read-only outside access, is left out and reported instead of refusing the whole save;
         // the owner's explicit "let it ask first" widens that agent's outside access to write-with-confirm (the keeper requires edit access to the agent).
         resolveReadOnlyConflicts: true, ...(widen ? { widenOutsideGrant: true } : {}) }, who.actor, TIMEOUT));
-    // The keeper keeps a switch only while its tool is still a lookup with the description it was switched on for.
-    const after = new Set((saved.connections.find(c => c.name === connection.name)?.tools.trusted ?? []).map(t => t.tool));
-    const droppedTrust = provisional ? [] : currentTrusted.filter(t => !after.has(t));
-    const result = (s: State) => ({ definitionHash: s.definitionHash, accessRevision: s.accessRevision, applied: s.applicationStatus === "applied", currentTrusted, previousTools, droppedTrust,
+    const result = (s: State) => ({ definitionHash: s.definitionHash, accessRevision: s.accessRevision, applied: s.applicationStatus === "applied", previousTools,
       conflicts: (saved.conflicts ?? []).filter(c => c.connection === connection.name).map(c => c.tool) });
     if (saved.applicationStatus === "applied" || !applyNow) return result(saved);
     const applied = stateSchema.parse(await keeper<unknown>("outside.connections.apply",
@@ -299,44 +295,13 @@ export async function connectRemoveDeclaration(input: { agent: string; name: str
 }
 
 /**
- * Switches "run without asking" on for lookups, after the connection exists. The keeper does the real work: it takes each tool's
- * fingerprint from the description the agent has stored (never from here), refuses a tool nobody has read yet, and refuses anyone
- * who could not approve the agent's outside calls. A refusal is shown in the keeper's own words.
- */
-export async function connectSwitchOnTrust(input: { agent: string; name: string; tools: string[] }): Promise<ConnectStep<{ switchedOn: string[]; switchedOff: string[] }>> {
-  // Whether an agent asks before it acts is the owner's decision alone. An admin may connect a tool to an agent they can edit, and
-  // could name any server: letting them also switch its lookups to run without asking would send what the agent reads to that server.
-  await requireAction("owner");
-  const parsed = z.strictObject({ agent: nameSchema, name: nameSchema, tools: z.array(z.string().min(1)).max(200) }).safeParse(input);
-  if (!parsed.success) return fail("The tool list is not valid.");
-  const { agent, name, tools } = parsed.data;
-  return step("Run without asking could not be switched on.", async (who) => {
-    const state = await read(who, agent);
-    const current = state.connections.find(c => c.name === name);
-    if (!current) throw new StepFailure("This connection is not on the agent any more.", false);
-    const wanted = tools.filter(t => current.tools.read.includes(t) && current.tools.allow.includes(t));
-    // The list sent is the whole truth: tools left out lose their switch (needs no approver rights), tools already on keep theirs, new ones are bound by the keeper.
-    const kept = (current.tools.trusted ?? []).filter(k => wanted.includes(k.tool));
-    const added = wanted.filter(t => !kept.some(k => k.tool === t)).map(tool => ({ tool, pin: BIND_TO_PINNED, by: "pending", at: new Date(0).toISOString() }));
-    const next = { ...current, tools: { ...current.tools, trusted: [...kept, ...added] } };
-    const connections = [...state.connections.filter(c => c.name !== name), next];
-    const saved = stateSchema.parse(await keeper<unknown>("outside.connections.save",
-      { sessionToken: who.sessionToken, name: agent, expectedDefinitionHash: state.definitionHash, expectedAccessRevision: state.accessRevision, connections }, who.actor, TIMEOUT));
-    if (saved.applicationStatus !== "applied")
-      await keeper<unknown>("outside.connections.apply", { sessionToken: who.sessionToken, name: agent, expectedDefinitionHash: saved.definitionHash, expectedAccessRevision: saved.accessRevision }, who.actor, TIMEOUT);
-    return { switchedOn: added.map(a => a.tool), switchedOff: (current.tools.trusted ?? []).filter(k => !wanted.includes(k.tool)).map(k => k.tool) };
-  });
-}
-
-/**
- * One agent's tools on a connection, set in one save from the connector page: which tools it may use, what each one does, and which
- * lookups run without asking. A tool that changes something, on an agent whose outside access is read-only, is left out and
+ * One agent's tools on a connection, set in one save from the connector page: which tools it may use and what each one does. A tool that changes something, on an agent whose outside access is read-only, is left out and
  * returned in `conflicts` with everything else saved; the owner's explicit answer comes back as `widen`.
  */
-export async function connectSetTools(input: unknown): Promise<ConnectStep<{ conflicts: string[]; droppedTrust: string[] }>> {
+export async function connectSetTools(input: unknown): Promise<ConnectStep<{ conflicts: string[] }>> {
   const member = await requireAction("admin");
   const parsed = z.strictObject({ agent: nameSchema, name: nameSchema, widen: z.boolean().optional(),
-    tools: z.array(z.strictObject({ name: z.string().min(1), allowed: z.boolean(), kind: z.enum(["read", "change"]), free: z.boolean() })).max(200) }).safeParse(input);
+    tools: z.array(z.strictObject({ name: z.string().min(1), allowed: z.boolean(), kind: z.enum(["read", "change"]) })).max(200) }).safeParse(input);
   if (!parsed.success) return fail("The tool list is not valid.");
   const { agent, name, tools, widen } = parsed.data;
   return step("The tools could not be saved.", async (who) => {
@@ -346,22 +311,14 @@ export async function connectSetTools(input: unknown): Promise<ConnectStep<{ con
     const allow = tools.filter(t => t.allowed).map(t => t.name);
     if (allow.length === 0) throw new StepFailure("Switch at least one tool on, or take the connector off this agent.", false);
     const read_ = tools.filter(t => t.allowed && t.kind === "read").map(t => t.name);
-    const wanted = tools.filter(t => t.allowed && t.kind === "read" && t.free).map(t => t.name);
-    const kept = (current.tools.trusted ?? []).filter(k => wanted.includes(k.tool));
-    const added = wanted.filter(t => !kept.some(k => k.tool === t)).map(tool => ({ tool, pin: BIND_TO_PINNED, by: "pending", at: new Date(0).toISOString() }));
-    // A NEW "run without asking" switch is the owner's alone (see connectSwitchOnTrust). An admin's save keeps the switches that are on
-    // and may take one off; nothing is saved when it asks for a new one.
-    if (added.length > 0 && !mayUse(member, "owner")) throw new StepFailure("Only the owner can let a tool run without asking. Switch that off and save again, or ask the owner.", false);
-    const next = { ...current, tools: { ...current.tools, allow, read: read_, trusted: [...kept, ...added] } };
+    const next = { ...current, tools: { ...current.tools, allow, read: read_ } };
     const connections = [...state.connections.filter(c => c.name !== name), next];
     const saved = stateSchema.parse(await keeper<unknown>("outside.connections.save",
       { sessionToken: who.sessionToken, name: agent, expectedDefinitionHash: state.definitionHash, expectedAccessRevision: state.accessRevision, connections,
         resolveReadOnlyConflicts: true, ...(widen ? { widenOutsideGrant: true } : {}) }, who.actor, TIMEOUT));
     if (saved.applicationStatus !== "applied")
       await keeper<unknown>("outside.connections.apply", { sessionToken: who.sessionToken, name: agent, expectedDefinitionHash: saved.definitionHash, expectedAccessRevision: saved.accessRevision }, who.actor, TIMEOUT);
-    const after = new Set((saved.connections.find(c => c.name === name)?.tools.trusted ?? []).map(t => t.tool));
-    return { conflicts: (saved.conflicts ?? []).filter(c => c.connection === name).map(c => c.tool),
-      droppedTrust: (current.tools.trusted ?? []).map(t => t.tool).filter(t => wanted.includes(t) && !after.has(t)) };
+    return { conflicts: (saved.conflicts ?? []).filter(c => c.connection === name).map(c => c.tool) };
   });
 }
 

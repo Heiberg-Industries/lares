@@ -14,10 +14,10 @@ export function keyLine(needsKey: boolean, keys: OutsideToolEvidence["keys"] | u
   return "Needs a key: yes. Key status unavailable: the keeper could not check the key.";
 }
 
-/** Where a connection's tools work, in plain words. `all`: tools the agent may use; `free`: of those, the ones that run without asking. */
-export function whereToolsWork(all: number, free: number, danger = 0): string {
-  const changing = danger > 0 ? `, ${danger} of them change something` : "";
-  return `Where these tools work: web chat: all ${all}. Slack and Telegram private chats: only tools that run without asking (${free + danger} of ${all}${changing}).`;
+/** Where a connection's tools work, in plain words. `all`: tools the agent may use; `danger`: of those, the ones that change something and run without asking. */
+export function whereToolsWork(all: number, danger = 0): string {
+  const changing = danger > 0 ? ` ${danger} of them change${danger === 1 ? "s" : ""} something and ${danger === 1 ? "runs" : "run"} without asking.` : "";
+  return `Where these tools work: web chat and private chats on Slack and Telegram, all ${all}. Lookups answer without asking; a tool that changes something asks first.${changing}`;
 }
 
 /** The choice put to the owner when a tool changes something and the agent's outside access is read-only. */

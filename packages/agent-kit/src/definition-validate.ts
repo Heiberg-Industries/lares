@@ -209,19 +209,19 @@ export function validateDefinition(opts: ValidateOptions): ValidationFinding[] {
     for (const t of outside) {
       const allow = new Set(t.tools.allow);
       // Tool names come from the owner's own input, so a refusal names the FIELD and a count, never the values.
-      if ([...t.tools.allow, ...t.tools.read, ...(t.tools.trusted ?? []).map((x) => x.tool)].some(looksLikeSecret)) {
+      if ([...t.tools.allow, ...t.tools.read, ...(t.tools.public ?? []).map((x) => x.tool)].some(looksLikeSecret)) {
         out.push({ check: "outside-tools", message: `outside tool "${t.name}": ${SECRET_AS_NAME_MESSAGE}` });
       }
       const stray = t.tools.read.filter((x) => !allow.has(x));
       if (stray.length > 0) {
         out.push({ check: "outside-tools", message: `outside tool "${t.name}": ${stray.length} name(s) in the read list are not in allow — read must be a subset of allow` });
       }
-      const notRead = (t.tools.trusted ?? []).map((x) => x.tool).filter((x) => !t.tools.read.includes(x));
+      const notRead = (t.tools.public ?? []).map((x) => x.tool).filter((x) => !t.tools.read.includes(x));
       if (notRead.length > 0) {
-        out.push({ check: "outside-tools", message: `outside tool "${t.name}": ${notRead.length} tool(s) set to run without asking are not marked as only looking things up — a tool that changes something always asks you first` });
+        out.push({ check: "outside-tools", message: `outside tool "${t.name}": ${notRead.length} tool(s) set as a public lookup are not marked as only looking things up — a tool that changes something is never a public lookup` });
       }
-      if (new Set((t.tools.trusted ?? []).map((x) => x.tool)).size !== (t.tools.trusted ?? []).length) {
-        out.push({ check: "outside-tools", message: `outside tool "${t.name}": a tool is listed twice under run-without-asking` });
+      if (new Set((t.tools.public ?? []).map((x) => x.tool)).size !== (t.tools.public ?? []).length) {
+        out.push({ check: "outside-tools", message: `outside tool "${t.name}": a tool is listed twice as a public lookup` });
       }
       // The danger zone is its own list: only a tool the agent is allowed, that changes something (not marked read), on a grant that is not read-only.
       const danger = t.tools.danger ?? [];

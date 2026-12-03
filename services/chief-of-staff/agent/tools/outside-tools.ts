@@ -28,7 +28,7 @@ export default defineDynamic(async (ctx) => {
   try{catalog.set(entry.name,await ctx.memo(['outside-tools',ctx.session.id,entry.name,...(onDoor?['door']:[])],()=>onDoor?acceptedOutsideToolsOnDoor(ctx as never,entry.name):acceptedOutsideTools(ctx as never,entry.name)));}catch{/* left out */}
  }
  if(onDoor)return resolveOutsideTools(definition,{
-  surface:'private-door-chat',
+  place:'private-door-chat',
   acceptedTools:async connection=>{const tools=catalog.get(connection);if(tools===undefined)throw new Error('Outside connection unavailable');return tools;},
   executor:(connectionName,toolName)=>async (input,toolCtx)=>runTrustedOutsideToolOnDoor(connectionName,toolName,input,toolCtx as never),
  });

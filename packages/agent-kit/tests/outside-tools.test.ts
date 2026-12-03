@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 
 import { hashOf, parseDefinition } from "../src/definition.js";
 import { validateDefinition } from "../src/definition-validate.js";
-import { checkOutsideUrl, isDangerRun, outsideHttpsHosts, outsideSecretName, outsideToolOfferedOn, outsideToolsInEffect, runsWithoutAsking, switchesHold, withSwitchesFrom } from "../src/outside-tools.js";
+import { checkOutsideUrl, isDangerRun, outsideHttpsHosts, outsideSecretName, outsideLevelOf, outsideToolsInEffect, switchesHold, withSwitchesFrom } from "../src/outside-tools.js";
 import { assemblePersona } from "../src/persona/index.js";
 
 const ROLE = "I keep the books.\n";
@@ -175,31 +175,16 @@ describe("persona", () => {
   });
 });
 
-describe('where an outside tool is offered', () => {
-  const entry = { tools: { allow: ['lookup', 'change'], read: ['lookup'], trusted: [{ tool: 'lookup', pin: 'p'.repeat(64), by: 'm', at: '2026-11-20T10:00:00.000Z' }] } };
-  it('offers every allowed tool in web chat, where a card asks first', () => {
-    expect(outsideToolOfferedOn('web-chat', entry, 'lookup', undefined)).toBe(true);
-    expect(outsideToolOfferedOn('web-chat', entry, 'change', undefined)).toBe(true);
-    expect(outsideToolOfferedOn('web-chat', entry, 'unlisted', undefined)).toBe(false);
-  });
-  it('offers on a private door chat only a lookup the owner let run without asking, for the description they saw', () => {
-    expect(outsideToolOfferedOn('private-door-chat', entry, 'lookup', 'p'.repeat(64))).toBe(true);
-    expect(outsideToolOfferedOn('private-door-chat', entry, 'lookup', 'q'.repeat(64))).toBe(false);
-    expect(outsideToolOfferedOn('private-door-chat', entry, 'lookup', undefined)).toBe(false);
-    expect(outsideToolOfferedOn('private-door-chat', entry, 'change', 'p'.repeat(64))).toBe(false);
-  });
-});
-
-describe("the owner's run-without-asking switches in an open conversation", () => {
+describe("the owner's switches in an open conversation", () => {
   const pin = "a".repeat(64);
   const grant = (tool: string) => ({ tool, pin, by: "m", at: "2026-11-20T10:00:00.000Z" });
   it("takes both switch lists from the definition as it is now, and nothing else", () => {
     const pinned = base({ outsideTools: [entry({ tools: { allow: ["lookup", "create_note"], read: ["lookup"], danger: [grant("create_note")] } })] });
-    const now = base({ outsideTools: [entry({ description: "Edited.", tools: { allow: ["lookup", "create_note"], read: ["lookup"], trusted: [grant("lookup")] } })] });
+    const now = base({ outsideTools: [entry({ description: "Edited.", tools: { allow: ["lookup", "create_note"], read: ["lookup"], public: [grant("lookup")] } })] });
     const [seen] = withSwitchesFrom(pinned, now).outsideTools!;
-    // Switched off since the conversation started: it asks again. Switched on since: it runs without a card.
+    // Switched off since the conversation started: it asks again. Opened up to Public since: it is a Public lookup.
     expect(isDangerRun(seen!, "create_note", pin)).toBe(false);
-    expect(runsWithoutAsking(seen!, "lookup", pin)).toBe(true);
+    expect(outsideLevelOf(seen!, "lookup", pin)).toBe("public-lookup");
     expect(seen!.description).toBe("Looks up companies by name.");
     expect(hashOf({ definition: withSwitchesFrom(pinned, now), dutiesMd: "", voiceMd: "" })).toBe(hashOf({ definition: pinned, dutiesMd: "", voiceMd: "" }));
   });
@@ -213,9 +198,9 @@ describe("the owner's run-without-asking switches in an open conversation", () =
   it("agrees with the definition check on which switches are valid", () => {
     const tools = (extra: Record<string, unknown>) => ({ allow: ["lookup", "create_note"], read: ["lookup"], ...extra });
     const cases: Record<string, unknown>[] = [
-      { outsideTools: [entry({ tools: tools({ trusted: [grant("lookup")], danger: [grant("create_note")] }) })] },
-      { outsideTools: [entry({ tools: tools({ trusted: [grant("create_note")] }) })] },
-      { outsideTools: [entry({ tools: tools({ trusted: [grant("lookup"), grant("lookup")] }) })] },
+      { outsideTools: [entry({ tools: tools({ public: [grant("lookup")], danger: [grant("create_note")] }) })] },
+      { outsideTools: [entry({ tools: tools({ public: [grant("create_note")] }) })] },
+      { outsideTools: [entry({ tools: tools({ public: [grant("lookup"), grant("lookup")] }) })] },
       { outsideTools: [entry({ tools: tools({ danger: [grant("lookup")] }) })] },
       { outsideTools: [entry({ tools: tools({ danger: [grant("unlisted")] }) })] },
       { outsideTools: [entry({ tools: tools({ danger: [grant("create_note"), grant("create_note")] }) })] },

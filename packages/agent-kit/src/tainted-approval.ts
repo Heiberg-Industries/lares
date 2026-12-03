@@ -42,7 +42,7 @@
  */
 import type { ApprovalStatus } from "eve/tools/approval";
 
-import { currentTaint, taintedOnlyByTrustedLookupsOf, turnKeyFrom, urlReadThisTurn } from "./origin-taint.js";
+import { currentTaint, taintedOnlyByPublicLookups, taintedOnlyByTrustedLookupsOf, turnKeyFrom, urlReadThisTurn } from "./origin-taint.js";
 
 /**
  * Why a link can suddenly ask, in one sentence a human reads.
@@ -108,5 +108,19 @@ export function asksAfterUntrustedTextUnlessSameConnection(connection: string): 
     const key = turnKeyFrom(ctx);
     if (key && taintedOnlyByTrustedLookupsOf(key, connection)) return "not-applicable";
     return ordinary(ctx);
+  };
+}
+
+/**
+ * The chaining rule for a Public lookup: it does not ask when every piece of outside text this turn has read came only
+ * from Public lookups, on any connection, or came from lookups of its own connection (as `asksAfterUntrustedTextUnlessSameConnection`).
+ * Anything else, mail, a link, an unattributed result, a Private lookup of another connection, asks.
+ */
+export function asksAfterUntrustedTextUnlessPublicOnly(connection: string): (ctx?: unknown) => Promise<ApprovalStatus> {
+  const sameConnection = asksAfterUntrustedTextUnlessSameConnection(connection);
+  return async (ctx?: unknown): Promise<ApprovalStatus> => {
+    const key = turnKeyFrom(ctx);
+    if (key && taintedOnlyByPublicLookups(key)) return "not-applicable";
+    return sameConnection(ctx);
   };
 }

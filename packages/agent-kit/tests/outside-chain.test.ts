@@ -5,10 +5,10 @@ import { parseDefinition } from "../src/definition.js";
 import { registerOutsideConnections, resetOutsideConnectionsForTests } from "../src/approval-summary.js";
 import { resetTaintForTests, taintTurn, type TurnKey } from "../src/origin-taint.js";
 import { resolveOutsideTools, type AcceptedOutsideTool } from "../src/outside-connections.js";
-import { OUTSIDE_DOOR_NEEDS_CARD, type OutsideSurface } from "../src/outside-tools.js";
+import { OUTSIDE_DOOR_NEEDS_CARD, type OutsidePlace } from "../src/outside-tools.js";
 import { toolPinHash } from "../src/outside-pins.js";
 
-// A trusted lookup may chain after outside text, but only when ALL of that text came from trusted
+// A lookup may chain after outside text, but only when ALL of that text came from trusted
 // lookups of the SAME connection. Everything else keeps the old behaviour.
 
 const lookup = { name: "lookup", description: "Looks up a company.", inputSchema: { type: "object", properties: {} } };
@@ -16,9 +16,9 @@ const owners = { name: "owners", description: "Lists owners.", inputSchema: { ty
 const edit = { name: "edit", description: "Changes a record.", inputSchema: { type: "object", properties: {} } };
 const trust = (t: { name: string; description: string; inputSchema: unknown }, over: Record<string, unknown> = {}) =>
   ({ tool: t.name, by: "m", at: "2026-11-20T10:00:00Z", pin: toolPinHash(t as AcceptedOutsideTool), ...over });
-const conn = (name: string, trusted: unknown[]) => ({
+const conn = (name: string, publicTools: unknown[] = []) => ({
   name, url: `https://${name}.example.org/mcp`, description: "Looks things up.", token: true,
-  tools: { allow: ["lookup", "owners", "edit"], read: ["lookup", "owners"], trusted },
+  tools: { allow: ["lookup", "owners", "edit"], read: ["lookup", "owners"], ...(publicTools.length ? { public: publicTools } : {}) },
 });
 const def = (...e: Array<Record<string, unknown>>) => parseDefinition({
   name: "bookkeeper", display: "Bookkeeper", model: "lares-utility", persona: "agent/instructions.md", role: "chief-of-staff",
@@ -32,11 +32,11 @@ afterEach(() => { resetTaintForTests(); resetOutsideConnectionsForTests(); });
 
 type Built = Record<string, { approval: { request: (c: unknown) => Promise<unknown> }; execute: (i: unknown, c: unknown) => Promise<unknown> }>;
 
-async function build(surface: OutsideSurface, definition = def(conn("registry", [trust(lookup), trust(owners)]), conn("other", [trust(lookup)]))) {
+async function build(place: OutsidePlace, definition = def(conn("registry"), conn("other"))) {
   registerOutsideConnections(["registry", "other"]);
   const tools = [lookup, owners, edit];
   const built = (await resolveOutsideTools(definition, {
-    surface, acceptedTools: async () => tools as AcceptedOutsideTool[],
+    place, acceptedTools: async () => tools as AcceptedOutsideTool[],
     approval: () => ({ request: async () => "user-approval" as const, response: async () => ({ status: "allowed" as const }) }),
     executor: () => async () => ({ content: [] }),
   })) as unknown as Built;
@@ -54,7 +54,7 @@ async function build(surface: OutsideSurface, definition = def(conn("registry", 
 const refused = { type: "denied", reason: OUTSIDE_DOOR_NEEDS_CARD };
 
 describe.each([["web-chat" as const, "user-approval"], ["private-door-chat" as const, refused]])("on %s", (surface, blocked) => {
-  it("lets a trusted lookup chain on the same connection", async () => {
+  it("lets a lookup chain on the same connection", async () => {
     const { ask, call } = await build(surface);
     expect(await call("registry__lookup", "c1")).toBe("not-applicable");
     expect(await ask("registry__owners", "c2")).toBe("not-applicable");
@@ -88,29 +88,10 @@ describe.each([["web-chat" as const, "user-approval"], ["private-door-chat" as c
     expect(await ask("registry__lookup", "c2")).toEqual(blocked);
   });
 
-  it("blocks when the earlier call was never noted as a trusted lookup (unattributable)", async () => {
+  it("blocks when the earlier call was never noted as a lookup (unattributable)", async () => {
     const { ask } = await build(surface);
     taintTurn(KEY, "third_party", { connection: "registry", callId: "never-run" });
     expect(await ask("registry__lookup", "c2")).toEqual(blocked);
-  });
-
-  it("blocks when the description changed (pin mismatch) on the later lookup", async () => {
-    const stale = def(conn("registry", [trust(lookup, { pin: "f".repeat(64) }), trust(owners)]));
-    const { ask, call } = await build(surface, stale);
-    await call("registry__owners", "c1");
-    // The pin no longer matches, so this tool is not a trusted read at all: a door does not offer it, the web asks.
-    if (surface === "web-chat") expect(await ask("registry__lookup", "c2")).toBe("user-approval");
-  });
-
-  it("does not let an earlier pin-mismatched call count as a trusted lookup", async () => {
-    const stale = def(conn("registry", [trust(lookup, { pin: "f".repeat(64) }), trust(owners)]));
-    const { built, ask } = await build(surface, stale);
-    if (surface === "web-chat") {
-      // Approved by a card, run, result read: not a trusted lookup, so the turn reads as mixed.
-      await built["registry__lookup"]!.execute({}, ctx("registry__lookup", "c1"));
-      taintTurn(KEY, "third_party", { connection: "registry", callId: "c1" });
-      expect(await ask("registry__owners", "c2")).toEqual(blocked);
-    }
   });
 
   it("a different turn starts clean", async () => {
@@ -127,7 +108,7 @@ describe.each([["web-chat" as const, "user-approval"], ["private-door-chat" as c
   });
 });
 
-describe("a tool that is not a trusted read", () => {
+describe("a tool that is not a lookup", () => {
   it("still asks on the web after a same-connection lookup", async () => {
     const { ask, call } = await build("web-chat");
     await call("registry__lookup", "c1");
@@ -139,11 +120,53 @@ describe("a tool that is not a trusted read", () => {
     expect(built["registry__edit"]).toBeUndefined();
   });
 
-  it("when an untrusted tool of the same connection was read, a later trusted lookup asks", async () => {
+  it("when an untrusted tool of the same connection was read, a later lookup asks", async () => {
     const { built, ask } = await build("web-chat");
-    // `edit` runs only after a card; its result is outside text of the same connection but not a trusted lookup.
+    // `edit` runs only after a card; its result is outside text of the same connection but not a lookup.
     await built["registry__edit"]!.execute({}, ctx("registry__edit", "c1"));
     taintTurn(KEY, "third_party", { connection: "registry", callId: "c1" });
     expect(await ask("registry__lookup", "c2")).toBe("user-approval");
+  });
+});
+
+describe("a Public lookup chains on any connection, after text that came only from Public lookups", () => {
+  const pub = (t: { name: string; description: string; inputSchema: unknown }) => trust(t);
+  const open = () => def(conn("registry", [pub(lookup), pub(owners)]), conn("other", [pub(lookup)]));
+
+  it.each(["web-chat" as const, "private-door-chat" as const])("on %s", async (place) => {
+    const { ask, call } = await build(place, open());
+    await call("registry__lookup", "c1");
+    expect(await ask("other__lookup", "c2")).toBe("not-applicable");
+    await call("other__lookup", "c2");
+    expect(await ask("registry__owners", "c3")).toBe("not-applicable");
+  });
+
+  it("asks when one of the earlier results came from a Private lookup", async () => {
+    const mixed = def(conn("registry", [pub(lookup)]), conn("other", []));
+    const { ask, call } = await build("web-chat", mixed);
+    await call("other__lookup", "c1");
+    expect(await ask("registry__lookup", "c2")).toBe("user-approval");
+  });
+
+  it("asks a Private lookup on another connection after a Public lookup's text", async () => {
+    const mixed = def(conn("registry", [pub(lookup)]), conn("other", []));
+    const { ask, call } = await build("web-chat", mixed);
+    await call("registry__lookup", "c1");
+    expect(await ask("other__lookup", "c2")).toBe("user-approval");
+  });
+
+  it("asks after mail or a link, and after an unattributed result", async () => {
+    const { ask } = await build("web-chat", open());
+    taintTurn(KEY, "third_party");
+    expect(await ask("other__lookup", "c1")).toBe("user-approval");
+    resetTaintForTests();
+    taintTurn(KEY, "third_party", { connection: "registry", callId: "never-run" });
+    expect(await ask("other__lookup", "c2")).toBe("user-approval");
+  });
+
+  it("asks a tool that changes something, whatever came before", async () => {
+    const { ask, call } = await build("web-chat", open());
+    await call("registry__lookup", "c1");
+    expect(await ask("registry__edit", "c2")).toBe("user-approval");
   });
 });

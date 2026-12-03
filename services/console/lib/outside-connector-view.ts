@@ -9,7 +9,7 @@ export interface AgentUse {
   needsKey: boolean;
   /** `danger`: the designated owner let this tool, which changes something, run without asking (`on`), or did and the tool's description changed since,
    *  so it is switched off again (`changed`). */
-  tools: { name: string; kind: "read" | "change"; free: boolean; danger?: "on" | "changed" | null }[];
+  tools: { name: string; kind: "read" | "change"; danger?: "on" | "changed" | null }[];
 }
 
 type Declared = { name?: unknown; token?: unknown; tools?: { allow?: unknown; read?: unknown; trusted?: unknown; danger?: unknown } };
@@ -40,13 +40,12 @@ export async function agentUsesByConnector(): Promise<Record<string, AgentUse[]>
       for (const s of list) {
         if (typeof s?.name !== "string") continue;
         const read = new Set(strings(s.tools?.read));
-        const free = new Set(Array.isArray(s.tools?.trusted) ? (s.tools.trusted as { tool?: unknown }[]).flatMap(t => typeof t?.tool === "string" ? [t.tool] : []) : []);
         const dangerPins = new Map<string, string>(Array.isArray(s.tools?.danger) ? (s.tools.danger as { tool?: unknown; pin?: unknown }[]).flatMap(t => typeof t?.tool === "string" && typeof t?.pin === "string" ? [[t.tool, t.pin] as [string, string]] : []) : []);
         const now = pins.get(`${r.name}\u0000${s.name}`);
         const tools = strings(s.tools?.allow).filter(t => t !== "connect-pending").map(name => {
           const kind = read.has(name) ? "read" as const : "change" as const, bound = dangerPins.get(name);
           const danger = kind === "change" && bound !== undefined ? (now?.get(name) === bound ? "on" as const : "changed" as const) : null;
-          return { name, kind, free: free.has(name), danger };
+          return { name, kind, danger };
         });
         (out[s.name] ??= []).push({ agent: r.name, displayName: typeof r.definition.display === "string" ? r.definition.display : r.name, needsKey: s.token === true, tools });
       }

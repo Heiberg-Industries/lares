@@ -774,8 +774,9 @@ it('executes through the real application-role pool while that role cannot read 
 async function exactOutsideFixture(options:{answer?:boolean;receipts?:Pool}={}){
  const receipts=options.receipts??pool;
  roleDefinition=definitionSchema.parse({...defaultRoleDefinition,
-  grants:[...defaultRoleDefinition.grants,{capability:'outside',scope:'read'}],autonomy:{...defaultRoleDefinition.autonomy,outside:'gated'},
-  outsideTools:[{name:'registry',url:'https://tools.example.org/mcp',description:'Lookup',token:true,tools:{allow:['lookup'],read:['lookup']}}]});
+  grants:[...defaultRoleDefinition.grants,{capability:'outside',scope:'write-with-confirm'}],autonomy:{...defaultRoleDefinition.autonomy,outside:'gated'},
+  // A tool that changes something (not in `read`): it always asks with a card, which is the flow these tests exercise.
+  outsideTools:[{name:'registry',url:'https://tools.example.org/mcp',description:'Lookup',token:true,tools:{allow:['lookup'],read:[]}}]});
  definitionHash=hashOf({definition:roleDefinition,dutiesMd,voiceMd});
  session='outside_'+randomUUID().replaceAll('-','');admissionNonce=createHash('sha256').update(randomUUID()).digest('base64url');
  await pool.query("UPDATE agent_definitions SET definition=$1,hash=$2 WHERE name=$3",[roleDefinition,definitionHash,agent]);
@@ -1562,16 +1563,15 @@ for (const kind of DOOR_KINDS) {
 }
 
 // ─── A lookup the owner let run without a card ─────────────────────────────────────────────
-describe('a lookup under the owner\'s standing trust',()=>{
+describe('a lookup, which runs with no card',()=>{
  const lookupTool={name:'lookup',description:'Looks up a company.',inputSchema:{type:'object'}};
  const createTool={name:'create_note',description:'Writes a note.',inputSchema:{type:'object'}};
- async function trustedFixture(over:{trust?:'none'|'write'|'stale-pin'|'danger'|'danger-stale';pinRow?:'ok'|'missing'|'unaccepted'|'moved'}={}){
+ async function trustedFixture(over:{trust?:'none'|'write'|'danger'|'danger-stale';pinRow?:'ok'|'missing'|'unaccepted'|'moved'}={}){
   const {toolPinHash,entryConfigHash}=await import('../../../packages/agent-kit/src/outside-pins.js');
-  const grant={tool:over.trust==='write'?'create_note':'lookup',by:ids.member,at:'2026-11-20T10:00:00.000Z',
-   pin:toolPinHash(over.trust==='stale-pin'?{...lookupTool,description:'Older words.'}:lookupTool)};
   const dangerGrant={tool:'create_note',by:ids.member,at:'2026-11-25T10:00:00.000Z',pin:toolPinHash(over.trust==='danger-stale'?{...createTool,description:'Older words.'}:createTool)};
   const isDanger=over.trust==='danger'||over.trust==='danger-stale';
-  const tools={allow:['lookup','create_note'],read:['lookup'],...(over.trust==='none'?{}:isDanger?{danger:[dangerGrant]}:{trusted:[grant]})};
+  // 'none': the tool the call names is not a lookup (not in `read`) and not in the danger zone. A plain lookup always runs.
+  const tools={allow:['lookup','create_note'],read:over.trust==='none'?[]:['lookup'],...(isDanger?{danger:[dangerGrant]}:{})};
   roleDefinition=definitionSchema.parse({...defaultRoleDefinition,
    grants:[...defaultRoleDefinition.grants,{capability:'outside',scope:'write-with-confirm'}],autonomy:{...defaultRoleDefinition.autonomy,outside:'gated'},
    outsideTools:[{name:'registry',url:'https://tools.example.org/mcp',description:'Lookup',token:true,tools}]});
@@ -1593,12 +1593,13 @@ describe('a lookup under the owner\'s standing trust',()=>{
  }
  const audits=async()=>(await pool.query("SELECT actor,input,outcome,detail FROM keeper_audit WHERE action='outside.run-trusted'")).rows;
 
- it('runs a trusted lookup with no card, writes who granted the trust, and passes the call through the same custody path',async()=>{
+ it('runs a lookup with no card, and passes the call through the same custody path',async()=>{
   const f=await trustedFixture();
   expect(await runtime('outside.run-trusted',{...f.binding,call:f.call})).toMatchObject({result:{content:[{type:'text',text:'Fixture result'}]}});
   expect(ids.outsideApprove).toHaveBeenCalledOnce();expect(ids.outsideDispatch).toHaveBeenCalledOnce();
   const rows=await audits();expect(rows).toHaveLength(1);
-  expect(rows[0]!.input).toMatchObject({agent,connection:'registry',tool:'lookup',sessionId:session,callId:f.call.callId,trustGrantedBy:ids.member,trustGrantedAt:'2026-11-20T10:00:00.000Z'});
+  expect(rows[0]!.input).toMatchObject({agent,connection:'registry',tool:'lookup',sessionId:session,callId:f.call.callId});
+  expect(rows[0]!.input).not.toHaveProperty('trustGrantedBy');
   expect(rows[0]!.outcome).toBe('ok');
  });
  it('runs a tool from the danger zone with no card, and the audit says it was the danger zone',async()=>{
@@ -1652,10 +1653,8 @@ describe('a lookup under the owner\'s standing trust',()=>{
   expect(await audits()).toHaveLength(0);
  });
  it.each([
-  ['the tool was never switched on',{trust:'none' as const}],
-  ['a tool that changes something is listed as trusted',{trust:'write' as const}],
-  ['the description the owner switched on has changed',{trust:'stale-pin' as const}],
-  ['the pinned description has moved on',{pinRow:'moved' as const}],
+  ['the tool is not a lookup and not in the danger zone',{trust:'none' as const}],
+  ['a tool that changes something is not in the danger zone',{trust:'write' as const}],
   ['a description change is waiting for the owner',{pinRow:'unaccepted' as const}],
   ['no description has been pinned yet',{pinRow:'missing' as const}],
  ])('refuses when %s, before any custody call',async(_name,over)=>{
@@ -1673,7 +1672,7 @@ describe('a lookup under the owner\'s standing trust',()=>{
   await expect(runtime('outside.run-trusted',{...f.binding,call:f.call})).rejects.toThrow();
   expect(ids.outsideDispatch).not.toHaveBeenCalled();
  });
- it('records the accepted descriptions as the pin each time they are read, so a switch can be made and a changed description ends it',async()=>{
+ it('records the accepted descriptions as the pin each time they are read, so a lookup can run and a danger-zone switch can be bound',async()=>{
   const {toolPinHash}=await import('../../../packages/agent-kit/src/outside-pins.js');
   const f=await trustedFixture({pinRow:'missing'});
   expect((await pool.query('SELECT 1 FROM outside_tool_pins WHERE agent=$1',[agent])).rows).toHaveLength(0);
@@ -1681,21 +1680,18 @@ describe('a lookup under the owner\'s standing trust',()=>{
   await runtime('outside.tools',{sessionId:session,memberId:ids.member,admissionNonce,connectionName:'registry'});
   const pinned=await pool.query('SELECT pin_tools,seen_hash FROM outside_tool_pins WHERE agent=$1 AND tool=$2',[agent,'registry']);
   expect(pinned.rows).toHaveLength(1);expect(pinned.rows[0].seen_hash).toBeNull();expect(toolPinHash(pinned.rows[0].pin_tools[0])).toBe(toolPinHash(lookupTool));
-  // The trust made for those words now runs; after the owner accepts new words, it no longer matches and the call is refused.
+  // A lookup runs on the words pinned now; a description change is held for the owner's review by the pin row (`unaccepted` above).
   expect(await runtime('outside.run-trusted',{...f.binding,call:f.call})).toMatchObject({result:expect.anything()});
-  ids.outsideTools.mockResolvedValue([{...lookupTool,description:'New words.'}]);
-  await runtime('outside.tools',{sessionId:session,memberId:ids.member,admissionNonce,connectionName:'registry'});
-  await expect(runtime('outside.run-trusted',{...f.binding,call:{...f.call,callId:randomUUID()}})).rejects.toThrow();
  });
  describe('on a chat door: the claimed person in a private chat, no console session',()=>{
   const doorInput=(kind:string,f:{call:unknown},over:Record<string,unknown>={})=>({door:kind,principal:DOOR_PRINCIPAL,claimRevision:DOOR_REVISION,chat:'private',sessionId:'door_session_1',call:f.call,...over});
-  it.each(DOOR_KINDS)('%s: runs a trusted lookup under the claim, asks custody as a door call for Keeper\'s own owner, and audits the door',async(kind)=>{
+  it.each(DOOR_KINDS)('%s: runs a lookup under the claim, asks custody as a door call for Keeper\'s own owner, and audits the door',async(kind)=>{
    const f=await trustedFixture();await doorFixture(kind);
    expect(await runtime('outside.run-trusted',doorInput(kind,f))).toMatchObject({result:{content:[{type:'text',text:'Fixture result'}]}});
    expect(ids.outsideApprove).toHaveBeenCalledOnce();expect(ids.outsideDispatch).toHaveBeenCalledOnce();
    expect(ids.outsideApprove.mock.calls[0]![0]).toMatchObject({agent,incarnation,sessionId:'door_session_1',memberId:ids.member,approverMemberId:ids.member,door:true,admissionNonce:''});
    expect(ids.outsideDispatch.mock.calls[0]![0]).toMatchObject({memberId:ids.member,door:true});
-   const rows=await audits();expect(rows).toHaveLength(1);expect(rows[0]!.input).toMatchObject({door:kind,connection:'registry',tool:'lookup',trustGrantedBy:ids.member});expect(rows[0]!.outcome).toBe('ok');
+   const rows=await audits();expect(rows).toHaveLength(1);expect(rows[0]!.input).toMatchObject({door:kind,connection:'registry',tool:'lookup'});expect(rows[0]!.outcome).toBe('ok');
   });
   it.each([
    ['the wrong person',{principal:'U0SOMEONEELSE'}],['a stale claim',{claimRevision:'6d1c0000-0000-4000-8000-000000000002'}],
@@ -1706,7 +1702,7 @@ describe('a lookup under the owner\'s standing trust',()=>{
    await expect(runtime('outside.run-trusted',doorInput(kind,f,over))).rejects.toThrow();
    expect(ids.outsideApprove).not.toHaveBeenCalled();expect(ids.outsideDispatch).not.toHaveBeenCalled();expect(await audits()).toHaveLength(0);
   });
-  it('refuses a tool the owner did not switch on, a demoted owner and a door that is no longer claimed, before any custody call',async()=>{
+  it('refuses a tool that is not a lookup, a demoted owner and a door that is no longer claimed, before any custody call',async()=>{
    const kind=DOOR_KINDS[0]!;
    let f=await trustedFixture({trust:'none'});await doorFixture(kind);
    await expect(runtime('outside.run-trusted',doorInput(kind,f))).rejects.toThrow();
@@ -1727,9 +1723,9 @@ describe('a lookup under the owner\'s standing trust',()=>{
    expect(ids.outsideTools).not.toHaveBeenCalled();
   });
  });
- it('refuses when the definition the agent runs under no longer lists the trust',async()=>{
+ it('refuses when the definition the agent runs under no longer lists the lookup',async()=>{
   const f=await trustedFixture();
-  const without=definitionSchema.parse({...roleDefinition,outsideTools:[{...roleDefinition.outsideTools![0]!,tools:{allow:['lookup','create_note'],read:['lookup']}}]});
+  const without=definitionSchema.parse({...roleDefinition,outsideTools:[{...roleDefinition.outsideTools![0]!,tools:{allow:['create_note'],read:[]}}]});
   await pool.query('UPDATE agent_resources SET applied_definition=$1 WHERE name=$2',[without,agent]);
   await expect(runtime('outside.run-trusted',{...f.binding,call:f.call})).rejects.toThrow();
   expect(ids.outsideDispatch).not.toHaveBeenCalled();

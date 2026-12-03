@@ -19,7 +19,7 @@ const entry = (over: Record<string, unknown> = {}) => ({
   token: true, tools: { allow: ["lookup", "create_note"], read: ["lookup"] }, ...over,
 });
 const PIN = "a".repeat(64);
-const trustedLookup = { tools: { allow: ["lookup", "create_note"], read: ["lookup"], trusted: [{ tool: "lookup", by: "member-1", at: "2026-11-20T10:00:00Z", pin: PIN }] } };
+const trustedLookup = { tools: { allow: ["lookup", "create_note"], read: ["lookup"], public: [{ tool: "lookup", by: "member-1", at: "2026-11-20T10:00:00Z", pin: PIN }] } };
 const pins = { pins: { lookup: PIN, create_note: PIN } };
 const def = (over: Record<string, unknown> = {}) =>
   parseDefinition({
@@ -36,41 +36,34 @@ const ctx = (toolName: string, turn = "t1"): ApprovalContext =>
 afterEach(() => { resetTaintForTests(); resetOutsideConnectionsForTests(); });
 
 describe("the request policy", () => {
-  const untrusted = def().outsideTools![0]!;
-  const trusted = def({ outsideTools: [entry(trustedLookup)] }).outsideTools![0]!;
+  const plain = def().outsideTools![0]!;
+  const open = def({ outsideTools: [entry(trustedLookup)] }).outsideTools![0]!;
 
-  it("untrusted (the default): every call asks, reads included, even on a clean turn", async () => {
-    const p = outsideRequestPolicy(untrusted);
-    expect(await p(ctx("registry__lookup"))).toBe("user-approval");
+  it("a lookup runs on a clean turn, Private or Public; a tool that changes something asks", async () => {
+    const p = outsideRequestPolicy(plain, pins);
+    expect(await p(ctx("registry__lookup"))).toBe("not-applicable");
     expect(await p(ctx("registry__create_note"))).toBe("user-approval");
+    expect(await outsideRequestPolicy(open, pins)(ctx("registry__lookup"))).toBe("not-applicable");
   });
 
-  it("trusted: a read runs on a clean turn", async () => {
-    expect(await outsideRequestPolicy(trusted, pins)(ctx("registry__lookup"))).toBe("not-applicable");
+  it("a Public lookup whose description changed is a Private lookup: it still runs, and the Public chaining no longer applies", async () => {
+    const p = outsideRequestPolicy(open, { pins: { lookup: "b".repeat(64) } });
+    expect(await p(ctx("registry__lookup"))).toBe("not-applicable");
   });
 
-  it("trusted: a read asks when the description is no longer the one the owner switched it on for", async () => {
-    expect(await outsideRequestPolicy(trusted, { pins: { lookup: "b".repeat(64) } })(ctx("registry__lookup"))).toBe("user-approval");
-    expect(await outsideRequestPolicy(trusted)(ctx("registry__lookup"))).toBe("user-approval");
-  });
-
-  it("trusted: a read asks once the turn has read somebody else's words", async () => {
+  it("a lookup asks once the turn has read somebody else's words", async () => {
     taintTurn({ sessionId: "s1", turnId: "t1" }, "third_party");
-    expect(await outsideRequestPolicy(trusted, pins)(ctx("registry__lookup"))).toBe("user-approval");
-    expect(await outsideRequestPolicy(trusted, pins)(ctx("registry__lookup", "t2"))).toBe("not-applicable");
+    expect(await outsideRequestPolicy(open, pins)(ctx("registry__lookup"))).toBe("user-approval");
+    expect(await outsideRequestPolicy(open, pins)(ctx("registry__lookup", "t2"))).toBe("not-applicable");
   });
 
-  it("trusted: every tool that is not a listed read asks, clean turn or not", async () => {
-    expect(await outsideRequestPolicy(trusted, pins)(ctx("registry__create_note"))).toBe("user-approval");
-  });
-
-  it("trusted in a role that cannot taint (taintAware false): every call asks, even a read on a clean turn", async () => {
-    const p = outsideRequestPolicy(trusted, { ...pins, taintAware: false });
+  it("in a role that cannot taint (taintAware false): every call asks, even a lookup on a clean turn", async () => {
+    const p = outsideRequestPolicy(open, { ...pins, taintAware: false });
     expect(await p(ctx("registry__lookup"))).toBe("user-approval");
   });
 
   it("asks when it cannot tell which turn it is in", async () => {
-    expect(await outsideRequestPolicy(trusted, pins)({ toolName: "registry__lookup" } as unknown as ApprovalContext)).toBe("user-approval");
+    expect(await outsideRequestPolicy(open, pins)({ toolName: "registry__lookup" } as unknown as ApprovalContext)).toBe("user-approval");
   });
 });
 
@@ -259,12 +252,13 @@ describe("the approval form of an outside tool (card title and policies)", () =>
       expect(typeof a).toBe("object");
       expect(typeof a.request).toBe("function");
       expect(typeof a.prompt).toBe("function");
-      expect(await (a.request as () => Promise<unknown>)()).toBe("user-approval");
     }
+    // A tool that changes something asks; a lookup wraps the role's policy (it runs on a clean turn).
+    expect(await (approvalOf(bare!["registry__create_note"]).request as () => Promise<unknown>)()).toBe("user-approval");
     const request = async () => "user-approval" as const;
     const response = async () => ({ status: "allowed" as const });
     const full = await resolveOutsideTools(def(), { acceptedTools: catalog, executor, approval: () => ({ request, response }) });
-    const a = approvalOf(full!["registry__lookup"]);
+    const a = approvalOf(full!["registry__create_note"]);
     expect(a.request).toBe(request);
     expect(a.response).toBe(response);
     expect(typeof a.prompt).toBe("function");
