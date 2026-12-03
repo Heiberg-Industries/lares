@@ -11,6 +11,7 @@ import { deployedToolsFor } from '@lares/agent-kit/persona';
 import { registerDefinitionActions } from '../lib/definitions.js';
 import { OutsideCustodyStore } from '../lib/outside-custody.js';
 import { KeeperFailedError, KeeperRefusedError, KeeperUnknownFailureError, resetActions, runAction, type KeeperFailureState } from '../lib/actions.js';
+import { REPLACEMENT_UNDER_WAY } from '../lib/budget-key-replacement.js';
 import { PgGrantStore } from '@lares/agent-kit/grant-store';
 import { outsideSecretName } from '@lares/agent-kit/outside-tools';
 import { recordAppliedDefinition } from '../lib/definition-files.js';
@@ -676,6 +677,11 @@ it('deleting an agent switches off its spending keys for that incarnation first,
     await runAction('definition.retire', { name: 'bookkeeper' }, ctx());
     register(2, true, { retire: vi.fn(async () => { throw new Error('ledger unavailable'); }) });
     await expect(runAction('definition.delete', { name: 'bookkeeper', confirm: true }, ctx())).rejects.toThrow('spending keys could not be switched off');
+    expect((await pool.query("SELECT 1 FROM owned_memory WHERE agent='bookkeeper'")).rows).toHaveLength(1);
+    expect((await pool.query("SELECT status FROM agent_definitions WHERE name='bookkeeper'")).rows).toEqual([{ status: 'retired' }]);
+    // A plain refusal from the key store (a key replacement under way) is passed on in its own words, and nothing is removed.
+    register(2, true, { retire: vi.fn(async () => { throw new KeeperRefusedError(REPLACEMENT_UNDER_WAY); }) });
+    await expect(runAction('definition.delete', { name: 'bookkeeper', confirm: true }, ctx())).rejects.toThrow(`The agent was not deleted. ${REPLACEMENT_UNDER_WAY}`);
     expect((await pool.query("SELECT 1 FROM owned_memory WHERE agent='bookkeeper'")).rows).toHaveLength(1);
     expect((await pool.query("SELECT status FROM agent_definitions WHERE name='bookkeeper'")).rows).toEqual([{ status: 'retired' }]);
 });
