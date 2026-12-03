@@ -34,7 +34,11 @@ Before this record, Twenty was wired directly into many places: its own tool set
    - **A pipeline whose closing is not set up yet still lists as a track.** Only closing a deal in that pipeline is refused, with a message that says the owner must choose the pair. One unconfigured pipeline does not stop the other pipelines from listing.
    - Every other stage is used as the CRM names it, never mapped. Lares may propose closing a deal in any CRM. Every close is a gated write and waits for an approval card.
 
-6. **Switching CRM.** Switching is disconnect, then connect. Record ids from the old CRM become stale: proposals and standing facts that point at them are marked stale and refused. Notion People pages created from the old CRM are kept and marked as coming from the previous CRM. A contact in the new CRM that matches an existing page by email address takes over that page: the page's source and record id become the new CRM's, so no one is listed twice. Only pages with no match stay frozen as coming from the previous CRM and are no longer updated.
+6. **Switching CRM.** Switching is disconnect, then connect. Record ids from the old CRM become stale: proposals that point at them are marked stale and refused.
+   - **A match** is an exact email address that one record in the new CRM claims alone, or a link the owner has confirmed (ADR-0039 Decision 5).
+   - **Facts follow the person** (ADR-0039 Decision 2(b)). Standing facts about a matched person move with them. Only facts with no match are marked stale and refused.
+   - **Notion People pages** created from the old CRM are kept and marked as coming from the previous CRM. A matched contact takes over the page: the page's source and record id become the new CRM's, so no one is listed twice. Pages with no match stay frozen as coming from the previous CRM and are no longer updated.
+   - **Two or more records with the same email address** are not a match. The page stays frozen and the owner is asked to confirm which one it is.
 
 7. **Outside tools for look-ups only.** A CRM's own MCP server may be added under Outside tools (ADR-0019) for extra look-ups. Core reads and writes never go through an MCP server. This replaces the per-connection MCP mapping as a Track home with approval-gated writes that ADR-0024 allowed; ADR-0024 says so in its own amendment.
 
