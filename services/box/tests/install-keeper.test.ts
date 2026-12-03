@@ -852,6 +852,10 @@ describe("the keeper the installer configures and starts", () => {
       expect(install().code).toBe(0);
       expect(readKeeperConfig().lifecycle.runtime.google).toEqual(block);
       expect(recreates()).toBe(1);
+      // The container's log is saved before the recreate discards it.
+      const logAt = calls().search(/docker compose --env-file \S+ logs --no-color lares-keeper/);
+      expect(logAt).toBeGreaterThan(-1);
+      expect(logAt).toBeLessThan(calls().search(/--force-recreate lares-keeper/));
       expect(install().code).toBe(0);
       expect(recreates()).toBe(1);
       // Three whole installer runs. Measured on one re-run (2.2 s on a laptop): the stack and

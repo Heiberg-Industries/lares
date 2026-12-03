@@ -2131,6 +2131,15 @@ run_keeper() {
   fi
   if [ -n "$keeper_running" ]; then
     say "keeper.json changed and the keeper is running, so it is being restarted to read it."
+    # Recreating discards the container's log, which is the evidence of what went wrong, so it
+    # is saved first. Best effort: a failure to save never stops the update.
+    keeper_log_dir="$PREFIX/var/log/lares"
+    if mkdir -p "$keeper_log_dir" 2>/dev/null; then
+      keeper_log_file="$keeper_log_dir/keeper-before-recreate-$(date -u +%Y%m%dT%H%M%SZ).log"
+      "${compose_cmd[@]}" logs --no-color lares-keeper > "$keeper_log_file" 2>&1 || true
+      chmod 0600 "$keeper_log_file" 2>/dev/null || true
+      say "saved the keeper's log to $keeper_log_file before recreating it."
+    fi
     if ! "${compose_cmd[@]}" up -d --force-recreate lares-keeper; then
       die "the keeper could not be restarted with its new settings (docker's own message is above). $keeper_config has been updated and everything else is left exactly as it is; fix what it named, then run this again." "$EX_REFUSED"
     fi
