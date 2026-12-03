@@ -32,6 +32,18 @@ describe("accessHashOf", () => {
     ]) expect(access(over), JSON.stringify(over)).not.toBe(start);
   });
 
+  it("moves when a run-without-asking switch is turned on or off", () => {
+    const entry = (extra: Record<string, unknown>) => ({
+      name: "notes", url: "https://example.test/mcp", description: "Lookups.",
+      tools: { allow: ["a"], read: ["a"], ...extra },
+    });
+    const pin = { tool: "a", by: "member", at: "2026-01-01T00:00:00Z", pin: "a".repeat(64) };
+    const off = access({ outsideTools: [entry({})] });
+    expect(access({ outsideTools: [entry({ trusted: [pin] })] })).not.toBe(off);
+    expect(access({ outsideTools: [{ ...entry({ allow: ["a", "b"], read: ["a"], danger: [{ ...pin, tool: "b" }] }) }] }))
+      .not.toBe(access({ outsideTools: [entry({ allow: ["a", "b"], read: ["a"] })] }));
+  });
+
   it("moves back to the same value after A, B, A", () => {
     const a = access(), b = access({ grants: [] });
     expect(b).not.toBe(a);

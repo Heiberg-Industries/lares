@@ -207,10 +207,11 @@ export function hashOf(loaded: Pick<LoadedDefinition, "definition" | "dutiesMd" 
  *  towards the access fingerprint (privacy first: when in doubt the chat ends). */
 export const TALK_ONLY_FIELDS = ["display", "description", "gender", "language", "duties", "schedules", "delivery"] as const;
 
-/** What a conversation's access depends on: `hashOf` without the talk-only fields, the duties
- *  and personality texts and the run-without-asking switches. */
+/** What a conversation's access depends on: the definition without the talk-only fields and
+ *  without the duties and personality texts. The run-without-asking switches STAY IN: turning one
+ *  on or off is a "may use" edit and ends open web chats. */
 export function accessHashOf(loaded: Pick<LoadedDefinition, "definition">): string {
-  const identity: Record<string, unknown> = { ...withoutRunSwitches(loaded.definition) };
+  const identity: Record<string, unknown> = { ...loaded.definition };
   for (const key of TALK_ONLY_FIELDS) delete identity[key];
   return digestOf(identity, null, null);
 }
