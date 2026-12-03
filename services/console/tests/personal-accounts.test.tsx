@@ -5,7 +5,7 @@ import { cleanup, render, screen, waitFor, within } from "@testing-library/react
 import userEvent from "@testing-library/user-event";
 const m = vi.hoisted(() => ({ member: vi.fn(), owner: vi.fn(), list: vi.fn(), uses: vi.fn(), remove: vi.fn(), refresh: vi.fn(), agents: vi.fn() }));
 vi.mock("../lib/auth", () => ({ requirePage: m.member, mayUse: (member: unknown, level: string) => !!member && (level === "member" || m.owner(member)),
-  consoleLevel: (member: unknown) => !member ? null : m.owner(member) ? "owner" : "member" }));
+  memberAuditAddress: async () => "person@example.test", consoleLevel: (member: unknown) => !member ? null : m.owner(member) ? "owner" : "member" }));
 vi.mock("../lib/db", () => ({ pool: {} }));
 vi.mock("@lares/agent-kit/account-store", () => ({ PgAccountStore: class { list = m.list; } }));
 vi.mock("../lib/agents", () => ({ listAgents: m.agents }));

@@ -102,7 +102,7 @@ export const SETTINGS_MENU: SettingsGroup[] = [
   ] },
   { label: "Advanced", folded: true, items: [
     { href: "/settings/models-and-keys", label: "Models and keys", Icon: KeyRound, level: "owner" },
-    { href: "/settings/business-data-and-crm", label: "Business data and CRM", Icon: Database, level: "admin" },
+    { href: "/settings/business-data-and-crm", label: "Business data and CRM", Icon: Database, level: "owner" },
     { href: "/settings/quiet-hours-and-delivery", label: "Quiet hours and delivery", Icon: Clock, level: "admin" },
     { href: "/settings/alert-routing", label: "Alert routing", Icon: Route, level: "admin" },
     { href: "/settings/backups", label: "Backups", Icon: DatabaseBackup, level: "owner" },
