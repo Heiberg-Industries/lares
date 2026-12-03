@@ -468,8 +468,15 @@ def start_database() -> None:
             input_data="CREATE DATABASE lares_workflow OWNER lares_workflow_owner;\n")
     proof["stages"]["workflowDatabaseCreated"] = True
     stage = "database-baseline"
-    db_exec("psql", "-v", "ON_ERROR_STOP=1", "-U", "postgres", "-d", "lares_state",
-            input_data=(REPO / "services/box/sql/001_baseline.sql").read_bytes(), timeout=120)
+    # The baseline and every later numbered file, in number order, as `migrate` does on a fresh install:
+    # the agent reads and writes columns that later files add, so the baseline alone is not its schema.
+    migrations = sorted((REPO / "services/box/sql").glob("[0-9][0-9][0-9]_*.sql"))
+    on_disk = {p.name for p in (REPO / "services/box/sql").iterdir() if p.name[:3].isdigit() and p.name.endswith(".sql")}
+    if {p.name for p in migrations} != on_disk or "001_baseline.sql" not in on_disk:
+        raise ProbeFailure("database-migration-inventory-incomplete")
+    for migration in migrations:
+        db_exec("psql", "-v", "ON_ERROR_STOP=1", "-U", "postgres", "-d", "lares_state",
+                input_data=migration.read_bytes(), timeout=120)
     proof["stages"]["databaseBaselineApplied"] = True
 
     workflow_schema_setup = root / f"prepare-workflow-schema-{ROLE}.mts"
