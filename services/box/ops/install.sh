@@ -2039,6 +2039,8 @@ run_keeper() {
   # new inode, and the running keeper keeps reading the old, deleted one (doctor reports that)
   # while the sums say nothing changed and so no restart happens.
   if [ "$DRY" -eq 0 ] && [ -f "$keeper_config" ] && cmp -s "$tmp" "$keeper_config"; then
+    # The mode is still repaired in place (chmod keeps the inode), as the move used to do.
+    chmod 0600 "$keeper_config"
     rm -f "$tmp"
   else
     do_or_say mv "$tmp" "$keeper_config"

@@ -872,6 +872,15 @@ describe("the keeper the installer configures and starts", () => {
       expect(recreates()).toBe(0);
     }, 60_000);
 
+    it("repairs a loose mode on keeper.json without moving the file", () => {
+      expect(install().code).toBe(0);
+      const before = statSync(keeperConfigPath()).ino;
+      chmodSync(keeperConfigPath(), 0o644);
+      expect(install().code).toBe(0);
+      expect(statSync(keeperConfigPath()).ino).toBe(before);
+      expect(statSync(keeperConfigPath()).mode & 0o777).toBe(0o600);
+    }, 60_000);
+
     it("mounts exactly the Google files its settings name, read-only, at the same path", () => {
       expect(install().code).toBe(0);
       expect(existsSync(personalCompose())).toBe(false);
