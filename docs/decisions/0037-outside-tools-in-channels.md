@@ -1,7 +1,7 @@
 # ADR 0037 — Outside tools in channels and on every door, at three levels
 
 **Date:** 2026-12-02
-**Status:** Accepted 2026-12-02; revised 2026-12-03 after the owner's ruling on the review threads (starting levels; no Private lookups in rooms; a read-only hint needs the owner's confirmation; chaining on the same connection only); revised 3 December 2026 again: Private lookup results chain on the same connection too; build pending
+**Status:** Accepted 2026-12-02; revised 2026-12-03 after the owner's ruling on the review threads (starting levels; no Private lookups in rooms; a read-only hint needs the owner's confirmation; chaining on the same connection only); revised 3 December 2026 again: Private lookup results chain on the same connection too, but only to another Private lookup that is not open-world; build pending
 **Supersedes:** —
 **Amends / reconciles:** ADR-0019 (a lookup's "run without asking" switch is replaced by three levels), ADR-0025 (a shared room may start a turn; room and sender identity travel with the door's verified identity), ADR-0026 (the owner pays for a turn another person starts in a shared room). ADR-0029 (the danger zone) is unchanged.
 
@@ -98,14 +98,19 @@ Facts that bound the design:
 
 ### 7. Chaining
 
-1. Chaining stays on one connection. When all the outside text a turn has read came from lookups on one connection, Public or Private, another lookup on that same connection runs without a card. The placement rule in section 4 still applies.
+1. Chaining stays on one connection. The exemption stays on one connection and one level. It covers exactly two cases, and the placement rule in section 4 still applies:
+   - all the outside text the turn has read came from Public lookups on one connection, and the next call is a Public lookup on that connection;
+   - all of it came from Private lookups on one connection, and the next call is a Private lookup on that connection that is not open-world.
+
+   A Private lookup's result that would feed a Public lookup or an open-world lookup always asks, also on the same connection.
 2. A call to a different connection after outside text asks with a card, as `asksAfterUntrustedTextUnlessSameConnection` does today. So does a Changes something tool on any connection, and anything else that follows text from an outside source.
 3. A card is shown where a card can be shown. In a room the call is refused in words.
 
 ### 8. Attacks ruled out
 
 - **A colleague reads private data.** Private lookups are never offered in a room, to a colleague or to the owner, and Keeper refuses them anyway.
-- **One server's result sends private text to another.** A lookup's result can lead to a further lookup without a card only on the same connection. Any other connection asks.
+- **One server's result sends private text to another.** A lookup's result can lead to a further lookup without a card only on the same connection and level. Any other connection asks.
+- **A private result leaves through a lookup that reaches outside.** After a Private lookup's result, a Public or open-world lookup always asks, also on the same connection.
 - **A server calls a changing tool read-only.** The hint only suggests a level. The tool asks with a card until the owner confirms it.
 - **Someone runs up the bill.** Mentions in rooms with "Others may ask" on are charged to the owner, within the spending limit, step by step.
 - **A level is widened by someone other than the owner.** Only the designated owner's console session can change a level. Each change is recorded. A description change voids a Public lookup.
@@ -115,10 +120,10 @@ Facts that bound the design:
 ## Consequences
 
 - **Good:** shared channels get useful, safe lookups. A lookup the owner has confirmed no longer needs a card. Every door follows one rule, and one check in Keeper decides it.
-- **Cost:** a new list in the definition, a new Keeper table for rooms, a new kind of turn, a new Keeper check, and changes to the connector page and the Slack connection page. Tests: the placement table row by row, a colleague's Public lookup, a colleague's refused Private lookup, the owner's Private lookup refused in a room with the direct-message offer, the owner's Private lookup in a private chat, a Changes something card in a direct message, a tool without hints starting as Changes something, a read-only tool asking until the owner confirms it, a changed pin dropping the confirmation, a call to a second connection asking after the first one's result, a Private lookup's result followed by a same-connection lookup without a card, and a description change voiding a Public lookup.
+- **Cost:** a new list in the definition, a new Keeper table for rooms, a new kind of turn, a new Keeper check, and changes to the connector page and the Slack connection page. Tests: the placement table row by row, a colleague's Public lookup, a colleague's refused Private lookup, the owner's Private lookup refused in a room with the direct-message offer, the owner's Private lookup in a private chat, a Changes something card in a direct message, a tool without hints starting as Changes something, a read-only tool asking until the owner confirms it, a changed pin dropping the confirmation, a call to a second connection asking after the first one's result, a Private lookup's result followed by a same-connection Private lookup without a card, and by a Public or open-world lookup with one, and a description change voiding a Public lookup.
 - **Risk:** a read-only tool the owner has not opened to Public lookup does not answer in any shared channel. That is safe, but the owner must open it to make it useful there.
 - **Risk:** every tool asks with a card until the owner confirms it, read-only ones included. Tools switched on under the old `trusted` list ask again until the owner confirms them.
-- **Risk:** text a service returns can steer further lookups on that same service with no card, and can send conversation text to it as query input. It cannot reach another connection or a changing tool without the usual card.
+- **Risk:** text a service returns can steer further lookups of the same level on that same service with no card, and can send conversation text to it as query input. It cannot reach another connection or a changing tool without the usual card.
 - **Not decided here:** Slack could later be given read-history permissions, so that Keeper can tell who else wrote in a room, and Private lookups could then be reconsidered. That would need its own decision record. It is not part of this one.
 
 ## Open questions for the build
