@@ -2,7 +2,7 @@
 
 **Date:** 2026-12-02
 **Status:** Accepted (the record only; the follow-up changes below are not built yet)
-**Amends / reconciles:** ADR-0019 (rule 5: adds "context source" as an integration kind), ADR-0017 (the ownership row for people). Does not reopen ADR-0035; the CRM is one context source among several, and what it owns stays written there.
+**Amends / reconciles:** ADR-0019 (rule 5: adds "context source" as an integration kind), ADR-0017 (the ownership row for people), ADR-0018 (§7, where a learned fact about an outside person is kept). Does not reopen ADR-0035; the CRM is one context source among several, and what it owns stays written there.
 
 ## In plain language
 
@@ -28,7 +28,7 @@
 1. **Each source stays the truth for its own role.** The CRM for deals and customer state. Address books for contact details. Mail and calendar for history. Notes and transcripts for what was said. Lares does not hold a master contacts database, a copy of every contact, or a two-way sync. If something seems to need one, it is an open question (see below), not a table.
 2. **Lares keeps two things about people, both in tables:**
    - **(a) Confirmed links** between identities that are the same person. An identity is a source record, or just an address, phone number or chat handle seen in a source. A link may join identities in different sources or in the same one, such as two addresses of one supplier who is only in the mailbox.
-   - **(b) What Lares itself learned** about a person, as facts. These are rows with the full set of columns in ADR-0017 §2 (`valid_from`, `valid_to`, `recorded_at`, `source`, `superseded_by`, `origin`), in the same shape as the existing standing facts. ADR-0017 §2 still holds for these facts. Today a standing fact belongs only to a member (`user_id`); it has no way to say which outside person it is about. A fact about an outside person therefore needs a **subject reference**, so that lookup can find the fact and erasure can find the rows to delete. The reference must work for a person who is in only one source and has no link, such as a supplier who is only in the mailbox. So it names a source record (the source and that source's own identifier for the person), not a link. When the owner or an exact match later links that record to others, the facts follow the person. The exact form of the reference, and the schema change it needs, are defined in follow-up work (items 1 and 4 below), not here.
+   - **(b) What Lares itself learned** about a person, as facts. These are rows with the full set of columns in ADR-0017 §2 (`valid_from`, `valid_to`, `recorded_at`, `source`, `superseded_by`, `origin`), in the same shape as the existing standing facts. ADR-0017 §2 still holds for these facts. Today a standing fact belongs only to a member (`user_id`); it has no way to say which outside person it is about. A fact about an outside person therefore needs a **subject reference**, so that lookup can find the fact and erasure can find the rows to delete. The reference must work for a person who is in only one source and has no link, such as a supplier who is only in the mailbox. So it names an identity, in the same sense as in (a): a source record (the source and that source's own identifier for the person), or just an address, phone number or chat handle when no source has a record. It does not name a link. When the owner or an exact match later links that identity to others, the facts follow the person. The exact form of the reference, and the schema change it needs, are defined in follow-up work (items 1 and 4 below), not here.
 3. **A context source is an integration kind.** It amends ADR-0019 rule 5, which names mailbox, calendar, accounting and Tracks as typed core concepts. A context source says three things:
    - **What it can tell:** who someone is, what was exchanged with them, facts about them.
    - **What it can be asked by:** email address, phone number, chat handle, name, organisation. A source declares which of these it accepts.
@@ -44,6 +44,10 @@
 8. **Member privacy.** A member's private sources, such as their own mailbox or their phone's contacts, are read only for that member's agent. A link never turns one member's private record into shared knowledge: if a link joins a shared record to a private one, another member's agent sees the shared record and does not see the private one or that it exists.
 9. **Other people's words are read for the task, not learned.** Messages from outside people are read for one task inside the flagged outside-text blocks and are never learned from (ADR-0018 §4, which never promotes a third-party observation to a fact).
 10. **Erasing an outside person** removes the links and Lares's own facts about them. The routine then reports which sources still hold the person, because Lares cannot delete from them. Today erasure covers members only (`erase-person`); extending it is follow-up work.
+
+## Amendment to ADR-0018 §7
+
+ADR-0018 §7 sends a learned fact about a person to that person's page in the Vault. For an outside person, the dated fact is a row in Lares's own facts (decision 2(b), ADR-0017 §2), and that row is the one writable home. A Vault page about that person may show the facts, but it is a view of the rows and is not written to as a second home. Facts about the agent's own behaviour stay where §7 puts them. The note is added on §7 in ADR-0018 itself.
 
 ## Amendment to ADR-0017
 
@@ -77,5 +81,5 @@ Cases these changes must test: a person linked across two sources; two different
 
 - ADR-0017 — the ownership row is corrected; §2 holds for Lares's own facts.
 - ADR-0019 — "context source" added as an integration kind.
-- ADR-0018 — outside text is read for one task and never learned from (§4 and its operational rules).
+- ADR-0018 — outside text is read for one task and never learned from (§4 and its operational rules); §7 is amended for facts about outside people.
 - ADR-0035 — the CRM is one context source and keeps what it owns.
