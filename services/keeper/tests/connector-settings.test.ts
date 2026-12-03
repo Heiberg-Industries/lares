@@ -170,6 +170,29 @@ describe('the lock and the journal phase', () => {
   });
 });
 
+describe('startup recovery', () => {
+  const journal = () => writeFileSync(join(stateDir, 'connector-journal.json'), JSON.stringify({ id: 'readability', previousKey: 'old', before: { version: 1, connectors: {} } }));
+  it('refuses saves from the start while a journal is waiting, and allows them once it is put back', async () => {
+    journal();
+    const { settings } = make();
+    await expect(settings.save('readability', { address: 'https://r.example.com', key: 'good' }, 'Ada')).rejects.toThrow(/in progress/);
+    expect(await settings.recover()).toBe(true);
+    await settings.save('readability', { address: 'https://r.example.com', key: 'good' }, 'Ada'); await settings.settled('readability');
+  });
+  it('reports failure, keeps the journal and keeps refusing saves when a consumer cannot be restarted', async () => {
+    journal();
+    const { settings } = make({ restart: async () => ({ failed: ['chief'] }) });
+    expect(await settings.recover()).toBe(false);
+    expect(existsSync(join(stateDir, 'connector-journal.json'))).toBe(true);
+    await expect(settings.save('readability', { address: 'https://r.example.com', key: 'good' }, 'Ada')).rejects.toThrow(/in progress/);
+  });
+  it('can be told to keep refusing changes', async () => {
+    const { settings } = make();
+    settings.refuseChanges();
+    await expect(settings.save('readability', { address: 'https://r.example.com', key: 'good' }, 'Ada')).rejects.toThrow(/in progress/);
+  });
+});
+
 describe('the starting value', () => {
   it('applies until the first console save', async () => {
     const { settings } = make({ resolve: async () => undefined });

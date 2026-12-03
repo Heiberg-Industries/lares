@@ -68,7 +68,11 @@ export class ConnectorSettings {
   private locked = false;
   private anyBusy() { return this.locked; }
   private readonly rows = new Map<string, { state: RowState; note?: string }>();
-  constructor(private readonly deps: ConnectorDeps) {}
+  /** A journal left by an earlier run means an unfinished change: connector actions are refused from the first
+   * moment the sockets serve, until `recover()` has put it back. */
+  constructor(private readonly deps: ConnectorDeps) { if (existsSync(join(deps.stateDir, 'connector-journal.json'))) this.locked = true; }
+  /** Keeps connector actions refused for the rest of this run (startup could not make the settings safe). */
+  refuseChanges() { this.locked = true; }
   private get statePath() { return join(this.deps.stateDir, STATE_FILE); }
   private keyPath(c: ConnectorDeclaration) { return join(this.deps.secretsDir, c.keyFile); }
   private log(line: string) { (this.deps.log ?? console.log)(line); }
@@ -206,9 +210,10 @@ export class ConnectorSettings {
     renameSync(`${this.journalPath}.partial`, this.journalPath);
   }
   private clearJournal() { try { unlinkSync(this.journalPath); } catch { /* already gone */ } }
-  /** At start: an unfinished change is undone. Never throws. */
-  async recover(): Promise<void> {
-    if (!existsSync(this.journalPath)) return;
+  /** At start: an unfinished change is undone. Never throws. Resolves true when nothing is left unfinished;
+   * false keeps the journal and keeps connector actions refused. */
+  async recover(): Promise<boolean> {
+    if (!existsSync(this.journalPath)) return true;
     try {
       const j = z.strictObject({ id: z.string(), previousKey: z.string().nullable(), before: stateSchema, phase: z.enum(['applying', 'committed']).default('applying') }).parse(JSON.parse(readFileSync(this.journalPath, 'utf8')));
       const c = this.connector(j.id);
@@ -216,7 +221,8 @@ export class ConnectorSettings {
         // The change had fully applied; only the journal was left. Nothing is put back.
         this.clearJournal(); await this.deps.holdConsumers?.(c, false);
         this.log(`keeper: connector ${j.id}: a finished change left its journal; removed, nothing put back`);
-        return;
+        this.locked = false;
+        return true;
       }
       this.writeKey(c, j.previousKey);
       this.writeState(j.before);
@@ -225,7 +231,9 @@ export class ConnectorSettings {
       if (failed.length) throw new Error('restart failed after put-back');
       this.clearJournal(); await this.deps.holdConsumers?.(c, false);
       this.log(`keeper: connector ${j.id}: an unfinished change was put back at start`);
-    } catch (error) { this.log(`keeper: a connector change left unfinished could not be put back (${(error as Error).name}); the journal is kept`); }
+      this.locked = false;
+      return true;
+    } catch (error) { this.log(`keeper: a connector change left unfinished could not be put back (${(error as Error).name}); the journal is kept`); return false; }
   }
 
   private async apply(c: ConnectorDeclaration, next: { address: ClassifiedAddress | null; key: string | null; disconnect?: boolean }, actor: string, word: string): Promise<void> {

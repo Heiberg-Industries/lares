@@ -277,10 +277,17 @@ async function main(): Promise<void> {
         }
         // After a reboot the kernel holds no firewall. Not awaited: the sockets serve meanwhile,
         // and any seal an action starts waits for this one. It logs its own outcome and never throws.
-        const reconciled = lifecycle?.resealAtStart().then(() => lifecycle.clearStrandedCheckRoute()).then(() => connectorSettings?.recover());
+        const reconciled = lifecycle ? lifecycle.resealAtStart().then(async () => {
+            if (!await lifecycle.clearStrandedCheckRoute()) { connectorSettings?.refuseChanges(); return false; }
+            return connectorSettings ? await connectorSettings.recover() : true;
+        }).catch(() => false) : Promise.resolve(true);
         // Then bring back the agents that were running before the reboot: their runtime folders exist now.
-        // An unfinished connector change is put back first, so no agent starts on a half-applied setting.
-        void (reconciled ?? Promise.resolve()).catch(() => undefined).then(() => lifecycle?.startAgentsAtBoot());
+        // An unfinished connector change is put back first, and if that or the removal of a stranded check route
+        // fails, no agent is started by the keeper: it could run on half-applied settings or a widened route.
+        void reconciled.then(ok => {
+            if (ok) return lifecycle?.startAgentsAtBoot();
+            console.error('keeper: agents were not started at startup because a connector change could not be put back; fix it, then run: sudo lares agent start <name>');
+        });
         // The sync is only ever STOPPED here, never started: a keeper that has just come up (perhaps on a restored
         // copy) must not begin syncing by itself. A service still allowed to run is left as the host's Docker keeps it.
         void sync?.apply("keeper", { start: false }).catch(() => console.error("keeper: could not check the Notion sync at startup; check it in the console"));
