@@ -11,7 +11,8 @@
 2. Most changes take effect when they are saved. A few need the agent restarted, which **Apply**
    does in about a minute.
 3. Saving a change ends the agent's open web-chat conversations, and any approval waiting in
-   them. The page says so before Save.
+   them. The exception is a save that only changes how the agent talks, which keeps them open
+   (ADR-0036). The page says so before Save.
 4. Spending stays bound by what already bound it: the agent's model name, the prices reviewed at
    budget setup, and the monthly limits.
 
@@ -55,7 +56,8 @@ alone, with those checks as the protection.
    agent stays stopped with the change waiting, and the next Apply starts it. A save does not stop
    a running agent because the store was busy. Busy never lets a model call through, because every
    model call is still checked on its own against the key store.
-6. **Every save ends the agent's open web-chat conversations.** A conversation holds the agent's
+6. **Every save ends the agent's open web-chat conversations.** *Amended by ADR-0036: a save that
+   changes only how the agent talks keeps them open; any other save still ends them.* A conversation holds the agent's
    access revision from when it began, and a new definition moves that revision on, which revokes
    every conversation of the agent. A conversation that read notes is also bound to the definition
    it read them under. Both rules protect who sees what and stay as they are. The pages that save a
@@ -76,7 +78,9 @@ alone, with those checks as the protection.
 - Re-confirming spending on the server after an edit. A change that lets an agent do more by itself
   (a new schedule, a new outside tool) spends within the same monthly limits without a new
   confirmation.
-- Open web-chat conversations survive no save. An owner starts a new conversation after editing.
+- Open web-chat conversations survive no save. *Amended by ADR-0036: an edit that only changes how the
+  agent talks keeps open web-chat conversations and their waiting approvals; other saves still end them.*
+  An owner starts a new conversation after editing a part that is not how the agent talks.
 
 **Amendment to ADR-0015:** ADR-0015 says a model change applies at the next conversation. That
 still holds where no budget key pays. Where one does, a model change waits for Apply (§4 above), and

@@ -33,14 +33,13 @@ const ADMIN_PAGES = [
   "/settings/connections/outside-tools", "/settings/connections/outside-tools/[id]", "/settings/connections/outside-tools/new",
   "/settings/deadlines", "/settings/meetings",
   "/activity/permission-checks", "/activity/alerts",
-  "/settings/business-data-and-crm",
   "/settings/quiet-hours-and-delivery", "/settings/alert-routing", "/settings/alert-routing/catalogue",
 ];
 /** Only the owner: members and roles, backups, the installation's general settings, models and keys, updates. And creating or editing an
  * agent: the keeper saves whatever the console sends, so until it checks for itself an admin could use the form to
  * give an agent more access or to speak to it as the owner (see OWNER_ACTIONS). An admin sees agents, not the form. */
 const OWNER_PAGES = [
-  "/settings/backups", "/settings/general", "/settings/members", "/settings/models-and-keys", "/settings/updates",
+  "/settings/business-data-and-crm", "/settings/backups", "/settings/general", "/settings/members", "/settings/models-and-keys", "/settings/updates",
   "/settings/personality/new", "/settings/personality/[name]/edit",
 ];
 

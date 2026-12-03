@@ -37,8 +37,8 @@ describe("DeliveryGrid", () => {
     expect(select("Morning brief via Slack").value).toBe("0");
     expect(select("Email triage via Slack").value).toBe("1");
     expect(screen.getAllByText(/· today/).length).toBe(12);
-    expect(screen.getByText("Slack (not connected)")).toBeTruthy();
-    expect(screen.queryByText("Telegram (not connected)")).toBeNull();
+    expect(screen.getByText("Slack (switched off)")).toBeTruthy();
+    expect(screen.queryByText("Telegram (switched off)")).toBeNull();
   });
 
   it("shows saved choices as they are saved", () => {

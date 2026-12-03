@@ -116,19 +116,21 @@ describe("Your membership says why someone was brought there", () => {
     m.person = person("m-1", "member");
     await show({ refused: "1" });
     expect(screen.getByText(/You were brought here because the page you opened is not allowed for your role\. It is for the owner of this installation, or a person the owner made an admin\./)).toBeTruthy();
-    expect(screen.queryByRole("link", { name: /Open the/ })).toBeNull();
   });
   it("tells an admin which pages stay with the owner, and offers the console they may use", async () => {
     m.person = person("a-1", "admin");
     await show({ refused: "1" });
     expect(screen.getByText(/not allowed for your role\. Creating and editing agents, members and roles, backups and the general settings are for the owner of this installation\./)).toBeTruthy();
     expect(screen.getByText(/You are an admin\./)).toBeTruthy();
-    expect(screen.getByRole("link", { name: "Open the console" }).getAttribute("href")).toBe("/");
-    expect(screen.queryByRole("link", { name: "Open the owner console" })).toBeNull();
   });
-  it("offers the owner the owner console as before", async () => {
+  it("shows who is signed in, and tells a member to ask the owner to leave", async () => {
     await show({});
-    expect(screen.getByRole("link", { name: "Open the owner console" }).getAttribute("href")).toBe("/");
+    expect(screen.getByText("person@example.test")).toBeTruthy();
+    expect(screen.queryByText(/ask the owner to remove you/)).toBeNull();
+    cleanup();
+    m.person = person("m-1", "member");
+    await show({});
+    expect(screen.getByText("To leave this installation, ask the owner to remove you.")).toBeTruthy();
   });
 });
 
