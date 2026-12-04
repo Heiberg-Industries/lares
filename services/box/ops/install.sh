@@ -2139,10 +2139,11 @@ run_keeper() {
     # A failed question is not "not running": the note then stays, so a later run asks again.
     keeper_running=$("${compose_cmd[@]}" ps -q lares-keeper 2>/dev/null) || { keeper_running=""; keeper_probed=0; }
     # A recreate may be owed and could not be checked: write the note, so the next run asks again even though
-    # keeper.json will no longer differ then.
+    # keeper.json will no longer differ then. Then stop: the plain `up -d` below would recreate a running keeper
+    # whose compose settings changed, discarding its log before it was saved.
     if [ "$keeper_probed" -eq 0 ]; then
       : > "$keeper_recreate_pending" || die "docker could not say whether the keeper is running, and $keeper_recreate_pending, the note that it may still have to be restarted with its new settings, could not be written. $keeper_config has been updated. Make $(dirname "$keeper_recreate_pending") writable, then run this again." "$EX_REFUSED"
-      say "docker could not say whether the keeper is running; the next run of this installer checks again and restarts it if needed."
+      die "docker could not say whether the keeper is running, so this run stopped before starting or restarting it: a restart now could discard the keeper's log before it is saved. $keeper_config has been updated and the keeper has not been touched. Check that docker is running, then run this again: it saves the log and restarts the keeper if needed." "$EX_TEMPFAIL"
     fi
   fi
   if [ -n "$keeper_running" ]; then

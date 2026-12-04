@@ -924,9 +924,9 @@ describe("the keeper the installer configures and starts", () => {
       expect(r.stdout).not.toContain("saved the keeper's log");
       expect(recreates()).toBe(0);
       expect(existsSync(recreatePending())).toBe(true);
-      // A run where docker cannot say whether the keeper is running keeps the note: the keeper may still run old settings.
+      // A run where docker cannot say whether the keeper is running keeps the note and stops: the keeper may still run old settings.
       stub("docker", 'case "$*" in *" ps -q lares-keeper"*) exit 1 ;; esac\nexit 0');
-      expect(install().code).toBe(0);
+      expect(install().code).toBe(75);
       expect(recreates()).toBe(0);
       expect(existsSync(recreatePending())).toBe(true);
       // keeper.json now matches what a run renders, so only the note makes the next run recreate.
@@ -937,11 +937,17 @@ describe("the keeper the installer configures and starts", () => {
       expect(readdirSync(keeperLogDir()).filter((f) => f.startsWith("keeper-before-recreate-"))).not.toHaveLength(0);
     }, 60_000);
 
-    it("writes the recreate note when docker cannot say whether the keeper runs, so the next run recreates it", () => {
+    it("writes the recreate note and stops before starting the keeper when docker cannot say whether it runs, so the next run recreates it", () => {
       expect(install().code).toBe(0);
       setRuntime("google", google());
       stub("docker", 'case "$*" in *" ps -q lares-keeper"*) exit 1 ;; esac\nexit 0');
-      expect(install().code).toBe(0);
+      const plainUps = () => (calls().match(/keeper\.env up -d$/gm) ?? []).length;
+      const upsBefore = plainUps();
+      const r = install();
+      expect(r.code).toBe(75);
+      expect(r.stderr).toContain("stopped before starting or restarting it");
+      // No `up -d` at all: compose would recreate a keeper whose settings changed, discarding its unsaved log.
+      expect(plainUps()).toBe(upsBefore);
       expect(recreates()).toBe(0);
       expect(existsSync(recreatePending())).toBe(true);
       // keeper.json no longer differs, but the note makes this run ask again and recreate.
