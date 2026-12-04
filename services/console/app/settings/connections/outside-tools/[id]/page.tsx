@@ -20,7 +20,7 @@ export default async function ConnectorPage({ params, searchParams }: { params: 
   const [{ id }, { found }] = await Promise.all([params, searchParams]);
   const [result, uses, agents] = await Promise.all([listConnectors(), agentUsesByConnector(), listAgents()]);
   if (!result.ok) return <Page width="narrow" className="lares-stack">
-    <Link href="/settings/connections/outside-tools">← Outside tools</Link>
+    <Link href="/settings/connections">← Connections</Link>
     <Notice tone="error">{result.message}</Notice>
   </Page>;
   const c = result.value.find(x => x.id === id);
@@ -35,7 +35,7 @@ export default async function ConnectorPage({ params, searchParams }: { params: 
   const applied = mine.length ? await connectApplicationStates({ agents: mine.map(u => u.agent) }) : { ok: true as const, value: {} };
   const reach = connectorReach(c.slug, mine, applied.ok ? applied.value : null);
   return <Page width="narrow" className="lares-stack">
-    <Link href="/settings/connections/outside-tools">← Outside tools</Link>
+    <Link href="/settings/connections">← Connections</Link>
     <PageHeader title={c.displayName} description={<><span className="mono">{c.url}</span></>}
       actions={<StatusBadge tone={stateTone(c.state, c.authKind, mine.length, reach)}>{stateWords(c.state, c.authKind, mine.length, reach)}</StatusBadge>} />
     {c.authKind !== "signin" && mine.length > 0 && (reach.state === "waiting" || reach.state === "failed") &&

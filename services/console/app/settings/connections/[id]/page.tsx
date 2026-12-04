@@ -14,7 +14,6 @@ import { getNotionProposalsView } from "../../../../lib/notion-proposals";
 import { getNotionSyncView } from "../../../../lib/notion-sync";
 import { notionAgents } from "../../../../lib/notion-agents";
 import type { NotionAgent } from "../../../../lib/notion-connection";
-import { anyOutsideToolsInUse } from "../../../../lib/outside-tools";
 import { getGatewayStatusView } from "../../../../lib/gateway-status";
 import { listAgents } from "../../../../lib/agents";
 import { agentNames } from "../../../../lib/connection-words";
@@ -73,11 +72,10 @@ function NotionExtras({ credential, notion, owner, names }: { credential: Creden
 export default async function IntegrationPage({ params }: { params: Promise<{ id: string }> }) {
   const member = await requirePage("admin");
   const { id } = await params;
-  const [rows, credential, outsideToolsInUse, gateway] = await Promise.all([getConnectionRows(), getCredentialView(), anyOutsideToolsInUse(), getGatewayStatusView()]);
-  const input = { rows, credential, outsideToolsInUse, gateway };
+  const [rows, credential, gateway] = await Promise.all([getConnectionRows(), getCredentialView(), getGatewayStatusView()]);
+  const input = { rows, credential, gateway };
   const card = integrationCard(id, input);
-  // Outside tools is listed here as a row but lives at /settings/connections/outside-tools; it has no page under Integrations.
-  if (!card || id === "outside") notFound();
+  if (!card) notFound();
 
   // Clipping is a Notion setting, so it sits on the Notion page. Only an installation with no Notion page keeps it here.
   const clippingHere = card.id === "readability" && integrationCard("notion", input) === null;

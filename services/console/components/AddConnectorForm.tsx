@@ -35,7 +35,7 @@ export function AddConnectorForm() {
     {error && <Notice tone="error">{error}</Notice>}
     <div className="lares-actions">
       <Button type="submit" disabled={busy}>{savedId && error ? "Try again" : "Continue"}</Button>
-      <Button variant="outline" asChild><Link href="/settings/connections/outside-tools">Cancel</Link></Button>
+      <Button variant="outline" asChild><Link href="/settings/connections">Cancel</Link></Button>
     </div>
   </form>;
 }

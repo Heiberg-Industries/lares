@@ -37,13 +37,13 @@ it("shows an empty list with one Add account button, and reads only the member's
   expect(screen.getAllByRole("button", { name: "Add account" })).toHaveLength(1);
   expect(document.body.textContent).toContain("No accounts yet");
   expect(document.body.textContent).toContain("More services come later.");
-  expect(screen.queryByRole("link", { name: "Integrations" })).toBeNull();
+  expect(screen.queryByRole("link", { name: "Connections" })).toBeNull();
 });
 
-it("links to Integrations only for the owner", async () => {
+it("links to Connections only for the owner", async () => {
   m.owner.mockReturnValue(true);
   await show();
-  expect(screen.getByRole("link", { name: "Integrations" }).getAttribute("href")).toBe("/settings/connections");
+  expect(screen.getByRole("link", { name: "Connections" }).getAttribute("href")).toBe("/settings/connections");
 });
 
 const openAdd = async () => {

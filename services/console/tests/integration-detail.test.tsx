@@ -74,8 +74,8 @@ it("shows the header with the list's name, line and status word", async () => {
   expect(html).toContain("Twenty CRM");
   expect(html).toContain("Keep people and conversations in your CRM.");
   expect(html).toContain('href="/settings/connections"');
-  expect(html).toContain("Enabled");
-  expect(await show("karakeep")).toContain("Not in use");
+  expect(html).toContain("Connected");
+  expect(await show("karakeep")).toContain("Not connected");
 });
 
 it("lists the agents, last use, and where the key is kept for each custody", async () => {
@@ -201,7 +201,7 @@ it("shows the gateway status the grid shows, and which agents use it by display 
   expect(await show("gateway")).toContain("Status unavailable");
   m.gateway.mockResolvedValue(setUp({ "model-a": ["assistant", "writer"] }));
   const html = await show("gateway");
-  expect(html).toContain("Enabled");
+  expect(html).toContain("Connected");
   expect(html).toContain("Assistant, writer");
 });
 

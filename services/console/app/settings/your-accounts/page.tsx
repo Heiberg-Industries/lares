@@ -39,6 +39,6 @@ export default async function AccountsPage({ searchParams }: { searchParams: Pro
       <p className="lares-muted">These came from an older way of connecting mail. Nothing uses them any more. You can remove them.</p>
       <Card><Rows label="Older mailbox connections">{older.map(a => <Row key={a.email} title={a.email} control={<RemoveAccountButton email={a.email} />} />)}</Rows></Card>
     </section>}
-    <p className="lares-muted">More services come later. Shared tools for the whole installation are under {mayUse(member, "admin") ? <Link href="/settings/connections">Integrations</Link> : "Integrations"}.</p>
+    <p className="lares-muted">More services come later. Shared tools for the whole installation are under {mayUse(member, "admin") ? <Link href="/settings/connections">Connections</Link> : "Connections"}.</p>
   </Page>;
 }

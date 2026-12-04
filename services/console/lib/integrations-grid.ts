@@ -4,14 +4,15 @@ import type { ConnectionRowDTO } from "./contracts";
 import type { CredentialView } from "./credentials";
 import type { Logo } from "../components/LogoTile";
 import type { GatewayStatusView } from "./gateway-status";
+import { connectorReach, type ApplicationStates } from "./outside-connector-words";
 
-export type CardStatus = "enabled" | "available" | "unavailable";
+export type CardStatus = "enabled" | "available" | "unavailable" | "waiting" | "failed";
 export interface IntegrationCard { id: string; name: string; line: string; logo: Logo; status: CardStatus; href: string }
 
 interface Entry { id: string; name: string; line: string; logo: Logo }
-export const STATUS_TEXT: Record<CardStatus, string> = { enabled: "Enabled", available: "Not in use", unavailable: "Status unavailable" };
+export const STATUS_TEXT: Record<CardStatus, string> = { enabled: "Connected", available: "Not connected", unavailable: "Status unavailable", waiting: "Waiting", failed: "Failed" };
 /** The badge colour that goes with each status word. */
-export const STATUS_BADGE: Record<CardStatus, "success" | "neutral" | "warning"> = { enabled: "success", available: "neutral", unavailable: "warning" };
+export const STATUS_BADGE: Record<CardStatus, "success" | "neutral" | "warning"> = { enabled: "success", available: "neutral", unavailable: "warning", waiting: "warning", failed: "warning" };
 /** Catalogue entries that are personal accounts live on "Your accounts", not here. */
 const PERSONAL = new Set(["google", "microsoft"]);
 const ENTRIES: Entry[] = [
@@ -23,7 +24,6 @@ const ENTRIES: Entry[] = [
   { id: "readability", name: "Readability worker", line: "Turns saved links into clean text.", logo: { kind: "icon", name: "readability" } },
   { id: "gateway", name: "Model gateway", line: "Where your agents' AI model calls go.", logo: { kind: "icon", name: "gateway" } },
   { id: "signals", name: "Alerts", line: "Brings alerts from your sources into one feed.", logo: { kind: "icon", name: "signals" } },
-  { id: "outside", name: "Outside tools (MCP)", line: "Add tools from servers outside Lares.", logo: { kind: "icon", name: "outside" } },
 ];
 
 /** A connection counts as in use when it has recorded use, agent access or a stored account, except
@@ -32,7 +32,7 @@ export function isActiveRow(r: ConnectionRowDTO): boolean {
   return r.status !== "unknown" && r.status !== "unavailable" || r.usedBy.length > 0 || r.accounts.length > 0;
 }
 
-export interface CardInput { rows: ConnectionRowDTO[]; credential: CredentialView; outsideToolsInUse: boolean | null; gateway: GatewayStatusView }
+export interface CardInput { rows: ConnectionRowDTO[]; credential: CredentialView; gateway: GatewayStatusView }
 
 /** The model gateway is read from the gateway itself, not from connection rows: it is "Enabled" when it
  *  reports it is set up (any reachability but "not-configured") or an agent is set to use one of its models. */
@@ -47,7 +47,6 @@ function gatewayStatus(view: GatewayStatusView): CardStatus {
 function statusOf(id: string, input: CardInput): CardStatus {
   const rows = input.rows.filter(r => r.connectionId === id);
   if (id === "gateway") return gatewayStatus(input.gateway);
-  if (id === "outside") return input.outsideToolsInUse === true ? "enabled" : "available";
   if (id === "notion" && input.credential.kind === "status" && input.credential.status.state === "applied") return "enabled";
   if (rows.some(isActiveRow)) return "enabled";
   if (rows.length > 0 && rows.every(r => r.status === "unavailable")) return "unavailable";
@@ -58,11 +57,27 @@ function statusOf(id: string, input: CardInput): CardStatus {
  *  reads its name, line, logo and status from here, so the two never disagree. */
 export function integrationCard(id: string, input: CardInput): IntegrationCard | null {
   const e = ENTRIES.find(x => x.id === id);
-  if (!e || (e.id !== "outside" && (PERSONAL.has(e.id) || !input.rows.some(r => r.connectionId === e.id)))) return null;
-  // Outside tools is a page of its own in the menu; every other card opens its page under Integrations.
-  return { ...e, status: statusOf(e.id, input), href: e.id === "outside" ? "/settings/connections/outside-tools" : `/settings/connections/${e.id}` };
+  if (!e || (PERSONAL.has(e.id) || !input.rows.some(r => r.connectionId === e.id))) return null;
+  return { ...e, status: statusOf(e.id, input), href: `/settings/connections/${e.id}` };
 }
 
 export function buildIntegrationCards(input: CardInput): IntegrationCard[] {
   return ENTRIES.flatMap(e => integrationCard(e.id, input) ?? []);
+}
+
+/** One row per outside tool (MCP connector) the owner set up. "Connected" only when every agent that has it runs it as
+ *  saved: the same reading (`connectorReach`) the outside tool's own page uses. */
+export function outsideToolCards(
+  connectors: readonly { id: string; slug: string; displayName: string; description: string; authKind?: string }[],
+  uses: Record<string, readonly { agent: string; displayName: string }[]> | null,
+  states: ApplicationStates | null = null,
+): IntegrationCard[] {
+  return connectors.map(c => {
+    const agents = uses?.[c.slug] ?? [];
+    const reach = connectorReach(c.slug, agents, states);
+    const status: CardStatus = uses === null ? "unavailable" : agents.length === 0 ? "available"
+      : c.authKind === "signin" ? "waiting"
+      : reach.state === "connected" ? "enabled" : reach.state === "waiting" ? "waiting" : reach.state === "failed" ? "failed" : "unavailable";
+    return { id: `outside-${c.id}`, name: c.displayName, line: c.description || "A tool from a server outside Lares.", logo: { kind: "icon", name: "outside" } as const, status, href: `/settings/connections/outside-tools/${c.id}` };
+  });
 }
