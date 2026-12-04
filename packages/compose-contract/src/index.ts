@@ -64,14 +64,21 @@ export function detectLanguage(text: string): Lang {
   const tokens = t.split(/[^\p{L}¿¡]+/u).filter(Boolean);
   let best: Lang = "en";
   let bestScore = 0;
+  let bestWords = 0;
+  let tied = false;
   for (const l of LANGUAGES) {
     const words = new Set<string>(l.words);
-    let score = 0;
+    let hits = 0;
+    for (const w of tokens) if (words.has(w)) hits++;
+    let score = hits;
     for (const ch of t) if (l.chars.includes(ch)) score += 2;
-    for (const w of tokens) if (words.has(w)) score++;
-    if (score > bestScore) { best = l.code; bestScore = score; }
+    if (score === 0) continue;
+    // Letters are shared between languages (ä: Swedish and Finnish), so an equal score is broken by
+    // common words; if that is equal too there is no real evidence, and the answer is English.
+    if (score > bestScore || (score === bestScore && hits > bestWords)) { best = l.code; bestScore = score; bestWords = hits; tied = false; }
+    else if (score === bestScore && hits === bestWords) tied = true;
   }
-  return best;
+  return tied ? "en" : best;
 }
 
 export interface DetectionInput {

@@ -26,8 +26,14 @@ import { createHash } from "node:crypto";
 import type { Pool, PoolClient } from "pg";
 
 export const LEGACY_BLENDED = "legacy:blended";
-const LANGS = [["en", "English"], ["no", "Norwegian"]] as const;
-type Lang = (typeof LANGS)[number][0];
+/** Language codes come from the data (the one list lives in the compose contract); these two are always shown.
+ *  "no" is the code stored before the list existed; it counts as "nb". */
+const ALWAYS_SHOWN = ["en", "nb"];
+type Lang = string;
+const canonLang = (l: string): string => (l === "no" ? "nb" : l);
+const langLabel = (l: string): string => {
+  try { return new Intl.DisplayNames(["en"], { type: "language" }).of(l === "nb" ? "no" : l) ?? l; } catch { return l; }
+};
 
 export class VoiceMappingUsageError extends Error {}
 
@@ -86,7 +92,7 @@ export interface VoiceMappingPlan {
 
 const hasText = (c: Card | undefined | null): boolean => !!c && [c.core, c.notes_en, c.notes_no].some((v) => (v ?? "").trim() !== "");
 const voiceText = (c: Card, lang: Lang): string =>
-  [c.core?.trim(), (lang === "no" ? c.notes_no : c.notes_en)?.trim()].filter((s) => !!s).join("\n\n");
+  [c.core?.trim(), (lang === "nb" ? c.notes_no : lang === "en" ? c.notes_en : "")?.trim()].filter((s) => !!s).join("\n\n");
 const short = (s: string): string => createHash("sha256").update(s).digest("hex").slice(0, 12);
 
 /** Fingerprints of every column the routine must NOT change. A learn status of "running" counts the
@@ -237,13 +243,15 @@ export async function planVoiceMapping(
       toLink.examples = mine.filter((g) => free(g.owner_member_id, g.connected_account_id)).reduce((n, g) => n + g.n, 0);
     }
 
-    const examples = LANGS.map(([lang]) => ({
+    const langs = [...new Set([...ALWAYS_SHOWN, ...mine.map((g) => canonLang(g.lang))])];
+    const examples = langs.map((lang) => ({
       lang,
-      included: mine.filter((g) => g.lang === lang && g.included).reduce((n, g) => n + g.n, 0),
-      excluded: mine.filter((g) => g.lang === lang && !g.included).reduce((n, g) => n + g.n, 0),
+      included: mine.filter((g) => canonLang(g.lang) === lang && g.included).reduce((n, g) => n + g.n, 0),
+      excluded: mine.filter((g) => canonLang(g.lang) === lang && !g.included).reduce((n, g) => n + g.n, 0),
     }));
 
-    const voices = LANGS.map(([lang, label]) => {
+    const voices = ALWAYS_SHOWN.map((lang) => {
+      const label = langLabel(lang);
       const today = hasText(card) ? { from: "its own card", text: voiceText(card!, lang) }
         : hasText(def) ? { from: "the shared default card", text: voiceText(def!, lang) }
         : { from: "no card", text: "" };
@@ -421,7 +429,7 @@ export function renderVoiceMappingReport(plan: VoiceMappingPlan, mode: "dry-run"
     } else {
       out.push(`- Problem: ${d.reason}`);
     }
-    out.push(`- ${m.hasCard ? "Has its own card" : "Has no card of its own"}. Examples: ${m.examples.map((e) => `${e.lang === "en" ? "English" : "Norwegian"} ${e.included} in use, ${e.excluded} left out`).join("; ")}.`);
+    out.push(`- ${m.hasCard ? "Has its own card" : "Has no card of its own"}. Examples: ${m.examples.map((e) => `${langLabel(e.lang)} ${e.included} in use, ${e.excluded} left out`).join("; ")}.`);
     if (m.hasProposed) out.push("- A learned card is waiting for review. It stays waiting.");
     if (m.learnRunning) out.push(`- A learn is marked as running. ${mode === "applied" ? "It was" : "It would be"} marked interrupted and is not restarted.`);
     if (m.modelOverrides.length > 0) out.push("- Its card names its own model choices. They are kept on the card; today only the shared default card's model choices are used.");

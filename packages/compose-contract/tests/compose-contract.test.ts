@@ -373,13 +373,13 @@ describe("detectCounterpartLanguage — correspondence first", () => {
 
   it("no correspondence keeps the exact old behaviour — the note decides", () => {
     expect(
-      detectCounterpartLanguage({ text: "Møtet handlet om produktstrategi og videre oppfølging." }),
+      detectCounterpartLanguage({ text: "Takk, møtet handlet om produktstrategi og var veldig nyttig." }),
     ).toBe("nb");
   });
 
   it("blank correspondence is ABSENT, not English", () => {
     expect(
-      detectCounterpartLanguage({ correspondence: "   ", text: "Møtet handlet om oppfølging på norsk måte." }),
+      detectCounterpartLanguage({ correspondence: "   ", text: "Takk, møtet var veldig nyttig å følge opp." }),
     ).toBe("nb");
   });
 });
@@ -392,6 +392,9 @@ describe("the one language list", () => {
     expect(detectLanguage("Hallo, vielen Dank für Ihre Nachricht. Wir können das gerne besprechen, bitte melden Sie sich.")).toBe("de");
     expect(detectLanguage("Bonjour, merci pour votre message. Nous pouvons en parler avec plaisir, cordialement.")).toBe("fr");
     expect(detectLanguage("Hola, gracias por su mensaje. Con mucho gusto podemos hablar, saludos.")).toBe("es");
+    // Shared letters alone (ä in Swedish and Finnish) are not evidence: no list-order winner.
+    expect(detectLanguage("Hyvää päivää")).toBe("en");
+    expect(detectLanguage("Hei kiitos, voimme tehdä tämän")).toBe("fi");
   });
   it("a country domain suggests a language only when there is no text", () => {
     expect(detectCounterpartLanguage({ domain: "firma.example.de" })).toBe("de");
