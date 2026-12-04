@@ -202,6 +202,9 @@ export const SELECTOR_FILES: readonly string[] = [
   ".github/workflows/tests.yml",
 ];
 
+/** The probes the image workflow runs against built images. */
+const IMAGE_PROBE_PATH = /^services\/(keeper|box)\/tests\/[^/]*\.probe\.(py|ts|mts)$/;
+
 /** What `pnpm install` reads from the build context besides the package.json files themselves. */
 const INSTALL_FILES: readonly string[] = ["pnpm-lock.yaml", "pnpm-workspace.yaml", "package.json", ".npmrc", ".pnpmfile.cjs"];
 
@@ -753,6 +756,12 @@ export function selectAffectedImages(
   const own = changed.filter((path) => SELECTOR_FILES.includes(path));
   if (own.length > 0) {
     return everyImage(`the selector itself changed (${own.join(", ")}), so its rules for keeping an image may have changed with it: every image is rebuilt`, changed, images);
+  }
+  // An image probe is run by several jobs of the image workflow, and the selector cannot tell which
+  // job runs which probe. A changed probe must run, so it rebuilds and probes every image.
+  const probes = changed.filter((path) => IMAGE_PROBE_PATH.test(path));
+  if (probes.length > 0) {
+    return everyImage(`an image probe changed (${probes.join(", ")}), and several jobs run each probe: every image is rebuilt and probed`, changed, images);
   }
   const model = describeImages(repo, images);
   const reasons = new Map<string, string[]>(model.images.map((image) => [image.id, []]));

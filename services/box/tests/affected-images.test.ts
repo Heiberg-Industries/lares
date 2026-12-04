@@ -273,6 +273,13 @@ describe("real changes against this repository", () => {
     expect(rebuilt(selectAffectedImages(["images/console-runtime/start.sh"], repo, IMAGES, { allowEmpty: true }))).toEqual(["console"]);
   });
 
+  it.each(["services/keeper/tests/runtime-image.probe.py", "services/box/tests/gateway-authority-stage-image.probe.ts"])("rebuilds everything when an image probe changes: %s", (path) => {
+    const selection = selectAffectedImages([path], repo, IMAGES, { allowEmpty: true });
+    expect(selection.all).toBe(true);
+    expect(rebuilt(selection)).toEqual(ALL);
+    expect(selection.allBecause).toContain("an image probe changed");
+  });
+
   it.each(SELECTOR_FILES)("rebuilds everything when the selector itself changes: %s", (path) => {
     expect(tracked, `${path} is not in the repository`).toContain(path);
     // Not just the images that copy services/box: the rules that say "keep" are what changed.
