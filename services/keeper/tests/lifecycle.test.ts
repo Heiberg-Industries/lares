@@ -1209,6 +1209,35 @@ it('opens the keeper\'s own Notion key check in the proxy on a fresh install, be
   expect(squid().split('\n').find(line=>line.startsWith('acl dst_bookkeeper '))).not.toContain('api.notion.com');
  }finally{log.mockRestore();error.mockRestore();}
 });
+it.each([
+ ['without outside custody',false],
+ ['with outside custody',true],
+])('lets the keeper check a public address from its own address, %s',async(_name,withOutside)=>{
+ // The keeper's own address comes from its configuration; the outside route, when there is one, is the same address.
+ if(withOutside)config.egress.legacyConsumers=[{name:'outside-route',address:'172.18.0.24',hosts:[]}];
+ // A fresh install, so the seal needs no registered agent.
+ await pool.query('DELETE FROM agent_definitions');
+ const withRoute:DockerBoundary={...docker,acknowledgeOutsideStage:async()=>{}};
+ const l=new AgentLifecycle(pool,adminPool,config,{mode:'overlay',agentsDir:join(root,'agents'),secretsDir:join(root,'secrets'),keeperAddress:'172.18.0.24',
+  ...(withOutside?{outsideCustody:{routeConsumerName:'outside-route'} as never}:{})},withRoute,()=>{},()=>{},undefined,testWorkflowConnections,testWorkflowPrivileges);
+ const squid=()=>readFileSync(join(config.egressDir,'squid.conf'),'utf8');
+ const log=vi.spyOn(console,'log').mockImplementation(()=>{});
+ try{
+  let during='',directDuring='';
+  const out=await l.withCheckRoute({kind:'public',address:'https://reader.example.org',host:'reader.example.org',port:443},async()=>{during=squid();return 'checked';});
+  expect(out).toBe('checked');
+  expect(during).toContain('acl keeper_check_src src 172.18.0.24');
+  expect(during).toMatch(/acl keeper_check_dst dstdomain api\.notion\.com reader\.example\.org/);
+  // Closed again afterwards: the host is gone, the keeper's standing rule stays.
+  expect(squid()).not.toContain('reader.example.org');
+  expect(squid()).toContain('acl keeper_check_dst dstdomain api.notion.com');
+  // A private address still takes the direct route and never the proxy.
+  await l.withCheckRoute({kind:'private',address:'http://10.0.0.5:8080',host:'10.0.0.5',port:8080,ip:'10.0.0.5'},async()=>{
+   directDuring=readFileSync(join(config.egressDir,readFileSync(join(config.egressDir,'installed-stage'),'utf8').trim()+'.nft'),'utf8');
+   expect(squid()).not.toContain('10.0.0.5');return 'checked';});
+  expect(directDuring).toContain('ip daddr 10.0.0.5 tcp dport 8080 accept');
+ }finally{log.mockRestore();}
+});
 it('plans the key-check fallback seal only once a running definition change is done, so it never installs a stale seal',async()=>{
  const {withDefinitionNamespace}=await import('../lib/definition-namespace.js');
  config.egress.legacyConsumers=[{name:'outside-route',address:'172.18.0.24',hosts:[]}];

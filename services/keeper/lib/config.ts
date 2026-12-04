@@ -1,4 +1,5 @@
 import { readFileSync, statSync } from "node:fs";
+import { isIP } from "node:net";
 import { isAbsolute, resolve } from "node:path";
 import { Pool,type PoolConfig } from "pg";
 import { z } from "zod";
@@ -24,6 +25,10 @@ const configSchema = z.object({
   designatedOwnerId: z.string().min(1).max(128).optional(),
   budgetFinancial: financialCustodyConfigSchema.optional(),
   outsideCustody: outsideCustodyConfigSchema.optional(),
+  /** The keeper container's own pinned address on the fleet network, written by the installer. The keeper's
+   * own checks (the Notion key test, a connector Check) leave from it, with or without outside custody. An
+   * older keeper.json may omit it; the outside route's address then serves as before. */
+  keeperAddress: z.string().refine(value => isIP(value) === 4, "must be an IPv4 address").optional(),
   budgetNative: nativeCustodyConfigSchema.optional(),
   credentials: credentialConfigSchema.optional(),
   publicDoorOrigin: z.string().url().optional(),
@@ -49,6 +54,7 @@ const configSchema = z.object({
     if(!value.lifecycle)context.addIssue({code:'custom',path:['outsideCustody'],message:'requires the root lifecycle and route policy'});
     const consumers=value.lifecycle?.egress.legacyConsumers.filter(consumer=>consumer.name===value.outsideCustody!.routeConsumerName)??[];
     if(consumers.length!==1)context.addIssue({code:'custom',path:['outsideCustody','routeConsumerName'],message:'must match exactly one root-selected egress consumer'});
+    if(value.keeperAddress!==undefined&&consumers.length===1&&consumers[0]!.address!==value.keeperAddress)context.addIssue({code:'custom',path:['keeperAddress'],message:'must equal the address of the outside route consumer'});
     const lifecycle=value.lifecycle;
     const protectedFiles=[value.db.passwordFile,value.budgetFinancial?.db.passwordFile,value.budgetNative?.reviewedPolicyFile,
       value.gatewayBudget?.serviceKeyFile,value.vaultConsoleSigningKeyFile,value.modelPurposeConsoleSigningKeyFile,
