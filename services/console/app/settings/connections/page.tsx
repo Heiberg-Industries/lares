@@ -2,21 +2,23 @@ import { requirePage } from "../../../lib/auth";
 import { Page, PageHeader } from "@lares/ui/patterns";
 import { getConnectionRows } from "../../../lib/connections";
 import { getCredentialView } from "../../../lib/credentials";
-import { anyOutsideToolsInUse } from "../../../lib/outside-tools";
 import { getGatewayStatusView } from "../../../lib/gateway-status";
-import { buildIntegrationCards } from "../../../lib/integrations-grid";
+import { buildIntegrationCards, outsideToolCards } from "../../../lib/integrations-grid";
 import { IntegrationsGrid } from "../../../components/IntegrationsGrid";
+import { listConnectors } from "../../actions/outside-connectors";
+import { agentUsesByConnector } from "../../../lib/outside-connector-view";
 
 export const dynamic = "force-dynamic";
 
-export default async function IntegrationsPage() {
+export default async function ConnectionsPage() {
   await requirePage("admin");
-  const [rows, credential, outsideToolsInUse, gateway] = await Promise.all([getConnectionRows(), getCredentialView(), anyOutsideToolsInUse(), getGatewayStatusView()]);
+  const [rows, credential, gateway, connectors, uses] = await Promise.all([getConnectionRows(), getCredentialView(), getGatewayStatusView(), listConnectors(), agentUsesByConnector()]);
+  const cards = [...buildIntegrationCards({ rows, credential, gateway }), ...(connectors.ok ? outsideToolCards(connectors.value, uses) : [])];
   return (
     <Page className="lares-stack">
-      <PageHeader title="Integrations" description="Services shared by the whole installation. Only the owner turns them on or changes them." />
-      <IntegrationsGrid cards={buildIntegrationCards({ rows, credential, outsideToolsInUse, gateway })} />
-      <p className="lares-muted">Each row opens that service's page with the details: which agents use it, when it was last used, where its key is kept, and test buttons.</p>
+      <PageHeader title="Connections" description="Every service your agents read from or act in. Only the owner connects or changes them." />
+      <IntegrationsGrid cards={cards} />
+      {!connectors.ok && <p className="lares-muted">Your custom connections could not be read just now. Reload the page to try again.</p>}
     </Page>
   );
 }
