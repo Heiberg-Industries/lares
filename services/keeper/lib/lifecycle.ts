@@ -137,6 +137,28 @@ export class AgentLifecycle {
         const holds = (d: AgentDefinition | null | undefined) => d?.grants?.some(g => g.capability === capability && g.scope !== 'none') ?? false;
         return agents.map(a => a.name).filter(n => holds(defs.get(n)) || holds(applied.get(n)));
     }
+    /** The consumers of a connector: agents holding its capability, or agents whose runtime binding mounts its key file. */
+    async consumersOf(connector: ConnectorDeclaration): Promise<string[]> {
+        if ('capability' in connector.consumers) return this.agentsHolding(connector.consumers.capability);
+        const key = connector.consumers.keyBinding;
+        return (await this.render()).agents.filter(a => a.bindings?.secrets[key]).map(a => a.name);
+    }
+    /** Public endpoints of the connectors this agent consumes through a key binding (no capability opens their host). */
+    private keyBoundEndpoints(agent: AgentContainer): string[] {
+        const publicOnly = this.connectorEndpoints().publicOnly;
+        return CONNECTORS.flatMap(c => 'keyBinding' in c.consumers && agent.bindings?.secrets[c.consumers.keyBinding] && publicOnly[c.addressEnv] ? [publicOnly[c.addressEnv]!] : []);
+    }
+    /** The value an installation's own files give a connector's address before the first console save. */
+    startingValue(env: ConnectorDeclaration['addressEnv']): string | undefined {
+        const c = this.config;
+        const fromEgress = (c.egress.endpoints as Record<string, string | undefined>)[env];
+        if (fromEgress) return fromEgress;
+        for (const b of [...Object.values(c.bindings ?? {}), ...Object.values(c.defaultBindings ?? {})]) {
+            const v = (b.environment as Record<string, string | undefined>)[env];
+            if (v) return v;
+        }
+        return undefined;
+    }
     /** Keeps each consumer's container log in the keeper's data folder before a connector change recreates it, so the
      * evidence of a failed restart survives (ADR-0033). Rejects when any log could not be saved: the caller then
      * recreates nothing. A consumer with no container has nothing to keep. */
@@ -146,7 +168,7 @@ export class AgentLifecycle {
         mkdirSync(dir, { recursive: true, mode: 0o700 });
         if (lstatSync(dir).isSymbolicLink()) throw new Error('the consumer log folder is a symbolic link');
         const stamp = new Date().toISOString().replace(/[:.]/g, '-');
-        for (const name of await this.agentsHolding(connector.capability)) {
+        for (const name of await this.consumersOf(connector)) {
             const log = await this.docker.logs(name);
             const fd = openSync(join(dir, `${name}-before-${connector.id}-change-${stamp}-${randomUUID()}.log`), fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_EXCL | fsConstants.O_NOFOLLOW, 0o600);
             try { writeFileSync(fd, log); fsyncSync(fd); } finally { closeSync(fd); }
@@ -157,7 +179,7 @@ export class AgentLifecycle {
      * change is unfinished, so each consumer is kept from starting by itself again right after its restart. */
     async restartConnectorConsumers(connector: ConnectorDeclaration): Promise<{ failed: string[] }> {
         const failed: string[] = [];
-        for (const name of await this.agentsHolding(connector.capability)) {
+        for (const name of await this.consumersOf(connector)) {
             try {
                 // An earlier restart in this connector change that stopped the agent and could not start it again marked
                 // it pending. That mark was this change's own, not a waiting definition: clear exactly it, so putting
@@ -175,7 +197,7 @@ export class AgentLifecycle {
     /** Stops the connector's consumers, each one tried. Returns the agents that could not be stopped. */
     async stopConnectorConsumers(connector: ConnectorDeclaration): Promise<{ failed: string[] }> {
         const failed: string[] = [];
-        for (const name of await this.agentsHolding(connector.capability)) {
+        for (const name of await this.consumersOf(connector)) {
             try { await this.docker.stop(name); } catch { failed.push(name); }
         }
         return { failed };
@@ -186,7 +208,7 @@ export class AgentLifecycle {
     async holdConnectorConsumers(connector: ConnectorDeclaration, hold: boolean): Promise<void> {
         if (!this.docker.setAutoRestart) return;
         let failure: unknown;
-        for (const name of await this.agentsHolding(connector.capability)) {
+        for (const name of await this.consumersOf(connector)) {
             try { await this.docker.setAutoRestart(name, !hold); } catch (error) { failure ??= error; }
         }
         if (failure) throw failure;
@@ -538,7 +560,7 @@ export class AgentLifecycle {
         const e = generateEgress(agents.map(a => ({ name: a.name, address: a.address, grants: defs.get(a.name)!.grants, doors: a.doors.filter(d => d.kind === 'slack' || d.kind === 'telegram') as {
                 kind: 'slack' | 'telegram';
                 enabled: boolean;
-            }[], infrastructureHosts: c.egress.infrastructureHosts, outsideHosts: outsideHttpsHosts(outsideToolsInEffect(defs.get(a.name)!)) })),
+            }[], infrastructureHosts: c.egress.infrastructureHosts, outsideHosts: outsideHttpsHosts(outsideToolsInEffect(defs.get(a.name)!)), connectorEndpoints: this.keyBoundEndpoints(a) })),
             { ...c.egress, endpoints: this.connectorEndpoints().publicOnly, directEndpoints: [...this.connectorEndpoints().direct, ...(this.checkRoute?.direct ?? [])], legacyConsumers: c.egress.legacyConsumers.map(x => outsideRoute && x.name === outsideRoute.name ? outsideRoute : x),
                 managedServices: await this.managedServices?.egress(), tolerateUnknownGrantsFor: new Set(agents.map(a => a.name).filter(n => n !== override?.name)),
                 // The keeper's own checks (the Notion key test) leave from the outside route's
@@ -798,7 +820,7 @@ export class AgentLifecycle {
             // A connector startup recovery left "Not working" keeps its consumers off; every other agent starts.
             const heldBy = new Map<string, string>();
             for (const connector of this.connectors?.notWorkingAtStart() ?? [])
-                for (const name of await this.agentsHolding(connector.capability)) if (!heldBy.has(name)) heldBy.set(name, connector.label);
+                for (const name of await this.consumersOf(connector)) if (!heldBy.has(name)) heldBy.set(name, connector.label);
             for (const { name } of rows) {
                 const label = heldBy.get(name);
                 if (label) { console.error(`keeper: agent ${name} was not started at startup because the ${label} connection is not working; save it again in the console, then run: sudo lares agent start ${name}`); continue; }

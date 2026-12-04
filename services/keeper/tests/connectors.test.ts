@@ -41,7 +41,32 @@ describe('the Readability check', () => {
   });
 });
 
+describe('the Karakeep check', () => {
+  const karakeep = CONNECTORS.find(c => c.id === 'karakeep')!;
+  const run = (status: number, body: string) => karakeep.check({ address: 'https://k.example.com', key: 'k', kind: 'public', send: async () => ({ status, body }) });
+  it('maps answers', async () => {
+    expect(await run(200, '{"id":"u1","name":"A"}')).toBe('ok');
+    expect(await run(401, '{"message":"no"}')).toBe('refused');
+    expect(await run(200, '<html>')).toBe('unexpected');
+    expect(await run(500, '')).toBe('unexpected');
+    expect(await karakeep.check({ address: 'https://k.example.com', key: 'k', kind: 'public', send: async () => { throw new Error('down'); } })).toBe('unreachable');
+  });
+  it('makes one who-am-I call with the key in the header and reads no bookmark', async () => {
+    const seen: { url: string; method?: string; headers: Record<string, string> }[] = [];
+    await karakeep.check({ address: 'http://10.0.0.5:3000', key: 'secret-key', kind: 'private', send: async (url, init) => { seen.push({ url, method: init.method, headers: init.headers }); return { status: 200, body: '{"id":"u"}' }; } });
+    expect(seen).toEqual([{ url: 'http://10.0.0.5:3000/api/v1/users/me', method: 'GET', headers: { authorization: 'Bearer secret-key', accept: 'application/json' } }]);
+  });
+  it('is consumed through the key binding and keeps its key file on disconnect', () => {
+    expect(karakeep).toMatchObject({ addressEnv: 'KARAKEEP_URL', keyFile: 'karakeep-api-key', consumers: { keyBinding: 'KARAKEEP_API_KEY_FILE' }, disconnectable: true, keepKeyFile: true });
+  });
+});
+
 describe('egress for connector addresses', () => {
+  it('opens a key-bound connector host for the agent that consumes it', () => {
+    const e = generateEgress([{ name: 'chief', address: '10.9.0.2', grants: [], connectorEndpoints: ['https://k.example.com'] }]);
+    expect(e.perAgent.chief).toContain('k.example.com');
+    expect(() => generateEgress([{ name: 'chief', address: '10.9.0.2', grants: [], connectorEndpoints: ['http://k.example.com'] }])).toThrow();
+  });
   const agent = { name: 'chief', address: '10.9.0.2', grants: [{ capability: 'read_url', scope: 'read' }] };
   it('opens one private address and port in the firewall, and nothing else', () => {
     const e = generateEgress([agent], { directEndpoints: [{ ip: '192.168.1.20', port: 3000 }] });

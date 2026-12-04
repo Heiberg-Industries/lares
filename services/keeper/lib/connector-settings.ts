@@ -144,6 +144,7 @@ export class ConnectorSettings {
   /** Replaces the key file in one rename; keeps the existing owner and mode. `null` removes it. */
   private writeKey(c: ConnectorDeclaration, key: string | null) {
     const path = this.keyPath(c);
+    if (key === null && c.keepKeyFile) key = '';
     if (key === null) { try { unlinkSync(path); } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; } return; }
     let owner = this.deps.newKeyFile ?? { uid: 0, gid: 10001, mode: 0o440 };
     try {
@@ -155,7 +156,7 @@ export class ConnectorSettings {
     try {
       try { fchownSync(fd, owner.uid, owner.gid); } catch (error) { if (owner.uid === 0 && process.getuid?.() !== 0) { /* a test run, not root */ } else throw error; }
       fchmodSync(fd, owner.mode);
-      writeFileSync(fd, key + '\n'); fsyncSync(fd);
+      writeFileSync(fd, key === '' ? '' : key + '\n'); fsyncSync(fd);
     } finally { closeSync(fd); }
     renameSync(temp, path);
   }

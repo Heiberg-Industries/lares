@@ -448,3 +448,18 @@ describe('the starting value', () => {
     expect(settings.status()[0]).toMatchObject({ address: 'https://start.example.com' });
   });
 });
+
+describe('disconnecting a connector whose key file an agent mounts', () => {
+  it('leaves the key file empty instead of removing it', async () => {
+    const { settings } = make();
+    const file = join(secrets, 'karakeep-api-key');
+    await settings.save('karakeep', { address: 'https://k.example.com', key: 'good' }, 'Ada');
+    await settings.settled('karakeep');
+    expect(readFileSync(file, 'utf8')).toBe('good\n');
+    await settings.disconnect('karakeep', 'Ada');
+    await settings.settled('karakeep');
+    expect(existsSync(file)).toBe(true);
+    expect(readFileSync(file, 'utf8')).toBe('');
+    expect(settings.status().find(c => c.id === 'karakeep')).toMatchObject({ hasKey: false, address: null });
+  });
+});

@@ -22,20 +22,24 @@ export interface CheckInput {
   /** Test seam. Production uses undici. */
   send?: CheckSender;
 }
-export type CheckSender = (url: string, init: { headers: Record<string, string>; body: string; dispatcher?: Dispatcher; timeoutMs: number })
+export type CheckSender = (url: string, init: { method?: 'GET' | 'POST'; headers: Record<string, string>; body: string; dispatcher?: Dispatcher; timeoutMs: number })
   => Promise<{ status: number; body: string }>;
 
 export interface ConnectorDeclaration {
   id: string;
   label: string;
   /** The setting an address is stored under; the same name the agents' environment carries. */
-  addressEnv: 'READABILITY_URL';
+  addressEnv: 'READABILITY_URL' | 'KARAKEEP_URL';
   /** The key's file name under the host secrets directory. */
   keyFile: string;
-  /** Agents holding this capability (scope other than none) consume the connector. */
-  capability: string;
+  /** Who consumes the connector: agents holding a capability (scope other than none), or agents whose runtime
+   * binding mounts a key file (a service with no capability of its own, such as the digest's bookmarks). */
+  consumers: { capability: string } | { keyBinding: 'KARAKEEP_API_KEY_FILE' };
   /** False when the service cannot run without its key (its worker refuses to start), so the console offers no Disconnect. */
   disconnectable: boolean;
+  /** True when an agent's runtime binding mounts the key file, so removing the file would stop the agent from
+   * starting. Disconnect then leaves the file empty, which reads as "no key". */
+  keepKeyFile?: boolean;
   /** One harmless call with the candidate values. */
   check(input: CheckInput): Promise<CheckOutcome>;
 }
@@ -44,7 +48,8 @@ export const CHECK_TIMEOUT_MS = 5_000;
 const BODY_LIMIT = 4096;
 
 const undiciSend: CheckSender = async (url, init) => {
-  const response = await request(url, { method: 'POST', headers: init.headers, body: init.body,
+  const method = init.method ?? 'POST';
+  const response = await request(url, { method, headers: init.headers, ...(method === 'POST' ? { body: init.body } : {}),
     ...(init.dispatcher ? { dispatcher: init.dispatcher } : {}), signal: AbortSignal.timeout(init.timeoutMs) });
   let text = '';
   for await (const chunk of response.body) {
@@ -74,8 +79,28 @@ async function checkReadability(input: CheckInput): Promise<CheckOutcome> {
   finally { await dispatcher?.close().catch(() => undefined); }
 }
 
+/** Karakeep's who-am-I call: `GET /api/v1/users/me` with the key as a bearer token. It answers 401 for a wrong
+ * key and names the account for a right one. It reads no bookmark, and the answer body is never kept. */
+async function checkKarakeep(input: CheckInput): Promise<CheckOutcome> {
+  const send = input.send ?? undiciSend;
+  const dispatcher = input.kind === 'public' && input.proxyUrl ? new ProxyAgent(input.proxyUrl) : undefined;
+  try {
+    const answer = await send(`${input.address}/api/v1/users/me`, {
+      method: 'GET', headers: { authorization: `Bearer ${input.key}`, accept: 'application/json' }, body: '',
+      ...(dispatcher ? { dispatcher } : {}), timeoutMs: CHECK_TIMEOUT_MS });
+    if (answer.status === 401 || answer.status === 403) return 'refused';
+    if (answer.status === 200) {
+      try { return typeof (JSON.parse(answer.body) as { id?: unknown }).id === 'string' ? 'ok' : 'unexpected'; }
+      catch { return 'unexpected'; }
+    }
+    return 'unexpected';
+  } catch { return 'unreachable'; }
+  finally { await dispatcher?.close().catch(() => undefined); }
+}
+
 export const CONNECTORS: readonly ConnectorDeclaration[] = [
-  { id: 'readability', label: 'Readability', addressEnv: 'READABILITY_URL', keyFile: 'readability-token', capability: 'read_url', disconnectable: false, check: checkReadability },
+  { id: 'readability', label: 'Readability', addressEnv: 'READABILITY_URL', keyFile: 'readability-token', consumers: { capability: 'read_url' }, disconnectable: false, check: checkReadability },
+  { id: 'karakeep', label: 'Karakeep', addressEnv: 'KARAKEEP_URL', keyFile: 'karakeep-api-key', consumers: { keyBinding: 'KARAKEEP_API_KEY_FILE' }, disconnectable: true, keepKeyFile: true, check: checkKarakeep },
 ];
 export function connectorById(id: string): ConnectorDeclaration | undefined { return CONNECTORS.find(c => c.id === id); }
 
