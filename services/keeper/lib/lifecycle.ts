@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { isIP } from 'node:net';
 import { isDeepStrictEqual } from 'node:util';
 import type { Pool } from 'pg';
+import { parse } from 'yaml';
 import { doorsOf, definitionSchema, hashOf, readDefinitionFiles, type AgentDefinition, type DefinitionFileContents } from '@lares/agent-kit/definition';
 import { publicConnectorHost } from '@lares/agent-kit/connector-address';
 import { outsideHttpsHosts, outsideToolsInEffect } from '@lares/agent-kit/outside-tools';
@@ -169,13 +170,15 @@ export class AgentLifecycle {
         }
         return secrets === binding.secrets ? binding : { ...binding, secrets };
     }
-    /** True when at least one running-or-pending agent has the connector's key mounted in the setup the keeper
-     * would give it now. A connector the owner connected must reach an agent, or the row does not say Connected. */
+    /** True when an agent that is not retired has the key in the compose file the keeper starts agents from: that
+     * file carries each agent's applied setup, so a role change still waiting to be applied does not count. */
     async hasMountedConsumer(connector: ConnectorDeclaration): Promise<boolean> {
         if (!('keyBinding' in connector.consumers)) return true;
         const key = connector.consumers.keyBinding;
-        const { agents } = await this.render();
-        return agents.some(a => Boolean(a.bindings?.secrets[key]));
+        let file: { services?: Record<string, { environment?: Record<string, string> }> } | null;
+        try { file = parse(readFileSync(this.config.composeFile, 'utf8')); }
+        catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false; throw error; }
+        return (await this.rows()).some(row => row.state !== 'retired' && Boolean(file?.services?.[`lares-${row.name}`]?.environment?.[key]));
     }
     /** True when the role this agent runs on now (not one still waiting to be applied) mounts the key file. */
     private appliedBindingHolds(row: { name: unknown; applied_definition?: unknown }, key: keyof NonNullable<ReturnType<typeof bindingsFor>>['secrets']): boolean {

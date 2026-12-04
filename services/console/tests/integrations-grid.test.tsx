@@ -4,9 +4,11 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { renderToStaticMarkup } from "react-dom/server";
-const m = vi.hoisted(() => ({ rows: vi.fn(), credential: vi.fn(), connectors: vi.fn(), uses: vi.fn(), guard: vi.fn(), gateway: vi.fn(), applied: vi.fn() }));
+const m = vi.hoisted(() => ({ rows: vi.fn(), credential: vi.fn(), connectors: vi.fn(), uses: vi.fn(), guard: vi.fn(), gateway: vi.fn(), applied: vi.fn(), status: vi.fn() }));
 vi.mock("../app/actions/outside-connect", () => ({ connectApplicationStates: m.applied }));
-vi.mock("../lib/auth", () => ({ requirePage: m.guard }));
+vi.mock("../lib/auth", () => ({ requirePage: m.guard, memberAuditAddress: async () => "owner@example.com" }));
+vi.mock("next/headers", () => ({ cookies: async () => ({ get: () => ({ value: "synthetic-session" }) }) }));
+vi.mock("../lib/connectors", () => ({ connectorStatusFor: m.status }));
 vi.mock("../lib/connections", () => ({ getConnectionRows: m.rows }));
 vi.mock("../lib/credentials", () => ({ getCredentialView: m.credential }));
 vi.mock("../app/actions/outside-connectors", () => ({ listConnectors: m.connectors }));
@@ -31,7 +33,7 @@ const row = (connectionId: string, over: Partial<ConnectionRowDTO> = {}): Connec
 const catalogue = ["microsoft", "google", "twenty", "readability", "gateway", "notion", "slack", "telegram", "karakeep", "signals"];
 const rows = (live: string[] = []) => catalogue.map(id => row(id, live.includes(id) ? { status: "live", detail: "in use" } : {}));
 beforeEach(() => {
-  vi.clearAllMocks(); m.guard.mockResolvedValue(undefined);
+  vi.clearAllMocks(); m.guard.mockResolvedValue({ id: "owner-1" }); m.status.mockResolvedValue({ kind: "unavailable" });
   m.rows.mockResolvedValue(rows(["gateway", "telegram"])); m.credential.mockResolvedValue({ kind: "unavailable" }); m.connectors.mockResolvedValue({ ok: true, value: [{ id: "c1", slug: "files", displayName: "File server", description: "Reads files." }, { id: "c2", slug: "wiki", displayName: "Wiki", description: "" }] }); m.uses.mockResolvedValue({ files: [{ agent: "assistant" }] }); m.gateway.mockResolvedValue(setUp()); m.applied.mockResolvedValue({ ok: true, value: { assistant: { files: "applied" } } });
 });
 afterEach(cleanup);
@@ -118,4 +120,15 @@ it("an outside tool that needs a sign-in is not shown as Connected", () => {
   const c = [{ id: "1", slug: "t", displayName: "T", description: "", authKind: "signin" }];
   const uses = { t: [{ agent: "a", displayName: "A" }] };
   expect(outsideToolCards(c, uses, { a: { t: "applied" } })[0].status).toBe("waiting");
+});
+
+it("calls Karakeep Connected only when the keeper says an agent has its key", async () => {
+  const karakeep = () => screen.getAllByRole("listitem").find(x => x.textContent?.includes("Karakeep"))!;
+  m.status.mockResolvedValue({ kind: "status", privateNote: "", connectors: [{ id: "karakeep", state: "not-connected" }] });
+  render(await IntegrationsPage());
+  expect(within(karakeep()).queryByText("Connected")).toBeNull();
+  cleanup();
+  m.status.mockResolvedValue({ kind: "status", privateNote: "", connectors: [{ id: "karakeep", state: "connected" }] });
+  render(await IntegrationsPage());
+  expect(within(karakeep()).getByText("Connected")).toBeTruthy();
 });

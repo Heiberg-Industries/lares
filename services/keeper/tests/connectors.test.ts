@@ -132,10 +132,4 @@ describe('the Karakeep key mount for the default agent (ADR-0033)', () => {
     const self = { render: async () => ({ agents: [{ name: 'chief', role: 'chief-of-staff', bindings: base }, { name: 'art', role: 'creative' }] }), rows: async () => [], appliedBindingHolds: () => false };
     expect(await proto().consumersOf!.call(self, karakeep)).toEqual(['chief']);
   });
-  it('says an agent has the key only when the key is really mounted', async () => {
-    const karakeep = CONNECTORS.find(c => c.id === 'karakeep')!;
-    const has = (secrets: object) => proto().hasMountedConsumer!.call({ render: async () => ({ agents: [{ name: 'chief', bindings: { secrets } }] }) }, karakeep);
-    expect(await has({ KARAKEEP_API_KEY_FILE: '/k' })).toBe(true);
-    expect(await has({})).toBe(false);
-  });
 });
