@@ -10,9 +10,14 @@
 export type DoorKind = string;
 export type DoorAuth = { authenticator?: unknown; principalType?: unknown; attributes?: Record<string, unknown> | null };
 
-export const DOORS: Readonly<Record<string, { readonly door: DoorKind; readonly sender: (a: DoorAuth) => unknown }>> = Object.freeze({
-  'slack-webhook': { door: 'slack', sender: a => a.principalType === 'user' && a.attributes?.author_type === 'user' ? a.attributes.user_id : undefined },
-  'telegram-webhook': { door: 'telegram', sender: a => a.principalType === 'user' && a.attributes?.chat_type === 'private' ? a.attributes.user_id : undefined },
+/** `room` is the platform's own id of the shared room the message came from, or nothing when this door does not
+ *  say (then no room can be named and nothing is offered there: fail closed). A door's `room` is added only after a
+ *  live probe shows which attribute eve really carries for it. */
+export const DOORS: Readonly<Record<string, { readonly door: DoorKind; readonly sender: (a: DoorAuth) => unknown; readonly room: (a: DoorAuth) => unknown; readonly speaker: (a: DoorAuth) => unknown }>> = Object.freeze({
+  'slack-webhook': { door: 'slack', sender: a => a.principalType === 'user' && a.attributes?.author_type === 'user' ? a.attributes.user_id : undefined,
+    room: a => a.attributes?.channel_id, speaker: a => a.principalType === 'user' && a.attributes?.author_type === 'user' ? a.attributes.user_id : undefined },
+  'telegram-webhook': { door: 'telegram', sender: a => a.principalType === 'user' && a.attributes?.chat_type === 'private' ? a.attributes.user_id : undefined,
+    room: () => undefined, speaker: () => undefined },
 });
 
 /** Whether this kind names a door in the table. */

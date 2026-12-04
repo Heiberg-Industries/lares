@@ -108,7 +108,7 @@ beforeAll(async () => {
     pool = quiet(new Pool({ connectionString: container.getConnectionUri() }));
     await pool.query(readFileSync(join(repo, 'services/box/sql', '001_baseline.sql'), 'utf8'));
     await pool.query('ALTER TABLE agent_definitions ADD COLUMN IF NOT EXISTS access_hash text');
-    for (const migration of ['007_member_identity_sessions.sql', '013_console_turn_authority.sql', '014_agent_access_grants.sql', '003_outside_tool_seen.sql', '029_outside_custody.sql', '035_agent_provider_keys.sql'])
+    for (const migration of ['007_member_identity_sessions.sql', '013_console_turn_authority.sql', '014_agent_access_grants.sql', '003_outside_tool_seen.sql', '029_outside_custody.sql', '035_agent_provider_keys.sql', '046_outside_rooms.sql'])
         await pool.query(readFileSync(join(repo, 'services/box/sql', migration), 'utf8'));
     await pool.query(`INSERT INTO orgs(id,display_name) VALUES('connection-org','Connection test'),('connection-other-org','Other connection test');
         INSERT INTO users(id,display_name,primary_email,org_id,org_role) VALUES
@@ -1297,6 +1297,30 @@ it('a tool level: a changed description ends it on the next save', async () => {
     const next: any = await connectionCall(f.sessions.owner, 'bookkeeper', first.definitionHash, first.accessRevision, [f.changing]);
     expect(next.connections[0].tools.levels).toBeUndefined();
     expect((await stateOf()).levels).toBeUndefined();
+});
+// Rooms: the owner's switch "Others may ask here". Only the designated owner's signed-in session reads or writes it.
+const roomSet = (sessionToken: string, over: Record<string, unknown> = {}, c = ctx()) => runAction('outside.room.set',
+    { sessionToken, name: 'bookkeeper', door: 'slack', room: 'C0ROOM', othersMayAsk: false, ...over }, c);
+it('a room: only the designated owner can read or switch "Others may ask", and each change is audited', async () => {
+    const f = await dangerFixture();
+    await pool.query("DELETE FROM outside_rooms");
+    await pool.query("INSERT INTO outside_rooms(agent,door,room_id,display_name) VALUES('bookkeeper','slack','C0ROOM','general')");
+    for (const who of [f.sessions.editor, f.sessions.user, f.sessions.stranger, f.owner2]) {
+        await expect(roomSet(who)).rejects.toThrow();
+        await expect(runAction('outside.room.list', { sessionToken: who, name: 'bookkeeper' }, ctx())).rejects.toThrow();
+    }
+    await expect(runAction('outside.room.set', { name: 'bookkeeper', door: 'slack', room: 'C0ROOM', othersMayAsk: false }, ctx())).rejects.toThrow();
+    expect((await pool.query('SELECT others_may_ask,others_set_by FROM outside_rooms')).rows).toEqual([{ others_may_ask: true, others_set_by: null }]);
+    const c = ctx();
+    await roomSet(f.sessions.owner, {}, c);
+    expect((await pool.query('SELECT others_may_ask,others_set_by FROM outside_rooms')).rows).toEqual([{ others_may_ask: false, others_set_by: 'connection-owner' }]);
+    const records = c.audit.mock.calls.map(([r]) => r as { action: string; input: any; outcome: string; detail?: string });
+    expect(records.at(-1)).toMatchObject({ action: 'outside.room.set', outcome: 'ok', input: { room: 'C0ROOM', sessionToken: '<redacted>' } });
+    expect(JSON.parse(records.at(-1)!.detail!)).toEqual({ door: 'slack', room: 'C0ROOM', before: true, othersMayAsk: false });
+    const listed: any = await runAction('outside.room.list', { sessionToken: f.sessions.owner, name: 'bookkeeper' }, ctx());
+    expect(listed.rooms).toMatchObject([{ door: 'slack', room_id: 'C0ROOM', display_name: 'general', others_may_ask: false }]);
+    await expect(roomSet(f.sessions.owner, { room: 'C0NOTSEEN' })).rejects.toThrow();
+    await pool.query("DELETE FROM outside_rooms");
 });
 it('a tool level: nothing a definition save, import or the console\'s ordinary save sends can set it, and `trusted` is dropped', async () => {
     const f = await dangerFixture();

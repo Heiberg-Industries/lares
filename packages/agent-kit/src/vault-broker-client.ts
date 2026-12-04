@@ -73,7 +73,7 @@ export async function vaultBrokerListFolder(turn:Record<string,unknown>,folder:s
 export const SCHEDULED_VAULT_TIMEOUT_MS=10_000;/** Trusted server caller only. Coordinates come from the authenticated session, never tool input.
  * Keeper issues a dedicated one-use capability from the exact approved ask and rechecks it at execution.
  * This is an explicit execution seam, not an Eve MCP execution override. */
-export async function executeApprovedOutsideCall<T>(turn:{outsideCapability:string;sessionId:string;memberId:string;admissionNonce:string},
+export async function executeApprovedOutsideCall<T>(turn:{outsideCapability:string;sessionId:string;memberId:string;admissionNonce:string;place:{kind:"web-chat"}},
  call:{callId:string;connectionName:string;toolName:string;input:unknown}):Promise<T>{
  const response=await request<{result:T}>('outside.execute',{...turn,call},10_000);
  return response.result;

@@ -613,7 +613,7 @@ async function proveSignedExecution(c:{main:Pool;outside:Pool;proof:Pool;store:O
  const execute=(call:Call,p=point)=>{
   c.phase('signed outside execution execute');
   return executeApprovedOutsideCall<{content:unknown[]}>({outsideCapability:capabilities.get(call.callId)??'',
-   sessionId:p.sessionId,memberId:p.memberId,admissionNonce:p.admissionNonce},call);
+   place:{kind:'web-chat'},sessionId:p.sessionId,memberId:p.memberId,admissionNonce:p.admissionNonce},call);
  };
  const positive=async(call:Call)=>{const before=peer();const response=await execute(call),after=peer();
   assert(after.requestCount===before.requestCount+3&&after.toolsCallCount===before.toolsCallCount+1&&after.exactCallMatches,
