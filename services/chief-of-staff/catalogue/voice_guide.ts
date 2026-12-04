@@ -2,6 +2,7 @@
 // returns guidance text and past-email examples, it writes nothing and sends nothing.
 import { defineTool } from "eve/tools";
 import { z } from "zod";
+import { LANG_CODES, type Lang } from "@lares/compose-contract";
 
 import { getPool } from "@lares/agent-kit/db";
 import { makeDbVoiceAccess } from "../lib/voice-store.js";
@@ -17,7 +18,7 @@ export default defineTool({
   inputSchema: z.object({
     topic: z.string().describe("What the email is about, in a sentence — used for language detection and example retrieval"),
     account: z.string().describe("The mailbox this email will be sent FROM — examples are drawn from that mailbox's own sent mail, since you write differently to different audiences"),
-    lang: z.enum(["en", "no"]).optional().describe("Override language detection if you already know it"),
+    lang: z.enum(LANG_CODES as [Lang, ...Lang[]]).optional().describe("Override language detection if you already know it"),
   }),
   async execute({ topic, account, lang }) {
     const db = getPool();

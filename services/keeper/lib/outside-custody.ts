@@ -92,9 +92,10 @@ type OutsideClaimIdentityState = {
   assertExecutionCurrent?:(db:PoolClient)=>Promise<void>;
 };
 type OutsideJson = null | boolean | number | string | OutsideJson[] | { [key: string]: OutsideJson };
-/** `readOnly`: the server itself marks the tool as only looking things up (its readOnlyHint). Shown to the owner as a starting
- * suggestion; it is never part of the reviewed descriptor and grants nothing. */
-type OutsideListedTool = { name: string; description?: string; inputSchema: { [key: string]: OutsideJson }; readOnly?: true };
+/** `readOnly`, `openWorld`, `destructive`: the server's own readOnlyHint, openWorldHint and destructiveHint. `openWorld` is kept whenever the
+ * server states it; the other two only when `true`. `readOnly` and `openWorld` are part of the reviewed descriptor and its pin, so a change to
+ * either voids the owner's confirmation of a level. None of them grants anything. */
+type OutsideListedTool = { name: string; description?: string; inputSchema: { [key: string]: OutsideJson }; readOnly?: true; openWorld?: boolean; destructive?: true };
 type OutsideDiscoveryDocument = { protocolVersion: '2025-06-18'; serverInfo: { name: string; version: string }; tools: OutsideListedTool[] };
 export type HumanCredentialStatus={state:'unavailable'|'active'|'pending'|'active-pending'|'revoked';reviewPending:boolean;applyPending:boolean;
   accountId:string|null;generation:number|null;hasCredentialMaterial:boolean;activeRevision:number|null;candidateRevision:number|null;discoveryRevision:number|null};
@@ -137,7 +138,8 @@ const hashSchema=z.string().regex(/^[a-f0-9]{64}$/);
 const memberIdSchema=z.string().min(1).max(256).regex(/^[^\s,;\x00-\x1f\x7f]+$/);
 const descriptorProjectionSchema=z.strictObject({version:z.literal(1),connectionName:z.string().regex(/^[a-z][a-z0-9-]{1,30}$/),
   scope:z.enum(['read','write','write-with-confirm']),allow:z.array(z.string().min(1).max(256)).max(256),read:z.array(z.string().min(1).max(256)).max(256),
-  tools:z.array(z.strictObject({name:z.string().min(1).max(256),description:z.string().max(8192).optional(),inputSchema:z.record(z.string(),z.unknown())})).max(256)});
+  tools:z.array(z.strictObject({name:z.string().min(1).max(256),description:z.string().max(8192).optional(),inputSchema:z.record(z.string(),z.unknown()),
+    readOnly:z.literal(true).optional(),openWorld:z.boolean().optional()})).max(256)});
 const descriptorEditCaptureSchema=z.strictObject({version:z.literal(1),
   actor:z.strictObject({memberId:memberIdSchema,organisationId:z.string().min(1).max(256),role:z.enum(ORG_ROLES)}),
   agent:z.strictObject({name:z.string().regex(/^[a-z][a-z0-9-]{1,30}$/),ownerMemberId:memberIdSchema,
@@ -445,12 +447,12 @@ function validateStoredDiscoveryDocument(value:unknown):OutsideDiscoveryDocument
   for(const candidate of document.tools){
     if(!candidate||Array.isArray(candidate)||typeof candidate!=='object')return denied();
     const item=candidate as Record<string,OutsideJson>;
-    if(Object.keys(item).some(key=>!['name','description','inputSchema','readOnly'].includes(key))||item.readOnly!==undefined&&item.readOnly!==true||
+    if(Object.keys(item).some(key=>!['name','description','inputSchema','readOnly','openWorld','destructive'].includes(key))||item.readOnly!==undefined&&item.readOnly!==true||item.openWorld!==undefined&&typeof item.openWorld!=='boolean'||item.destructive!==undefined&&item.destructive!==true||
         typeof item.name!=='string'||Buffer.byteLength(item.name)<1||Buffer.byteLength(item.name)>DISCOVERY_PROFILE.maxToolNameBytes||
         /[\x00-\x1f\x7f]/.test(item.name)||names.has(item.name)||item.description!==undefined&&
         (typeof item.description!=='string'||Buffer.byteLength(item.description)>2048)||!item.inputSchema||Array.isArray(item.inputSchema)||typeof item.inputSchema!=='object')return denied();
     names.add(item.name);
-    tools.push({name:item.name,...(item.description===undefined?{}:{description:item.description as string}),inputSchema:item.inputSchema as {[key:string]:OutsideJson},...(item.readOnly===true?{readOnly:true as const}:{})});
+    tools.push({name:item.name,...(item.description===undefined?{}:{description:item.description as string}),inputSchema:item.inputSchema as {[key:string]:OutsideJson},...(item.readOnly===true?{readOnly:true as const}:{}),...(typeof item.openWorld==='boolean'?{openWorld:item.openWorld}:{}),...(item.destructive===true?{destructive:true as const}:{})});
   }
   const result={protocolVersion:DISCOVERY_PROFILE.protocolVersion,serverInfo,tools} satisfies OutsideDiscoveryDocument;
   if(Buffer.byteLength(canonicalJson(result))>DISCOVERY_PROFILE.resultBytes)return denied();
@@ -537,7 +539,8 @@ function projectDescriptorDocument(document:OutsideDiscoveryDocument,capture:imp
   if(byName.size!==document.tools.length||allowed.some(name=>!byName.has(name)))return denied();
   const tools=allowed.map(name=>{
     const tool=byName.get(name)!;
-    return {name:tool.name,...(tool.description===undefined?{}:{description:tool.description}),inputSchema:tool.inputSchema};
+    return {name:tool.name,...(tool.description===undefined?{}:{description:tool.description}),inputSchema:tool.inputSchema,
+      ...(tool.readOnly===true?{readOnly:true as const}:{}),...(tool.openWorld===undefined?{}:{openWorld:tool.openWorld})};
   });
   const projection={version:1 as const,connectionName:capture.outside.connection.name,scope:capture.outside.scope,
     allow:allowed,read,tools};
@@ -1697,6 +1700,10 @@ export class OutsideCustodyStore {
           const projected:OutsideListedTool={name:item.name,inputSchema:item.inputSchema as {[key:string]:OutsideJson}};
           if(item.description!==undefined)projected.description=item.description;
           if(item.annotations&&typeof item.annotations==='object'&&!Array.isArray(item.annotations)&&item.annotations.readOnlyHint===true)projected.readOnly=true;
+          if(item.annotations&&typeof item.annotations==='object'&&!Array.isArray(item.annotations)){
+            if(typeof item.annotations.openWorldHint==='boolean')projected.openWorld=item.annotations.openWorldHint;
+            if(item.annotations.destructiveHint===true)projected.destructive=true;
+          }
           tools.push(projected);
           if(tools.length>DISCOVERY_PROFILE.maxTools)return requestDenied('exchange.28');
         }

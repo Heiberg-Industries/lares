@@ -37,10 +37,10 @@ describe("brief-settings", () => {
   });
 
   describe("isBriefLanguage", () => {
-    it("recognises exactly the five launch languages", () => {
-      expect(BRIEF_LANGUAGES).toEqual(["en", "nb", "sv", "da", "fi"]);
+    it("recognises exactly the eight listed languages", () => {
+      expect(BRIEF_LANGUAGES).toEqual(["en", "nb", "sv", "da", "fi", "de", "fr", "es"]);
       for (const lang of BRIEF_LANGUAGES) expect(isBriefLanguage(lang)).toBe(true);
-      expect(isBriefLanguage("de")).toBe(false);
+      expect(isBriefLanguage("xx")).toBe(false);
     });
   });
 
@@ -61,7 +61,7 @@ describe("brief-settings", () => {
 
     it('falls back to "en" with one warning when the stored code is well-formed but not (yet) supported', async () => {
       await pool.query(
-        `INSERT INTO brief_settings (owner, language, updated_by) VALUES ($1, 'de', 'owner')`,
+        `INSERT INTO brief_settings (owner, language, updated_by) VALUES ($1, 'xx', 'owner')`,
         ["owner-1"],
       );
       const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
@@ -69,7 +69,7 @@ describe("brief-settings", () => {
         const lang = await readBriefLanguage(pool, "owner-1");
         expect(lang).toBe("en");
         expect(warn).toHaveBeenCalledTimes(1);
-        expect(warn.mock.calls[0]?.[0]).toMatch(/"de"/);
+        expect(warn.mock.calls[0]?.[0]).toMatch(/"xx"/);
       } finally {
         warn.mockRestore();
       }

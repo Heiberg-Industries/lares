@@ -16,6 +16,7 @@
  * without a restart.
  */
 import type { Pool } from "pg";
+import { normalizeLang } from "@lares/compose-contract";
 import { purposeModel } from "@lares/agent-kit/gateway-status";
 import { pickCard } from "./voice.js";
 import { makeGatewayEmbedder, makeVoiceStore, type VoiceExemplar } from "./embeddings-gateway.js";
@@ -44,7 +45,7 @@ export class VoiceRetrievalUnavailableError extends Error {
 }
 
 interface ProfileRow { id: string; core: string; notes_en: string; notes_no: string; model_en: string | null; model_no: string | null }
-interface ExemplarRow { id: string; text: string; lang: "en" | "no"; vector: unknown }
+interface ExemplarRow { id: string; text: string; lang: string; vector: unknown }
 
 /**
  * The card for ONE mailbox (sql/001_baseline.sql): the mailbox's own `voice_profile` row when it
@@ -75,7 +76,7 @@ export async function loadVoiceExemplars(db: Pool, mailbox: string): Promise<Voi
   return res.rows.map((r) => ({
     id: r.id,
     text: r.text,
-    lang: r.lang,
+    lang: normalizeLang(r.lang) ?? "en",
     vector: Array.isArray(r.vector) ? (r.vector as number[]) : (JSON.parse(String(r.vector)) as number[]),
   }));
 }

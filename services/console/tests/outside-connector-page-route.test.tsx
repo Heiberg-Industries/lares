@@ -31,7 +31,7 @@ describe("the connector page", () => {
 });
 
 describe("the badge says whether the change reached the agents", () => {
-  const use = (agent: string, displayName: string) => ({ agent, displayName, needsKey: false, tools: [{ name: "find_rate", kind: "read", free: false, danger: null }] });
+  const use = (agent: string, displayName: string) => ({ agent, displayName, needsKey: false, tools: [{ name: "find_rate", kind: "read", danger: null }] });
   const connected = { ...row, state: "connected" };
   it("reads Connected on both pages only when the keeper says every agent runs it as saved", async () => {
     m.list.mockResolvedValue({ ok: true, value: [connected] }); m.uses.mockResolvedValue({ rates: [use("ada", "Ada")] });

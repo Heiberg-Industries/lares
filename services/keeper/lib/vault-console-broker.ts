@@ -19,7 +19,7 @@ import { boundText, DEFAULT_READ_LIMIT } from '@lares/agent-kit/bounded-text';
 import { requireBoundExactApproval } from '@lares/agent-kit/approval-execution';
 import { outsideApprovalAdapter } from '@lares/agent-kit/outside-approval';
 import { openRepair } from '@lares/agent-kit/repairs';
-import { outsideToolsInEffect, trustGrantFor, dangerGrantFor } from '@lares/agent-kit/outside-tools';
+import { outsideToolsInEffect, dangerGrantFor, levelGrantFor } from '@lares/agent-kit/outside-tools';
 import { entryConfigHash, toolPinHash, allowedTools, descriptionsHash, keptTools, pgPinStore } from '@lares/agent-kit/outside-pins';
 import { autonomyOf } from '@lares/agent-kit/manifest';
 import { outsidePayloadHash } from '@lares/agent-kit/outside-execution-receipts';
@@ -280,21 +280,22 @@ export async function serveConsoleVaultBroker(pool:AuthorityPool,consoleSigningK
      AND NOT r.pending AND a.status='valid' AND r.applied_definition IS NOT NULL FOR SHARE OF r,a`,[agent,incarnation]);
     if(rows.rows.length!==1)throw new Error('trust');
     const definition=parseDefinition(rows.rows[0].applied_definition),entry=outsideToolsInEffect(definition).find(e=>e.name===call.connectionName);
-    // A lookup the owner switched on, or a tool that changes something which the designated owner put in the danger zone.
-    // The danger zone is a separate list, so a changing tool is never found through the lookups' list.
-    const lookupGrant=entry&&entry.tools.allow.includes(call.toolName)?trustGrantFor(entry,call.toolName):undefined;
-    const dangerGrant=entry&&!lookupGrant&&entry.tools.allow.includes(call.toolName)?dangerGrantFor(entry,call.toolName):undefined;
-    const grantor=lookupGrant??dangerGrant;
-    if(!entry||!grantor)throw new Error('trust');
+    // A lookup (a tool the owner confirmed, Public or Private: both run in a web chat and in the claimed person's private chat), or a tool
+    // that changes something which the designated owner put in the danger zone. The danger zone is a separate list, so a changing tool is
+    // never found through the lookups' list. A Private lookup is never run for a shared room: this entry point only has those two places.
+    const levelGrant=entry?levelGrantFor(entry,call.toolName):undefined;
+    const dangerGrant=entry&&!levelGrant?dangerGrantFor(entry,call.toolName):undefined;
+    const grant=levelGrant??dangerGrant;
+    if(!entry||!grant)throw new Error('trust');
     const board=await db.query("SELECT level FROM ratchet WHERE agent=$1 AND capability='outside' AND action='' FOR SHARE",[agent]);
     if(!['gated','autonomous'].includes(String(board.rows[0]?.level??autonomyOf(definition,'outside'))))throw new Error('trust');
     // The pin is what the owner reviewed. A different address or allow-list, or a description change the owner has not
     // yet accepted (a recorded mismatch), ends the trust.
     const pin=await db.query("SELECT config_hash,seen_hash,pin_tools FROM outside_tool_pins WHERE agent=$1 AND tool=$2 FOR SHARE",[agent,call.connectionName]);
     if(pin.rows.length!==1||pin.rows[0].config_hash!==entryConfigHash(entry)||pin.rows[0].seen_hash!==null)throw new Error('trust');
-    // The description the owner switched this tool on for must be the one pinned now (pin_tools can be absent when too long: then no trust).
+    // The tool must still match the description its level or danger switch was set on (pin_tools can be absent when too long: then no trust).
     const pinned=Array.isArray(pin.rows[0].pin_tools)?(pin.rows[0].pin_tools as Array<{name:string;description?:string;inputSchema?:unknown}>).find(t=>t.name===call.toolName):undefined;
-    if(!pinned||toolPinHash(pinned)!==grantor.pin)throw new Error('trust');
+    if(!pinned||toolPinHash(pinned)!==grant.pin)throw new Error('trust');
     // The person: a web chat session's binding, or a chat door's claim (the applied claim is still this one, and its holder
     // is still the active owner). Custody cannot read the door tables, so the claim is checked here, before it is asked.
     let policyRevision=0;
@@ -302,7 +303,7 @@ export async function serveConsoleVaultBroker(pool:AuthorityPool,consoleSigningK
     else policyRevision=(await requireConsoleSessionBinding(tuple,db)).policyRevision;
     await db.query("INSERT INTO keeper_audit (operation_id,action,actor,input,outcome,detail,completed_at) VALUES ($1,'outside.run-trusted',$2,$3::jsonb,'pending',$4,NULL)",
      [auditId,tuple.memberId,JSON.stringify({agent,connection:call.connectionName,tool:call.toolName,sessionId:tuple.sessionId,callId:call.callId,
-      ...(doorClaim?{door:doorClaim.door}:{}),...(dangerGrant?{dangerZone:true}:{}),trustGrantedBy:grantor.by,trustGrantedAt:grantor.at,trustPin:grantor.pin}),dangerGrant?'started from the danger zone the owner switched on, no card':'started under the standing trust of the owner, no card']);
+      ...(doorClaim?{door:doorClaim.door}:{}),...(dangerGrant?{dangerZone:true}:{}),...(dangerGrant?{trustGrantedBy:dangerGrant.by,trustGrantedAt:dangerGrant.at,trustPin:dangerGrant.pin}:{})}),dangerGrant?'started from the danger zone the owner switched on, no card':'a lookup, no card']);
     return {hash:String(rows.rows[0].hash),policyRevision};
    },transactionDeadline);
    assertNotAborted();

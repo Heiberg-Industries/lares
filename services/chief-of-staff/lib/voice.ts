@@ -8,6 +8,9 @@
  */
 import { detectLanguage, type Lang } from "@lares/compose-contract";
 
+// The voice card has a notes section for English and Norwegian only (columns `notes_en`,
+// `notes_no`); every other supported language is written from the card's core alone.
+
 export { detectLanguage, type Lang };
 
 export interface VoiceProfile {
@@ -38,7 +41,7 @@ export function pickCard(rows: readonly VoiceCardRow[], mailbox: string): Pick<V
  *  (no profile, or an all-empty card) so callers degrade to today's behaviour. */
 export function buildVoiceBlock(profile: VoiceProfile | null, lang: Lang, ownerName?: string | null): string {
   if (!profile) return "";
-  const section = lang === "no" ? profile.notesNo : profile.notesEn;
+  const section = lang === "nb" ? profile.notesNo : lang === "en" ? profile.notesEn : "";
   const parts = [profile.core?.trim(), section?.trim()].filter((s): s is string => !!s);
   if (parts.length === 0) return "";
   const who = ownerName?.trim() || "the owner";
@@ -50,6 +53,6 @@ export function buildVoiceBlock(profile: VoiceProfile | null, lang: Lang, ownerN
 
 /** The per-language model id, or the fallback (the agent's default) when unset/blank. */
 export function pickModel(profile: VoiceProfile | null, lang: Lang, fallback?: string): string | undefined {
-  const m = lang === "no" ? profile?.modelNo : profile?.modelEn;
+  const m = lang === "nb" ? profile?.modelNo : lang === "en" ? profile?.modelEn : null;
   return m && m.trim() ? m : fallback;
 }

@@ -23,6 +23,9 @@ import { constants } from "node:fs";
 import { z } from "zod";
 
 import { manifestSchema } from "./manifest.js";
+import { accessViewOf, canonicalize, TALK_ONLY_FIELDS } from "./access-view.js";
+
+export { accessViewOf, TALK_ONLY_FIELDS };
 
 /** The keys `manifestSchema` (manifest.ts) knows about, as a Set for O(1) membership tests.
  *  DERIVED, not hand-listed: a definition-only field added to `definitionSchema.extend({...})`
@@ -87,19 +90,22 @@ export const outsideToolSchema = z.strictObject({
   tools: z.strictObject({
     /** The only tools the agent may see; everything else the server offers stays hidden. */
     allow: z.array(z.string().min(1)).min(1),
-    /** The subset of `allow` that only looks things up. */
+    /** The subset of `allow` the connect screen marked as only looking things up. It grants nothing and never makes a tool a
+     *  lookup (`levels` alone does that); its one job is limiting what a read-only outside grant may include. */
     read: z.array(z.string().min(1)),
-    /** The tools the owner lets run without a card. Each is also in `read` (a tool that changes
-     *  something always asks; the definition check refuses otherwise). `by` is the member who
-     *  switched it on, `at` when, and `pin` the fingerprint of the tool's description and input schema as the
-     *  owner saw it (`toolPinHash`): a changed description no longer matches, so the trust is void. OPTIONAL WITH NO DEFAULT, like `outsideTools`, so an
-     *  untrusting entry keeps its hash. Trust ends when a tool's description changes. */
+    /** RETIRED, replaced by `levels`.
+     *  The schema still accepts the field so an older saved definition loads; nothing reads it, and Keeper drops it on its next save. */
     trusted: z.array(z.strictObject({ tool: z.string().min(1), by: z.string().min(1).max(256), at: z.string().datetime({ offset: true }), pin: z.string().regex(/^[a-f0-9]{64}$/) })).optional(),
-    /** The danger zone: tools that CHANGE something (not in `read`) which the installation's designated owner let run without
-     *  a card, one tool at a time, from the console only. A separate list from `trusted`, so "trusted tools must be lookups"
-     *  keeps its meaning. Same record and the same fingerprint binding as `trusted`. The keeper alone writes it: whatever a
+    /** The tools the installation's designated owner confirmed as lookups, each with its level (ADR-0037). A tool with no
+     *  entry changes something and asks with a card. `by` is who set the level, `at` when, and `pin` the fingerprint of the tool's
+     *  description, input schema and server marks as the owner saw them (`toolPinHash`): a change no longer matches, so the entry is
+     *  void. The keeper alone writes it, from the owner's signed-in console session; whatever a saved, imported or agent-authored
+     *  definition says here is thrown away. OPTIONAL WITH NO DEFAULT, like `danger`, so an entry without it keeps its hash. */
+    levels: z.array(z.strictObject({ tool: z.string().min(1), level: z.enum(["public-lookup", "private-lookup"]), by: z.string().min(1).max(256), at: z.string().datetime({ offset: true }), pin: z.string().regex(/^[a-f0-9]{64}$/) })).optional(),
+    /** The danger zone: tools that CHANGE something (no entry in `levels`) which the installation's designated owner let run without
+     *  a card, one tool at a time, from the console only. Same record and the same fingerprint binding as `levels`. The keeper alone writes it: whatever a
      *  saved, imported or agent-authored definition says here is thrown away and only the applied, still-matching entries are kept.
-     *  OPTIONAL WITH NO DEFAULT, like `trusted`. */
+     *  OPTIONAL WITH NO DEFAULT, like `levels`. */
     danger: z.array(z.strictObject({ tool: z.string().min(1), by: z.string().min(1).max(256), at: z.string().datetime({ offset: true }), pin: z.string().regex(/^[a-f0-9]{64}$/) })).optional(),
   }),
   runsAt: z.string().min(1).optional(),
@@ -161,30 +167,10 @@ export function doorsOf(d: AgentDefinition): { kind: string; enabled: boolean }[
   return d.channels.map((kind) => ({ kind, enabled: true }));
 }
 
-/** Deep, key-sorted clone for canonical JSON. `JSON.stringify(value, keyArray)` is NOT a
- *  recursive key filter — it applies the SAME allowlist at every nesting level, so a top-level
- *  `Object.keys(definition)` allowlist would silently blank out `grants[].capability`,
- *  `autonomy.<capability>`, `schedules.<name>.on`, and every other nested field (verified
- *  against this repo's Node: `JSON.stringify({grants:[{capability:"gmail"}]}, ["grants"])` →
- *  `'{"grants":[{}]}'`). That would make `hashOf` blind to exactly the fields whose drift
- *  matters most — a widened grant, a flipped autonomy level. Sorting keys recursively instead
- *  keeps the hash stable under key order AND sensitive to every field's value. */
-function canonicalize(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(canonicalize);
-  if (value !== null && typeof value === "object") {
-    const sorted: Record<string, unknown> = {};
-    for (const key of Object.keys(value as Record<string, unknown>).sort()) {
-      sorted[key] = canonicalize((value as Record<string, unknown>)[key]);
-    }
-    return sorted;
-  }
-  return value;
-}
-
 /** The definition with the owner's "run without asking" switches taken out of each outside tool. */
 function withoutRunSwitches(d: AgentDefinition): AgentDefinition {
   return d.outsideTools === undefined ? d
-    : { ...d, outsideTools: d.outsideTools.map(({ tools: { trusted: _trusted, danger: _danger, ...tools }, ...entry }) => ({ ...entry, tools })) };
+    : { ...d, outsideTools: d.outsideTools.map(({ tools: { trusted: _trusted, levels: _levels, danger: _danger, ...tools }, ...entry }) => ({ ...entry, tools })) };
 }
 
 function digestOf(identity: unknown, dutiesMd: string | null, voiceMd: string | null): string {
@@ -196,29 +182,17 @@ function digestOf(identity: unknown, dutiesMd: string | null, voiceMd: string | 
 /** Stable identity of the whole definition — the three files together. A stored copy is
  *  compared with it to notice a hand edit; the keeper stores it on every save. */
 export function hashOf(loaded: Pick<LoadedDefinition, "definition" | "dutiesMd" | "voiceMd">): string {
-  // The owner's "run without asking" switches are NOT part of the identity. Keeper binds a stored credential to this hash,
+  // The owner's switches (`levels`, `danger`, and the retired `trusted`) are NOT part of the identity. Keeper binds a stored credential to this hash,
   // so counting them would make switching a lookup on or off force the token to be reviewed and sent again. They are
   // not credential scope: Keeper re-reads them from the applied definition on every call and checks them against the pin.
   return digestOf(withoutRunSwitches(loaded.definition), loaded.dutiesMd, loaded.voiceMd);
 }
 
-/** Fields that only change how the agent talks or when and where it speaks up. An edit to these
- *  alone must not end an open web chat. Every other field, including any added later, counts
- *  towards the access fingerprint (privacy first: when in doubt the chat ends). */
-export const TALK_ONLY_FIELDS = ["display", "description", "gender", "language", "duties", "schedules", "delivery"] as const;
-
 /** What a conversation's access depends on: the definition without the talk-only fields and
  *  without the duties and personality texts. The run-without-asking switches STAY IN: turning one
- *  on or off is a "may use" edit and ends open web chats. */
+ *  on or off is a "may use" edit and ends open web chats. The `levels` list does not count. */
 export function accessHashOf(loaded: Pick<LoadedDefinition, "definition">): string {
   return digestOf(accessViewOf(loaded.definition), null, null);
-}
-
-/** The definition without its talk-only fields: the part a conversation's access depends on. */
-export function accessViewOf(definition: AgentDefinition): Record<string, unknown> {
-  const view: Record<string, unknown> = { ...definition };
-  for (const key of TALK_ONLY_FIELDS) delete view[key];
-  return view;
 }
 
 /** What a waiting approval card's policy fingerprint binds to (ADR-0036 rule 7): the access view of the applied

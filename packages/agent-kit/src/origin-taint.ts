@@ -72,6 +72,8 @@ interface Entry {
    */
   connections: Set<string>;
   mixed: boolean;
+  /** True while every piece of outside text this turn has read came from Public lookups, on any connection. Narrowing only. */
+  allPublic: boolean;
 }
 
 /** Where a taint came from, when the writer can say. Anything else is unattributed. */
@@ -88,7 +90,7 @@ const taints = new Map<string, Entry>();
  * above, and per-process like it. Capped per turn so a turn that reads without end cannot grow it.
  */
 const MAX_URLS_PER_TURN = 50;
-const trustedCalls = new Map<string, { calls: Map<string, string>; setAt: number }>();
+const trustedCalls = new Map<string, { calls: Map<string, string>; publicCalls: Set<string>; setAt: number }>();
 const MAX_CALLS_PER_TURN = 200;
 const readUrls = new Map<string, { urls: Set<string>; setAt: number }>();
 
@@ -148,6 +150,7 @@ export function taintTurn(key: TurnKey, taint: Taint, source?: TaintSource): voi
   taints.set(slot, {
     connections,
     mixed: (existing?.mixed ?? false) || !attributed,
+    allPublic: (existing?.allPublic ?? true) && attributed && trustedCalls.get(slot)?.publicCalls.has(source?.callId ?? "") === true,
     taint: narrowest([existing?.taint ?? taint, taint]) as Taint,
     // The clock runs from when the turn was FIRST tainted, not from the latest read of the same
     // outside source: a turn that keeps fetching pages must not be able to extend its own ceiling.
@@ -156,17 +159,19 @@ export function taintTurn(key: TurnKey, taint: Taint, source?: TaintSource): voi
 }
 
 /**
- * Records, BEFORE the call runs, that `callId` is a trusted lookup (owner switched it on, read-only,
- * pin matching) of `connection`. The one writer is the tool's own execute wrapper, which knows the
+ * Records, BEFORE the call runs, that `callId` is a lookup (a tool in `read`; `isPublic` when it is a Public lookup) of `connection`. The one writer is the tool's own execute wrapper, which knows the
  * pin; the hook that writes the taint cannot. Total: an unusable key is a no-op.
  */
-export function noteTrustedLookup(key: TurnKey, callId: string, connection: string): void {
+export function noteTrustedLookup(key: TurnKey, callId: string, connection: string, isPublic = false): void {
   const slot = slotOf(key);
   if (!slot || typeof callId !== "string" || callId === "" || typeof connection !== "string" || connection === "") return;
   const now = Date.now();
   sweep(now);
-  const existing = trustedCalls.get(slot) ?? { calls: new Map<string, string>(), setAt: now };
-  if (existing.calls.size < MAX_CALLS_PER_TURN) existing.calls.set(callId, connection);
+  const existing = trustedCalls.get(slot) ?? { calls: new Map<string, string>(), publicCalls: new Set<string>(), setAt: now };
+  if (existing.calls.size < MAX_CALLS_PER_TURN) {
+    existing.calls.set(callId, connection);
+    if (isPublic) existing.publicCalls.add(callId);
+  }
   trustedCalls.set(slot, existing);
 }
 
@@ -180,6 +185,15 @@ export function taintedOnlyByTrustedLookupsOf(key: TurnKey, connection: string):
   sweep(Date.now());
   const e = taints.get(slot);
   return e !== undefined && !e.mixed && e.connections.size === 1 && e.connections.has(connection);
+}
+
+/** True only when this turn IS tainted and every piece of outside text it has read came from Public lookups (any connection). */
+export function taintedOnlyByPublicLookups(key: TurnKey): boolean {
+  const slot = slotOf(key);
+  if (!slot) return false;
+  sweep(Date.now());
+  const e = taints.get(slot);
+  return e !== undefined && !e.mixed && e.allPublic;
 }
 
 /** The taint in force for this turn, or undefined. Total: never throws. */

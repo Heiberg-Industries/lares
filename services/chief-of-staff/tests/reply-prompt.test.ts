@@ -17,7 +17,7 @@ import { buildReplyPrompt } from "../lib/reply-prompt.js";
  */
 const base = {
   account: "owner@owner.example",
-  lang: "no" as const,
+  lang: "nb" as const,
   voiceBlock: "Write in Test Owner's own email voice — this email is from Test Owner personally. Follow this voice guide:\n- Warm, short",
   examples: [
     { text: "Hei Mats,\n\nTakk for i går — dette var nyttig.\n\nHilsen\nOwner", toThisPerson: false },
@@ -45,7 +45,7 @@ describe("buildReplyPrompt — one prompt for both drafters, written for a think
 
   it("carries the compose contract verbatim for the language", () => {
     const p = buildReplyPrompt(base);
-    expect(p).toContain(contractClauses({ lang: "no", noCommitments: true }));
+    expect(p).toContain(contractClauses({ lang: "nb", noCommitments: true }));
   });
 
   it("ends with the exact return-format line splitDraft parses", () => {
