@@ -95,3 +95,16 @@ describe('key-bound egress before the first console save', () => {
   it('leaves a private starting address off the proxy rule', () => expect(keyBound('https://bookmarks.lan', undefined)).toEqual([]));
   it('lets a saved (even disconnected) entry replace the starting value', () => expect(keyBound('https://k.example.com', { address: null })).toEqual([]));
 });
+
+describe('direct egress for a private starting address', () => {
+  const direct = async (effective: unknown, saved?: unknown) => {
+    const lifecycle = Object.values(lifecycleModule).find(v => typeof v === 'function' && 'startingDirectEndpoints' in (v as { prototype: object }).prototype) as { prototype: Record<string, () => Promise<unknown>> };
+    const self = { connectors: { saved: () => saved, effective: async () => effective } };
+    return lifecycle.prototype.startingDirectEndpoints!.call(self);
+  };
+  it('opens the address and port of a private starting value', async () =>
+    expect(await direct({ kind: 'private', ip: '192.168.1.20', port: 8080 })).toEqual([{ ip: '192.168.1.20', port: 8080 }]));
+  it('opens nothing for a public starting value', async () => expect(await direct({ kind: 'public', port: 443 })).toEqual([]));
+  it('opens nothing once the console saved an entry', async () =>
+    expect(await direct({ kind: 'private', ip: '192.168.1.20', port: 80 }, { address: null })).toEqual([]));
+});

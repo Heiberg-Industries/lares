@@ -169,6 +169,17 @@ export class AgentLifecycle {
             return address ? [address] : [];
         });
     }
+    /** The firewall rule for a private starting address of a key-bound connector, before its first console save
+     * (a saved entry, even a disconnected one, replaces it). An address that cannot be classified opens nothing. */
+    async startingDirectEndpoints(): Promise<{ ip: string; port: number }[]> {
+        const out: { ip: string; port: number }[] = [];
+        for (const c of CONNECTORS) {
+            if (!('keyBinding' in c.consumers) || !this.connectors || this.connectors.saved(c.id)) continue;
+            const start = await this.connectors.effective(c.id).catch(() => null);
+            if (start?.kind === 'private' && start.ip) out.push({ ip: start.ip, port: start.port });
+        }
+        return out;
+    }
     /** The value an installation's own files give a connector's address before the first console save. */
     startingValue(env: ConnectorDeclaration['addressEnv']): string | undefined {
         const c = this.config;
@@ -582,7 +593,7 @@ export class AgentLifecycle {
                 kind: 'slack' | 'telegram';
                 enabled: boolean;
             }[], infrastructureHosts: c.egress.infrastructureHosts, outsideHosts: outsideHttpsHosts(outsideToolsInEffect(defs.get(a.name)!)), connectorEndpoints: this.keyBoundEndpoints(a) })),
-            { ...c.egress, endpoints: this.connectorEndpoints().publicOnly, directEndpoints: [...this.connectorEndpoints().direct, ...(this.checkRoute?.direct ?? [])], legacyConsumers: c.egress.legacyConsumers.map(x => outsideRoute && x.name === outsideRoute.name ? outsideRoute : x),
+            { ...c.egress, endpoints: this.connectorEndpoints().publicOnly, directEndpoints: [...this.connectorEndpoints().direct, ...await this.startingDirectEndpoints(), ...(this.checkRoute?.direct ?? [])], legacyConsumers: c.egress.legacyConsumers.map(x => outsideRoute && x.name === outsideRoute.name ? outsideRoute : x),
                 managedServices: await this.managedServices?.egress(), tolerateUnknownGrantsFor: new Set(agents.map(a => a.name).filter(n => n !== override?.name)),
                 // The keeper's own checks (the Notion key test) leave from the outside route's
                 // address, which is the keeper container's pinned address. Present in EVERY seal,
