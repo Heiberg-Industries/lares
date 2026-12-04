@@ -188,7 +188,7 @@
       "act": "admin",
       "guards": ["requireAction", "requirePage"],
       "source": "derived",
-      "actions": ["outside-connectors.listConnectors"],
+      "actions": ["outside-connect.connectApplicationStates", "outside-connectors.listConnectors"],
       "routes": []
     },
     {
@@ -1056,6 +1056,7 @@
       "guards": ["requireAction"],
       "source": "derived",
       "usedBy": [
+        "/settings/connections",
         "/settings/connections/outside-tools",
         "/settings/connections/outside-tools/[id]",
         "/settings/personality/[name]"

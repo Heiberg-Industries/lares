@@ -4,7 +4,8 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { renderToStaticMarkup } from "react-dom/server";
-const m = vi.hoisted(() => ({ rows: vi.fn(), credential: vi.fn(), connectors: vi.fn(), uses: vi.fn(), guard: vi.fn(), gateway: vi.fn() }));
+const m = vi.hoisted(() => ({ rows: vi.fn(), credential: vi.fn(), connectors: vi.fn(), uses: vi.fn(), guard: vi.fn(), gateway: vi.fn(), applied: vi.fn() }));
+vi.mock("../app/actions/outside-connect", () => ({ connectApplicationStates: m.applied }));
 vi.mock("../lib/auth", () => ({ requirePage: m.guard }));
 vi.mock("../lib/connections", () => ({ getConnectionRows: m.rows }));
 vi.mock("../lib/credentials", () => ({ getCredentialView: m.credential }));
@@ -12,6 +13,7 @@ vi.mock("../app/actions/outside-connectors", () => ({ listConnectors: m.connecto
 vi.mock("../lib/outside-connector-view", () => ({ agentUsesByConnector: m.uses }));
 vi.mock("../lib/gateway-status", () => ({ getGatewayStatusView: m.gateway }));
 vi.mock("next/link", () => ({ default: ({ href, children, ...p }: React.ComponentProps<"a">) => <a href={href} {...p}>{children}</a> }));
+import { outsideToolCards } from "../lib/integrations-grid";
 import IntegrationsPage from "../app/settings/connections/page";
 import { buildIntegrationCards } from "../lib/integrations-grid";
 import type { ConnectionRowDTO } from "../lib/contracts";
@@ -30,7 +32,7 @@ const catalogue = ["microsoft", "google", "twenty", "readability", "gateway", "n
 const rows = (live: string[] = []) => catalogue.map(id => row(id, live.includes(id) ? { status: "live", detail: "in use" } : {}));
 beforeEach(() => {
   vi.clearAllMocks(); m.guard.mockResolvedValue(undefined);
-  m.rows.mockResolvedValue(rows(["gateway", "telegram"])); m.credential.mockResolvedValue({ kind: "unavailable" }); m.connectors.mockResolvedValue({ ok: true, value: [{ id: "c1", slug: "files", displayName: "File server", description: "Reads files." }, { id: "c2", slug: "wiki", displayName: "Wiki", description: "" }] }); m.uses.mockResolvedValue({ files: [{ agent: "assistant" }] }); m.gateway.mockResolvedValue(setUp());
+  m.rows.mockResolvedValue(rows(["gateway", "telegram"])); m.credential.mockResolvedValue({ kind: "unavailable" }); m.connectors.mockResolvedValue({ ok: true, value: [{ id: "c1", slug: "files", displayName: "File server", description: "Reads files." }, { id: "c2", slug: "wiki", displayName: "Wiki", description: "" }] }); m.uses.mockResolvedValue({ files: [{ agent: "assistant" }] }); m.gateway.mockResolvedValue(setUp()); m.applied.mockResolvedValue({ ok: true, value: { assistant: { files: "applied" } } });
 });
 afterEach(cleanup);
 
@@ -99,4 +101,15 @@ it("renders the gateway as Connected on the page even with no connection use rec
   render(await IntegrationsPage());
   const li = screen.getAllByRole("listitem").find(x => x.textContent?.includes("Model gateway"))!;
   expect(within(li).getByText("Connected")).toBeTruthy();
+});
+
+it("an outside tool saved but not yet applied is Waiting, not Connected", () => {
+  const c = [{ id: "1", slug: "t", displayName: "T", description: "" }];
+  const uses = { t: [{ agent: "a", displayName: "A" }] };
+  expect(outsideToolCards(c, uses, { a: { t: "pending" } })[0].status).toBe("waiting");
+  expect(outsideToolCards(c, uses, { a: { t: "waiting-key" } })[0].status).toBe("waiting");
+  expect(outsideToolCards(c, uses, { a: { t: "unavailable" } })[0].status).toBe("failed");
+  expect(outsideToolCards(c, uses, null)[0].status).toBe("unavailable");
+  expect(outsideToolCards(c, uses, { a: { t: "applied" } })[0].status).toBe("enabled");
+  expect(outsideToolCards(c, {}, null)[0].status).toBe("available");
 });
