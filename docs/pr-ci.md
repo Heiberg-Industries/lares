@@ -14,7 +14,9 @@ Otherwise, test jobs run without path filters. board-evals requires a model and 
 
 To limit wasted Actions minutes, a newer commit cancels only an earlier run for the same PR. Main and manual runs have independent concurrency groups. Each job has a timeout; the configured maximum is about 207 runner-minutes per run (16 test jobs, one typecheck, one changes job, one gate), with actual consumption normally lower. Tests still run after merging to main. Draft PRs also run checks.
 
-Image publishing workflows retain their existing triggers. Repository instructions additionally require a manual `keeper and neutral runtime images` run on workflow changes before merging; run it on the exact candidate branch and record its result in the PR. It publishes commit-specific images but does not deploy them.
+**Image and install check.** When a pull request (or merge-queue entry) changes `services/box/sql/**`, an image probe under `services/keeper/tests/` or `services/box/tests/`, `.github/workflows/**`, any `Dockerfile` or `images/**`, the `changes` job asks for the `keeper and neutral runtime images` workflow and the `images` job calls it. It builds and probes only the images the change affects and never publishes. **CI passed** then requires it to succeed; for every other change it requires the `images` job to be skipped, so such pull requests are not held up. If the file list cannot be read, the check runs. On a risky change the whole gate takes about 36 minutes (the merge queue allows 60). Main still gets its own run after each merge, and a manual run is still possible on any branch.
+
+Other image publishing workflows retain their existing triggers. A manual run publishes commit-specific images but does not deploy them.
 
 ## Image builds in the public repository
 

@@ -60,6 +60,7 @@ jobs:
       contents: read
     outputs:
       docs_only: ${{ steps.diff.outputs.docs_only }}
+      images: ${{ steps.diff.outputs.images }}
     steps:
       - name: Work out whether only documents changed
         id: diff
@@ -72,6 +73,12 @@ jobs:
           MQ_HEAD: ${{ github.event.merge_group.head_sha }}
         run: |
           docs_only=false
+          # Whether this change touches a path the image and install check must see before main
+          # (services/box/sql, an image probe, a workflow, a Dockerfile, images/). Doubt means yes:
+          # a pull request or queue entry whose file list cannot be read runs the check. Any other
+          # event (push, manual run) never runs it from here; the image workflow has its own runs.
+          images=false
+          if [ "$EVENT" = pull_request ] || [ "$EVENT" = merge_group ]; then images=true; fi
           base=""; head=""
           if [ "$EVENT" = pull_request ]; then base="$PR_BASE"; head="$PR_HEAD"; fi
           if [ "$EVENT" = merge_group ]; then base="$MQ_BASE"; head="$MQ_HEAD"; fi
@@ -79,10 +86,13 @@ jobs:
             if files="$(gh api "repos/${GITHUB_REPOSITORY}/compare/${base}...${head}" --jq '[.files[] | .filename, .previous_filename // empty] | if length >= 300 then empty else .[] end')" && [ -n "$files" ]; then
               echo "Changed files:"; echo "$files"
               if ! printf '%s\n' "$files" | grep -qvE '^docs/.*\.md$'; then docs_only=true; fi
+              if printf '%s\n' "$files" | grep -qE '^services/box/sql/|^services/(keeper|box)/tests/[^/]*\.probe\.py$|^\.github/workflows/|(^|/)Dockerfile[^/]*$|^images/'; then images=true; else images=false; fi
             fi
           fi
           echo "docs_only=$docs_only"
+          echo "images=$images"
           echo "docs_only=$docs_only" >> "$GITHUB_OUTPUT"
+          echo "images=$images" >> "$GITHUB_OUTPUT"
 
   test:
     name: test (${{ matrix.name }})
@@ -250,11 +260,25 @@ jobs:
           tests/release-record-complete.test.ts
           tests/vault-purge-script.test.ts
 
+  images:
+    # The image and install check ("keeper and neutral runtime images", about 36 minutes), called as a
+    # whole so its result is part of CI passed. It runs only when `changes` found a risky path. It
+    # builds only the images the change affects, and never publishes. packages: write is asked for
+    # only because the called workflow's publishing jobs declare it; a pull request from a fork gets
+    # a read-only token whatever is asked here.
+    name: images
+    needs: changes
+    if: ${{ needs.changes.outputs.images == 'true' }}
+    permissions:
+      contents: read
+      packages: write
+    uses: ./.github/workflows/keeper-runtime-images.yml
+
   ci-passed:
     # Require this stable name in the main ruleset after this workflow is merged.
     # always() ensures failures/skips in dependencies cannot silently skip the gate.
     name: CI passed
-    needs: [changes, test, typecheck, docs-tests]
+    needs: [changes, test, typecheck, docs-tests, images]
     if: ${{ always() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 2
@@ -264,6 +288,8 @@ jobs:
       TEST_RESULT: ${{ needs.test.result }}
       TYPECHECK_RESULT: ${{ needs.typecheck.result }}
       DOCS_TESTS_RESULT: ${{ needs.docs-tests.result }}
+      IMAGES_NEEDED: ${{ needs.changes.outputs.images }}
+      IMAGES_RESULT: ${{ needs.images.result }}
     steps:
       - name: Require successful tests and typecheck
         # A skipped job passes only where the docs-only lane skips it on purpose; everywhere
@@ -277,4 +303,12 @@ jobs:
           else
             test "$TEST_RESULT" = success
             test "$DOCS_TESTS_RESULT" = skipped
+          fi
+          # The image and install check is required exactly when `changes` asked for it: a change
+          # that touches none of the risky paths is not held up by it, and one that does is not
+          # let through without it. The queue's CI passed waits for it too.
+          if [ "$IMAGES_NEEDED" = true ]; then
+            test "$IMAGES_RESULT" = success
+          else
+            test "$IMAGES_RESULT" = skipped
           fi
