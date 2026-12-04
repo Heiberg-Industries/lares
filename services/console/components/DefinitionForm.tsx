@@ -870,7 +870,7 @@ export function DefinitionForm(p: DefinitionFormProps) {
             </section>
           )}
           <CeilingNotice capacity={p.capacity} />
-          {editing && active && <SaveEndsConversations running={runtime?.running} />}
+          {editing && active && <SaveEndsConversations running={runtime?.running} saved={JSON.parse(savedSnapshot).definition as AgentDefinition} unsaved={definition} />}
           {!(editing && uncertain) && (
           <div
             className={editing ? "lares-editor-actions lares-save-bar" : "lares-editor-actions"}

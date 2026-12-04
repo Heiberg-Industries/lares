@@ -23,6 +23,9 @@ import { constants } from "node:fs";
 import { z } from "zod";
 
 import { manifestSchema } from "./manifest.js";
+import { accessViewOf, canonicalize, TALK_ONLY_FIELDS } from "./access-view.js";
+
+export { accessViewOf, TALK_ONLY_FIELDS };
 
 /** The keys `manifestSchema` (manifest.ts) knows about, as a Set for O(1) membership tests.
  *  DERIVED, not hand-listed: a definition-only field added to `definitionSchema.extend({...})`
@@ -161,26 +164,6 @@ export function doorsOf(d: AgentDefinition): { kind: string; enabled: boolean }[
   return d.channels.map((kind) => ({ kind, enabled: true }));
 }
 
-/** Deep, key-sorted clone for canonical JSON. `JSON.stringify(value, keyArray)` is NOT a
- *  recursive key filter — it applies the SAME allowlist at every nesting level, so a top-level
- *  `Object.keys(definition)` allowlist would silently blank out `grants[].capability`,
- *  `autonomy.<capability>`, `schedules.<name>.on`, and every other nested field (verified
- *  against this repo's Node: `JSON.stringify({grants:[{capability:"gmail"}]}, ["grants"])` →
- *  `'{"grants":[{}]}'`). That would make `hashOf` blind to exactly the fields whose drift
- *  matters most — a widened grant, a flipped autonomy level. Sorting keys recursively instead
- *  keeps the hash stable under key order AND sensitive to every field's value. */
-function canonicalize(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(canonicalize);
-  if (value !== null && typeof value === "object") {
-    const sorted: Record<string, unknown> = {};
-    for (const key of Object.keys(value as Record<string, unknown>).sort()) {
-      sorted[key] = canonicalize((value as Record<string, unknown>)[key]);
-    }
-    return sorted;
-  }
-  return value;
-}
-
 /** The definition with the owner's "run without asking" switches taken out of each outside tool. */
 function withoutRunSwitches(d: AgentDefinition): AgentDefinition {
   return d.outsideTools === undefined ? d
@@ -202,23 +185,11 @@ export function hashOf(loaded: Pick<LoadedDefinition, "definition" | "dutiesMd" 
   return digestOf(withoutRunSwitches(loaded.definition), loaded.dutiesMd, loaded.voiceMd);
 }
 
-/** Fields that only change how the agent talks or when and where it speaks up. An edit to these
- *  alone must not end an open web chat. Every other field, including any added later, counts
- *  towards the access fingerprint (privacy first: when in doubt the chat ends). */
-export const TALK_ONLY_FIELDS = ["display", "description", "gender", "language", "duties", "schedules", "delivery"] as const;
-
 /** What a conversation's access depends on: the definition without the talk-only fields and
  *  without the duties and personality texts. The run-without-asking switches STAY IN: turning one
  *  on or off is a "may use" edit and ends open web chats. */
 export function accessHashOf(loaded: Pick<LoadedDefinition, "definition">): string {
   return digestOf(accessViewOf(loaded.definition), null, null);
-}
-
-/** The definition without its talk-only fields: the part a conversation's access depends on. */
-export function accessViewOf(definition: AgentDefinition): Record<string, unknown> {
-  const view: Record<string, unknown> = { ...definition };
-  for (const key of TALK_ONLY_FIELDS) delete view[key];
-  return view;
 }
 
 /** What a waiting approval card's policy fingerprint binds to (ADR-0036 rule 7): the access view of the applied
