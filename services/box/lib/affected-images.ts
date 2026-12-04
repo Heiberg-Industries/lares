@@ -202,8 +202,8 @@ export const SELECTOR_FILES: readonly string[] = [
   ".github/workflows/tests.yml",
 ];
 
-/** The probes the image workflow runs against built images. */
-const IMAGE_PROBE_PATH = /^services\/(keeper|box)\/tests\/[^/]*\.probe\.(py|ts|mts)$/;
+/** The probes the image workflow runs against built images, and the real-install harness files the probe runs. */
+const IMAGE_PROBE_PATH = /^services\/(keeper|box)\/tests\/[^/]*\.probe\.(py|ts|mts)$|^services\/box\/tests\/real-install\//;
 
 /** What `pnpm install` reads from the build context besides the package.json files themselves. */
 const INSTALL_FILES: readonly string[] = ["pnpm-lock.yaml", "pnpm-workspace.yaml", "package.json", ".npmrc", ".pnpmfile.cjs"];
