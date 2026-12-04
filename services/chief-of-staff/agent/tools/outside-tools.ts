@@ -16,7 +16,7 @@ import { acceptedOutsideTools, acceptedOutsideToolsOnDoor, runOutsideTool, runTr
 export default defineDynamic(async (ctx) => {
  const privateSession=await ctx.memo(['outside-private',ctx.session.id,hasConsoleTurnAuthorityTag(ctx)],()=>verifyPrivateConsoleSession(ctx));
  // A chat door (Slack, Telegram, ...) has no console session. The claimed person in a private chat is offered the
- // lookups the owner lets run without asking, through the door's claim at Keeper; every other conversation gets nothing.
+ // tools that need no card (confirmed lookups and the danger zone), through the door's claim at Keeper; every other conversation gets nothing.
  const onDoor=!privateSession&&doorVaultRoute(ctx)!==undefined;
  if(!privateSession&&!onDoor)return null;
  const {loaded}=await thisAgent(ctx.session.id);
@@ -28,7 +28,7 @@ export default defineDynamic(async (ctx) => {
   try{catalog.set(entry.name,await ctx.memo(['outside-tools',ctx.session.id,entry.name,...(onDoor?['door']:[])],()=>onDoor?acceptedOutsideToolsOnDoor(ctx as never,entry.name):acceptedOutsideTools(ctx as never,entry.name)));}catch{/* left out */}
  }
  if(onDoor)return resolveOutsideTools(definition,{
-  surface:'private-door-chat',
+  place:'private-door-chat',
   acceptedTools:async connection=>{const tools=catalog.get(connection);if(tools===undefined)throw new Error('Outside connection unavailable');return tools;},
   executor:(connectionName,toolName)=>async (input,toolCtx)=>runTrustedOutsideToolOnDoor(connectionName,toolName,input,toolCtx as never),
  });

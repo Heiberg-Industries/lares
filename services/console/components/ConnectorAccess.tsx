@@ -7,7 +7,7 @@ import { Switch } from "@lares/ui/primitives/switch";
 import { SECRET_AS_NAME_MESSAGE, looksLikeSecret } from "@lares/agent-kit/secret-shaped";
 import { useRouter } from "next/navigation";
 import { useRef, useState } from "react";
-import { connectActivateCredential, connectApplyAgent, connectDeclare, connectLookUpTools, connectReviewAndStage, connectSetTools, connectSwitchOnTrust,
+import { connectActivateCredential, connectApplyAgent, connectDeclare, connectLookUpTools, connectReviewAndStage, connectSetTools,
   type ConnectIdentity, type ConnectStep, type ConnectTool } from "../app/actions/outside-connect";
 import { removeFromAgent, switchConnectorToToken } from "../app/actions/outside-connectors";
 import type { OutsidePendingApplyDto } from "../lib/outside-discovery-dto";
@@ -18,7 +18,7 @@ import type { AgentUse } from "../lib/outside-connector-view";
 type Agent = { name: string; displayName: string };
 type Conn = { id: string; slug: string; url: string; description: string; authKind: "none" | "token" | "signin" };
 type Plan = { label: string; run: () => Promise<ConnectStep<unknown>> }[];
-type Row = { name: string; description?: string; inputSchema?: Record<string, unknown>; use: boolean; kind: "read" | "change"; free: boolean; seen: boolean };
+type Row = { name: string; description?: string; inputSchema?: Record<string, unknown>; use: boolean; kind: "read" | "change"; seen: boolean };
 type Conflict = { agent: string; tools: string[]; confirming: boolean };
 
 /** Runs a list of steps in order behind one working message. A failure stops there and names the reason; Try again continues at the step that failed. */
@@ -52,10 +52,10 @@ function WorkNotice({ chain, onStartOver }: { chain: ReturnType<typeof useChain>
   </>;
 }
 
-/** One agent's tools on this connector: which it may use, what each does, which look-ups run without asking. */
+/** One agent's tools on this connector: which it may use, what each does, what each one asks for. */
 function AgentTools({ use, universe, slug, canWiden, read }: { use: AgentUse; universe: { name: string; kind: "read" | "change" }[]; slug: string; canWiden: boolean; read: Set<string> }) {
   const router = useRouter();
-  const [rows, setRows] = useState(() => universe.map(u => { const mine = use.tools.find(t => t.name === u.name); return { name: u.name, allowed: !!mine, kind: mine?.kind ?? u.kind, free: mine?.free ?? false }; }));
+  const [rows, setRows] = useState(() => universe.map(u => { const mine = use.tools.find(t => t.name === u.name); return { name: u.name, allowed: !!mine, kind: mine?.kind ?? u.kind }; }));
   const [busy, setBusy] = useState(false), [note, setNote] = useState<{ tone: "success" | "needs-you" | "error" | "info"; text: string } | null>(null);
   const [conflict, setConflict] = useState<Conflict | null>(null);
   const [removing, setRemoving] = useState(false);
@@ -66,8 +66,7 @@ function AgentTools({ use, universe, slug, canWiden, read }: { use: AgentUse; un
     setBusy(false);
     if (!r.ok) { setNote({ tone: "error", text: r.message }); return; }
     if (r.value.conflicts.length && !widen) setConflict({ agent: use.agent, tools: r.value.conflicts, confirming: false });
-    const dropped = r.value.droppedTrust.length ? ` Run without asking was switched off for ${r.value.droppedTrust.join(", ")} because the tool changed.` : "";
-    setNote({ tone: r.value.droppedTrust.length ? "needs-you" : "success", text: `Saved.${dropped}` });
+    setNote({ tone: "success", text: "Saved." });
     router.refresh();
   }
   async function takeOff() {
@@ -81,13 +80,12 @@ function AgentTools({ use, universe, slug, canWiden, read }: { use: AgentUse; un
   const set = (i: number, patch: Partial<(typeof rows)[number]>) => setRows(list => list.map((r, k) => k === i ? { ...r, ...patch } : r));
   return <section className="lares-stack" aria-label={`${use.displayName} access`}>
     <h3 className="lares-section-title">{use.displayName}</h3>
-    <p className="lares-muted">{use.tools.length} of {universe.length} tools. {whereToolsWork(use.tools.length, use.tools.filter(t => t.free).length, use.tools.filter(t => t.danger === "on").length)}</p>
+    <p className="lares-muted">{use.tools.length} of {universe.length} tools. {whereToolsWork(use.tools.length, use.tools.filter(t => t.danger === "on").length)}</p>
     <ToolList label={`Tools for ${use.displayName}`}>{rows.map((row, i) => <ToolRow key={row.name} name={row.name} kind={row.kind}
-      control={<Switch aria-label={`${use.displayName} may use ${row.name}`} checked={row.allowed} disabled={!read.has(row.name)} onCheckedChange={on => set(i, { allowed: on, ...(on ? {} : { free: false }) })} />}>
+      control={<Switch aria-label={`${use.displayName} may use ${row.name}`} checked={row.allowed} disabled={!read.has(row.name)} onCheckedChange={on => set(i, { allowed: on })} />}>
       {!read.has(row.name) && <span className="lares-muted">{use.displayName} has not read this tool&apos;s description. Give access again to review and add it.</span>}
-      {row.allowed && row.kind === "read" && <Choice><Switch aria-label={`Run ${row.name} without asking`} checked={row.free} onCheckedChange={on => set(i, { free: on })} /> Run without asking</Choice>}
-      {row.allowed && row.kind === "change" && (use.tools.find(t => t.name === row.name)?.danger === "on"
-        ? <StatusBadge tone="error">{DANGER_BADGE}</StatusBadge> : <span className="lares-muted">Always asks you first.</span>)}
+      {row.allowed && (use.tools.find(t => t.name === row.name)?.danger === "on"
+        ? <StatusBadge tone="error">{DANGER_BADGE}</StatusBadge> : <span className="lares-muted">Asks you first.</span>)}
     </ToolRow>)}</ToolList>
     {conflict && <div className="lares-stack">
       <Notice tone="needs-you">{readOnlyChoiceWords(use.displayName, conflict.tools)}</Notice>
@@ -140,7 +138,7 @@ function GiveAccess({ conn, agents, canWiden, preTicked = [] }: { conn: Conn; ag
       const names = toolNamesOf(toolText);
       if (names.length === 0) { setError("This server needs no login, so Lares cannot ask it what it offers. Type the names of the tools you want the agents to use."); return; }
       if (names.some(looksLikeSecret)) { setError(SECRET_AS_NAME_MESSAGE); return; }
-      setServerName(""); setRows(names.map(n => ({ name: n, use: true, kind: "change", free: false, seen: false }))); setPhase("pick"); return;
+      setServerName(""); setRows(names.map(n => ({ name: n, use: true, kind: "change", seen: false }))); setPhase("pick"); return;
     }
     if (!token.trim()) { setError("Paste the token first."); return; }
     if (!consent) { setError("Tick the box to allow sending the token to this server."); return; }
@@ -160,7 +158,7 @@ function GiveAccess({ conn, agents, canWiden, preTicked = [] }: { conn: Conn; ag
     }
     setBusy(false);
     seen.current = looked.value.tools; setServerName(looked.value.serverName);
-    setRows(looked.value.tools.map(t => ({ name: t.name, description: t.description, inputSchema: t.inputSchema, use: true, kind: t.readOnly ? "read" : "change", seen: true, free: t.readOnly === true })));
+    setRows(looked.value.tools.map(t => ({ name: t.name, description: t.description, inputSchema: t.inputSchema, use: true, kind: t.readOnly ? "read" : "change", seen: true })));
     setPhase("pick");
   }
 
@@ -185,7 +183,6 @@ function GiveAccess({ conn, agents, canWiden, preTicked = [] }: { conn: Conn; ag
     setError(""); setNotes([]);
     const connection = { name: conn.slug, url: conn.url, description: conn.description || `Tools from ${new URL(conn.url).hostname}`, token: needsToken,
       allow: use.map(r => r.name), read: use.filter(r => r.kind === "read").map(r => r.name) };
-    const free = use.filter(r => r.kind === "read" && r.free && r.seen).map(r => r.name);
     const steps: Plan = [];
     for (const agent of ticked) {
       const declare = async (applyNow: boolean): Promise<ConnectStep<unknown>> => {
@@ -208,10 +205,6 @@ function GiveAccess({ conn, agents, canWiden, preTicked = [] }: { conn: Conn; ag
         { label: `locking the token away for ${nameOf(agent)}`, run: async () => {
           if (!staged) return { ok: false as const, message: "The previous step has no result. Start over.", retryable: false };
           return connectActivateCredential({ staged }); } },
-        { label: `switching on look-ups that run without asking for ${nameOf(agent)}`, run: async () => {
-          const r = await connectSwitchOnTrust({ agent, name: conn.slug, tools: free });
-          if (!r.ok) setNotes(n => [...n, `${nameOf(agent)}: ${r.message}`]);
-          return { ok: true as const, value: null }; } },
         { label: `applying to ${nameOf(agent)}`, run: () => connectApplyAgent({ agent }) },
       );
     }
@@ -237,10 +230,9 @@ function GiveAccess({ conn, agents, canWiden, preTicked = [] }: { conn: Conn; ag
     </div>}
     {phase === "pick" && <div className="lares-stack">
       <h3 className="lares-section-title">{serverName ? `${serverName} offers ${rows.length} tool${rows.length === 1 ? "" : "s"}` : "Tools you chose"}</h3>
-      <p>Tools the server marks as read-only start as &ldquo;Looks things up&rdquo; and run without asking; everything else changes something and always asks. If the server later changes a tool&apos;s description, that tool stops until you review it again.</p>
+      <p>&ldquo;Looks things up&rdquo; is the server&apos;s own claim about a tool. Every tool asks you first, also those, until it is confirmed as a lookup, and this page cannot confirm one yet. If the server later changes a tool&apos;s description, that tool stops until you review it again.</p>
       <ToolList label="Tools to connect">{rows.map((row, i) => <ToolRow key={row.name} name={row.name} kind={row.kind} description={row.description}
         control={<Switch aria-label={`Use ${row.name}`} checked={row.use} onCheckedChange={on => setRows(l => l.map((r, k) => k === i ? { ...r, use: on } : r))} />}>
-        {row.seen && row.kind === "read" && <Choice><Switch aria-label={`Run ${row.name} without asking`} checked={row.free} disabled={!row.use} onCheckedChange={on => setRows(l => l.map((r, k) => k === i ? { ...r, free: on } : r))} /> Run without asking</Choice>}
         {row.inputSchema && <details><summary>What it asks for</summary><pre>{JSON.stringify(row.inputSchema, null, 2)}</pre></details>}
       </ToolRow>)}</ToolList>
       {error && <Notice tone="error">{error}</Notice>}
@@ -265,7 +257,7 @@ function GiveAccess({ conn, agents, canWiden, preTicked = [] }: { conn: Conn; ag
       </div>}
     </div>}
     {phase === "done" && <div className="lares-stack">
-      <Notice tone="success">Done. {ticked.map(nameOf).join(", ")} can now use {usedCount} tool{usedCount === 1 ? "" : "s"}. {whereToolsWork(usedCount, rows.filter(r => r.use && r.kind === "read" && r.free && r.seen).length)}</Notice>
+      <Notice tone="success">Done. {ticked.map(nameOf).join(", ")} can now use {usedCount} tool{usedCount === 1 ? "" : "s"}. {whereToolsWork(usedCount)}</Notice>
       {notes.map((n, i) => <Notice key={i} tone="info">{n}</Notice>)}
       <div className="lares-actions"><Button type="button" variant="outline" onClick={reset}>Give access to more</Button></div>
     </div>}

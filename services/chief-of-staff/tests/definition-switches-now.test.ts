@@ -56,7 +56,7 @@ it("keeps the last valid switches when a hand edit breaks their rules", async ()
   // A lookup put in the danger zone, and the same tool listed twice: both are refused by the definition check.
   for (const danger of [[grant], [{ ...grant, tool: "create_note" }, { ...grant, tool: "create_note" }]]) {
     mount({ ...neutral, outsideTools: [{ name: "registry", url: "https://tools.example.org/mcp", description: "Looks up companies by name.", token: false,
-      tools: { allow: ["lookup", "create_note"], read: ["lookup"], danger } }] });
+      tools: { allow: ["lookup", "create_note"], read: ["lookup"], levels: [{ ...grant, level: "public-lookup" }], danger } }] });
     expect((await withSwitchesNow(off)).outsideTools![0]!.tools.danger).toBeUndefined();
   }
 });

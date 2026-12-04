@@ -76,22 +76,26 @@ export function outsideToolsInEffect(
   return tools;
 }
 
-/** The owner's recorded trust for one tool: only a tool listed in `read` can have it. */
-export function trustGrantFor(entry: Pick<OutsideToolDeclaration, "tools">, bareTool: string): NonNullable<OutsideToolDeclaration["tools"]["trusted"]>[number] | undefined {
-  return entry.tools.read.includes(bareTool) ? (entry.tools.trusted ?? []).find((t) => t.tool === bareTool) : undefined;
+/** The three levels an outside tool can have (ADR-0037). A tool is a lookup only while the designated owner's confirmation
+ *  (an entry in `levels`) still matches the description in force. Any other allowed tool changes something. */
+export type OutsideLevel = "public-lookup" | "private-lookup" | "changes-something";
+
+/** The owner's recorded lookup level for one tool: only a tool in `allow` can have it. */
+export function levelGrantFor(entry: Pick<OutsideToolDeclaration, "tools">, bareTool: string): NonNullable<OutsideToolDeclaration["tools"]["levels"]>[number] | undefined {
+  return entry.tools.allow.includes(bareTool) ? (entry.tools.levels ?? []).find((t) => t.tool === bareTool) : undefined;
 }
 
-/** Whether the owner lets this tool run without a card, NOW. It must be in BOTH `read` and `trusted`
- *  (a tool that changes something always asks), and the description the owner switched it on for must be
- *  the one in force (`currentPin`, from `toolPinHash`); with no current pin the answer is no. */
-export function isTrustedRead(entry: Pick<OutsideToolDeclaration, "tools">, bareTool: string, currentPin: string | undefined): boolean {
-  const grant = trustGrantFor(entry, bareTool);
-  return grant !== undefined && currentPin !== undefined && grant.pin === currentPin;
+/** The level of one tool NOW. `currentPin` is the description in force (`toolPinHash`); with no entry, no current pin, or a pin
+ *  that no longer matches, the tool changes something. A tool that is not allowed has no level. */
+export function outsideLevelOf(entry: Pick<OutsideToolDeclaration, "tools">, bareTool: string, currentPin: string | undefined): OutsideLevel | undefined {
+  if (!entry.tools.allow.includes(bareTool)) return undefined;
+  const grant = levelGrantFor(entry, bareTool);
+  return grant !== undefined && currentPin !== undefined && grant.pin === currentPin ? grant.level : "changes-something";
 }
 
-/** The owner's recorded danger-zone permission for one tool: only a tool in `allow` and NOT in `read` can have it. */
+/** The owner's recorded danger-zone permission for one tool: only a tool in `allow` with no entry in `levels` can have it. */
 export function dangerGrantFor(entry: Pick<OutsideToolDeclaration, "tools">, bareTool: string): NonNullable<OutsideToolDeclaration["tools"]["danger"]>[number] | undefined {
-  return entry.tools.allow.includes(bareTool) && !entry.tools.read.includes(bareTool) ? (entry.tools.danger ?? []).find((t) => t.tool === bareTool) : undefined;
+  return entry.tools.allow.includes(bareTool) && levelGrantFor(entry, bareTool) === undefined ? (entry.tools.danger ?? []).find((t) => t.tool === bareTool) : undefined;
 }
 
 /** Whether the designated owner let this tool, which changes something, run without a card, NOW (the description pin must still match). */
@@ -100,82 +104,62 @@ export function isDangerRun(entry: Pick<OutsideToolDeclaration, "tools">, bareTo
   return grant !== undefined && currentPin !== undefined && grant.pin === currentPin;
 }
 
-/** The one question the runtime asks: does this tool run without a card now, as a trusted lookup or from the danger zone? */
-export function runsWithoutAsking(entry: Pick<OutsideToolDeclaration, "tools">, bareTool: string, currentPin: string | undefined): boolean {
-  return isTrustedRead(entry, bareTool, currentPin) || isDangerRun(entry, bareTool, currentPin);
-}
-
-/** A conversation's definition with the owner's "run without asking" switches (`trusted`, `danger`) as they are NOW.
+/** A conversation's definition with the owner's switches (`levels`, `danger`) as they are NOW.
  *  A conversation keeps the definition it started on, but those switches are not part of that identity (`hashOf` leaves
  *  them out), so without this a switch flipped mid-conversation only reached the next one: a tool just switched on stayed
  *  behind its card, and a tool just switched off kept skipping the card and was then refused by Keeper. The caller passes
  *  `current` only when it is the SAME definition (equal `hashOf`), so nothing else about the conversation moves. Entries are
- *  matched by name; `trustGrantFor` and `dangerGrantFor` still hold each switch to the entry's own `allow` and `read`. */
+ *  matched by name; `levelGrantFor` and `dangerGrantFor` still hold each switch to the entry's own `allow`. */
 export function withSwitchesFrom<D extends Pick<AgentDefinition, "outsideTools">>(pinned: D, current: Pick<AgentDefinition, "outsideTools">): D {
   if (pinned.outsideTools === undefined) return pinned;
   return { ...pinned, outsideTools: pinned.outsideTools.map((entry) => {
-    const { trusted: _trusted, danger: _danger, ...tools } = entry.tools;
+    const { trusted: _trusted, levels: _levels, danger: _danger, ...tools } = entry.tools;
     const now = current.outsideTools?.find((e) => e.name === entry.name)?.tools;
-    return { ...entry, tools: { ...tools, ...(now?.trusted ? { trusted: now.trusted } : {}), ...(now?.danger ? { danger: now.danger } : {}) } };
+    return { ...entry, tools: { ...tools, ...(now?.levels ? { levels: now.levels } : {}), ...(now?.danger ? { danger: now.danger } : {}) } };
   }) };
 }
 
-/** Whether a definition's "run without asking" switches obey the rules the definition check holds them to
- *  (`validateDefinition`, the outside-tools block): a trusted tool is a lookup, a danger-zone tool is an allowed tool that
- *  changes something on a grant that is not read-only, and no tool is listed twice. A fresh read whose switches break
- *  these is an invalid hand edit: the agent keeps its last valid switches, as it keeps its last valid definition. */
+/** Whether a definition's switches obey the rules the definition check holds them to
+ *  (`validateDefinition`, the outside-tools block): a level is set on an allowed tool, a danger-zone tool is an allowed tool with
+ *  no level on a grant that is not read-only, and no tool is listed twice. A fresh read whose switches break these is an invalid
+ *  hand edit: the agent keeps its last valid switches, as it keeps its last valid definition. */
 export function switchesHold(d: Pick<AgentDefinition, "grants" | "outsideTools">): boolean {
   const readOnly = d.grants.find((g) => g.capability === OUTSIDE_CAPABILITY)?.scope === "read";
   return (d.outsideTools ?? []).every(({ tools }) => {
-    const trusted = (tools.trusted ?? []).map((t) => t.tool);
+    const levels = (tools.levels ?? []).map((t) => t.tool);
     const danger = (tools.danger ?? []).map((t) => t.tool);
-    return trusted.every((t) => tools.read.includes(t)) && new Set(trusted).size === trusted.length
-      && danger.every((t) => tools.allow.includes(t) && !tools.read.includes(t)) && new Set(danger).size === danger.length
+    return levels.every((t) => tools.allow.includes(t)) && new Set(levels).size === levels.length
+      && danger.every((t) => tools.allow.includes(t) && !levels.includes(t)) && new Set(danger).size === danger.length
       && !(danger.length > 0 && readOnly);
   });
 }
 
-/** Where a conversation happens, for the one question "may this outside tool be offered here?".
- *  `web-chat`: the console's own verified session, where every allowed tool is offered and a card asks first.
- *  `private-door-chat`: the claimed person in a private chat on a door (Slack, Telegram, ...). A door has no
- *  card the engine can bind to an outside call yet, so only a tool the owner lets run without asking is offered.
- *  A later surface (a shared channel, with a per-tool "allowed here" setting) is a new case in this one function. */
-export type OutsideSurface = "web-chat" | "private-door-chat";
+/** Where a conversation happens, for the one question "may this outside tool be offered here, and does it ask?" (ADR-0037 section 4).
+ *  `web-chat`: the console's own verified session.
+ *  `private-door-chat`: the claimed person in a private chat on a door (Slack, Telegram, ...).
+ *  `room-claimed` and `room-other`: a shared room, with the claimed person or with someone else. */
+export type OutsidePlace = "web-chat" | "private-door-chat" | "room-claimed" | "room-other";
 
-export function outsideToolOfferedOn(
-  surface: OutsideSurface,
-  entry: Pick<OutsideToolDeclaration, "tools">,
-  bareTool: string,
-  currentPin: string | undefined,
-): boolean {
-  if (!entry.tools.allow.includes(bareTool)) return false;
-  return surface === "web-chat" ? true : runsWithoutAsking(entry, bareTool, currentPin);
+/** `runs`: offered, no card. `card`: offered, asks first. `not-offered`: the model never sees the tool. */
+export type OutsidePlacement = "runs" | "card" | "not-offered";
+
+/** The one placement rule, written once; the runtime and Keeper both read it so they cannot disagree.
+ *  - web chat and a private door chat: both lookups run; a tool that changes something asks with a card, or runs when it is in the danger zone;
+ *  - a room: only a Public lookup runs. A Private lookup is never offered there, not even for the claimed person; a tool that
+ *    changes something and a danger-zone tool are not offered either. */
+export function outsidePlacement(place: OutsidePlace, level: OutsideLevel, inDangerZone: boolean): OutsidePlacement {
+  if (place === "room-claimed" || place === "room-other") return level === "public-lookup" ? "runs" : "not-offered";
+  if (level === "changes-something") return inDangerZone ? "runs" : "card";
+  return "runs";
 }
 
 /** What the model is told when a door-chat lookup would have needed a card (the turn already read outside text). */
 export const OUTSIDE_DOOR_NEEDS_CARD =
   "This lookup cannot run here after the conversation has read text from outside. Ask again in a new message, or ask in the console's web chat, where it can ask the owner first.";
 
-/** Who and when, written by the keeper and never taken from the browser. A switch that was already on
- *  for the same tool with the same description keeps its original who and when; a new or re-ticked one
- *  is stamped with `by` and `now`. Anything else the browser sent for `by`/`at` is thrown away. */
-export function stampTrust(
-  next: readonly OutsideToolDeclaration[],
-  previous: readonly OutsideToolDeclaration[],
-  by: string,
-  now: string,
-): OutsideToolDeclaration[] {
-  return next.map((entry) => {
-    const trusted = entry.tools.trusted;
-    if (trusted === undefined) return entry;
-    const before = previous.find((p) => p.name === entry.name)?.tools.trusted ?? [];
-    const stamped = trusted.map((t) => {
-      const kept = before.find((b) => b.tool === t.tool && b.pin === t.pin);
-      return kept ?? { tool: t.tool, pin: t.pin, by, at: now };
-    });
-    return { ...entry, tools: { ...entry.tools, trusted: stamped } };
-  });
-}
+/** What the agent says when a Private lookup was asked for in a shared room. */
+export const OUTSIDE_PRIVATE_IN_ROOM =
+  "That answer is private, so I will not give it in a shared room. I can answer in a direct message if you ask me there.";
 
 /** The https hostnames the keeper must open in the proxy for these entries. Internal http
  *  service names add nothing (the internal networks are already reachable). An entry whose URL

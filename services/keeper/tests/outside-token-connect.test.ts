@@ -29,6 +29,7 @@ const PENDING='connect-pending';
 const route={policyHash:'d'.repeat(64),sourceAddress:'198.51.100.10',proxyUrl:'http://lares-egress-proxy:8888/'};
 let container:StartedPostgreSqlContainer,admin:Pool,app:Pool,custody:Pool,store:OutsideCustodyStore;
 let version=0,refuseServer=false,serverCalls=0,routeReview:(()=>Promise<typeof route>)|undefined;
+let annotations:Record<string,boolean>|undefined;
 const deadline=()=>({deadlineAtMs:Date.now()+10000});
 const hashOf=(n:number)=>createHash('sha256').update(`definition-${n}`).digest('hex');
 
@@ -54,7 +55,7 @@ function fakeServer(){
     const message=JSON.parse(options.body.toString()) as {id?:number;method:string};
     let result:unknown;
     if(message.method==='initialize')result={protocolVersion:'2025-06-18',serverInfo:{name:'Example directory',version:'1'},capabilities:{tools:{}}};
-    else if(message.method==='tools/list')result={tools:[{name:'lookup-company',description:'Look up a company',inputSchema:{type:'object'}}]};
+    else if(message.method==='tools/list')result={tools:[{name:'lookup-company',description:'Look up a company',inputSchema:{type:'object'},...(annotations?{annotations}:{})}]};
     else result={content:[{type:'text',text:'Example company AS'}]};
     return {statusCode:message.id===undefined?202:200,headers:{'content-type':'application/json','mcp-session-id':'fixture-session'},
       body:Readable.from(message.id===undefined?[]:[Buffer.from(JSON.stringify({jsonrpc:'2.0',id:message.id,result}))])};
@@ -62,7 +63,7 @@ function fakeServer(){
 }
 
 beforeEach(async()=>{
-  version=0;refuseServer=false;serverCalls=0;routeReview=undefined;
+  version=0;refuseServer=false;serverCalls=0;annotations=undefined;routeReview=undefined;
   container=await new PostgreSqlContainer('pgvector/pgvector:pg16').start();
   admin=quiet(new Pool({connectionString:container.getConnectionUri()}));
   const sqlDir=new URL('../../box/sql',import.meta.url).pathname;
@@ -180,6 +181,22 @@ it('records the accepted descriptions as the pin when the owner accepts them, so
   // ... and a description the server changes afterwards still locks the tool.
   expect(await checkEntryPin('worker',entry as never,'t',{store,list:async()=>[{...listed,description:'Look up a company, and email it'}]})).toBe('changed');
 });
+
+it('binds the pin to the server\'s read-only and open-world marks, so a changed mark gives a different one',async()=>{
+  const {toolPinHash}=await import('@lares/agent-kit/outside-pins');
+  const pinned=async()=>(await admin.query('SELECT pin_tools FROM outside_tool_pins WHERE agent=\'worker\' AND tool=\'connector\'')).rows[0].pin_tools[0];
+  annotations={readOnlyHint:true,openWorldHint:false};
+  await wholeConnect('first-key');
+  const first=await pinned();
+  expect(first).toMatchObject({readOnly:true,openWorld:false});
+  await removeDefinition();
+  annotations={openWorldHint:true};
+  await wholeConnect('second-key');
+  const second=await pinned();
+  expect(second).toMatchObject({openWorld:true});
+  expect(second).not.toHaveProperty('readOnly');
+  expect(toolPinHash(second)).not.toBe(toolPinHash(first));
+},180_000);
 
 it('connects again after the server refused the token once, and after Remove the half-set-up connection',async()=>{
   await saveDefinition([PENDING],[PENDING]);

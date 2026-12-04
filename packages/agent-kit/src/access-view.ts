@@ -11,6 +11,9 @@ export const TALK_ONLY_FIELDS = ["display", "description", "gender", "language",
 /** The definition without its talk-only fields: the part a conversation's access depends on. */
 export function accessViewOf(definition: AgentDefinition): Record<string, unknown> {
   const view: Record<string, unknown> = { ...definition };
+  // The owner's tool levels stay out: they are read live and re-checked by Keeper on every call.
+  if (definition.outsideTools !== undefined)
+    view.outsideTools = definition.outsideTools.map(({ tools: { levels: _levels, ...tools }, ...entry }) => ({ ...entry, tools }));
   for (const key of TALK_ONLY_FIELDS) delete view[key];
   return view;
 }
