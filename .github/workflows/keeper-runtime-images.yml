@@ -101,6 +101,7 @@ jobs:
           PUBLISHING: ${{ (github.event_name == 'workflow_dispatch' && inputs.publish) || (github.event_name == 'push' && vars.PUBLISH_IMAGES == 'true') }}
           BASE: ${{ github.event_name == 'workflow_dispatch' && inputs.base || github.event_name == 'push' && github.event.before || github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event_name == 'merge_group' && github.event.merge_group.base_sha || '' }}
           SELECTION: ${{ inputs.selection }}
+          EVENT: ${{ github.event_name }}
         run: |
           flags="chiefRuntime creativeRuntime keeper firewallHelper egressProxy anyKeeperFamily"
           outputs="$RUNNER_TEMP/images-to-build.outputs"
@@ -162,6 +163,13 @@ jobs:
             if [ "$status" -ne 0 ] || [ "$complete" != "true" ]; then
               build_everything "the selection script failed or left no complete answer (exit status $status), so nothing is skipped"
             fi
+          fi
+          # A pull request or queue entry reaches this workflow only because it touches a risky path
+          # (see tests.yml). If the selector still keeps all five images (for example a change to the
+          # base image recipe, whose images this workflow does not build), the called jobs would all
+          # be skipped and the required check would pass having proved nothing: build everything.
+          if { [ "$EVENT" = pull_request ] || [ "$EVENT" = merge_group ]; } && ! grep -qE '^(chiefRuntime|creativeRuntime|keeper|firewallHelper|egressProxy)=true$' "$outputs"; then
+            build_everything "this change touches a path the image check guards, but the selector keeps every image this workflow builds: nothing is skipped"
           fi
           cat "$outputs" >> "$GITHUB_OUTPUT"
           { echo "### Images this run builds"; echo; cat "$summary"; } >> "$GITHUB_STEP_SUMMARY"
