@@ -974,8 +974,11 @@ export function registerDefinitionActions(o: DefinitionOptions): { renameCrmName
                     if (!changed) {
                         // The file may already say `crm` because an earlier run stopped after writing it. If the database copy
                         // still has the old name, finish the job instead of leaving the two out of step.
+                        // The same goes for the applied definition of the running agent, if the lifecycle step failed.
                         const stored = (await db().query('SELECT definition FROM agent_definitions WHERE name=$1', [name])).rows[0]?.definition;
-                        if (!stored || !renameCrmInDefinition(stored).changed) continue;
+                        const applied = (await db().query('SELECT applied_definition FROM agent_resources WHERE name=$1', [name])).rows[0]?.applied_definition;
+                        const stale = (value: unknown) => !!value && renameCrmInDefinition(value as never).changed;
+                        if (!stale(stored) && !stale(applied)) continue;
                     }
                     const input = { name, definition, duties: files['duties.md'], voice: files['voice.md'] };
                     const prepared = await prepareSave(input, false);

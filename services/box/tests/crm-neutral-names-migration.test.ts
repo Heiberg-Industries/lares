@@ -27,6 +27,11 @@ it('rewrites the database-only rows from the old CRM names, keeps levels, expire
     await pool.query(`INSERT INTO standing_facts(fact,category,source_turn,user_id,route_person_id,route_home,route_track_id,route_choice) VALUES ('f','c','t','u','p','twenty','t','never')`);
     await pool.query(`INSERT INTO approval_asks(request_id,call_id,agent,tool,payload_hash) VALUES ('r1','c1','a','twenty_note','h'),('r2','c2','a','gmail_send','h'),('r3','c3','a','twenty_set_stage','h')`);
     await pool.query(`UPDATE approval_asks SET answered_at=now(), outcome='approved' WHERE request_id='r3'`);
+    // A waiting track card whose link carries the old home (its tool name is a track tool, not an old CRM tool).
+    await pool.query(`INSERT INTO users (id, display_name, primary_email) VALUES ('u1','U','u1@example.test')`);
+    await pool.query(`INSERT INTO approval_asks(request_id,call_id,agent,tool,payload_hash) VALUES ('r4','c4','a','track_add_item','h')`);
+    await pool.query(`INSERT INTO route_proposal_approval_links(request_id,session_id,request_turn_sequence,member_id,door,audience_address,audience_access_revision,tool_name,call_id,payload_hash,person_id,home,track_id,proposed_stage,signal_ref)
+      VALUES ('r4','s',0,'u1','slack','x',1,'track_add_item','c4',repeat('a',64),'p','twenty','t','s','r4')`);
 
     const upgrade = await runMigrations(pool, sql);
     expect(upgrade.refused).toEqual([]);
@@ -45,7 +50,8 @@ it('rewrites the database-only rows from the old CRM names, keeps levels, expire
     expect((await pool.query(`SELECT home FROM route_proposals ORDER BY signal_ref`)).rows.map(r => r.home)).toEqual(['crm', 'vault:x']);
     expect((await pool.query(`SELECT route_home FROM standing_facts`)).rows[0].route_home).toBe('crm');
     expect((await pool.query(`SELECT request_id,outcome FROM approval_asks ORDER BY request_id`)).rows).toEqual([
-      { request_id: 'r1', outcome: 'expired' }, { request_id: 'r2', outcome: null }, { request_id: 'r3', outcome: 'approved' }]);
+      { request_id: 'r1', outcome: 'expired' }, { request_id: 'r2', outcome: null }, { request_id: 'r3', outcome: 'approved' }, { request_id: 'r4', outcome: 'expired' }]);
+    expect((await pool.query(`SELECT home FROM route_proposal_approval_links`)).rows[0].home).toBe('crm');
 
     // Running the file again changes nothing.
     const snapshot = JSON.stringify((await pool.query(`SELECT agent,capability,action,level FROM ratchet ORDER BY 1,2,3`)).rows);

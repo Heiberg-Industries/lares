@@ -8,6 +8,10 @@ SET LOCAL lares.actor = 'upgrade';
 -- Waiting CRM approval cards expire: no card under an old name can be answered after the rename.
 UPDATE approval_asks SET answered_at = now(), outcome = 'expired', answered_via = 'upgrade'
  WHERE answered_at IS NULL AND tool LIKE 'twenty\_%' ESCAPE '\';
+-- Waiting track cards whose link still carries the old home expire too, before the link is rewritten.
+UPDATE approval_asks SET answered_at = now(), outcome = 'expired', answered_via = 'upgrade'
+ WHERE answered_at IS NULL
+   AND request_id IN (SELECT request_id FROM route_proposal_approval_links WHERE home = 'twenty');
 
 -- Proposals, links and standing facts: the home is the role.
 UPDATE route_proposals SET home = 'crm' WHERE home = 'twenty';
