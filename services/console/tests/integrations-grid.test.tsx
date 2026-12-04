@@ -113,3 +113,9 @@ it("an outside tool saved but not yet applied is Waiting, not Connected", () => 
   expect(outsideToolCards(c, uses, { a: { t: "applied" } })[0].status).toBe("enabled");
   expect(outsideToolCards(c, {}, null)[0].status).toBe("available");
 });
+
+it("an outside tool that needs a sign-in is not shown as Connected", () => {
+  const c = [{ id: "1", slug: "t", displayName: "T", description: "", authKind: "signin" }];
+  const uses = { t: [{ agent: "a", displayName: "A" }] };
+  expect(outsideToolCards(c, uses, { a: { t: "applied" } })[0].status).toBe("waiting");
+});

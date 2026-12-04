@@ -68,7 +68,7 @@ export function buildIntegrationCards(input: CardInput): IntegrationCard[] {
 /** One row per outside tool (MCP connector) the owner set up. "Connected" only when every agent that has it runs it as
  *  saved: the same reading (`connectorReach`) the outside tool's own page uses. */
 export function outsideToolCards(
-  connectors: readonly { id: string; slug: string; displayName: string; description: string }[],
+  connectors: readonly { id: string; slug: string; displayName: string; description: string; authKind?: string }[],
   uses: Record<string, readonly { agent: string; displayName: string }[]> | null,
   states: ApplicationStates | null = null,
 ): IntegrationCard[] {
@@ -76,6 +76,7 @@ export function outsideToolCards(
     const agents = uses?.[c.slug] ?? [];
     const reach = connectorReach(c.slug, agents, states);
     const status: CardStatus = uses === null ? "unavailable" : agents.length === 0 ? "available"
+      : c.authKind === "signin" ? "waiting"
       : reach.state === "connected" ? "enabled" : reach.state === "waiting" ? "waiting" : reach.state === "failed" ? "failed" : "unavailable";
     return { id: `outside-${c.id}`, name: c.displayName, line: c.description || "A tool from a server outside Lares.", logo: { kind: "icon", name: "outside" } as const, status, href: `/settings/connections/outside-tools/${c.id}` };
   });
