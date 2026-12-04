@@ -44,4 +44,8 @@ describe("discovery document read-only hint", () => {
     expect(parseOutsideDiscoveryDocument(doc({}))?.tools[0]).not.toHaveProperty("readOnly");
     expect(parseOutsideDiscoveryDocument(doc({ readOnly: false }))).toBeUndefined();
   });
+  it("keeps the open-world mark whichever way the server states it", () => {
+    for (const openWorld of [true, false]) expect(parseOutsideDiscoveryDocument(doc({ openWorld }))?.tools[0]?.openWorld).toBe(openWorld);
+    expect(parseOutsideDiscoveryDocument(doc({ openWorld: "no" }))).toBeUndefined();
+  });
 });

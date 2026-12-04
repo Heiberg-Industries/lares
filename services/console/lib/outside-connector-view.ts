@@ -1,6 +1,6 @@
 // What the connector pages show about which agents use a connector, read from the agents' saved definitions
 // (the same source the agent pages read). A connector is matched to an agent's declaration by its technical name.
-import { toolPinHash } from "@lares/agent-kit/outside-pins";
+import { toolPinHash, type ListedTool } from "@lares/agent-kit/outside-pins";
 import { pool } from "./db";
 
 export interface AgentUse {
@@ -30,8 +30,7 @@ export async function agentUsesByConnector(): Promise<Record<string, AgentUse[]>
       const found = await pool.query<{ agent: string; tool: string; pin_tools: unknown }>("SELECT agent, tool, pin_tools FROM outside_tool_pins WHERE agent = ANY($1::text[]) AND seen_hash IS NULL", [wanted]);
       for (const p of found.rows) {
         const byName = new Map<string, string>();
-        if (Array.isArray(p.pin_tools)) for (const t of p.pin_tools as { name?: unknown; description?: unknown; inputSchema?: unknown }[]) if (typeof t?.name === "string")
-          byName.set(t.name, toolPinHash({ name: t.name, ...(typeof t.description === "string" ? { description: t.description } : {}), inputSchema: t.inputSchema }));
+        if (Array.isArray(p.pin_tools)) for (const t of p.pin_tools as ListedTool[]) if (typeof t?.name === "string") byName.set(t.name, toolPinHash(t));
         pins.set(`${p.agent}\u0000${p.tool}`, byName);
       }
     }
@@ -82,8 +81,7 @@ export async function liveDangerTools(agent: string, declared: readonly { name: 
     for (const d of wanted) {
       const stored = rows.find(r => r.tool === d.name)?.pin_tools;
       const hashes = new Map<string, string>();
-      if (Array.isArray(stored)) for (const t of stored as { name?: unknown; description?: unknown; inputSchema?: unknown }[]) if (typeof t?.name === "string")
-        hashes.set(t.name, toolPinHash({ name: t.name, ...(typeof t.description === "string" ? { description: t.description } : {}), inputSchema: t.inputSchema }));
+      if (Array.isArray(stored)) for (const t of stored as ListedTool[]) if (typeof t?.name === "string") hashes.set(t.name, toolPinHash(t));
       out[d.name] = (d.tools.danger ?? []).filter(g => hashes.get(g.tool) === g.pin).map(g => g.tool);
     }
   } catch { /* none shown as live */ }

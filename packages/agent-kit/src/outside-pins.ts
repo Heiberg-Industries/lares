@@ -18,7 +18,19 @@ import type { OutsideToolDeclaration } from "./definition.js";
 
 export const OUTSIDE_PIN_REPAIR_KIND = "outside-tool-descriptions";
 
-export interface ListedTool {
+/** What the server itself says about a tool's reach: `readOnly` is its readOnlyHint when `true`, `openWorld` its
+ *  openWorldHint when it states one. Both are claims that grant nothing; they are part of the pin, so a change to either
+ *  voids the owner's confirmation (ADR-0037 section 2.6). A tool with no marks hashes as it did before they were kept. */
+export interface ToolMarks {
+  readOnly?: boolean;
+  openWorld?: boolean;
+}
+
+function marksOf(tool: ToolMarks): ToolMarks {
+  return { ...(tool.readOnly === true ? { readOnly: true } : {}), ...(typeof tool.openWorld === "boolean" ? { openWorld: tool.openWorld } : {}) };
+}
+
+export interface ListedTool extends ToolMarks {
   name: string;
   description?: string;
   inputSchema?: unknown;
@@ -36,7 +48,7 @@ function canonical(value: unknown): string {
 const sha256 = (s: string): string => createHash("sha256").update(s).digest("hex");
 
 /** One allowed tool as the model is shown it. This is also what is kept for the owner to review. */
-export interface PinnedTool {
+export interface PinnedTool extends ToolMarks {
   name: string;
   description: string;
   inputSchema: unknown;
@@ -48,20 +60,20 @@ export function allowedTools(tools: readonly ListedTool[], allow: readonly strin
   const allowed = new Set(allow);
   return tools
     .filter((t) => allowed.has(t.name))
-    .map((t) => ({ name: t.name, description: t.description ?? "", inputSchema: t.inputSchema ?? null }))
+    .map((t) => ({ name: t.name, description: t.description ?? "", inputSchema: t.inputSchema ?? null, ...marksOf(t) }))
     .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
 }
 
-/** Fingerprint of what the model will be shown for the ALLOWED tools: name, description and input
- *  schema, sorted by name. */
+/** Fingerprint of what the model will be shown for the ALLOWED tools (name, description and input
+ *  schema) and the server's marks on them, sorted by name. */
 export function descriptionsHash(tools: readonly ListedTool[], allow: readonly string[]): string {
   return sha256(canonical(allowedTools(tools, allow)));
 }
 
-/** Fingerprint of ONE tool as the model is shown it: name, description and input schema. The owner's
- *  per-tool "run without asking" is bound to it, so a changed description voids that trust. */
-export function toolPinHash(tool: { name: string; description?: string; inputSchema?: unknown }): string {
-  return sha256(canonical({ name: tool.name, description: tool.description ?? "", inputSchema: tool.inputSchema ?? null }));
+/** Fingerprint of ONE tool: name, description, input schema and the server's marks. The owner's per-tool
+ *  level and "run without asking" are bound to it, so a change to any of them voids that trust. */
+export function toolPinHash(tool: ListedTool): string {
+  return sha256(canonical({ name: tool.name, description: tool.description ?? "", inputSchema: tool.inputSchema ?? null, ...marksOf(tool) }));
 }
 
 /** Descriptions longer than this (as JSON) are not kept for review; the fingerprint still is. A

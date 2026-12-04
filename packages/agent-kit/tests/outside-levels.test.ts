@@ -45,6 +45,15 @@ describe("the level of a tool", () => {
     expect(outsideLevelOf(e(), "lookup", toolPinHash(lookup))).toBe("public-lookup");
     expect(outsideLevelOf(def().outsideTools![0]!, "lookup", toolPinHash(lookup))).toBe("private-lookup");
   });
+  it("is dropped when the server's read-only or open-world mark changes", () => {
+    const marked = { ...lookup, readOnly: true, openWorld: false };
+    const confirmed = def(entry({ levels: [{ ...grant(), pin: toolPinHash(marked) }] })).outsideTools![0]!;
+    expect(outsideLevelOf(confirmed, "lookup", toolPinHash(marked))).toBe("public-lookup");
+    for (const changed of [lookup, { ...lookup, openWorld: false }, { ...marked, openWorld: true }, { ...lookup, readOnly: true }])
+      expect(outsideLevelOf(confirmed, "lookup", toolPinHash(changed))).toBe("changes-something");
+    // A server that says nothing keeps the fingerprint it had before the marks were kept.
+    expect(toolPinHash({ ...lookup, readOnly: false })).toBe(toolPinHash(lookup));
+  });
   it("changes something once the description changed, or with no current description", () => {
     expect(outsideLevelOf(e(), "lookup", toolPinHash({ ...lookup, description: "Changed." }))).toBe("changes-something");
     expect(outsideLevelOf(e(), "lookup", undefined)).toBe("changes-something");

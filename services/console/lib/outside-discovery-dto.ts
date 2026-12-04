@@ -6,7 +6,7 @@ export type OutsideDiscoveryPreviewDto={accountId:string;requestId:string;claimO
   endpoint:string;purpose:'streamable-http-discovery-v1';definitionHash:string;accessRevision:number;destinationHash:string;
   routePolicyHash:string;expectedGeneration:number;expectedCandidateRevision:number|null;consentGeneration:number};
 export type OutsideDiscoveryDocumentDto={protocolVersion:'2025-06-18';serverInfo:{name:string;version:string};
-  tools:{name:string;description?:string;inputSchema:Record<string,unknown>;readOnly?:true;openWorld?:true;destructive?:true}[]};
+  tools:{name:string;description?:string;inputSchema:Record<string,unknown>;readOnly?:true;openWorld?:boolean;destructive?:true}[]};
 export type OutsideDiscoveryInspectionDto={state:'unresolved'}|{state:'complete';document:OutsideDiscoveryDocumentDto};
 export type OutsideDescriptorReviewDto={descriptor:{version:1;connectionName:string;scope:'read'|'write'|'write-with-confirm';allow:string[];read:string[];
   tools:OutsideDiscoveryDocumentDto['tools']};descriptorHash:string;expectedGeneration:number;expectedCandidateRevision:number|null;
@@ -112,12 +112,12 @@ export function parseOutsideDiscoveryDocument(value:unknown):OutsideDiscoveryDoc
   const names=new Set<string>(),tools:OutsideDiscoveryDocumentDto['tools']=[];
   for(const candidate of item.tools){
     const tool=record(candidate);
-    if(!tool||Object.keys(tool).some(key=>!['name','description','inputSchema','readOnly','openWorld','destructive'].includes(key))||tool.readOnly!==undefined&&tool.readOnly!==true||tool.openWorld!==undefined&&tool.openWorld!==true||tool.destructive!==undefined&&tool.destructive!==true||!text(tool.name,128)||
+    if(!tool||Object.keys(tool).some(key=>!['name','description','inputSchema','readOnly','openWorld','destructive'].includes(key))||tool.readOnly!==undefined&&tool.readOnly!==true||tool.openWorld!==undefined&&typeof tool.openWorld!=='boolean'||tool.destructive!==undefined&&tool.destructive!==true||!text(tool.name,128)||
         /[\x00-\x1f\x7f]/.test(tool.name)||names.has(tool.name)||tool.description!==undefined&&!description(tool.description))return;
     const inputSchema=record(tool.inputSchema);
     if(!inputSchema||!jsonValue(inputSchema))return;
     names.add(tool.name);
-    tools.push({name:tool.name,...(tool.description===undefined?{}:{description:tool.description}),inputSchema,...(tool.readOnly===true?{readOnly:true as const}:{}),...(tool.openWorld===true?{openWorld:true as const}:{}),...(tool.destructive===true?{destructive:true as const}:{})});
+    tools.push({name:tool.name,...(tool.description===undefined?{}:{description:tool.description}),inputSchema,...(tool.readOnly===true?{readOnly:true as const}:{}),...(typeof tool.openWorld==='boolean'?{openWorld:tool.openWorld}:{}),...(tool.destructive===true?{destructive:true as const}:{})});
   }
   const document:OutsideDiscoveryDocumentDto={protocolVersion:'2025-06-18',serverInfo:{name:serverInfo.name,version:serverInfo.version},tools};
   let encoded:string;

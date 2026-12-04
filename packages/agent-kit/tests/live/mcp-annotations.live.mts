@@ -6,10 +6,10 @@
  *
  *     npx tsx packages/agent-kit/tests/live/mcp-annotations.live.mts [https://server.example/mcp]
  *
- * WHY. The starting level of an outside tool depends on these hints: read-only `true` starts as a Private lookup,
- * anything else as Changes something. A fixture only shows what we believe a server sends. This asks a real one, prints
+ * WHY. These hints are suggestions and part of a tool's pin: a read-only `true` is suggested as a Private lookup, and a
+ * change to the read-only or open-world mark voids the owner's confirmation. A fixture only shows what we believe a server sends. This asks a real one, prints
  * what each tool carries, and fails when a hint is present with a type the discovery code would not understand.
- * The hints grant nothing: a result here never sets a Public lookup.
+ * The hints grant nothing: no tool starts as a lookup.
  *
  * Default server: DeepWiki's public MCP endpoint (no key needed). Pass another address as the first argument.
  */
@@ -37,8 +37,8 @@ for (const tool of tools) {
   const a = tool.annotations;
   const hints = ["readOnlyHint", "openWorldHint", "destructiveHint"].map((k) => `${k}=${a && k in a ? JSON.stringify(a[k]) : "absent"}`);
   const wrong = a === undefined ? [] : ["readOnlyHint", "openWorldHint", "destructiveHint"].filter((k) => k in a && typeof a[k] !== "boolean");
-  const start = a?.readOnlyHint === true ? "Private lookup" : "Changes something";
-  console.log(`${tool.name}: ${hints.join(" ")} -> starts as ${start}${wrong.length ? `   NOT A BOOLEAN: ${wrong.join(", ")}` : ""}`);
+  const suggested = a?.readOnlyHint === true ? "Private lookup" : "nothing";
+  console.log(`${tool.name}: ${hints.join(" ")} -> suggested: ${suggested}${wrong.length ? `   NOT A BOOLEAN: ${wrong.join(", ")}` : ""}`);
   bad += wrong.length;
 }
 console.log(`${tools.length} tools; ${tools.filter((t) => t.annotations?.readOnlyHint === true).length} marked read-only; ${bad} hint(s) of the wrong type`);

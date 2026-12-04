@@ -225,7 +225,8 @@ export function outsideProblemWording(agentName: string, p: OutsideProblem): { s
 
 /** Secret-free accepted tool metadata read through Keeper, never from a provider in this process. */
 type OutsideSchemaJson=null|boolean|number|string|OutsideSchemaJson[]|{[key:string]:OutsideSchemaJson};
-export interface AcceptedOutsideTool { name:string; description?:string; inputSchema:{[key:string]:OutsideSchemaJson} }
+/** `readOnly` and `openWorld` are the server's marks, carried only so the pin computed here matches Keeper's. */
+export interface AcceptedOutsideTool { name:string; description?:string; inputSchema:{[key:string]:OutsideSchemaJson}; readOnly?:boolean; openWorld?:boolean }
 export interface OutsideRuntimeDeps {
   acceptedTools:(connectionName:string)=>Promise<AcceptedOutsideTool[]>;
   approval?:(connectionName:string,toolName:string)=>{request:(ctx:ApprovalContext)=>Promise<ApprovalStatus>;response:(ctx:ApprovalResponseContext)=>Promise<ApprovalResponseDecision>};

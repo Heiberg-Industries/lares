@@ -6,7 +6,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { z } from 'zod';
 import { definitionSchema, outsideToolSchema, OUTSIDE_TOOL_NAME_RE, parseDefinition, hashOf, loadDefinition, readDefinitionFiles, doorsOf, type AgentDefinition } from '@lares/agent-kit/definition';
 import { outsideSecretName, OUTSIDE_CAPABILITY } from '@lares/agent-kit/outside-tools';
-import { toolPinHash } from '@lares/agent-kit/outside-pins';
+import { toolPinHash, type ListedTool } from '@lares/agent-kit/outside-pins';
 import { currentSession } from '@lares/agent-kit/member-store';
 import { PgGrantStore, type GrantDatabase } from '@lares/agent-kit/grant-store';
 import { validateDefinition, doorSecretName, type ToolSources } from '@lares/agent-kit/definition-validate';
@@ -332,12 +332,13 @@ export function registerDefinitionActions(o: DefinitionOptions): void {
         return { name: input.name, hash: loaded.hash, backup: backedUp, runtime };
     }
     /** The description stored for one tool (what the agent last read and the owner has not yet been asked to review), or undefined. */
-    async function storedTool(name: string, connection: string, tool: string): Promise<{ name: string; description?: string; inputSchema?: unknown } | undefined> {
+    async function storedTool(name: string, connection: string, tool: string): Promise<ListedTool | undefined> {
         const stored = await o.pool.query<{ pin_tools: unknown }>('SELECT pin_tools FROM outside_tool_pins WHERE agent=$1 AND tool=$2 AND seen_hash IS NULL', [name, connection]);
         const tools = stored.rows[0]?.pin_tools;
-        const found = Array.isArray(tools) ? (tools as Array<{ name?: unknown; description?: unknown; inputSchema?: unknown }>).find(t => t.name === tool) : undefined;
+        const found = Array.isArray(tools) ? (tools as Array<{ name?: unknown; description?: unknown; inputSchema?: unknown; readOnly?: unknown; openWorld?: unknown }>).find(t => t.name === tool) : undefined;
         return found && typeof found.name === 'string'
-            ? { name: found.name, ...(typeof found.description === 'string' ? { description: found.description } : {}), inputSchema: found.inputSchema } : undefined;
+            ? { name: found.name, ...(typeof found.description === 'string' ? { description: found.description } : {}), inputSchema: found.inputSchema,
+                ...(found.readOnly === true ? { readOnly: true } : {}), ...(typeof found.openWorld === 'boolean' ? { openWorld: found.openWorld } : {}) } : undefined;
     }
     /** The tool levels. NOTHING a caller sends for them is believed: a saved, imported or agent-authored definition, a card answer and
      *  the console's ordinary connection saves all arrive with whatever list they like and it is thrown away here. What stays is each

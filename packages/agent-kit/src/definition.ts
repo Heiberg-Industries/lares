@@ -98,7 +98,7 @@ export const outsideToolSchema = z.strictObject({
     trusted: z.array(z.strictObject({ tool: z.string().min(1), by: z.string().min(1).max(256), at: z.string().datetime({ offset: true }), pin: z.string().regex(/^[a-f0-9]{64}$/) })).optional(),
     /** The tools the installation's designated owner confirmed as lookups, each with its level (ADR-0037). A tool with no
      *  entry changes something and asks with a card. `by` is who set the level, `at` when, and `pin` the fingerprint of the tool's
-     *  description and input schema as the owner saw it (`toolPinHash`): a changed description no longer matches, so the entry is
+     *  description, input schema and server marks as the owner saw them (`toolPinHash`): a change no longer matches, so the entry is
      *  void. The keeper alone writes it, from the owner's signed-in console session; whatever a saved, imported or agent-authored
      *  definition says here is thrown away. OPTIONAL WITH NO DEFAULT, like `danger`, so an entry without it keeps its hash. */
     levels: z.array(z.strictObject({ tool: z.string().min(1), level: z.enum(["public-lookup", "private-lookup"]), by: z.string().min(1).max(256), at: z.string().datetime({ offset: true }), pin: z.string().regex(/^[a-f0-9]{64}$/) })).optional(),
