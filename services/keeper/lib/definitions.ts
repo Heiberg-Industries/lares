@@ -907,6 +907,7 @@ export function registerDefinitionActions(o: DefinitionOptions): void {
                     unlinkSync(secret);
             syncDefinitionDirectory(o.secretsDir);
             await db().query('DELETE FROM agent_doors WHERE agent=$1', [name]);
+            await db().query('DELETE FROM outside_rooms WHERE agent=$1', [name]);
             // The agent's own provider key (row and file) goes with the agent; a retired agent keeps both, inert.
             // The file first: a repeat of an interrupted delete finds it already gone and carries on.
             const providerKey = (await db().query('SELECT revision FROM agent_provider_keys WHERE agent=$1', [name])).rows[0]?.revision as string | undefined;
