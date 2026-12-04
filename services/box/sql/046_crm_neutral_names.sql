@@ -1,0 +1,37 @@
+-- The CRM is named by its role, not its product: capability `crm`, home `crm`, tools `crm_*`.
+-- This file rewrites the rows that live only in the database. Agent definition files and their
+-- database copies are rewritten by the keeper at start-up, through its normal save path.
+-- Safe to run twice: every statement matches only rows that still carry an old name.
+BEGIN;
+SET LOCAL lares.actor = 'upgrade';
+
+-- Waiting CRM approval cards expire: no card under an old name can be answered after the rename.
+UPDATE approval_asks SET answered_at = now(), outcome = 'expired', answered_via = 'upgrade'
+ WHERE answered_at IS NULL AND tool LIKE 'twenty\_%' ESCAPE '\';
+
+-- Proposals, links and standing facts: the home is the role.
+UPDATE route_proposals SET home = 'crm' WHERE home = 'twenty';
+UPDATE route_proposal_approval_links SET home = 'crm' WHERE home = 'twenty';
+UPDATE standing_facts SET route_home = 'crm' WHERE route_home = 'twenty';
+
+-- Levels the owner set. The two folded tools keep their level on the board's tools; the rest follow the new names.
+-- A row the owner already set under the new key wins; the old one is dropped.
+CREATE TEMP TABLE crm_ratchet_map ON COMMIT DROP AS
+SELECT agent, capability AS old_capability, action AS old_action, level, updated_by, updated_at,
+       'crm' AS capability,
+       CASE action
+         WHEN 'twenty_create_opportunity' THEN 'track_add_item'
+         WHEN 'twenty_set_stage' THEN 'track_move_item'
+         WHEN '' THEN ''
+         ELSE regexp_replace(action, '^twenty_', 'crm_')
+       END AS action
+  FROM ratchet WHERE capability = 'twenty';
+
+DELETE FROM ratchet r USING crm_ratchet_map m
+ WHERE r.agent = m.agent AND r.capability = m.old_capability AND r.action = m.old_action;
+
+INSERT INTO ratchet(agent, capability, action, level, updated_by, updated_at)
+SELECT agent, capability, action, level, updated_by, updated_at FROM crm_ratchet_map
+ON CONFLICT (agent, capability, action) DO NOTHING;
+
+COMMIT;

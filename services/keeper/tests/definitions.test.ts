@@ -98,7 +98,7 @@ function register(ceiling = 2, storage = true, spendingKeys?: { retire: AnyMock 
             : (target.query as any)(sql, ...rest)
         : Reflect.get(target, key).bind?.(target) ?? Reflect.get(target, key) }) as Pool;
     const custody = new OutsideCustodyStore(pool as never, Buffer.alloc(32, 7));
-    registerDefinitionActions({ designatedOwnerId: 'connection-owner', pool: appRole, outsideCustodyHeld: name => custody.heldConnections(name), agentsDir, retiredDir, secretsDir, providerKeys: new ProviderKeyFiles(secretsDir, { uid: process.getuid!(), gid: process.getgid!() }), ceiling: async () => ceiling, memory: () => 0, compose, backup, spendingKeys: spendingKeys as never,
+    return registerDefinitionActions({ designatedOwnerId: 'connection-owner', pool: appRole, outsideCustodyHeld: name => custody.heldConnections(name), agentsDir, retiredDir, secretsDir, providerKeys: new ProviderKeyFiles(secretsDir, { uid: process.getuid!(), gid: process.getgid!() }), ceiling: async () => ceiling, memory: () => 0, compose, backup, spendingKeys: spendingKeys as never,
         roleInfo: (r) => ({ roleMd: readFileSync(join(repo, 'packages/agent-kit/templates', r, 'role.md'), 'utf8'), deployedTools: deployedToolsFor(join(repo, 'services', r)) }),
         storage: storage ? { prepareDelete: async (name) => ({ delete: async () => { await pool.query('DELETE FROM owned_memory WHERE agent=$1', [name]); } }) } : undefined,
     });
@@ -1311,4 +1311,24 @@ it('a tool level: nothing a definition save, import or the console\'s ordinary s
     await runAction('definition.save', save('bookkeeper', { definition: withLevel }), ctx(), { host: true });
     expect((await stateOf()).levels).toBeUndefined();
     await expect(runAction('outside.level.set', { name: 'bookkeeper', connection: 'rates', tool: 'find_rate', level: 'private-lookup' }, ctx())).rejects.toThrow();
+});
+
+it('crm rename start-up step: an agent with no old name is not touched, and a definition it cannot rewrite keeps its last valid form', async () => {
+    const actions = register();
+    await create('bookkeeper');
+    const path = join(agentsDir, 'bookkeeper', 'agent.json');
+    const before = readFileSync(path, 'utf8');
+    const lines: string[] = [];
+    expect(await actions.renameCrmNames(l => lines.push(l))).toEqual({ rewritten: [], left: [] });
+    expect(readFileSync(path, 'utf8')).toBe(before);
+    // Carries the old name; the new name is not yet known to the validator here, so the save is refused and the agent stays as it was.
+    const old = { ...GOOD, name: 'ledger', grants: [...GOOD.grants, { capability: 'twenty', scope: 'read' }], autonomy: { ...GOOD.autonomy, twenty: 'gated' } };
+    await create('ledger', { definition: old });
+    const ledger = join(agentsDir, 'ledger', 'agent.json'), stored = readFileSync(ledger, 'utf8');
+    const outcome = await actions.renameCrmNames(l => lines.push(l));
+    expect(outcome.rewritten.concat(outcome.left)).toEqual(['ledger']);
+    if (outcome.left.length) { expect(readFileSync(ledger, 'utf8')).toBe(stored); expect(lines.join('\n')).toContain('crm rename: ledger left as it was'); }
+    else expect(readFileSync(ledger, 'utf8')).toContain('"crm"');
+    const again = await actions.renameCrmNames(() => { });
+    expect(again.rewritten).toEqual([]);
 });

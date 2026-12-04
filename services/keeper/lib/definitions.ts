@@ -13,6 +13,7 @@ import { validateDefinition, doorSecretName, type ToolSources } from '@lares/age
 import { rememberValid } from '@lares/agent-kit/definition-cache';
 import { KeeperFailedError, KeeperRefusedError, registerAction, type ActionContext } from './actions.js';
 import { DOOR_FILES } from './compose-agents.js';
+import { renameCrmInDefinition } from './crm-rename.js';
 import { NOTION_SYNC_NAME } from './sync-service.js';
 import { appliedDefinitionGeneration, clearUnknownApplyBaseline, forgetDefinitionGeneration, hasFirstActivation, hasUnknownApplyBaseline, markFirstActivation, markUnknownApplyBaseline, preserveDefinitionGeneration, publishDefinition, plainDirectory, preservedDefinitionGeneration, restoreDefinitionGeneration, syncDefinitionDirectory } from './definition-files.js';
 import type { Backup } from './git-backup.js';
@@ -129,7 +130,7 @@ catch (e) {
         return false;
     throw e;
 } }
-export function registerDefinitionActions(o: DefinitionOptions): void {
+export function registerDefinitionActions(o: DefinitionOptions): { renameCrmNames(log?: (line: string) => void): Promise<{ rewritten: string[]; left: string[] }> } {
     const connection = new AsyncLocalStorage<PoolClient>();
     const db = () => connection.getStore() ?? o.pool;
     const nameInput = z.strictObject({ name: z.string() });
@@ -954,4 +955,37 @@ export function registerDefinitionActions(o: DefinitionOptions): void {
             throw new Error(published?'Credentials may be partially published; inspect pending state before retrying.':'Connection state update failed; inspect current state before retrying.');
         }
     }) });
+    /**
+     * One-time start-up step: rewrite each active agent's definition from the old CRM capability name to `crm`
+     * through the normal save path (validation, never-widen check, new hash, database copy). Safe to run twice:
+     * a definition without the old name is not touched. A definition that cannot be rewritten stays in its last
+     * valid form (fail closed) and gets a log line.
+     */
+    async function renameCrmNames(log: (line: string) => void = line => console.error(line)) {
+        const rewritten: string[] = [], left: string[] = [];
+        await locked(async () => {
+            const { rows } = await db().query("SELECT name FROM agent_definitions WHERE status <> 'retired' ORDER BY name");
+            for (const { name } of rows as { name: string }[]) {
+                try {
+                    const path = active(name);
+                    if (!hasPath(path)) continue;
+                    const files = await readDefinitionFiles(path);
+                    const { definition, changed } = renameCrmInDefinition(JSON.parse(files['agent.json']));
+                    if (!changed) continue;
+                    const input = { name, definition, duties: files['duties.md'], voice: files['voice.md'] };
+                    const prepared = await prepareSave(input, false);
+                    await publishSave(input, false, prepared);
+                    await backup(name, { actor: 'keeper', audit: async () => { } }, 'Renamed CRM capability to crm');
+                    rewritten.push(name);
+                    log(`crm rename: ${name} rewritten`);
+                } catch (error) {
+                    left.push(name);
+                    log(`crm rename: ${name} left as it was (${error instanceof Error ? error.message.split('\n')[0] : 'unreadable'})`);
+                }
+            }
+        });
+        return { rewritten, left };
+    }
+    return { renameCrmNames };
+
 }
