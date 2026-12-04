@@ -155,6 +155,51 @@ describe('agentMailbox', () => {
     expect(Object.keys(am.gmail)).toEqual(expect.arrayContaining(['draft', 'updateDraftRaw', 'send']));
   });
 
+  describe('when the owner has switched sending on', () => {
+    const WITH_SEND = [...googlePersonalConsentScopes('read+mail-draft+send')];
+    const withSend = async (switchOn: boolean, consent = WITH_SEND) => {
+      await choose(consent);
+      tokenInfo = { ...tokenInfo, scope: consent.join(' ') };
+      if (switchOn) await new PgAgentMailboxStore(pool).setSend('member-a', 'agent-x', true);
+    };
+    it('sends with the switch on and the send permission held', async () => {
+      await withSend(true);
+      const am = await open();
+      if (!am.ok) throw new Error(am.reason);
+      await expect(am.gmail.send({ ...draftInput })).resolves.toMatchObject({ sentAt: expect.any(String) });
+      expect(gmailCalls.filter(c => c === 'send')).toHaveLength(1);
+    });
+    it('still refuses with the permission held but the switch off', async () => {
+      await withSend(false);
+      const am = await open();
+      if (!am.ok) throw new Error(am.reason);
+      await expect(am.gmail.send({ ...draftInput })).rejects.toThrow(/drafts only/);
+      expect(gmailCalls.filter(c => c === 'send')).toEqual([]);
+    });
+    it('still refuses with the switch on but no send permission (the owner has not reconnected yet)', async () => {
+      await withSend(true, COMPOSE);
+      const am = await open();
+      if (!am.ok) throw new Error(am.reason);
+      await expect(am.gmail.send({ ...draftInput })).rejects.toThrow(/drafts only/);
+      expect(gmailCalls.filter(c => c === 'send')).toEqual([]);
+    });
+    it('refuses an event with guests while the switch is off, because Google would email them', async () => {
+      await withSend(false);
+      const am = await open();
+      if (!am.ok) throw new Error(am.reason);
+      await expect(am.calendar.insertEvent({ summary: 'Test', start: '2026-12-10T10:00:00Z', end: '2026-12-10T11:00:00Z', attendees: ['guest@example.com'] }))
+        .rejects.toThrow(/cannot invite people/);
+    });
+    it('refuses a mailbox opened earlier once the owner switches sending off', async () => {
+      await withSend(true);
+      const am = await open();
+      if (!am.ok) throw new Error(am.reason);
+      await new PgAgentMailboxStore(pool).setSend('member-a', 'agent-x', false);
+      await expect(am.gmail.send({ ...draftInput })).rejects.toThrow(/no longer holds/);
+      expect(gmailCalls.filter(c => c === 'send')).toEqual([]);
+    });
+  });
+
   it('rechecks before every draft and update, and refuses once the choice no longer holds', async () => {
     const a = await choose();
     const am = await open();

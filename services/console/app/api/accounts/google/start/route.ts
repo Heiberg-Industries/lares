@@ -16,15 +16,18 @@ async function handlePOST(req: Request): Promise<Response> {
   const member = await sessionMember(session);
   if (!mayUse(member, "member") || !session) return new Response("Not authorised.", { status: 401 });
   const origin = consoleOrigin();
+  // The agent page the owner started from, once validated: every failure after that point goes back there too.
+  let returnAgent: string | undefined;
+  const back = () => (returnAgent ? { agent: returnAgent } : {});
   const fail = () => {
-    const response = NextResponse.redirect(callbackRedirect(origin, { error: "Account consent could not start. Please try again." }), { status: 303 });
+    const response = NextResponse.redirect(callbackRedirect(origin, { error: "Account consent could not start. Please try again.", ...back() }), { status: 303 });
     response.cookies.set(ACCOUNT_FLOW_COOKIE, "", { httpOnly: true, sameSite: "lax", secure: origin.startsWith("https:"), path: "/api/accounts/google", maxAge: 0 });
     return response;
   };
   // The organisation's own Google client is not set up: say so, and log one line (no ids, no secrets).
   const clientMissing = () => {
     console.warn("[accounts] Connect Google was refused: no Google client is set up for mailbox and calendar access (GOOGLE_CLIENT_ID_<ORG> and GOOGLE_CLIENT_SECRET_<ORG>).");
-    const response = NextResponse.redirect(callbackRedirect(origin, { error: GOOGLE_CLIENT_MISSING }), { status: 303 });
+    const response = NextResponse.redirect(callbackRedirect(origin, { error: GOOGLE_CLIENT_MISSING, ...back() }), { status: 303 });
     response.cookies.set(ACCOUNT_FLOW_COOKIE, "", { httpOnly: true, sameSite: "lax", secure: origin.startsWith("https:"), path: "/api/accounts/google", maxAge: 0 });
     return response;
   };
@@ -38,6 +41,9 @@ async function handlePOST(req: Request): Promise<Response> {
     }
     const intent = form.get("intent");
     if (intent !== "new" && intent !== "reconnect") return fail();
+    const returnTo = form.get("returnTo");
+    if (returnTo !== null && (typeof returnTo !== "string" || !/^[a-z0-9][a-z0-9_-]{0,62}$/.test(returnTo))) return fail();
+    if (typeof returnTo === "string") returnAgent = returnTo;
     const powers = form.getAll("power");
     if (powers.length > 1) return fail();
     const power = personalConsentPower(powers[0] ?? "read");
@@ -70,7 +76,7 @@ async function handlePOST(req: Request): Promise<Response> {
       org = wanted;
     }
     if (!googleOrgClientConfig(org)) return clientMissing();
-    const { flow, url } = await startAccountConsent({ memberId: member.id, session, org, power, update });
+    const { flow, url } = await startAccountConsent({ memberId: member.id, session, org, power, update, returnAgent });
     const response = NextResponse.redirect(url, { status: 303 });
     response.cookies.set(ACCOUNT_FLOW_COOKIE, await sealAccountFlow(flow), { httpOnly: true, sameSite: "lax",
       secure: origin.startsWith("https:"), path: "/api/accounts/google", maxAge: ACCOUNT_FLOW_MAX_AGE });

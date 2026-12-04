@@ -54,6 +54,23 @@ it("refuses managed agent consent and unknown/missing intent before provider wor
   expect((await start({ agent: "example", email: "own@example.test" })).status).toBe(409);
   await start({ email: "own@example.test" }); await start({ intent: "replace", email: "own@example.test" }); expect(mock.start).not.toHaveBeenCalled();
 });
+it("sends an agent-started reconnect that cannot start back to that agent's page", async () => {
+  // beginUpdate refuses (a stale generation, a database error): the failure goes back to the agent page.
+  mock.begin.mockRejectedValueOnce(new Error("stale generation"));
+  const failed = await start({ intent: "reconnect", accountId: "account-a", generation: "3", returnTo: "helper" });
+  expect(failed.status).toBe(303); expect(failed.headers.get("location")).toContain("agent=helper"); expect(failed.headers.get("location")).toContain("error=");
+  expect(mock.start).not.toHaveBeenCalled();
+  // The account's Google client configuration is gone: the same, with the client-missing message.
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+  try {
+    mock.config.mockReturnValue(undefined);
+    const missing = await start({ intent: "reconnect", accountId: "account-a", generation: "3", returnTo: "helper" });
+    expect(missing.headers.get("location")).toContain("agent=helper"); expect(mock.start).not.toHaveBeenCalled();
+  } finally { warn.mockRestore(); }
+  // An invalid return target is refused, and nothing invalid is carried into the redirect.
+  const invalid = await start({ intent: "reconnect", accountId: "account-a", generation: "3", returnTo: "../admin" });
+  expect(invalid.headers.get("location")).not.toContain("agent=");
+});
 it("captures reconnect ticket before beginning consent and ignores requested org/email", async () => {
   await start({ intent: "reconnect", accountId: "account-a", generation: "3", email: "attacker@example.test", org: "other" });
   expect(mock.begin).toHaveBeenCalledWith("member-a", "account-a", 3); expect(mock.start).toHaveBeenCalledWith(expect.objectContaining({ update: ticket, org: "example" }));

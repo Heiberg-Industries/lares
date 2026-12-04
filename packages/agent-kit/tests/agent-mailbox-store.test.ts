@@ -4,7 +4,7 @@ import { Pool } from 'pg';
 import { readFileSync, readdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { PgAccountStore } from '../src/account-store.js';
-import { AGENT_MAILBOX_REASONS, AgentMailboxRefused, PgAgentMailboxStore, agentMayUsePersonalMailbox } from '../src/agent-mailbox-store.js';
+import { AGENT_MAILBOX_REASONS, AgentMailboxRefused, PgAgentMailboxStore, agentMayUsePersonalMailbox, mailboxPolicyOn } from '../src/agent-mailbox-store.js';
 import { GOOGLE_PERSONAL_READ_SCOPES, googlePersonalConsentScopes, microsoftPersonalConsentScopes, normalizeMicrosoftPersonalScopes,
   personalConsentPower, validateGooglePersonalScopes } from '../src/personal-consent.js';
 
@@ -19,13 +19,13 @@ const granted = { role: 'chief-of-staff', grants: [{ capability: 'gmail', scope:
 const pick = { accountId: 'acct-a', resourceBindingId: 'res-a' };
 
 /** One Google account with a mailbox resource and stored consent scopes, owned by `owner`. */
-async function account(id: string, owner: string, scopes: string[], generation = 0) {
+async function account(id: string, owner: string, scopes: string[], generation = 0, email = 'name@example.com') {
   await db.query(`INSERT INTO connected_accounts (id,owner_member_id,connector_id,provider_issuer,provider_subject,provider_label,status,generation)
-    VALUES ($1,$2,'google','https://accounts.google.com',$3,'name@example.com','ok',$4)`, [id, owner, `sub-${id}`, generation]);
+    VALUES ($1,$2,'google','https://accounts.google.com',$3,$5,'ok',$4)`, [id, owner, `sub-${id}`, generation, email]);
   await db.query(`INSERT INTO connected_resource_bindings (id,owner_member_id,connected_account_id,resource_kind,external_id,provider_label)
-    VALUES ($1,$2,$3,'mailbox',$4,'name@example.com')`, [id.replace('acct', 'res'), owner, id, `sub-${id}`]);
+    VALUES ($1,$2,$3,'mailbox',$4,$5)`, [id.replace('acct', 'res'), owner, id, `sub-${id}`, email]);
   const token = await db.query(`INSERT INTO oauth_tokens (principal,provider,org_id,email_address,refresh_token_enc,scopes)
-    VALUES ($1,'google','org-test','name@example.com','fixture-encrypted',$2) RETURNING id`, [owner, scopes]);
+    VALUES ($1,'google','org-test',$3,'fixture-encrypted',$2) RETURNING id`, [owner, scopes, email]);
   await db.query(`INSERT INTO connected_account_credentials (account_id,owner_member_id,connector_id,account_generation,oauth_token_id)
     VALUES ($1,$2,'google',$3,$4)`, [id, owner, generation, token.rows[0].id]);
 }
@@ -190,7 +190,65 @@ describe('which mailbox an agent works on', () => {
   });
 });
 
+describe('the send switch', () => {
+  const WITH_SEND = [...googlePersonalConsentScopes('read+mail-draft+send')];
+  it('is off for a new choice, so the agent only writes drafts', async () => {
+    await account('acct-a', 'member-a', WITH_SEND);
+    const binding = await store.set('member-a', 'agent-x', pick, granted);
+    expect(binding).toMatchObject({ sendSwitch: false, sendAllowed: false });
+    expect(await mailboxPolicyOn(db, 'agent-x', granted)).toBe('drafts-only');
+  });
+  it('lets only the owner switch it on, and sends only with the permission held', async () => {
+    await account('acct-a', 'member-a', WITH_SEND);
+    await store.set('member-a', 'agent-x', pick, granted);
+    await expect(store.setSend('member-b', 'agent-x', true)).rejects.toMatchObject({ reason: 'not-owner' });
+    const before = (await store.check('agent-x', granted));
+    const on = await store.setSend('member-a', 'agent-x', true);
+    expect(on).toMatchObject({ sendSwitch: true, sendAllowed: true });
+    expect(on.revision).not.toBe(before.ok ? before.binding.revision : '');
+    expect(await mailboxPolicyOn(db, 'agent-x', granted)).toBe('send-allowed');
+    await store.setSend('member-a', 'agent-x', false);
+    expect(await mailboxPolicyOn(db, 'agent-x', granted)).toBe('drafts-only');
+  });
+  it('stays drafts-only while the account lacks the send permission, and says so', async () => {
+    await account('acct-a', 'member-a', COMPOSE);
+    await store.set('member-a', 'agent-x', pick, granted);
+    const on = await store.setSend('member-a', 'agent-x', true);
+    expect(on).toMatchObject({ sendSwitch: true, sendAllowed: false });
+    expect(await mailboxPolicyOn(db, 'agent-x', granted)).toBe('drafts-only');
+  });
+  it('refuses with no mailbox chosen, and falls back to drafts-only when the definition stops granting mail', async () => {
+    await expect(store.setSend('member-a', 'agent-x', true)).rejects.toMatchObject({ reason: 'no-mailbox' });
+    await account('acct-a', 'member-a', WITH_SEND);
+    await store.set('member-a', 'agent-x', pick, granted);
+    await store.setSend('member-a', 'agent-x', true);
+    expect(await mailboxPolicyOn(db, 'agent-x', { role: 'chief-of-staff', grants: [], autonomy: {} } as never)).toBe('drafts-only');
+  });
+  it('is switched off again when the owner chooses a different account', async () => {
+    await account('acct-a', 'member-a', WITH_SEND);
+    await account('acct-c', 'member-a', WITH_SEND, 0, 'other@example.com');
+    await store.set('member-a', 'agent-x', pick, granted);
+    await store.setSend('member-a', 'agent-x', true);
+    const other = await store.set('member-a', 'agent-x', { accountId: 'acct-c', resourceBindingId: 'res-c' }, granted);
+    expect(other).toMatchObject({ sendSwitch: false, sendAllowed: false });
+  });
+  it('keeps the switch when the same account is confirmed again', async () => {
+    await account('acct-a', 'member-a', WITH_SEND);
+    await store.set('member-a', 'agent-x', pick, granted);
+    await store.setSend('member-a', 'agent-x', true);
+    expect(await store.set('member-a', 'agent-x', pick, granted)).toMatchObject({ sendSwitch: true });
+  });
+});
+
 describe('personal consent powers', () => {
+  it('asks for the send permission only in the read + drafts + send power', () => {
+    const scopes = googlePersonalConsentScopes('read+mail-draft+send');
+    expect(scopes).toEqual([...googlePersonalConsentScopes('read+mail-draft'), 'https://www.googleapis.com/auth/gmail.send']);
+    expect(googlePersonalConsentScopes('read+mail-draft')).not.toContain('https://www.googleapis.com/auth/gmail.send');
+    expect(() => validateGooglePersonalScopes([...scopes], 'read+mail-draft+send')).not.toThrow();
+    expect(() => validateGooglePersonalScopes([...googlePersonalConsentScopes('read+mail-draft')], 'read+mail-draft+send')).toThrow();
+    expect(() => microsoftPersonalConsentScopes('read+mail-draft+send')).toThrow();
+  });
   const compose = 'https://www.googleapis.com/auth/gmail.compose';
   const gmailSend = 'https://www.googleapis.com/auth/gmail.send';
   const drive = 'https://www.googleapis.com/auth/drive.readonly';

@@ -23,11 +23,15 @@ import { readScheduleLastRuns } from "../../../../lib/schedule-runs";
 export const dynamic = "force-dynamic";
 export default async function AgentPage({
   params,
+  searchParams,
 }: {
   params: Promise<{ name: string }>;
+  searchParams?: Promise<{ error?: string }>;
 }) {
   const actor = await requirePage("admin");
   const { name } = await params;
+  // A failed Google consent started from this page comes back here with ?error=.
+  const consentError = (await searchParams)?.error;
   let agents;
   try {
     agents = await listAgents({ strict: true });
@@ -98,6 +102,7 @@ export default async function AgentPage({
   const mailbox = saved?.role === "chief-of-staff" ? await agentMailboxView(actor, name, saved).catch(() => mailboxUnavailableView(name)) : undefined;
   return (
     <Page>
+    {consentError ? <Notice error>The Google account could not be connected. Try again.</Notice> : null}
     <AgentDetail
       owner={owner}
       accessSettings={owner && definition.status === "fulfilled" && definition.value.initial ? <AgentAccess name={name} hash={definition.value.initial.hash} access={access} members={directory.filter(entry=>entry.member.status==='active').map(entry=>({id:entry.member.id,displayName:entry.displayName}))}/> : owner ? undefined : <p className="lares-muted">Only the owner decides who may use or edit this agent, and sets the agent's own model key.</p>}

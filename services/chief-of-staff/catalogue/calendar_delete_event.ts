@@ -13,7 +13,7 @@ import { z } from "zod";
 
 import { googleClients } from "../lib/google.js";
 import { assertApproval, runApprovedCalendarOnce } from "../lib/approvals.js";
-import { approvalFor } from "../lib/board.js";
+import { approvalFor, cardWhenNotifying } from "../lib/board.js";
 
 export default defineTool({
   description:
@@ -32,7 +32,7 @@ export default defineTool({
     calendarId: z.string().optional(),
     reason: z.string().max(240).optional(),
   }),
-  approval: approvalFor("calendar_delete_event"),
+  approval: cardWhenNotifying(approvalFor("calendar_delete_event")),
   async execute(input, ctx) {
     const approved = await assertApproval(ctx, "calendar_delete_event", input);
 
