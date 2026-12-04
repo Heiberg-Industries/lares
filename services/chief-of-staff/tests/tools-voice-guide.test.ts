@@ -60,7 +60,7 @@ describe("voice_guide", () => {
 
   it("an explicit lang overrides detection", async () => {
     await getPool().query(`UPDATE voice_profile SET core='C', notes_no='NO-only'`);
-    const result = await voiceGuide.execute({ topic: "Hi there, thanks", account: "owner@owner.example", lang: "no" }, ctx);
+    const result = await voiceGuide.execute({ topic: "Hi there, thanks", account: "owner@owner.example", lang: "nb" }, ctx);
     expect(result.voiceGuide).toContain("NO-only");
   });
 
@@ -68,7 +68,7 @@ describe("voice_guide", () => {
   // model mid-turn based on a tool result), so it was advice nobody could act on.
   it("does not return suggestedModel", async () => {
     await getPool().query(`UPDATE voice_profile SET model_no = 'borealis-no'`);
-    const result = await voiceGuide.execute({ topic: "hei", lang: "no" }, ctx);
+    const result = await voiceGuide.execute({ topic: "hei", lang: "nb" }, ctx);
     expect(result).not.toHaveProperty("suggestedModel");
   });
 });

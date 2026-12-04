@@ -1068,6 +1068,19 @@ function extractJsonDraft(text: string): FollowupDraft {
   return { subject: parsed.subject, bodyText: parsed.bodyText };
 }
 
+/** The fixed sign-off per language. Typed over `Lang`, so a language added to the one list in
+ *  `@lares/compose-contract` without a sign-off here is a compile error. */
+const SIGNOFFS: Record<Lang, (agent: string, first: string) => string> = {
+  en: (a, f) => `From ${a}, on behalf of ${f || "the owner"}`,
+  nb: (a, f) => `Fra ${a}, på vegne av ${f || "eieren"}`,
+  sv: (a, f) => `Från ${a}, för ${f || "ägarens"} räkning`,
+  da: (a, f) => `Fra ${a}, på vegne af ${f || "ejeren"}`,
+  fi: (a, f) => `Lähettäjä ${a}, ${f || "omistajan"} puolesta`,
+  de: (a, f) => `Von ${a}, im Auftrag von ${f || "dem Inhaber"}`,
+  fr: (a, f) => `De la part de ${a}, au nom de ${f || "le propriétaire"}`,
+  es: (a, f) => `De ${a}, en nombre de ${f || "el propietario"}`,
+};
+
 /** Keep the author disclosure deterministic: it must appear on the approval card and CRM
  * note, but never be left for the writer model to omit or paraphrase. */
 export function appendAgentSignoff(
@@ -1076,9 +1089,7 @@ export function appendAgentSignoff(
   // The agent's name comes from its definition, the owner's from the identity registry; with no
   // registry name the sign-off says "the owner" rather than guessing a person.
   const firstName = ownerDisplayName?.trim().split(/\s+/)[0] || "";
-  const signoff = lang === "no"
-    ? `Fra ${agentName}, på vegne av ${firstName || "eieren"}`
-    : `From ${agentName}, on behalf of ${firstName || "the owner"}`;
+  const signoff = SIGNOFFS[lang](agentName, firstName);
   return { ...draft, bodyText: `${draft.bodyText.trimEnd()}\n\n${signoff}` };
 }
 

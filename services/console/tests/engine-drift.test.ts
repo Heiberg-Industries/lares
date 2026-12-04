@@ -238,15 +238,15 @@ const CHIEF_LIB = path.join(import.meta.dirname, "..", "..", "chief-of-staff", "
 
 describe("the console's BRIEF_LANGUAGES_MIRROR has not drifted from chief-of-staff's brief-settings", () => {
   it("offers exactly the codes the agent side supports — no more, no fewer", () => {
-    const p = path.join(CHIEF_LIB, "brief-settings.ts");
+    const p = path.join(import.meta.dirname, "..", "..", "..", "packages", "compose-contract", "src", "index.ts");
     const src = fs.readFileSync(p, "utf8");
     expect(src.length, `${p} is empty`).toBeGreaterThan(0);
-    const m = /export const BRIEF_LANGUAGES = \[([^\]]+)\] as const;/u.exec(src);
-    expect(m, "`export const BRIEF_LANGUAGES = [ … ] as const;` not found in eve-chief-of-staff's brief-settings.ts").toBeDefined();
-    const kitCodes = m![1]!.split(",").map((s) => s.trim().replace(/^"|"$/gu, "")).filter((s) => s.length > 0);
-    expect(kitCodes.length, "no codes parsed out of the kit's BRIEF_LANGUAGES").toBeGreaterThan(0);
+    const block = /export const LANGUAGES = \[([\s\S]*?)\] as const;/u.exec(src);
+    expect(block, "`export const LANGUAGES = [ … ] as const;` not found in compose-contract").toBeDefined();
+    const kitCodes = [...block![1]!.matchAll(/\{ code: "([a-z]{2})"/gu)].map((m) => m[1]!);
+    expect(kitCodes.length, "no codes parsed out of the contract's LANGUAGES").toBeGreaterThan(0);
     expect(BRIEF_LANGUAGES_MIRROR.map((l) => l.code)).toEqual(kitCodes);
-    expect(kitCodes).toEqual(["en", "nb", "sv", "da", "fi"]);
+    expect(kitCodes).toEqual(["en", "nb", "sv", "da", "fi", "de", "fr", "es"]);
   });
 });
 

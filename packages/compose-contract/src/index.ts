@@ -16,35 +16,69 @@
 // text-first/domain-fallback rule; sites with a single obvious text (triage) may keep calling
 // detectLanguage directly.
 
-export type Lang = "en" | "no";
+/**
+ * THE one list of supported languages. Brief language, drafting, meeting follow-ups, writing
+ * style and the agent form all read this list (the console mirrors it, and a drift test keeps the
+ * two equal). Adding a language is one entry here, plus its fixed texts where a place has them
+ * (`brief-strings.ts`, the sign-off in meeting follow-ups) — the compiler flags those.
+ *
+ * `words` are common function words used by the lightweight detector; `chars` are letters that
+ * mark the language; `tlds` are country domains that may SUGGEST it when there is no text.
+ */
+export const LANGUAGES = [
+  { code: "en", name: "English", words: ["the", "and", "you", "to", "is", "of", "for", "in", "that", "with", "this", "are", "thanks", "hi", "best", "regards", "we", "can", "will", "at", "your", "happy"], chars: "", tlds: [] as string[] },
+  { code: "nb", name: "Norwegian (bokmål)", words: ["og", "ikke", "jeg", "det", "som", "til", "har", "med", "er", "en", "på", "de", "deg", "hei", "takk", "hilsen", "vi", "kan", "skal", "å", "når", "dette", "veldig", "mvh", "meg"], chars: "æøå", tlds: ["no"] },
+  { code: "sv", name: "Swedish", words: ["och", "inte", "jag", "det", "som", "till", "har", "med", "är", "ett", "på", "hej", "tack", "hälsningar", "vi", "kan", "ska", "när", "detta", "mycket", "mig", "att", "för"], chars: "äö", tlds: ["se"] },
+  { code: "da", name: "Danish", words: ["og", "ikke", "jeg", "det", "som", "til", "har", "med", "er", "en", "på", "hej", "tak", "hilsen", "vi", "kan", "skal", "når", "dette", "meget", "mig", "at", "for"], chars: "æøå", tlds: ["dk"] },
+  { code: "fi", name: "Finnish", words: ["ja", "ei", "minä", "se", "että", "on", "kanssa", "olen", "hei", "kiitos", "terveisin", "me", "voimme", "tämä", "erittäin", "mutta", "sinä", "ole"], chars: "äö", tlds: ["fi"] },
+  { code: "de", name: "German", words: ["und", "nicht", "ich", "der", "die", "das", "ist", "mit", "für", "ein", "eine", "hallo", "danke", "grüße", "wir", "können", "sie", "bitte", "sehr", "auf", "zu"], chars: "ßü", tlds: ["de", "at", "ch"] },
+  { code: "fr", name: "French", words: ["et", "ne", "pas", "je", "le", "la", "les", "est", "avec", "pour", "un", "une", "bonjour", "merci", "cordialement", "nous", "vous", "peut", "très", "dans", "que", "des"], chars: "çêèéàù", tlds: ["fr"] },
+  { code: "es", name: "Spanish", words: ["y", "no", "yo", "el", "la", "los", "es", "con", "para", "un", "una", "hola", "gracias", "saludos", "nosotros", "usted", "puede", "muy", "en", "que", "por"], chars: "ñ¿¡", tlds: ["es"] },
+] as const;
 
-const NO_WORDS = new Set([
-  "og", "ikke", "jeg", "det", "som", "til", "har", "med", "er", "en", "på", "de", "deg",
-  "hei", "takk", "hilsen", "vi", "kan", "skal", "å", "når", "dette", "veldig", "mvh", "meg",
-]);
-const EN_WORDS = new Set([
-  "the", "and", "you", "to", "is", "of", "for", "in", "that", "with", "this", "are",
-  "thanks", "hi", "best", "regards", "we", "can", "will", "at", "your", "happy",
-]);
+export type Lang = (typeof LANGUAGES)[number]["code"];
+export const LANG_CODES: readonly Lang[] = LANGUAGES.map((l) => l.code);
 
-/** Lightweight EN/NO router: distinctive æøå count (weighted) + common-word tallies.
- *  Good enough to choose the card section + model; drafts are reviewed regardless. */
+export function isLang(x: unknown): x is Lang {
+  return typeof x === "string" && (LANG_CODES as readonly string[]).includes(x);
+}
+
+/** Accepts every code this build knows plus the legacy "no" (stored before the list existed). */
+export function normalizeLang(x: string | null | undefined): Lang | null {
+  const v = (x ?? "").trim().toLowerCase();
+  if (v === "no") return "nb";
+  return isLang(v) ? v : null;
+}
+
+/** The language's own name in English, for an instruction to a model ("Write in Norwegian"). */
+export function langName(lang: Lang): string {
+  return LANGUAGES.find((l) => l.code === lang)!.name;
+}
+
+/** Lightweight router: distinctive letters (weighted) plus common-word tallies, per language.
+ *  Good enough to choose the card section + model; drafts are reviewed regardless. Ties and
+ *  empty text give English. */
 export function detectLanguage(text: string): Lang {
   const t = (text ?? "").toLowerCase();
   if (!t.trim()) return "en";
-  let no = 0;
-  let en = 0;
-  for (const ch of t) if (ch === "æ" || ch === "ø" || ch === "å") no += 2;
-  for (const w of t.split(/[^a-zæøå]+/).filter(Boolean)) {
-    if (NO_WORDS.has(w)) no++;
-    else if (EN_WORDS.has(w)) en++;
+  const tokens = t.split(/[^\p{L}¿¡]+/u).filter(Boolean);
+  let best: Lang = "en";
+  let bestScore = 0;
+  for (const l of LANGUAGES) {
+    const words = new Set<string>(l.words);
+    let score = 0;
+    for (const ch of t) if (l.chars.includes(ch)) score += 2;
+    for (const w of tokens) if (words.has(w)) score++;
+    if (score > bestScore) { best = l.code; bestScore = score; }
   }
-  return no > en ? "no" : "en";
+  return best;
 }
 
 export interface DetectionInput {
+  /** The recipient's known language (their own earlier mail, a stored preference). Strongest. */
+  known?: Lang;
   /** — actual prior correspondence WITH the counterpart: their own messages, or
-   *  The owner's own earlier mail to them. THE STRONGEST evidence and ranked above `text`,
+   *  The owner's own earlier mail to them. THE STRONGEST evidence after `known` and ranked above `text`,
    *  because derived documents lie about language in a way an exchanged email cannot — the
    *  founding case was a meeting follow-up drafted in Norwegian because the Notion transcript
    *  had been machine-translated to Norwegian, for a counterpart every prior email spoke
@@ -53,28 +87,30 @@ export interface DetectionInput {
   /** Counterpart-adjacent text (site text, email body, a meeting note). May be DERIVED or
    *  translated — used only when no real correspondence is available. */
   text?: string;
-  /** Counterpart domain — TLD fallback when no text is available (.no → Norwegian). */
+  /** Counterpart domain — a country domain only SUGGESTS a language, and only when there is no
+   *  text at all (`.no` → Norwegian, `.de` → German …). It never overrides what was written. */
   domain?: string;
 }
 
-/** Detect the counterpart's language: real correspondence first, then adjacent
- *  text, then the domain TLD. */
+/** Detect the counterpart's language: known, then real correspondence, then adjacent
+ *  text, then the domain's country suffix. */
 export function detectCounterpartLanguage(input: DetectionInput): Lang {
+  if (input.known) return input.known;
   const correspondence = input.correspondence?.trim() ?? "";
   if (correspondence) return detectLanguage(correspondence);
   const text = input.text?.trim() ?? "";
   if (text) return detectLanguage(text);
   const domain = (input.domain ?? "").trim().toLowerCase().replace(/\.+$/, "");
-  if (domain === "no" || domain.endsWith(".no")) return "no";
-  return "en";
+  const tld = domain.split(".").pop() ?? "";
+  return LANGUAGES.find((l) => (l.tlds as readonly string[]).includes(tld))?.code ?? "en";
 }
 
 /** Explicit write-in-this-language instruction. Detection alone only picks the voice card —
  *  without this clause the model happily answers Norwegian mail in English. */
 export function languageClause(lang: Lang): string {
-  return lang === "no"
-    ? "Write the ENTIRE message in Norwegian (bokmål) — the counterpart's own text is Norwegian. Do not switch to English."
-    : "Write the ENTIRE message in English — the counterpart's own text is English.";
+  if (lang === "en") return "Write the ENTIRE message in English — the counterpart's own text is English.";
+  const name = langName(lang);
+  return `Write the ENTIRE message in ${name} — the counterpart's own text is ${name.replace(/ \(.*\)$/, "")}. Do not switch to English.`;
 }
 
 /** Never claim an action that was not taken; calendar invitations can NEVER be RSVP'd here. */

@@ -115,7 +115,7 @@ describe("saveBriefLanguage", () => {
     expect(w.params).toEqual(["owner-1", "sv", "owner@owner.example"]);
   });
   it("refuses an unsupported code without writing", async () => {
-    const r = await saveBriefLanguage({ language: "de" });
+    const r = await saveBriefLanguage({ language: "xx" });
     expect(r).toEqual({ ok: false, message: expect.stringMatching(/not a supported brief language/i) });
     expect(briefWrites()).toHaveLength(0);
   });

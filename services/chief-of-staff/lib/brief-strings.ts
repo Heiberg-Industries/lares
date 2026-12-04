@@ -299,4 +299,121 @@ const fi: BriefStrings = {
   },
 };
 
-export const BRIEF_STRINGS: Record<BriefLanguage, BriefStrings> = { en, nb, sv, da, fi };
+const de: BriefStrings = {
+  heldBack: {
+    prefix: "Seit dem letzten Brief zurückgehalten:",
+    count: (n) => (n === 1 ? "1 Nachricht" : `${n} Nachrichten`),
+    onDoor: (doorLabel) => `auf ${doorLabel}`,
+    suffix: "(Limit erreicht oder Ruhezeiten).",
+  },
+  deadlines: {
+    dueLabel: {
+      overdue: (late) => `Seit ${late} ${late === 1 ? "Tag" : "Tagen"} überfällig:`,
+      dueToday: "LETZTE FRIST — heute:",
+      dueTomorrow: "LETZTE FRIST — morgen:",
+      dueIn: (days, dueDate) => `In ${days} Tagen (${dueDate}):`,
+    },
+    candidateRow: (subject, sender, threadId) =>
+      `- Mögliche Frist aus E-Mail: "${subject}" von ${sender} — ` +
+      `hinzufügen (deadline_add fromThreadId ${threadId}) oder ` +
+      `ignorieren (deadline_dismiss candidateThreadId ${threadId}) [thread ${threadId}]`,
+    moreTail: (hidden) => `- +${hidden} weitere Fristen — siehe Konsole`,
+    blockLabel: "Fristen",
+    clause: "Fristen sind institutionelle Termine; gib sie als eigene Liste wieder, niemals vermischt mit der Antwortliste.",
+  },
+  deadlineLadder: {
+    dueTomorrow: (title, entity, consequence) =>
+      `Frist morgen: ${title} (${entity})${consequence}. ` +
+      'Sag "erledigt" oder "verwerfen", sobald es geklärt ist.',
+    dueToday: (title, entity, consequence) => `LETZTE FRIST heute: ${title} (${entity})${consequence}.`,
+    stopNeverRaised: (title, entity, lateDays) =>
+      `"${title}" (${entity}) war seit ${lateDays} ${lateDays === 1 ? "Tag" : "Tagen"} fällig, ohne dass ich ` +
+      "Bescheid gesagt habe. Ich höre hier auf — sag Bescheid, wenn ich es wieder aufnehmen soll.",
+    stopWithCount: (title, times) =>
+      `Ich habe "${title}" ${times} Mal angesprochen und höre jetzt auf. ` +
+      "Sag Bescheid, wenn ich es wieder aufnehmen soll.",
+  },
+  conflicts: {
+    evidenceLabel: "Beleg:",
+  },
+};
+
+const fr: BriefStrings = {
+  heldBack: {
+    prefix: "Retenus depuis le dernier brief :",
+    count: (n) => (n === 1 ? "1 message" : `${n} messages`),
+    onDoor: (doorLabel) => `sur ${doorLabel}`,
+    suffix: "(plafond atteint ou heures calmes).",
+  },
+  deadlines: {
+    dueLabel: {
+      overdue: (late) => `En retard de ${late} ${late === 1 ? "jour" : "jours"} :`,
+      dueToday: "DERNIÈRE ÉCHÉANCE — aujourd'hui :",
+      dueTomorrow: "DERNIÈRE ÉCHÉANCE — demain :",
+      dueIn: (days, dueDate) => `Dans ${days} jours (${dueDate}) :`,
+    },
+    candidateRow: (subject, sender, threadId) =>
+      `- Échéance possible dans un e-mail : "${subject}" de ${sender} — ` +
+      `ajouter (deadline_add fromThreadId ${threadId}) ou ` +
+      `ignorer (deadline_dismiss candidateThreadId ${threadId}) [thread ${threadId}]`,
+    moreTail: (hidden) => `- +${hidden} autres échéances — voir la console`,
+    blockLabel: "Échéances",
+    clause: "Les échéances sont des délais institutionnels ; présente-les comme leur propre liste, jamais mêlées à la liste des réponses.",
+  },
+  deadlineLadder: {
+    dueTomorrow: (title, entity, consequence) =>
+      `Échéance demain : ${title} (${entity})${consequence}. ` +
+      'Dis "terminé" ou "écarter" une fois que c\'est réglé.',
+    dueToday: (title, entity, consequence) => `DERNIÈRE ÉCHÉANCE aujourd'hui : ${title} (${entity})${consequence}.`,
+    stopNeverRaised: (title, entity, lateDays) =>
+      `"${title}" (${entity}) était échu depuis ${lateDays} ${lateDays === 1 ? "jour" : "jours"} sans que je ` +
+      "le signale. Je m'arrête ici — dis-le-moi si tu veux que je le reprenne.",
+    stopWithCount: (title, times) =>
+      `J'ai relancé "${title}" ${times} fois et je m'arrête maintenant. ` +
+      "Dis-le-moi si tu veux que je le reprenne.",
+  },
+  conflicts: {
+    evidenceLabel: "Preuve :",
+  },
+};
+
+const es: BriefStrings = {
+  heldBack: {
+    prefix: "Retenidos desde el último brief:",
+    count: (n) => (n === 1 ? "1 mensaje" : `${n} mensajes`),
+    onDoor: (doorLabel) => `en ${doorLabel}`,
+    suffix: "(límite alcanzado u horas de silencio).",
+  },
+  deadlines: {
+    dueLabel: {
+      overdue: (late) => `Vencido hace ${late} ${late === 1 ? "día" : "días"}:`,
+      dueToday: "ÚLTIMO PLAZO — hoy:",
+      dueTomorrow: "ÚLTIMO PLAZO — mañana:",
+      dueIn: (days, dueDate) => `En ${days} días (${dueDate}):`,
+    },
+    candidateRow: (subject, sender, threadId) =>
+      `- Posible plazo en un correo: "${subject}" de ${sender} — ` +
+      `añadir (deadline_add fromThreadId ${threadId}) o ` +
+      `ignorar (deadline_dismiss candidateThreadId ${threadId}) [thread ${threadId}]`,
+    moreTail: (hidden) => `- +${hidden} plazos más — ver la consola`,
+    blockLabel: "Plazos",
+    clause: "Los plazos son vencimientos institucionales; preséntalos como su propia lista, nunca mezclados con la lista de respuestas.",
+  },
+  deadlineLadder: {
+    dueTomorrow: (title, entity, consequence) =>
+      `Plazo mañana: ${title} (${entity})${consequence}. ` +
+      'Di "hecho" o "descartar" cuando esté resuelto.',
+    dueToday: (title, entity, consequence) => `ÚLTIMO PLAZO hoy: ${title} (${entity})${consequence}.`,
+    stopNeverRaised: (title, entity, lateDays) =>
+      `"${title}" (${entity}) venció hace ${lateDays} ${lateDays === 1 ? "día" : "días"} sin que yo ` +
+      "lo avisara. Me detengo aquí — dímelo si quieres que lo retome.",
+    stopWithCount: (title, times) =>
+      `He sacado "${title}" ${times} ${times === 1 ? "vez" : "veces"} y me detengo ahora. ` +
+      "Dímelo si quieres que lo retome.",
+  },
+  conflicts: {
+    evidenceLabel: "Prueba:",
+  },
+};
+
+export const BRIEF_STRINGS: Record<BriefLanguage, BriefStrings> = { en, nb, sv, da, fi, de, fr, es };

@@ -2,12 +2,12 @@ import { describe, it, expect } from "vitest";
 import {
   detectLanguage, detectCounterpartLanguage, languageClause, untakenActionsClause,
   groundingClause, contractClauses, labeledContext, absentBlockClause, noCommitmentsClause,
-  THIRD_PARTY_NOTICE,
+  THIRD_PARTY_NOTICE, LANG_CODES, normalizeLang,
 } from "../src/index.js";
 
 describe("detectLanguage", () => {
   it("detects Norwegian via distinctive letters + common words", () => {
-    expect(detectLanguage("Hei, takk for sist. Jeg gleder meg til å høre fra deg.")).toBe("no");
+    expect(detectLanguage("Hei, takk for sist. Jeg gleder meg til å høre fra deg.")).toBe("nb");
   });
   it("detects English", () => {
     expect(detectLanguage("Hi there, thanks for the note — happy to help with this.")).toBe("en");
@@ -22,14 +22,14 @@ describe("detectLanguage", () => {
 
 describe("detectCounterpartLanguage — per-site detection inputs", () => {
   it("detects Norwegian from counterpart text", () => {
-    expect(detectCounterpartLanguage({ text: "Hei, kan vi ta en prat? Det hadde vært veldig fint." })).toBe("no");
+    expect(detectCounterpartLanguage({ text: "Hei, kan vi ta en prat? Det hadde vært veldig fint." })).toBe("nb");
   });
   it("detects English from counterpart text", () => {
     expect(detectCounterpartLanguage({ text: "Hi, thanks for reaching out — happy to chat this week." })).toBe("en");
   });
   it("falls back to the domain TLD when there is no text: .no → Norwegian", () => {
-    expect(detectCounterpartLanguage({ text: "", domain: "firma.example.no" })).toBe("no");
-    expect(detectCounterpartLanguage({ domain: "firma.example.no" })).toBe("no");
+    expect(detectCounterpartLanguage({ text: "", domain: "firma.example.no" })).toBe("nb");
+    expect(detectCounterpartLanguage({ domain: "firma.example.no" })).toBe("nb");
   });
   it("falls back to English for non-.no domains and when nothing is known", () => {
     expect(detectCounterpartLanguage({ domain: "acme.com" })).toBe("en");
@@ -42,7 +42,7 @@ describe("detectCounterpartLanguage — per-site detection inputs", () => {
 
 describe("clauses", () => {
   it("languageClause names the target language explicitly", () => {
-    expect(languageClause("no")).toContain("Norwegian (bokmål)");
+    expect(languageClause("nb")).toContain("Norwegian (bokmål)");
     expect(languageClause("en")).toContain("English");
   });
   it("untakenActionsClause forbids claiming untaken actions and RSVP claims", () => {
@@ -66,7 +66,7 @@ describe("clauses", () => {
     // and it says nothing about tools — a non-tool site may not widen what it asserts
     expect(groundingClause()).not.toMatch(/tool/i);
     expect(contractClauses()).toContain(groundingClause());
-    expect(contractClauses({ lang: "no" })).toContain(groundingClause());
+    expect(contractClauses({ lang: "nb" })).toContain(groundingClause());
   });
 
   // DISCRIMINATING — the tool-using turns are TOLD to go and look (call the calendar read tool).
@@ -81,8 +81,8 @@ describe("clauses", () => {
   });
 
   it("contractClauses stacks language + untaken-actions + grounding; language is optional", () => {
-    const withLang = contractClauses({ lang: "no" });
-    expect(withLang).toContain(languageClause("no"));
+    const withLang = contractClauses({ lang: "nb" });
+    expect(withLang).toContain(languageClause("nb"));
     expect(withLang).toContain(untakenActionsClause());
     expect(withLang).toContain(groundingClause());
     const noLang = contractClauses();
@@ -345,7 +345,7 @@ describe("noCommitmentsClause — nothing promised that the thread has not agree
   it("contractClauses includes it only when asked — the default stack is unchanged", () => {
     expect(contractClauses({ noCommitments: true })).toContain(noCommitmentsClause());
     expect(contractClauses()).not.toContain(noCommitmentsClause());
-    expect(contractClauses({ lang: "no" })).not.toContain(noCommitmentsClause());
+    expect(contractClauses({ lang: "nb" })).not.toContain(noCommitmentsClause());
     // …and opting in adds ONLY that clause: the rest of the stack is untouched.
     expect(contractClauses({ noCommitments: true })).toContain(untakenActionsClause());
     expect(contractClauses({ noCommitments: true })).toContain(groundingClause());
@@ -355,7 +355,7 @@ describe("noCommitmentsClause — nothing promised that the thread has not agree
   });
 
   it("is appended last, after absentBlocks, in the same filter(Boolean).join style", () => {
-    const full = contractClauses({ lang: "no", toolResults: true, absentBlocks: true, noCommitments: true });
+    const full = contractClauses({ lang: "nb", toolResults: true, absentBlocks: true, noCommitments: true });
     expect(full.endsWith(noCommitmentsClause())).toBe(true);
   });
 });
@@ -374,12 +374,36 @@ describe("detectCounterpartLanguage — correspondence first", () => {
   it("no correspondence keeps the exact old behaviour — the note decides", () => {
     expect(
       detectCounterpartLanguage({ text: "Møtet handlet om produktstrategi og videre oppfølging." }),
-    ).toBe("no");
+    ).toBe("nb");
   });
 
   it("blank correspondence is ABSENT, not English", () => {
     expect(
       detectCounterpartLanguage({ correspondence: "   ", text: "Møtet handlet om oppfølging på norsk måte." }),
-    ).toBe("no");
+    ).toBe("nb");
+  });
+});
+
+describe("the one language list", () => {
+  it("has the eight owner-approved languages", () => {
+    expect([...LANG_CODES]).toEqual(["en", "nb", "sv", "da", "fi", "de", "fr", "es"]);
+  });
+  it("detects non-Nordic languages", () => {
+    expect(detectLanguage("Hallo, vielen Dank für Ihre Nachricht. Wir können das gerne besprechen, bitte melden Sie sich.")).toBe("de");
+    expect(detectLanguage("Bonjour, merci pour votre message. Nous pouvons en parler avec plaisir, cordialement.")).toBe("fr");
+    expect(detectLanguage("Hola, gracias por su mensaje. Con mucho gusto podemos hablar, saludos.")).toBe("es");
+  });
+  it("a country domain suggests a language only when there is no text", () => {
+    expect(detectCounterpartLanguage({ domain: "firma.example.de" })).toBe("de");
+    expect(detectCounterpartLanguage({ text: "Thanks, we can meet and you will see that this is the best.", domain: "firma.example.de" })).toBe("en");
+  });
+  it("a known recipient language beats text and domain; legacy no maps to nb", () => {
+    expect(detectCounterpartLanguage({ known: "fr", text: "Hei, takk for sist, jeg har det bra", domain: "x.no" })).toBe("fr");
+    expect(normalizeLang("no")).toBe("nb");
+    expect(normalizeLang("xx")).toBeNull();
+  });
+  it("the write-in clause names the language", () => {
+    expect(languageClause("de")).toContain("German");
+    expect(languageClause("de")).toContain("Do not switch to English");
   });
 });
