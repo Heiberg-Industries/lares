@@ -686,36 +686,28 @@ export class AgentLifecycle {
     }
     /** Startup: a reboot empties the kernel's nft tables, so re-apply the last firewall this keeper
      * installed, unchanged. Not a fresh render: that reads the database, and a definition gone invalid
-     * would block it. The proxy needs nothing; it reads squid.conf from disk when it starts. One
-     * attempt; never throws. On failure it logs one line and the next agent change seals afresh. */
+     * would block it. The one exception is a Check cut short (its marker is there): then a fresh seal is
+     * tried first, so its temporary route is not put back. The proxy needs nothing; it reads squid.conf
+     * from disk when it starts. One attempt; never throws. On failure it logs one line and the next agent
+     * change seals afresh. */
     resealAtStart(): Promise<void> {
         this.outsideRouteReady = undefined;
         const reapplied = withDefinitionNamespace(this.pool, async () => {
-            const dir = this.config.egressDir;
-            const read = (file: string, missing: string) => {
-                try { return readFileSync(join(dir, file), 'utf8'); }
-                catch (error) { throw new Error((error as NodeJS.ErrnoException).code === 'ENOENT' ? missing : `${file} is unreadable`); }
-            };
-            let stage: string;
+            // A Check cut short leaves its marker, and the recorded firewall may still carry its temporary route,
+            // open to the whole server for a private address. Never replay that: seal afresh from the settings
+            // alone. Only if that fails is the recorded firewall replayed (a firewall with one extra destination is
+            // safer than none); the marker then stays, and the clean-up after this refuses connector changes and
+            // keeps the keeper from starting agents.
+            try { lstatSync(this.checkMarker); } catch { return await this.replayInstalled(); }
             try {
-                stage = read(INSTALLED_STAGE, 'no firewall is on record yet').trim();
-                if (!/^[a-f0-9-]{36}$/.test(stage)) throw new Error(`${INSTALLED_STAGE} does not name a stage`);
-                const nft = read(`${stage}.nft`, `the recorded ${stage}.nft is missing`);
-                // An installed table without a drop rule seals no source: never re-apply an empty seal.
-                if (!nft.includes('table inet lares_egress {') || !/^\s*counter drop$/m.test(nft)) throw new Error('the recorded firewall seals no agent');
-            }
-            catch (error) {
-                console.error(`keeper: nothing to re-apply for the outbound firewall at startup (${(error as Error).message}); nothing was changed, the next agent change installs it`);
+                await this.seal();
+                unlinkSync(this.checkMarker);
+                console.log('keeper: sealed the outbound firewall afresh at startup, without the temporary check route an earlier run left');
                 return;
+            } catch (error) {
+                console.error(`keeper: could not seal the outbound firewall afresh at startup (${(error as Error).message}); the installed one is re-applied, and the temporary check route an earlier run left may still be open`);
             }
-            try {
-                await this.docker.firewall(stage, true);
-                await this.docker.firewall(stage, false);
-                console.log('keeper: re-applied the installed outbound firewall at startup');
-            }
-            catch (error) {
-                console.error(`keeper: could not re-apply the outbound firewall at startup (${(error as Error).message}); agents run without it until the next agent change`);
-            }
+            await this.replayInstalled();
         });
         // The outside route is acknowledged only by a full seal, never by the replay above. With
         // outside custody on, take one so the route is usable after a restart; a failure only logs.
@@ -729,6 +721,33 @@ export class AgentLifecycle {
             }
         });
         return this.resealing;
+    }
+    private async replayInstalled(): Promise<void> {
+        const dir = this.config.egressDir;
+        const read = (file: string, missing: string) => {
+            try { return readFileSync(join(dir, file), 'utf8'); }
+            catch (error) { throw new Error((error as NodeJS.ErrnoException).code === 'ENOENT' ? missing : `${file} is unreadable`); }
+        };
+        let stage: string;
+        try {
+            stage = read(INSTALLED_STAGE, 'no firewall is on record yet').trim();
+            if (!/^[a-f0-9-]{36}$/.test(stage)) throw new Error(`${INSTALLED_STAGE} does not name a stage`);
+            const nft = read(`${stage}.nft`, `the recorded ${stage}.nft is missing`);
+            // An installed table without a drop rule seals no source: never re-apply an empty seal.
+            if (!nft.includes('table inet lares_egress {') || !/^\s*counter drop$/m.test(nft)) throw new Error('the recorded firewall seals no agent');
+        }
+        catch (error) {
+            console.error(`keeper: nothing to re-apply for the outbound firewall at startup (${(error as Error).message}); nothing was changed, the next agent change installs it`);
+            return;
+        }
+        try {
+            await this.docker.firewall(stage, true);
+            await this.docker.firewall(stage, false);
+            console.log('keeper: re-applied the installed outbound firewall at startup');
+        }
+        catch (error) {
+            console.error(`keeper: could not re-apply the outbound firewall at startup (${(error as Error).message}); agents run without it until the next agent change`);
+        }
     }
     /** Startup, after a reboot: Docker restarts every container at once, and an agent whose folder from
      * this keeper (the model-purpose socket folder under /run, empty after every boot) does not exist yet

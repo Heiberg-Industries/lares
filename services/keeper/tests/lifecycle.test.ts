@@ -1274,6 +1274,39 @@ it('lets the startup clean-up of a stranded check route wait for a Check already
  }finally{log.mockRestore();}
 });
 
+it('seals afresh at startup after a Check was cut short, never replaying its temporary private route',async()=>{
+ const marker=join(config.egressDir,'connector-check.pending');
+ const installedNft=()=>readFileSync(join(config.egressDir,readFileSync(join(config.egressDir,'installed-stage'),'utf8').trim()+'.nft'),'utf8');
+ const log=vi.spyOn(console,'log').mockImplementation(()=>{}),error=vi.spyOn(console,'error').mockImplementation(()=>{});
+ try{
+  await lifecycle().create('bookkeeper',definition);
+  // A Check whose route could not be closed: the installed firewall still carries it, and the marker stays.
+  const l=lifecycle();
+  await expect(l.withCheckRoute({kind:'private',address:'http://10.0.0.5:8080',host:'10.0.0.5',port:8080,ip:'10.0.0.5'},async()=>{fail='parse-squid';return 'checked';})).rejects.toThrow('could not be closed');
+  fail=undefined;
+  const widened=readFileSync(join(config.egressDir,'installed-stage'),'utf8').trim();
+  expect(installedNft()).toContain('10.0.0.5');expect(existsSync(marker)).toBe(true);
+  // The next start seals from the settings alone: the recorded stage with the route is never applied again.
+  events=[];const firewall=vi.spyOn(docker,'firewall');
+  try{
+   await lifecycle().resealAtStart();
+   expect(firewall.mock.calls.some(([stage])=>stage===widened)).toBe(false);
+  }finally{firewall.mockRestore();}
+  expect(installedNft()).not.toContain('10.0.0.5');
+  expect(existsSync(marker)).toBe(false);
+  expect(await lifecycle().clearStrandedCheckRoute()).toBe(true);
+  // If that fresh seal fails, the recorded firewall is replayed (better than none) and the marker stays for the clean-up.
+  writeFileSync(marker,'1\n');
+  const recorded=readFileSync(join(config.egressDir,'installed-stage'),'utf8').trim();
+  const again=vi.spyOn(docker,'firewall');
+  try{
+   events=[];fail='parse-squid';await lifecycle().resealAtStart();fail=undefined;
+   expect(again.mock.calls).toEqual([[recorded,true],[recorded,false]]);
+  }finally{again.mockRestore();}
+  expect(existsSync(marker)).toBe(true);
+  expect(error.mock.calls.map(c=>String(c[0])).join('\n')).toContain('could not seal the outbound firewall afresh at startup');
+ }finally{log.mockRestore();error.mockRestore();}
+});
 it('counts an agent as a connector consumer by the definition it runs on, also while a pending one drops the grant',async()=>{
  const l=lifecycle();await l.create('bookkeeper',definition);
  const withGrant={...definition,grants:[{capability:'read_url',scope:'read'}]};
