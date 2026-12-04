@@ -9,7 +9,7 @@ import { z } from 'zod';
 import { AccountAccessError, PgAccountStore } from './account-store.js';
 import { autonomyOf, grantFor } from './manifest.js';
 import type { AgentDefinition } from './definition.js';
-import { validateGooglePersonalScopes } from './personal-consent.js';
+import { googleScopesAllowSend, validateGooglePersonalScopes } from './personal-consent.js';
 
 const PURPOSE = 'mailbox';
 const GOOGLE_ISSUER = 'https://accounts.google.com';
@@ -21,7 +21,7 @@ export const AGENT_MAILBOX_REASONS = ['none', 'member-inactive', 'account-not-ok
   'owner-changed', 'scopes-not-draft', 'not-granted'] as const;
 export type AgentMailboxReason = typeof AGENT_MAILBOX_REASONS[number];
 /** Why `set` or `clear` refused: the reasons above that can apply, plus two that only apply when choosing. */
-export const AGENT_MAILBOX_REFUSALS = ['not-owner', 'account-unavailable', 'not-granted', 'scopes-not-draft'] as const;
+export const AGENT_MAILBOX_REFUSALS = ['not-owner', 'account-unavailable', 'not-granted', 'scopes-not-draft', 'no-mailbox'] as const;
 export type AgentMailboxRefusal = typeof AGENT_MAILBOX_REFUSALS[number];
 export class AgentMailboxRefused extends Error {
   constructor(readonly reason: AgentMailboxRefusal) { super(`Mailbox choice refused: ${reason}`); }
@@ -30,6 +30,11 @@ export class AgentMailboxRefused extends Error {
 export interface AgentMailboxBinding {
   agent: string; ownerMemberId: string; accountId: string; resourceBindingId: string;
   accountGeneration: number; revision: string; setAt: string; accountLabel: string;
+  /** The owner's switch: may this agent send from the mailbox. Off by default. */
+  sendSwitch: boolean;
+  /** Whether sending is really on: the switch is on AND the account was connected with the send permission.
+   *  Everything that lets the agent send reads this, never the switch alone (the never-widen rule). */
+  sendAllowed: boolean;
 }
 export type AgentMailboxCheck = { ok: true; binding: AgentMailboxBinding } | { ok: false; reason: AgentMailboxReason };
 /** The owner's view: the stored choice (when there is one) and whether it still works. */
@@ -48,11 +53,11 @@ interface JoinedRow {
   agent: string; binding_owner: string; account_id: string; resource_binding_id: string; account_generation: number;
   revision: string; set_at: Date; access_owner: string; member_status: string; member_org: string | null;
   account_status: string; generation: number; connector_id: string; issuer: string; label: string;
-  resource_kind: string; resource_external_id: string; subject: string; scopes: string[] | null;
+  resource_kind: string; resource_external_id: string; subject: string; scopes: string[] | null; send_allowed: boolean;
 }
 
 const JOINED = `SELECT b.agent, b.owner_member_id AS binding_owner, b.connected_account_id AS account_id, b.resource_binding_id,
-    b.account_generation, b.revision, b.set_at, a.owner_member_id AS access_owner, u.status AS member_status, u.org_id AS member_org,
+    b.account_generation, b.revision, b.set_at, b.send_allowed, a.owner_member_id AS access_owner, u.status AS member_status, u.org_id AS member_org,
     c.status AS account_status, c.generation, c.connector_id, c.provider_issuer AS issuer, c.provider_label AS label,
     c.provider_subject AS subject, r.resource_kind, r.external_id AS resource_external_id,
     (SELECT t.scopes FROM connected_account_credentials cc
@@ -67,7 +72,8 @@ const JOINED = `SELECT b.agent, b.owner_member_id AS binding_owner, b.connected_
 
 function bindingOf(r: JoinedRow): AgentMailboxBinding {
   return { agent: r.agent, ownerMemberId: r.binding_owner, accountId: r.account_id, resourceBindingId: r.resource_binding_id,
-    accountGeneration: r.account_generation, revision: r.revision, setAt: r.set_at.toISOString(), accountLabel: r.label };
+    accountGeneration: r.account_generation, revision: r.revision, setAt: r.set_at.toISOString(), accountLabel: r.label,
+    sendSwitch: r.send_allowed, sendAllowed: r.send_allowed && !!r.scopes && googleScopesAllowSend(r.scopes) };
 }
 function draftCapable(scopes: string[] | null): boolean {
   if (!scopes) return false;
@@ -132,11 +138,29 @@ export class PgAgentMailboxStore {
         VALUES ($1,'${PURPOSE}',$2,$3,$4,$5,$6)
         ON CONFLICT (agent,purpose) DO UPDATE SET owner_member_id=EXCLUDED.owner_member_id,
           connected_account_id=EXCLUDED.connected_account_id, resource_binding_id=EXCLUDED.resource_binding_id,
-          account_generation=EXCLUDED.account_generation, revision=EXCLUDED.revision, set_at=clock_timestamp()`,
+          account_generation=EXCLUDED.account_generation, revision=EXCLUDED.revision, set_at=clock_timestamp(),
+          send_allowed=CASE WHEN agent_account_bindings.connected_account_id=EXCLUDED.connected_account_id THEN agent_account_bindings.send_allowed ELSE false END`,
         [agent, memberId, chosen.accountId, chosen.resourceBindingId, generation, randomUUID()]);
       const row = (await db.query<JoinedRow>(JOINED, [agent])).rows[0];
       if (!row) throw new AgentMailboxRefused('account-unavailable');
       return bindingOf(row);
+    });
+  }
+
+  /** The owner switches sending on or off for the agent's chosen mailbox. Switching on is always allowed, but the agent
+   *  only sends once the account has also been connected with the send permission (`binding.sendAllowed`); until
+   *  then it keeps writing drafts only and the console says why. A new
+   *  revision makes every open mailbox of this agent look again before its next use. */
+  async setSend(memberId: string, agent: string, on: boolean): Promise<AgentMailboxBinding> {
+    return this.accounts.transaction(memberId, async db => {
+      await this.requireOwner(db, memberId, agent);
+      const row = (await db.query<JoinedRow>(JOINED + ' FOR UPDATE OF b', [agent])).rows[0];
+      if (!row) throw new AgentMailboxRefused('no-mailbox');
+      await db.query(`UPDATE agent_account_bindings SET send_allowed=$2, revision=$3 WHERE agent=$1 AND purpose='${PURPOSE}'`,
+        [agent, on, randomUUID()]);
+      const after = (await db.query<JoinedRow>(JOINED, [agent])).rows[0];
+      if (!after) throw new AgentMailboxRefused('no-mailbox');
+      return bindingOf(after);
     });
   }
 
@@ -169,4 +193,14 @@ export class PgAgentMailboxStore {
       'SELECT owner_member_id FROM agent_access WHERE agent_name=$1 FOR SHARE', [agent])).rows[0]?.owner_member_id;
     if (owner !== memberId) throw new AgentMailboxRefused('not-owner');
   }
+}
+
+/** What the chosen mailbox lets this agent do with mail, read fresh from the database. Fails closed: anything short of a
+ *  working choice with the switch on AND the send permission held is `drafts-only`. Used when a session starts. */
+export async function mailboxPolicyOn(db: { query(sql: string, values?: unknown[]): Promise<{ rows: any[] }> },
+  agent: string, definition: AgentDefinition): Promise<'drafts-only' | 'send-allowed'> {
+  try {
+    const check = await checkAgentMailboxOn(db, agent, definition);
+    return check.ok && check.binding.sendAllowed ? 'send-allowed' : 'drafts-only';
+  } catch { return 'drafts-only'; }
 }

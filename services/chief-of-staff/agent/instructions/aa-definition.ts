@@ -27,6 +27,7 @@ import { outsideToolsInEffect } from "@lares/agent-kit/outside-tools";
 import { assemblePersona, deployedToolsFor } from "@lares/agent-kit/persona";
 
 import { roleMdPath, thisAgent } from "../../lib/definition.js";
+import { currentMailboxPolicy } from "../../lib/mailbox-policy.js";
 
 export default defineDynamic(async (ctx) => {
   // Whether this is a private console conversation is decided once per turn; an unauthorized
@@ -49,6 +50,7 @@ export default defineDynamic(async (ctx) => {
       dutiesMd: loaded.dutiesMd,
       displayName: loaded.definition.display ?? loaded.definition.name,
       deployedTools: deployedToolsFor(serviceDir),
+      mailboxPolicy: await currentMailboxPolicy(loaded.definition),
       // The owner's words about each outside tool; eve shows the model only a bare name.
       // Part of the conversation's persona, so the prompt cache stays stable.
       outsideTools: outsideToolsInEffect(loaded.definition),

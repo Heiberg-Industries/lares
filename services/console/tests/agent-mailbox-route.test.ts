@@ -61,11 +61,35 @@ it('lets the agent owner choose their own account and returns the working view',
   await account('acct-a', 'member-a', COMPOSE, 'one@example.com');
   const response = await post(pick); expect(response.status).toBe(200); expect(response.headers.get('cache-control')).toBe('no-store');
   const json = await response.json();
-  expect(json.view).toMatchObject({ state: 'working', title: 'Mailbox', sentence: 'Sorts new mail and writes reply drafts in Gmail, can read your Drive files, and adds or changes calendar events only when you approve each one. It never sends.',
+  expect(json.view).toMatchObject({ state: 'working', title: 'Mailbox', sentence: 'Sorts new mail and writes reply drafts in Gmail, can read your Drive files, and adds or changes calendar events only when you approve each one.',
     chosen: { accountId: 'acct-a', address: 'one@example.com' } });
   expect(json.view.options).toEqual([{ accountId: 'acct-a', resourceBindingId: 'res-a', address: 'one@example.com', canDraft: true }]);
   expect(JSON.stringify(json)).not.toContain('fixture-encrypted');
   expect(await stored()).toHaveLength(1);
+});
+it('lets only the owner switch sending on, and says it waits for the send permission', async () => {
+  await account('acct-a', 'member-a', COMPOSE, 'one@example.com');
+  await post(pick);
+  seam.session.mockResolvedValue({ id: 'member-b' });
+  expect((await post({ operation: 'send', name: 'writer', on: true })).status).toBe(403);
+  seam.session.mockResolvedValue({ id: 'member-a' });
+  const on = await (await post({ operation: 'send', name: 'writer', on: true })).json();
+  expect(on.view.send).toMatchObject({ on: true, active: false, reconnect: { accountId: 'acct-a' } });
+  expect(on.view.send.sentence).toMatch(/Reconnect it so Google can ask. Until then the agent only writes drafts/);
+  const off = await (await post({ operation: 'send', name: 'writer', on: false })).json();
+  expect(off.view.send).toMatchObject({ on: false, active: false });
+  expect(off.view.send.sentence).toBe('Sending is off. The agent writes drafts and you send them from Gmail.');
+});
+it('says sending is on once the account was connected with the send permission', async () => {
+  await account('acct-a', 'member-a', [...COMPOSE, 'https://www.googleapis.com/auth/gmail.send'], 'one@example.com');
+  await post(pick);
+  const on = await (await post({ operation: 'send', name: 'writer', on: true })).json();
+  expect(on.view.send).toMatchObject({ on: true, active: true });
+  expect(on.view.send.sentence).toMatch(/own approval card/);
+});
+it('refuses to switch sending on before a mailbox is chosen', async () => {
+  const response = await post({ operation: 'send', name: 'writer', on: true });
+  expect(response.status).toBe(409); expect(await response.json()).toMatchObject({ ok: false, code: 'no-mailbox' });
 });
 it('refuses a member who does not own the agent, and changes nothing', async () => {
   await account('acct-b', 'member-b', COMPOSE);

@@ -184,7 +184,7 @@ import {
   type ClaimResult,
   type FollowupOutcome,
 } from "../../lib/meeting-followup-store.js";
-import { FOLLOWUP_CAPABILITY, isGroupAlias, type FollowupApprovalDeps } from "../../catalogue/meeting_followup_send.js";
+import { FOLLOWUP_CAPABILITY, followupSendApproval, type FollowupApprovalDeps } from "../../catalogue/meeting_followup_send.js";
 import { emitSignal } from "../../lib/signal-emit.js";
 import { errorDetail } from "../../lib/error-detail.js";
 import { doorId } from "../../lib/principals.js";
@@ -1202,26 +1202,20 @@ type ScheduleArgs = Parameters<NonNullable<Parameters<typeof defineSchedule>[0][
  * spurious retry, a false "gave up after 3 attempts" signal, and — if the owner taps 👍 on more
  * than one of the resulting duplicate approval cards — a genuine double-send to the externals.
  *
- * Exported and parameterised over `FollowupApprovalDeps` (the SAME injected-deps shape
- * `followupApproval` takes) for two reasons: `makeLiveSend` can wire it to the live ratchet/
- * fingerprint reads, and `tests/meeting-followup-live-send.test.ts` can call it directly with
- * fixed deps and compare its answer against `followupApproval`'s, so the two are proven to
- * agree rather than merely asserted to. `isGroupAlias` is imported from the tool file rather
- * than re-implemented here for the same reason: one predicate, two call sites, so they cannot
- * diverge on the alias rule. ANY future change to the policy's decision
- * (agent/tools/meeting_followup_send.ts's `followupApproval`) must be mirrored here, or this
- * comment's claim stops being true again.
+ * So this pre-check does not restate the policy: it calls `followupSendApproval`, the exact approval
+ * `meeting_followup_send` runs (catalogue/meeting_followup_send.ts), and reports autonomous only when that says
+ * `approved`. Parameterised over `FollowupApprovalDeps` so `makeLiveSend` can wire it to the live ratchet and
+ * fingerprint reads, and `tests/meeting-followup-live-send.test.ts` can drive it with fixed deps.
  */
 export async function computeAutonomousPreCheck(
   payload: { seriesKey: string; to: readonly string[]; forceApproval?: boolean },
   deps: FollowupApprovalDeps,
 ): Promise<boolean> {
-  if (payload.forceApproval || payload.seriesKey === "" || payload.to.some(isGroupAlias)) return false;
+  // Asks the tool's own approval, the very function the send-turn runs, so the two cannot disagree. While the owner
+  // has sending switched on, every send asks for a card, so a follow-up on any door is never autonomous here: the
+  // tick takes the gated branch (one card, recorded "queued") instead of reading back a send that has not happened.
   try {
-    const level = await deps.level(payload.seriesKey);
-    if (level !== "autonomous") return false;
-    const previous = await deps.lastFingerprint(payload.seriesKey);
-    return previous === null || previous === fingerprintRecipients(payload.to);
+    return (await followupSendApproval(deps)({ toolInput: { ...payload, to: [...payload.to] } })) === "approved";
   } catch (err) {
     console.error(`meeting-followup: autonomy pre-check failed for series ${payload.seriesKey}`, err);
     return false;
