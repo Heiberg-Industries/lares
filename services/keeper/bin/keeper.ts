@@ -1,5 +1,5 @@
 import {z} from 'zod';
-import {registerAction} from '../lib/actions.js';
+import {registerAction, runAction} from '../lib/actions.js';
 import {HostFinancialJournal} from '../lib/financial-journal.js';
 import {FinancialObservationUnavailable,openFinancialJournalForKeeper,scheduleNightlyLedgerCheck,startFinancialSettlement} from '../lib/financial-continuity.js';
 import {budgetAccountProvisionPlanSchema,provisionBudgetAccounts,startBudgetMonthOpening} from '../lib/budget-account-provisioning.js';
@@ -306,6 +306,10 @@ async function main(): Promise<void> {
                 }catch(error){await brokerStop();throw error;}
             }else stops.push(brokerStop);
         }
+        // The retired "run without asking" list becomes confirmed Private lookups, once, before any agent is started (ADR-0037).
+        // A failure leaves every definition as it was and never stops the keeper.
+        await runAction("definition.carry-over-trusted", {}, context, { host: true })
+            .catch(() => console.error("keeper: could not carry over the old \"run without asking\" choices; tools ask again until confirmed in the console"));
         // After a reboot the kernel holds no firewall. Not awaited: the sockets serve meanwhile,
         // and any seal an action starts waits for this one. It logs its own outcome and never throws.
         const reconciled = lifecycle ? lifecycle.resealAtStart().then(async () => {

@@ -387,8 +387,22 @@ export function registerDefinitionActions(o: DefinitionOptions): void {
         }
         return kept;
     }
+    /** The retired `trusted` list, carried over (ADR-0037). Read from the SAVED definition only, never from what a caller sends. An entry becomes a
+     *  Private lookup, with its original `by` and `at`, when its tool is still allowed and read-only, is not already a lookup or in the danger
+     *  zone, and its pin still matches the description stored for it. Never a Public lookup. Anything else is not carried over and asks again. */
+    async function carriedLevels(name: string, entry: NonNullable<AgentDefinition['outsideTools']>[number], before: NonNullable<AgentDefinition['outsideTools']>[number]['tools'] | undefined): Promise<LevelGrants> {
+        const carried: LevelGrants = [];
+        for (const old of before?.trusted ?? []) {
+            if (!entry.tools.allow.includes(old.tool) || !entry.tools.read.includes(old.tool)) continue;
+            if ((before?.levels ?? []).some(g => g.tool === old.tool) || (before?.danger ?? []).some(g => g.tool === old.tool) || carried.some(g => g.tool === old.tool)) continue;
+            const tool = await storedTool(name, entry.name, old.tool);
+            if (tool && toolPinHash(tool) === old.pin) carried.push({ tool: old.tool, level: 'private-lookup', by: old.by, at: old.at, pin: old.pin });
+        }
+        return carried;
+    }
     async function restampTrust(name: string, declared: AgentDefinition['outsideTools'], actor: string,
-        danger?: { connection: string; tool: string; on: boolean }, levelSet?: LevelChange): Promise<NonNullable<AgentDefinition['outsideTools']>> {
+        danger?: { connection: string; tool: string; on: boolean }, levelSet?: LevelChange,
+        onCarried?: (connection: string, tool: string) => void): Promise<NonNullable<AgentDefinition['outsideTools']>> {
         const entries = declared ?? [];
         // Both lists are edited against what is SAVED now, not against what is applied. The edits do not change the definition's identity
         // hash, so nothing else would notice that a switch-off is saved but not yet applied; building from the applied list would bring it back.
@@ -399,14 +413,21 @@ export function registerDefinitionActions(o: DefinitionOptions): void {
         const levelChange = levelSet ? { ...levelSet, by: actor, now } : undefined;
         const out: NonNullable<AgentDefinition['outsideTools']> = [];
         for (const entry of entries) {
-            // `trusted` is retired: it is dropped here, on every save. `levels` and `danger` are rebuilt from the saved lists.
+            // `trusted` is retired: it is dropped here, on every save, and only after the saved list has been carried over into `levels`.
+            // `levels` and `danger` are rebuilt from the saved lists.
             const { danger: _danger, trusted: _trusted, levels: _levels, ...tools } = entry.tools;
             const before = saved.find(p => p.name === entry.name)?.tools;
-            const levelList = await levelsAfter(name, entry, before?.levels ?? [], levelChange);
+            const carried = await carriedLevels(name, entry, before);
+            const levelList = await levelsAfter(name, entry, [...(before?.levels ?? []), ...carried], levelChange);
+            for (const g of carried) if (levelList.some(k => k.tool === g.tool && k.pin === g.pin)) onCarried?.(entry.name, g.tool);
             const dangerList = await dangerAfter(name, entry, before?.danger ?? [], change, levelList);
             out.push({ ...entry, tools: { ...tools, ...(levelList.length > 0 ? { levels: levelList } : {}), ...(dangerList.length > 0 ? { danger: dangerList } : {}) } });
         }
         return out;
+    }
+    async function auditCarried(ctx: ActionContext, name: string, carried: readonly string[]) {
+        if (carried.length === 0) return;
+        await ctx.audit({ action: 'definition.carry-over-trusted', actor: ctx.actor, input: { name }, outcome: 'ok', detail: JSON.stringify({ carriedOver: carried, level: 'private-lookup' }) });
     }
     async function restampDefinition(name: string, definition: unknown, ctx: ActionContext): Promise<unknown> {
         const raw = definition as { outsideTools?: unknown } | null;
@@ -414,7 +435,10 @@ export function registerDefinitionActions(o: DefinitionOptions): void {
         const parsed = z.array(outsideToolSchema).safeParse(raw.outsideTools);
         if (!parsed.success) return definition;
         // No signed-in member is behind these paths, so only the host or the installation administrator may add a switch here.
-        return { ...raw, outsideTools: await restampTrust(name, parsed.data, ctx.actor) };
+        const carried: string[] = [];
+        const outsideTools = await restampTrust(name, parsed.data, ctx.actor, undefined, undefined, (c, t) => carried.push(`${c}/${t}`));
+        await auditCarried(ctx, name, carried);
+        return { ...raw, outsideTools };
     }
     async function save(rawInput: z.infer<typeof writeInput>, ctx: ActionContext, create: boolean) {
         const input = { ...rawInput, definition: await restampDefinition(rawInput.name, rawInput.definition, ctx) };
@@ -490,7 +514,9 @@ export function registerDefinitionActions(o: DefinitionOptions): void {
                     ? (await client.query<{ status: string; org_role: string }>('SELECT status,org_role FROM users WHERE id=$1', [initial.member.id])).rows[0] : undefined;
                 if (!who || who.status !== 'active' || who.org_role !== 'owner') refused("Only the owner can widen an agent's outside access.");
             }
-            const stamped = await restampTrust(input.name, input.connections ?? initial.loaded.definition.outsideTools ?? [], ctx.actor, danger, levelSet);
+            const carriedNow: string[] = [];
+            const stamped = await restampTrust(input.name, input.connections ?? initial.loaded.definition.outsideTools ?? [], ctx.actor, danger, levelSet, (c, t) => carriedNow.push(`${c}/${t}`));
+            await auditCarried(ctx, input.name, carriedNow);
             if (new Set(stamped.map(connection => connection.name)).size !== stamped.length)
                 refused('Connection names must be unique.');
             const definition = { ...initial.loaded.definition } as AgentDefinition & { outsideTools?: AgentDefinition['outsideTools'] };
@@ -823,6 +849,25 @@ export function registerDefinitionActions(o: DefinitionOptions): void {
                 }
             }));
         } });
+    // Once at keeper start, before any agent is started: every active agent's saved `trusted` list becomes `levels` through the normal save
+    // path (so the stamps and the hash stay right). Safe to run twice: a saved definition without `trusted` is left alone. A definition that
+    // cannot be read or rewritten stays as it was, with a line in the keeper's log (it fails closed).
+    registerAction({ name:'definition.carry-over-trusted', hostOnly:true, input:z.strictObject({}), run:(_input, ctx)=>locked(async()=>{
+        const names=(await db().query("SELECT name FROM agent_definitions WHERE status<>'retired' ORDER BY name")).rows.map(r=>String(r.name));
+        const done: string[]=[], failed: string[]=[];
+        for(const name of names){
+            try{
+                const loaded=await loadDefinition({serviceDir:'unused',env:{LARES_DEFINITION_DIR:active(name)}});
+                if(!(loaded.definition.outsideTools??[]).some(e=>(e.tools.trusted??[]).length>0)) continue;
+                await save({name,definition:loaded.definition,duties:loaded.dutiesMd,voice:loaded.voiceMd}, ctx, false);
+                done.push(name);
+            }catch{
+                failed.push(name);
+                console.error(`keeper: could not carry over the old "run without asking" choices for agent ${name}; its definition is unchanged and its tools ask again until confirmed in the console`);
+            }
+        }
+        return { carriedOver: done, unchanged: failed };
+    }) });
     registerAction({ name:'definition.reconcile', input:nameInput.extend({hash:z.string().regex(/^[a-f0-9]{64}$/)}), run:({name,hash})=>locked(async()=>{
         if(!o.compose.reconcile) refused('Runtime reconciliation is not configured');
         const loaded=await loadDefinition({serviceDir:'unused',env:{LARES_DEFINITION_DIR:active(name)}});
