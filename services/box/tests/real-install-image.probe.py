@@ -127,7 +127,7 @@ BRIEF_STEP_TIMEOUT = 960
 TEST_BRIEF_MODULE = REPO / "packages/agent-kit/src/delivery.ts"
 MEMBER_LIMIT = "15"
 EDITED_DESCRIPTION = "PROOF_EDITED_DESCRIPTION written on the console page while the agent runs."
-SAVE_WARNING = "open web-chat conversations, and any approval waiting in them. Start a new conversation afterwards."
+SAVE_WARNING = "Open chats keep going; new chats use this change."
 INSTALL_TIMEOUT = 1500
 LIMITS = [
     "The model provider and the sign-in provider are stand-ins: a real provider's replies are copied, not called.",

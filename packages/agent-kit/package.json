@@ -103,6 +103,7 @@
     "./platform-secrets": "./src/platform-secrets.ts",
     "./integration-secret-lint": "./src/integration-secret-lint.ts",
     "./definition": "./src/definition.ts",
+    "./access-view": "./src/access-view.ts",
     "./outside-tools": "./src/outside-tools.ts",
     "./mcp-oauth": "./src/mcp-oauth.ts",
     "./language": "./src/language.ts",
