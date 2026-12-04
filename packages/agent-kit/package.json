@@ -93,6 +93,7 @@
     "./conversation-control": "./src/conversation-control.ts",
     "./conversation-record": "./src/conversation-record.ts",
     "./conversation-route": "./src/conversation-route.ts",
+    "./turn-activity": "./src/turn-activity.ts",
     "./skill-grants": "./src/skill-grants.ts",
     "./manifest": "./src/manifest.ts",
     "./integration-manifest": "./src/integration-manifest.ts",
