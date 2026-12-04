@@ -203,7 +203,7 @@ export class ConnectorSettings {
     // The worker loads its accepted key only when it starts, so while it still runs on the old key it must
     // refuse a genuine replacement. Reaching it and being refused is then all a Check can show; the keeper
     // restarts the consumers with the new key only after Save.
-    if (outcome === 'refused' && input.key !== undefined && this.readKeySafe(c) !== null && this.readKeySafe(c) !== input.key)
+    if (outcome === 'refused' && c.loadsKeyAtStart && input.key !== undefined && this.readKeySafe(c) !== null && this.readKeySafe(c) !== input.key)
       return { result: 'ok', ...(target.kind === 'private' ? { private: true } : {}), message: 'Reached the service. A new key is only confirmed once the service has restarted with it.' };
     return { result: outcome, ...(target.kind === 'private' ? { private: true } : {}), message: CHECK_TEXT[outcome] };
   }

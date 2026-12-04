@@ -122,6 +122,13 @@ describe('replacing a key', () => {
     writeFileSync(keyFile(), 'old\n');
     expect(await settings.check('readability', { address: 'https://r.example.com', key: 'bad' })).toMatchObject({ result: 'ok' });
   });
+  it('refuses a replacement key that a service which reads its key per call refuses', async () => {
+    const { settings } = make();
+    writeFileSync(join(secrets, 'karakeep-api-key'), 'old\n');
+    expect(await settings.check('karakeep', { address: 'https://k.example.com', key: 'bad' })).toMatchObject({ result: 'refused' });
+    await expect(settings.save('karakeep', { address: 'https://k.example.com', key: 'bad' }, 'Ada')).rejects.toThrow(/key was refused/);
+    expect(readFileSync(join(secrets, 'karakeep-api-key'), 'utf8')).toBe('old\n');
+  });
   it('still refuses a first key that the service refuses', async () => {
     const { settings } = make();
     expect(await settings.check('readability', { address: 'https://r.example.com', key: 'bad' })).toMatchObject({ result: 'refused' });

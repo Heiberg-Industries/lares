@@ -40,6 +40,9 @@ export interface ConnectorDeclaration {
   /** True when an agent's runtime binding mounts the key file, so removing the file would stop the agent from
    * starting. Disconnect then leaves the file empty, which reads as "no key". */
   keepKeyFile?: boolean;
+  /** True when the service loads its accepted key only at start, so a Check of a replacement key against the
+   * still-running service is refused even when the key is good. Services that read the key per call leave it unset. */
+  loadsKeyAtStart?: boolean;
   /** One harmless call with the candidate values. */
   check(input: CheckInput): Promise<CheckOutcome>;
 }
@@ -99,7 +102,7 @@ async function checkKarakeep(input: CheckInput): Promise<CheckOutcome> {
 }
 
 export const CONNECTORS: readonly ConnectorDeclaration[] = [
-  { id: 'readability', label: 'Readability', addressEnv: 'READABILITY_URL', keyFile: 'readability-token', consumers: { capability: 'read_url' }, disconnectable: false, check: checkReadability },
+  { id: 'readability', label: 'Readability', addressEnv: 'READABILITY_URL', keyFile: 'readability-token', consumers: { capability: 'read_url' }, disconnectable: false, loadsKeyAtStart: true, check: checkReadability },
   { id: 'karakeep', label: 'Karakeep', addressEnv: 'KARAKEEP_URL', keyFile: 'karakeep-api-key', consumers: { keyBinding: 'KARAKEEP_API_KEY_FILE' }, disconnectable: true, keepKeyFile: true, check: checkKarakeep },
 ];
 export function connectorById(id: string): ConnectorDeclaration | undefined { return CONNECTORS.find(c => c.id === id); }
