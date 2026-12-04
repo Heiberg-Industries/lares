@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { classifyAddress, AddressRefused, CONNECTORS, keyProblem } from '../lib/connectors.js';
 import { generateEgress } from '../lib/egress.js';
+import * as lifecycleModule from '../lib/lifecycle.js';
 
 const resolve = async (name: string) => (name === 'worker.lan' || name === 'worker' ? '192.168.1.20' : name === 'sneaky.lan' ? '8.8.8.8' : undefined);
 
@@ -82,4 +83,15 @@ describe('egress for connector addresses', () => {
   it('refuses a bad port', () => {
     expect(() => generateEgress([agent], { directEndpoints: [{ ip: '192.168.1.20', port: 0 }] })).toThrow();
   });
+});
+
+describe('key-bound egress before the first console save', () => {
+  const keyBound = (start: string | undefined, saved: unknown, endpoints: Record<string, string> = {}) => {
+    const lifecycle = Object.values(lifecycleModule).find(v => typeof v === 'function' && 'keyBoundEndpoints' in (v as { prototype: object }).prototype) as { prototype: Record<string, (a: unknown) => string[]> };
+    const self = { connectors: { saved: () => saved }, connectorEndpoints: () => ({ publicOnly: endpoints }), startingValue: () => start };
+    return lifecycle.prototype.keyBoundEndpoints!.call(self, { bindings: { secrets: { KARAKEEP_API_KEY_FILE: '/run/key' } } });
+  };
+  it('opens the starting host when nothing was saved', () => expect(keyBound('https://k.example.com', undefined)).toEqual(['https://k.example.com']));
+  it('leaves a private starting address off the proxy rule', () => expect(keyBound('https://bookmarks.lan', undefined)).toEqual([]));
+  it('lets a saved (even disconnected) entry replace the starting value', () => expect(keyBound('https://k.example.com', { address: null })).toEqual([]));
 });

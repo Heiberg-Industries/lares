@@ -5,6 +5,7 @@ import { isIP } from 'node:net';
 import { isDeepStrictEqual } from 'node:util';
 import type { Pool } from 'pg';
 import { doorsOf, definitionSchema, hashOf, readDefinitionFiles, type AgentDefinition, type DefinitionFileContents } from '@lares/agent-kit/definition';
+import { publicConnectorHost } from '@lares/agent-kit/connector-address';
 import { outsideHttpsHosts, outsideToolsInEffect } from '@lares/agent-kit/outside-tools';
 import { connectorRouteHosts } from './outside-connectors.js';
 import { CAPABILITY_DOCS } from '@lares/agent-kit/persona';
@@ -157,9 +158,16 @@ export class AgentLifecycle {
         return Boolean(bindingsFor(role, binding)?.secrets[key]);
     }
     /** Public endpoints of the connectors this agent consumes through a key binding (no capability opens their host). */
-    private keyBoundEndpoints(agent: AgentContainer): string[] {
+    keyBoundEndpoints(agent: AgentContainer): string[] {
         const publicOnly = this.connectorEndpoints().publicOnly;
-        return CONNECTORS.flatMap(c => 'keyBinding' in c.consumers && agent.bindings?.secrets[c.consumers.keyBinding] && publicOnly[c.addressEnv] ? [publicOnly[c.addressEnv]!] : []);
+        return CONNECTORS.flatMap(c => {
+            if (!('keyBinding' in c.consumers) || !agent.bindings?.secrets[c.consumers.keyBinding]) return [];
+            // Before the first console save the installation's own starting value is the address in use, so its host
+            // needs the same proxy rule; a saved entry (even a disconnected one) always replaces it.
+            const start = this.connectors?.saved(c.id) ? undefined : this.startingValue(c.addressEnv);
+            const address = publicOnly[c.addressEnv] ?? (start && publicConnectorHost(start) ? start : undefined);
+            return address ? [address] : [];
+        });
     }
     /** The value an installation's own files give a connector's address before the first console save. */
     startingValue(env: ConnectorDeclaration['addressEnv']): string | undefined {
