@@ -1,7 +1,7 @@
 # ADR 0034 — The owner chooses the model per job from the console, across Anthropic, OpenAI and Mistral
 
 **Date:** 2026-12-01
-**Status:** Accepted (design agreed with the owner, 1 December 2026); revised 3 December 2026 after the owner's ruling on review (a model change follows ADR-0040; "Not counted" taken out until it has its own design)
+**Status:** Accepted (design agreed with the owner, 1 December 2026); revised 3 December 2026 after the owner's ruling on review (a model change follows ADR-0040; "Not counted" taken out until it has its own design); revised 4 December 2026 (recovery after a crash during a model change)
 **Supersedes:** —
 **Amends / reconciles:** ADR-0040 §4 (a confirmed price change may replace the keys, decision 6). ADR-0033 (an extra vendor key can be removed, decision 8). ADR-0013 (agents name purposes; the gateway maps them to models). ADR-0013 stays in force: a job still names a purpose, and the gateway still does the mapping. This record follows ADR-0040 for the spending keys. It says who may change the mapping, from where, and which vendors it may point at. It builds on ADR-0033 (one console form for connector keys and addresses, and the host-side helper that applies a key change) and on ADR-0019 (integrations).
 
@@ -51,6 +51,8 @@ Three things pushed this to a decision:
    - **After the first old key is switched off,** nothing is put back. A replaced key cannot be restored. The change is finished forward, and running the command again carries on where it stopped (ADR-0040 §8).
 
    A correction to an entered price without changing the model goes the same way, once the owner confirms it. This amends ADR-0040 §4. The spending limits stay as they are.
+
+   - **After a crash.** Before the first write, the change records a durable marker and keeps the previous settings, configuration, profile and policy, as ADR-0033 item 17 does. The marker is cleared only when the change is finished or put back. At startup, before the gateway is started, a marker left behind is reconciled from what the ledger and the key store record: if no old key has been switched off, the previous files are put back; if any has, the new files stay and the change is finished forward as above. A key counts as switched off as soon as the ledger records it, even if the key store does not yet. Such a half-finished switch-off (ADR-0040 §5) is first completed with `sudo lares budget recover`, and only then does the replacement carry on.
 
    Only one change runs at a time. An agent in the middle of a reply finishes first.
 7. **An agent holds one own key per vendor.** An agent may hold its own provider key for each vendor (Anthropic, OpenAI, Mistral). The per-agent key record is keyed by agent and vendor, and admission picks the agent's key for the vendor of the alias being called. If a job would move to a vendor, and the agent has its own keys but none for that vendor, the change is refused before anything is written. The message names the agent and the key to add. There is no fallback to the installation's key. The console's per-agent key field becomes one field per vendor that has an installation key. A vendor's field also stays, with Remove, while any agent still has its own key for that vendor, also after the installation's key is gone. No agent's key is deleted unless the owner removes it. The test that covers this is required when the change lands.
