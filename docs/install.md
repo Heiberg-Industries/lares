@@ -755,8 +755,9 @@ converting its existing writers is a separate step. No agent receives a mount of
 Some services are optional. You connect them from the console, under **Settings → Connections**,
 on the service's own card. Each one has an address and a key. Press **Check** first: it tests the
 address and key with one harmless call. **Save** becomes available once the check passes with the
-values in the form. A saved key is never shown again; you can replace it or disconnect the service.
-Only the owner can change these settings.
+values in the form. A saved key is never shown again; you can replace it. The Readability worker
+cannot be disconnected, because it cannot run without its key. Only the owner can change these
+settings.
 
 Available now:
 
