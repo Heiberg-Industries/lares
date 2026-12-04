@@ -3,7 +3,7 @@
 // source is a Notion meetings database. You paste its link; the chief of staff looks it up in Notion
 // (the console cannot reach Notion) and says what it found; you choose it, and Lares saves the same
 // installation setting as before (settings.notion_meetings_set), so nothing that works now breaks.
-// Connections are made in Integrations only: this page links there, it never asks for a key.
+// Connections are made in Connections only: this page links there, it never asks for a key.
 import Link from "next/link";
 import { Field, Notice } from "@lares/ui/patterns";
 import { Button } from "@lares/ui/primitives/button";
@@ -134,7 +134,7 @@ export function MeetingsSourceControl({ view, initialLookup, notion, names = {},
         <div className="lares-stack" role="group" aria-label="Source">
           <p><strong>Notion meetings database</strong>{" "}
             {notion === "connected" ? "· Notion is connected." : notion === "not-connected" ? "· Notion is not connected yet." : ""}</p>
-          {notion === "not-connected" && <p><Link href="/settings/connections/notion">Connect Notion in Integrations</Link></p>}
+          {notion === "not-connected" && <p><Link href="/settings/connections/notion">Connect Notion in Connections</Link></p>}
         </div>
         {view && <p data-testid="meetings-source">
           {current === null
@@ -187,7 +187,7 @@ export function MeetingsSourceControl({ view, initialLookup, notion, names = {},
             {result.stopped.length > 0 && ` ${list(result.stopped)} is stopped and picks this up when it next starts.`}
           </Notice>
         )}
-        <p><Link href="/settings/connections">Connect another in Integrations</Link></p>
+        <p><Link href="/settings/connections">Connect another in Connections</Link></p>
       </CardContent>
     </Card>
   );

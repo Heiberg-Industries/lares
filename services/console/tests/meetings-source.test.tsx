@@ -24,21 +24,21 @@ const lookup = (r: ClippingRequestView | null = null): MeetingsLookupView =>
 const show = (over: Partial<React.ComponentProps<typeof MeetingsSourceControl>> = {}) =>
   render(<MeetingsSourceControl view={view()} initialLookup={lookup()} notion="connected" names={{ assistant: "Ada" }} {...over} />);
 
-it("offers the one source there is, says nothing is chosen yet, and links to Integrations for another connection", () => {
+it("offers the one source there is, says nothing is chosen yet, and links to Connections for another connection", () => {
   show();
   const text = document.body.textContent ?? "";
   expect(text).toContain("Where your meeting notes come from");
   expect(text).toContain("Notion meetings database");
   expect(text).toContain("Notion is connected.");
   expect(text).toContain("No meetings database is chosen yet");
-  expect(screen.getByText("Connect another in Integrations").getAttribute("href")).toBe("/settings/connections");
+  expect(screen.getByText("Connect another in Connections").getAttribute("href")).toBe("/settings/connections");
   expect(screen.getByLabelText(/Link to your meetings database/)).toBeTruthy();
 });
 
 it("when Notion is not connected, points to the Notion page and asks for no key", () => {
   show({ notion: "not-connected" });
   expect(document.body.textContent).toContain("Notion is not connected yet.");
-  expect(screen.getByText("Connect Notion in Integrations").getAttribute("href")).toBe("/settings/connections/notion");
+  expect(screen.getByText("Connect Notion in Connections").getAttribute("href")).toBe("/settings/connections/notion");
   expect(document.querySelector('input[type="password"]')).toBeNull();
 });
 

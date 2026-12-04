@@ -16,7 +16,7 @@ const builtInName = (id: string) => BUILT_IN_NAMES[id] ?? id;
 export function IntegrationHeader({ card, actions }: { card: IntegrationCard; actions?: ReactNode }) {
   return (
     <>
-      <Link href="/settings/connections">← Integrations</Link>
+      <Link href="/settings/connections">← Connections</Link>
       <PageHeader title={card.name} description={card.line} actions={<>
         <Badge variant={STATUS_BADGE[card.status]}>{STATUS_TEXT[card.status]}</Badge>
         {actions}
