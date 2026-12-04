@@ -30,7 +30,8 @@ const steps = {
     if (!(await context.cookies()).some((cookie) => cookie.name === "lares_session")) throw new Error("Signed in, but no session cookie was issued");
   },
   // The outside tools pages with a token server, pressed as a person would, to the end: Add, the connector page, one
-  // token typed once and sent to the chosen agent, and the lookup that runs without asking.
+  // token typed once and sent to the chosen agent. The server marks its tool read-only; that is only a claim, so the page
+  // must say the tool asks first.
   async "connect-outside"(page) {
     const NAME = "Vendor lookups";
     const shot = (name, width = 1280) => page.setViewportSize({ width, height: 900 })
@@ -61,11 +62,12 @@ const steps = {
     await give.getByRole("button", { name: "Give access" }).click();
     await page.getByText(/^Done\./).waitFor({ timeout: 480_000 });
     console.log(`the page says: ${(await page.getByText(/^Done\./).first().innerText()).slice(0, 200)}`);
-    // The lookup the server marks read-only was switched on to run without asking by this same action.
-    const free = page.getByLabel(/Run lookup-company without asking/).first();
-    await free.waitFor({ timeout: 120_000 });
-    if ((await free.getAttribute("aria-checked")) !== "true") throw new Error("lookup-company does not run without asking on the connector page");
-    console.log("the page shows the lookup runs without asking");
+    // Nobody has confirmed the tool as a lookup, so it is switched on for the agent and asks first.
+    const used = page.getByRole("switch", { name: /may use lookup-company/ }).first();
+    await used.waitFor({ timeout: 120_000 });
+    if ((await used.getAttribute("aria-checked")) !== "true") throw new Error("lookup-company is not switched on for the agent on the connector page");
+    await page.locator(".lares-tool-row", { hasText: "lookup-company" }).getByText("Asks you first.", { exact: true }).first().waitFor({ timeout: 30_000 });
+    console.log("the page shows the connected tool asks first");
     await shot("connector"); await shot("connector", 390);
     await page.goto(`${origin}/settings/connections/outside-tools`);
     await page.getByRole("link", { name: NAME }).first().waitFor({ timeout: 30_000 });
@@ -79,11 +81,11 @@ const steps = {
     await page.getByText("The agent is still answering").waitFor({ state: "hidden", timeout: STEP_MS });
     await page.getByPlaceholder(/^Message /).fill(settings.outsidePrompt, { timeout: 60_000 });
     await page.getByRole("button", { name: "Send message" }).click();
-    // The connected lookup already runs without asking (the Connect screen switched it on), so the answer may come with no card at all.
+    // The connected tool is not a confirmed lookup, so the call must raise a card; no answer arrives before it is approved.
     const approve = page.locator(".lares-actions button", { hasText: /approve/i }).first();
-    const reply = page.locator(".lares-message-agent", { hasText: settings.outsideReply }).first();
-    await Promise.race([reply.waitFor({ timeout: 240_000 }), approve.waitFor({ timeout: 240_000 }).then(() => approve.click())]);
-    await reply.waitFor({ timeout: 240_000 });
+    await approve.waitFor({ timeout: 240_000 });
+    await approve.click();
+    await page.locator(".lares-message-agent", { hasText: settings.outsideReply }).first().waitFor({ timeout: 240_000 });
   },
   async "create-agent"(page) {
     await page.goto(`${origin}/settings/personality/new`);
