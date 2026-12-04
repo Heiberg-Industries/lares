@@ -72,8 +72,8 @@ it('says plainly when a started agent is not answering yet, and when it runs',()
  expect(document.body.innerHTML).toContain('Started, not answering yet.');unmount();
  render(<DefinitionForm {...base} initial={startInitial({runtime:{pending:false,reason:null,running:true,healthy:true}})}/>);
  expect(document.body.innerHTML).toContain('Running. Saved connections are applied.');
- // A running agent's edit page says before Save that saving ends its open web-chat conversations.
- expect(document.body.innerHTML).toContain('open web-chat conversations, and any approval waiting in them. Start a new conversation afterwards.');
+ // A running agent's edit page, with nothing changed yet, says before Save that open chats keep going.
+ expect(document.body.innerHTML).toContain('Open chats keep going; new chats use this change.');
 });
 it('shows a non-pending native activation hold and offers no restart action',()=>{
  render(<DefinitionForm {...base} initial={startInitial({runtime:{pending:false,reason:'Native budget activation required',running:false,healthy:null}})}/>);
