@@ -271,6 +271,8 @@ export function renderKeeperConfig(
     } : {}),
     ...(opts.previousBudgetNative ? { budgetNative: opts.previousBudgetNative } : {}),
     ...(outsideCustody ? { outsideCustody } : {}),
+    // The keeper's own pinned address, so its checks do not depend on outside custody being set up.
+    keeperAddress,
     ...(opts.previousGatewayBudget ? { gatewayBudget: opts.previousGatewayBudget } : {}),
     // The installer owns this signer in its protected secrets directory. Keeper reads the
     // exact file through the existing read-only installer-secrets mount; it is never copied.
