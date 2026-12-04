@@ -757,10 +757,9 @@ on the service's own card. Each one has an address and a key. Press **Check** fi
 connection it tests the address and key with one harmless call. **Save** becomes available once the
 check passes with the values in the form. A saved key is never shown again; you can replace it. When
 you replace a saved key, Check only shows that the service can be reached. It cannot confirm the new
-key. Save tests the new key for real, restarts the service with it, and puts the previous key back if
-that fails. The Readability worker
-cannot be disconnected, because it cannot run without its key. Only the owner can change these
-settings.
+key, and Save does not test it either. If you save a wrong key, the service refuses requests until you
+save the correct one. The Readability worker cannot be disconnected, because it cannot run without its
+key. Only the owner can change these settings.
 
 Connectors on the console form so far:
 
