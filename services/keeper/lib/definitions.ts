@@ -429,21 +429,23 @@ export function registerDefinitionActions(o: DefinitionOptions): void {
         if (carried.length === 0) return;
         await ctx.audit({ action: 'definition.carry-over-trusted', actor: ctx.actor, input: { name }, outcome: 'ok', detail: JSON.stringify({ carriedOver: carried, level: 'private-lookup' }) });
     }
-    async function restampDefinition(name: string, definition: unknown, ctx: ActionContext): Promise<unknown> {
+    async function restampDefinition(name: string, definition: unknown, ctx: ActionContext): Promise<{ definition: unknown; audit: () => Promise<void> }> {
         const raw = definition as { outsideTools?: unknown } | null;
-        if (!raw || typeof raw !== 'object' || !Array.isArray(raw.outsideTools)) return definition;
+        if (!raw || typeof raw !== 'object' || !Array.isArray(raw.outsideTools)) return { definition, audit: async () => {} };
         const parsed = z.array(outsideToolSchema).safeParse(raw.outsideTools);
-        if (!parsed.success) return definition;
+        if (!parsed.success) return { definition, audit: async () => {} };
         // No signed-in member is behind these paths, so only the host or the installation administrator may add a switch here.
         const carried: string[] = [];
         const outsideTools = await restampTrust(name, parsed.data, ctx.actor, undefined, undefined, (c, t) => carried.push(`${c}/${t}`));
-        await auditCarried(ctx, name, carried);
-        return { ...raw, outsideTools };
+        return { definition: { ...raw, outsideTools }, audit: () => auditCarried(ctx, name, carried) };
     }
     async function save(rawInput: z.infer<typeof writeInput>, ctx: ActionContext, create: boolean) {
-        const input = { ...rawInput, definition: await restampDefinition(rawInput.name, rawInput.definition, ctx) };
+        const stamped = await restampDefinition(rawInput.name, rawInput.definition, ctx);
+        const input = { ...rawInput, definition: stamped.definition };
         const prepared = await prepareSave(input, create);
         const loaded = await publishSave(input, create, prepared);
+        // The carry-over is recorded only once the definition is published.
+        await stamped.audit();
         return finishSave(input, ctx, create, prepared.d, loaded);
     }
     async function connectionSnapshot(client: PoolClient, input: z.infer<typeof outsideConnectionsReadInput> & Partial<z.infer<typeof outsideConnectionsWriteInput>>, write: boolean) {
@@ -516,7 +518,6 @@ export function registerDefinitionActions(o: DefinitionOptions): void {
             }
             const carriedNow: string[] = [];
             const stamped = await restampTrust(input.name, input.connections ?? initial.loaded.definition.outsideTools ?? [], ctx.actor, danger, levelSet, (c, t) => carriedNow.push(`${c}/${t}`));
-            await auditCarried(ctx, input.name, carriedNow);
             if (new Set(stamped.map(connection => connection.name)).size !== stamped.length)
                 refused('Connection names must be unique.');
             const definition = { ...initial.loaded.definition } as AgentDefinition & { outsideTools?: AgentDefinition['outsideTools'] };
@@ -550,6 +551,7 @@ export function registerDefinitionActions(o: DefinitionOptions): void {
                 if (!Number.isSafeInteger(nextRevision) || nextRevision <= 0) refused('Connection save could not be confirmed.');
                 await client.query('COMMIT');
             } catch (error) { await client.query('ROLLBACK').catch(() => {}); throw error; }
+            await auditCarried(ctx, input.name, carriedNow);
             const result = await finishSave(saveInput, ctx, false, prepared.d, loaded);
             const application = await connectionApplication(o.pool, input.name, connections);
             return { name: result.name, definitionHash: result.hash, accessRevision: nextRevision, connections, ...application, ...(conflicts.length ? { conflicts } : {}), dangerPriorPin, priorLevel };
@@ -854,7 +856,7 @@ export function registerDefinitionActions(o: DefinitionOptions): void {
     // cannot be read or rewritten stays as it was, with a line in the keeper's log (it fails closed).
     registerAction({ name:'definition.carry-over-trusted', hostOnly:true, input:z.strictObject({}), run:(_input, ctx)=>locked(async()=>{
         const names=(await db().query("SELECT name FROM agent_definitions WHERE status<>'retired' ORDER BY name")).rows.map(r=>String(r.name));
-        const done: string[]=[], failed: string[]=[];
+        const done: string[]=[], failed: string[]=[], afterPublish: string[]=[];
         for(const name of names){
             try{
                 const loaded=await loadDefinition({serviceDir:'unused',env:{LARES_DEFINITION_DIR:active(name)}});
@@ -862,11 +864,18 @@ export function registerDefinitionActions(o: DefinitionOptions): void {
                 await save({name,definition:loaded.definition,duties:loaded.dutiesMd,voice:loaded.voiceMd}, ctx, false);
                 done.push(name);
             }catch{
+                // A failure after the definition was published (applying it, for instance) is not "unchanged": the carry-over is in the saved files.
+                const published=await loadDefinition({serviceDir:'unused',env:{LARES_DEFINITION_DIR:active(name)}}).then(l=>!(l.definition.outsideTools??[]).some(e=>(e.tools.trusted??[]).length>0),()=>false);
+                if(published){
+                    afterPublish.push(name);
+                    console.error(`keeper: the old "run without asking" choices for agent ${name} were carried over and saved, but finishing the save failed; check the agent's status in the console`);
+                    continue;
+                }
                 failed.push(name);
                 console.error(`keeper: could not carry over the old "run without asking" choices for agent ${name}; its definition is unchanged and its tools ask again until confirmed in the console`);
             }
         }
-        return { carriedOver: done, unchanged: failed };
+        return { carriedOver: done, unchanged: failed, carriedOverButNotFinished: afterPublish };
     }) });
     registerAction({ name:'definition.reconcile', input:nameInput.extend({hash:z.string().regex(/^[a-f0-9]{64}$/)}), run:({name,hash})=>locked(async()=>{
         if(!o.compose.reconcile) refused('Runtime reconciliation is not configured');
