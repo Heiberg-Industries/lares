@@ -28,8 +28,9 @@ export interface ConnectorStatus {
   note?: string;
 }
 export type CheckAnswer = { result: CheckOutcome | 'invalid'; private?: boolean; message: string };
-/** How a change that was accepted ended: it held, it was put back, or it could not be put back. */
-export type ConnectorOutcome = 'ok' | 'put-back' | 'not-working';
+/** How a change that was accepted ended: it held, it was put back, it could not be put back, or it was a repair of a
+ * "Not working" connector that did not work (the connector stays not working). */
+export type ConnectorOutcome = 'ok' | 'put-back' | 'not-working' | 'repair-failed';
 const journalSchema = z.strictObject({ id: z.string(), previousKey: z.string().nullable(), before: stateSchema, phase: z.enum(['applying', 'committed']).default('applying') });
 
 const CHECK_TEXT: Record<CheckOutcome, string> = {
@@ -54,6 +55,9 @@ export interface ConnectorDeps {
   reseal(): Promise<void>;
   /** Restarts the consumers; names that could not be brought back. */
   restartConsumers(connector: ConnectorDeclaration): Promise<{ failed: string[] }>;
+  /** Stops the consumers; names that could not be stopped. A repair that did not work leaves them off, as startup
+   * left them: the values put back are not known to be good. */
+  stopConsumers?(connector: ConnectorDeclaration): Promise<{ failed: string[] }>;
   /** Stops Docker from starting the consumers by itself after a reboot (true) or lets it again (false), so none
    * starts on a half-applied setting while a change is unfinished. Rejects when any consumer could not be changed:
    * a change is refused before anything is written if the hold fails; letting them start again is best effort. */
@@ -286,7 +290,8 @@ export class ConnectorSettings {
       await this.deps.reseal();
       const { failed } = await this.deps.restartConsumers(c);
       if (failed.length) throw new Error('restart failed after put-back');
-      unlinkSync(path); await this.releaseConsumers(c);
+      // A connector also marked "Not working" stays held: what was put back is not known to be good.
+      unlinkSync(path); if (!existsSync(this.notWorkingPath(c.id))) await this.releaseConsumers(c);
       this.log(`keeper: connector ${c.id}: a change an earlier run could not put back was put back at start`);
     } catch (error) {
       await this.markNotWorkingAtStart(c, 'This service is not working and its previous setting could not be put back. Restart the keeper to try again. Other services are not affected.');
@@ -389,6 +394,8 @@ export class ConnectorSettings {
 
   private async apply(c: ConnectorDeclaration, next: { address: ClassifiedAddress | null; key: string | null; disconnect?: boolean }, actor: string, word: string): Promise<ConnectorOutcome> {
     this.rows.set(c.id, { state: 'restarting' });
+    // A save of a connector startup left "Not working" is a repair: its previous values are not known to be good.
+    const repairing = this.heldAtStart.has(c.id) || existsSync(this.notWorkingPath(c.id));
     const before = this.readState();
     let previousKey: string | null = null;
     const fields = [next.disconnect ? 'disconnect' : 'address', ...(next.key !== null ? ['key'] : [])].join('+');
@@ -419,6 +426,17 @@ export class ConnectorSettings {
         if (next.key !== null || next.disconnect) this.writeKey(c, previousKey);
         this.writeState(before);
         await this.deps.reseal();
+        if (repairing) {
+          // A repair that did not work: the values put back are the ones startup could not trust, so the connector
+          // stays "Not working", its mark and its hold stay, and its consumers are stopped again, not restarted.
+          const stopped = await this.deps.stopConsumers?.(c) ?? { failed: [] };
+          if (stopped.failed.length) throw new Error('stop failed after a failed repair');
+          this.clearJournal();
+          this.heldAtStart.add(c.id);
+          this.rows.set(c.id, { state: 'not-working', note: 'The repair did not work, so this service is still not working and the agents that use it are stopped. Save it again to repair it. Other services are not affected.' });
+          this.log(`keeper: connector ${c.id} repair (${fields}) by ${actor}: did not work, still not working, its consumers are stopped (${(cause as Error).name})`);
+          return 'repair-failed';
+        }
         const again = await this.deps.restartConsumers(c);
         if (again.failed.length) throw new Error('restart failed after put-back');
         this.clearJournal(); await this.releaseConsumers(c);

@@ -151,6 +151,14 @@ export class AgentLifecycle {
         }
         return { failed };
     }
+    /** Stops the connector's consumers, each one tried. Returns the agents that could not be stopped. */
+    async stopConnectorConsumers(connector: ConnectorDeclaration): Promise<{ failed: string[] }> {
+        const failed: string[] = [];
+        for (const name of await this.agentsHolding(connector.capability)) {
+            try { await this.docker.stop(name); } catch { failed.push(name); }
+        }
+        return { failed };
+    }
     /** Docker's own restart policy would start the consumers at boot, before startup recovery has run. While a
      * connector change is unfinished the policy is off; it is restored when the change settles. Rejects when any
      * consumer could not be changed (the others are still tried), so a change can be refused before it writes. */

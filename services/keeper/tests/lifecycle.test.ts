@@ -1328,6 +1328,14 @@ it('keeps each connector consumer from starting by itself again right after its 
  expect(await l.restartConnectorConsumers(CONNECTORS[0]!)).toEqual({failed:['beta']});
  expect(order).toEqual(['restart alpha','policy alpha:false','restart beta','policy beta:false','restart gamma','policy gamma:false']);
 });
+it('stops every connector consumer it can and names those it could not',async()=>{
+ const tried:string[]=[];
+ const l=new AgentLifecycle(pool,adminPool,config,{mode:'overlay',agentsDir:join(root,'agents'),secretsDir:join(root,'secrets')},
+  {...docker,stop:async(name:string)=>{tried.push(name);if(name==='alpha')throw new Error('docker down');}},()=>{},()=>{},undefined,testWorkflowConnections,testWorkflowPrivileges);
+ vi.spyOn(l,'agentsHolding').mockResolvedValue(['alpha','beta']);
+ expect(await l.stopConnectorConsumers(CONNECTORS[0]!)).toEqual({failed:['alpha']});
+ expect(tried).toEqual(['alpha','beta']);
+});
 it('fails a consumer hold when Docker cannot change any one consumer, after still trying the others',async()=>{
  const tried:string[]=[];
  const l=new AgentLifecycle(pool,adminPool,config,{mode:'overlay',agentsDir:join(root,'agents'),secretsDir:join(root,'secrets')},

@@ -269,6 +269,7 @@ async function main(): Promise<void> {
                 resolve: async name => (await lookup(name, { family: 4 })).address, proxyUrl: config.lifecycle?.runtime.proxyUrl,
                 withCheckRoute: (target, run) => lifecycle.withCheckRoute(target, run), reseal: () => lifecycle.resealNow(),
                 restartConsumers: connector => lifecycle.restartConnectorConsumers(connector),
+                stopConsumers: connector => lifecycle.stopConnectorConsumers(connector),
                 holdConsumers: (connector, hold) => lifecycle.holdConnectorConsumers(connector, hold) });
             lifecycle.attachConnectors(settings);
             registerConnectorActions({ pool, settings, designatedOwnerId: config.designatedOwnerId });

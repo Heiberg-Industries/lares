@@ -280,6 +280,44 @@ describe('startup recovery', () => {
       expect(again.notWorkingAtStart()).toEqual([]);
     });
   }
+  it('keeps a connector not working, its hold on and its consumers stopped, when a repair of it does not work', async () => {
+    writeFileSync(keyFile(), 'new\n');
+    writeFileSync(join(stateDir, 'connector-journal.json'), JSON.stringify({ id: 'readability', previousKey: 'old', before: { version: 1, connectors: {} }, phase: 'half-done' }));
+    const holds: boolean[] = [], stops: string[] = [];
+    const { settings } = make({ restart: async () => ({ failed: ['chief'] }), holdConsumers: async (_c, hold) => { holds.push(hold); },
+      stopConsumers: async c => { stops.push(c.id); return { failed: [] }; } });
+    expect(await settings.recover()).toBe(true);
+    expect(settings.notWorkingAtStart().map(c => c.id)).toEqual(['readability']);
+    holds.length = 0;
+    // The repair: a save whose restart fails.
+    await settings.save('readability', { address: 'https://r.example.com', key: 'good' }, 'Ada');
+    expect(await settings.settled('readability')).toBe('repair-failed');
+    // The values from before the repair are written back, but not trusted: no "put back", no release, consumers stopped.
+    expect(readFileSync(keyFile(), 'utf8')).toBe('new\n');
+    expect(settings.status().find(s => s.id === 'readability')).toMatchObject({ state: 'not-working', note: expect.stringContaining('The repair did not work') });
+    expect(holds).not.toContain(false);
+    expect(stops).toEqual(['readability']);
+    expect(settings.notWorkingAtStart().map(c => c.id)).toEqual(['readability']);
+    expect(existsSync(join(stateDir, 'connector-readability.not-working'))).toBe(true);
+    expect(existsSync(join(stateDir, 'connector-journal.json'))).toBe(false);
+    expect(logs.join('\n')).toContain('repair (address+key) by Ada: did not work, still not working');
+    // A keeper that starts again still holds it, and a repair that works clears it.
+    const { settings: restarted } = make();
+    expect(await restarted.recover()).toBe(true);
+    expect(restarted.notWorkingAtStart().map(c => c.id)).toEqual(['readability']);
+    await restarted.save('readability', { address: 'https://r.example.com', key: 'good' }, 'Ada');
+    expect(await restarted.settled('readability')).toBe('ok');
+    expect(restarted.notWorkingAtStart()).toEqual([]);
+  });
+  it('keeps the journal of a failed repair whose consumers cannot be stopped, and refuses that connector', async () => {
+    writeFileSync(join(stateDir, 'connector-journal.json'), JSON.stringify({ id: 'readability', previousKey: 'old', before: { version: 1, connectors: {} }, phase: 'half-done' }));
+    const { settings } = make({ restart: async () => ({ failed: ['chief'] }), stopConsumers: async () => ({ failed: ['chief'] }) });
+    expect(await settings.recover()).toBe(true);
+    await settings.save('readability', { address: 'https://r.example.com', key: 'good' }, 'Ada');
+    expect(await settings.settled('readability')).toBe('not-working');
+    expect(existsSync(join(stateDir, 'connector-readability.kept-journal.json'))).toBe(true);
+    await expect(settings.save('readability', { address: 'https://r.example.com', key: 'good' }, 'Ada')).rejects.toThrow(/could not be put back/);
+  });
   it('lets every connector start when the journal names a connector this keeper does not know', async () => {
     writeFileSync(join(stateDir, 'connector-journal.json'), JSON.stringify({ id: 'no-such-connector', previousKey: null, before: { version: 1, connectors: {} } }));
     const { settings, calls } = make();

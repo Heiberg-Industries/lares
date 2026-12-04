@@ -9,6 +9,7 @@ const RESULT: Record<ConnectorOutcome, string> = {
   ok: 'connector change held',
   'put-back': 'connector change did not work; the previous setting was put back',
   'not-working': 'connector change did not work and the previous setting could not be put back; the connector is not working',
+  'repair-failed': 'repair of a not-working connector did not work; it stays not working and the agents that use it are stopped',
 };
 
 const sessionToken = z.string().regex(/^[A-Za-z0-9_-]{43}$/);
