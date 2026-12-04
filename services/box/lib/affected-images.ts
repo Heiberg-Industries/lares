@@ -119,7 +119,7 @@ export const DOCKERFILES_NO_WORKFLOW_BUILDS: readonly { readonly dockerfile: str
 
 /** Workflows that build no image. A workflow file that is neither here nor an image's workflow is an unknown path. */
 export const WORKFLOWS_THAT_BUILD_NO_IMAGE: readonly { readonly workflow: string; readonly why: string }[] = [
-  { workflow: ".github/workflows/tests.yml", why: "it runs the tests and the typecheck on pull requests; it has no image build step" },
+  { workflow: ".github/workflows/tests.yml", why: "it runs the tests and the typecheck on pull requests and calls the image workflow when a change touches a risky path; it has no image build step of its own. It decides what a pull request checks, so a change to it rebuilds every image (see SELECTOR_FILES)" },
   { workflow: ".github/workflows/publish-test-release.yml", why: "it builds no image itself: it plans, calls the image workflows and writes the release record. It decides what a release builds, so a change to it rebuilds every image (see SELECTOR_FILES)" },
 ];
 
@@ -198,6 +198,8 @@ export const SELECTOR_FILES: readonly string[] = [
   "services/box/bin/affected-images.ts",
   // The workflow that acts on the selector's answer for a release: it carries the same authority.
   ".github/workflows/publish-test-release.yml",
+  // It decides, from the changed paths, whether a pull request runs the image workflow at all.
+  ".github/workflows/tests.yml",
 ];
 
 /** What `pnpm install` reads from the build context besides the package.json files themselves. */

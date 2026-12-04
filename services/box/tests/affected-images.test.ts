@@ -202,12 +202,6 @@ describe("real changes against this repository", () => {
       changed: [".github/workflows/keeper-runtime-images.yml"],
       rebuild: ["chief-of-staff-runtime", "console", "creative-runtime", "egress-proxy", "firewall-helper", "keeper"],
     },
-    {
-      name: "the tests workflow builds no image: only the whole-context copy is left",
-      changed: [".github/workflows/tests.yml"],
-      rebuild: ["console"],
-      because: { console: /copies whole/ },
-    },
     { name: "repository prose is in no image: only the whole-context copy is left", changed: ["README.md", "AGENTS.md", "CHANGELOG.md"], rebuild: ["console"] },
     { name: "integration manifests are in no image", changed: ["integrations/notion/integration.json"], rebuild: ["console"] },
     {
@@ -350,7 +344,7 @@ describe("real changes against this repository", () => {
     expect(narrow(["services/console/app/settings/your-accounts/page.tsx"])).toEqual(["console"]);
     expect(narrow(["docs/install.md"])).toEqual(WITH_DOCS);
     expect(narrow(["images/runtime-base/Dockerfile"])).toEqual(["runtime-base"]);
-    expect(narrow(["README.md", ".github/workflows/tests.yml", "integrations/notion/integration.json"])).toEqual([]);
+    expect(narrow(["README.md", "integrations/notion/integration.json"])).toEqual([]);
     expect(narrow(["services/creative/agent.json"])).toEqual(["creative-builder", "creative-runtime"]);
     expect(narrow(["services/creative/sql/001-eve-workflow.sql"])).toEqual(["creative-builder", "creative-runtime", "keeper"]);
     expect(narrow(["packages/agent-kit/src/public-docs.ts"])).toEqual(INSTALLING);
