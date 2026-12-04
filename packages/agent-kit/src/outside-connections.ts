@@ -5,9 +5,9 @@ import type { ApprovalContext, ApprovalResponseContext, ApprovalResponseDecision
 
 import type { AgentDefinition, OutsideToolDeclaration } from "./definition.js";
 import { registerOutsideConnections, withCardTitle } from "./approval-summary.js";
-import { outsideToolsInEffect, runsWithoutAsking, isDangerRun, outsideToolOfferedOn, OUTSIDE_DOOR_NEEDS_CARD, type OutsideSurface } from "./outside-tools.js";
+import { outsideToolsInEffect, outsideLevelOf, isDangerRun, outsidePlacement, OUTSIDE_DOOR_NEEDS_CARD, type OutsidePlace } from "./outside-tools.js";
 import { toolPinHash } from "./outside-pins.js";
-import { asksAfterUntrustedText, asksAfterUntrustedTextUnlessSameConnection } from "./tainted-approval.js";
+import { asksAfterUntrustedText, asksAfterUntrustedTextUnlessPublicOnly } from "./tainted-approval.js";
 import { isApprovalRecheck } from "./approval-execution.js";
 import { noteTrustedLookup, turnKeyFrom, type Taint } from "./origin-taint.js";
 
@@ -48,14 +48,12 @@ export function bareToolName(connection: string, toolName: string): string {
 /**
  * The request-time approval policy.
  *
- * - every tool asks, reads included, UNLESS the owner switched that one tool on ("run without asking")
- *   and it is also marked as only looking things up (`isTrustedRead`), or the installation's designated owner put
- *   that one tool, which changes something, in the console's danger zone (`isDangerRun`). Both are `runsWithoutAsking`.
- *   Any other tool that changes something asks.
- * - a trusted lookup runs without a card only while the turn has not read somebody else's words
- *   (`asksAfterUntrustedText`). In a role with no taint hook (`taintAware: false`) that check could
- *   never see outside text, so every call asks.
- * Keeper re-checks the trust itself at call time; this only decides whether a card is raised.
+ * - a lookup (a tool the owner confirmed, Public or Private) does not ask; any other tool asks, unless the installation's
+ *   designated owner put that one tool in the console's danger zone (`isDangerRun`).
+ * - a lookup runs without a card only while the turn has not read somebody else's words (`asksAfterUntrustedText`), with one
+ *   chaining exception: a Public lookup after text that came only from Public lookups of the same connection. In a role with no
+ *   taint hook (`taintAware: false`) that check could never see outside text, so every call asks.
+ * Keeper re-checks the level itself at call time; this only decides whether a card is raised.
  *
  * A function that returns eve's status, and never throws: a policy that threw would take the gate down.
  */
@@ -63,16 +61,21 @@ export function outsideRequestPolicy(
   entry: OutsideToolDeclaration,
   opts: { taintAware?: boolean; telegramApprovals?: boolean; pins?: Readonly<Record<string, string>> } = {},
 ): (ctx: ApprovalContext) => Promise<ApprovalStatus> {
-  const afterUntrusted = asksAfterUntrustedTextUnlessSameConnection(entry.name);
-  // A tool that changes something never chains on text it follows: after ANY outside text, even a trusted lookup of its own connection, it asks.
+  const afterUntrustedPublic = asksAfterUntrustedTextUnlessPublicOnly(entry.name);
+  // A Private lookup and a tool that changes something never chain on text they follow: after ANY outside text they ask.
   const afterAnyText = asksAfterUntrustedText();
   const telegramOk = opts.telegramApprovals ?? OUTSIDE_TELEGRAM_APPROVALS_PROVEN;
   return async (ctx) => {
     let decision: ApprovalStatus = "user-approval";
     try {
       const bare = bareToolName(entry.name, ctx.toolName);
-      if (opts.taintAware !== false && runsWithoutAsking(entry, bare, opts.pins?.[bare])) {
-        decision = await (isDangerRun(entry, bare, opts.pins?.[bare]) ? afterAnyText : afterUntrusted)(ctx);
+      const level = outsideLevelOf(entry, bare, opts.pins?.[bare]);
+      if (opts.taintAware !== false && level !== undefined) {
+        if (level === "changes-something") {
+          if (isDangerRun(entry, bare, opts.pins?.[bare])) decision = await afterAnyText(ctx);
+        } else {
+          decision = await (level === "public-lookup" ? afterUntrustedPublic : afterAnyText)(ctx);
+        }
       }
     } catch {
       decision = "user-approval";
@@ -222,7 +225,8 @@ export function outsideProblemWording(agentName: string, p: OutsideProblem): { s
 
 /** Secret-free accepted tool metadata read through Keeper, never from a provider in this process. */
 type OutsideSchemaJson=null|boolean|number|string|OutsideSchemaJson[]|{[key:string]:OutsideSchemaJson};
-export interface AcceptedOutsideTool { name:string; description?:string; inputSchema:{[key:string]:OutsideSchemaJson} }
+/** `readOnly` and `openWorld` are the server's marks, carried only so the pin computed here matches Keeper's. */
+export interface AcceptedOutsideTool { name:string; description?:string; inputSchema:{[key:string]:OutsideSchemaJson}; readOnly?:boolean; openWorld?:boolean }
 export interface OutsideRuntimeDeps {
   acceptedTools:(connectionName:string)=>Promise<AcceptedOutsideTool[]>;
   approval?:(connectionName:string,toolName:string)=>{request:(ctx:ApprovalContext)=>Promise<ApprovalStatus>;response:(ctx:ApprovalResponseContext)=>Promise<ApprovalResponseDecision>};
@@ -230,17 +234,17 @@ export interface OutsideRuntimeDeps {
   /** `runsFree` is true for a call the owner let run without a card (a trusted lookup). The executor
    *  must then ask Keeper for the trusted run; Keeper re-checks the trust itself. */
   executor:(connectionName:string,toolName:string,runsFree:boolean)=>(input:unknown,ctx:ToolContext)=>Promise<unknown>;
-  /** Where this conversation is; web chat when absent. See `outsideToolOfferedOn`. */
-  surface?:OutsideSurface;
+  /** Where this conversation is; web chat when absent. See `outsidePlacement`. */
+  place?:OutsidePlace;
 }
 
 /** Records, before the call runs, that this call is a trusted lookup of `connection`, so the taint written
  *  when its result arrives can be attributed to it. Never throws and never blocks the call. */
-function markTrusted(connection:string,run:(input:unknown,ctx:ToolContext)=>Promise<unknown>){
+function markTrusted(connection:string,isPublic:boolean,run:(input:unknown,ctx:ToolContext)=>Promise<unknown>){
   return async (input:unknown,ctx:ToolContext)=>{
     try{
       const key=turnKeyFrom(ctx),callId=(ctx as {callId?:unknown}).callId;
-      if(key&&typeof callId==='string')noteTrustedLookup(key,callId,connection);
+      if(key&&typeof callId==='string')noteTrustedLookup(key,callId,connection,isPublic);
     }catch{/* unattributed: the turn reads as mixed */}
     return run(input,ctx);
   };
@@ -264,25 +268,34 @@ export async function resolveOutsideTools(definition:OutsideDefinitionView,deps:
     const pins:Record<string,string>={};
     for(const tool of accepted)pins[tool.name]=toolPinHash(tool);
     for(const tool of accepted){
-      if(!outsideToolOfferedOn(deps.surface??'web-chat',entry,tool.name,pins[tool.name]))continue;
-      if(deps.surface==='private-door-chat'){
-        // No card on a door: the lookup runs only on a clean turn, and after outside text it is refused in words.
+      const level=outsideLevelOf(entry,tool.name,pins[tool.name]);
+      if(level===undefined)continue;
+      const danger=isDangerRun(entry,tool.name,pins[tool.name]);
+      const place=deps.place??'web-chat';
+      const placement=outsidePlacement(place,level,danger);
+      if(placement==='not-offered')continue;
+      const isLookup=level!=='changes-something';
+      const mark=(run:(input:unknown,ctx:ToolContext)=>Promise<unknown>)=>isLookup?markTrusted(entry.name,level==='public-lookup',run):run;
+      // A chat door has no card the engine can bind to an outside call yet: what would need a card there (a tool that
+      // changes something, or a lookup after outside text) is refused in words instead.
+      if(place!=='web-chat'){
+        if(placement==='card')continue;
         const free=outsideRequestPolicy(entry,{telegramApprovals:true,pins});
         tools[`${entry.name}__${tool.name}`]=defineTool({description:tool.description??'',inputSchema:tool.inputSchema,
           approval:withCardTitle({request:async (ctx:ApprovalContext)=>(await free(ctx))==='not-applicable'?'not-applicable' as const:{type:'denied' as const,reason:OUTSIDE_DOOR_NEEDS_CARD},
             response:()=>({status:'rejected' as const,reason:'an outside lookup on a chat door has no card to answer'})}),
-          execute:isDangerRun(entry,tool.name,pins[tool.name])?deps.executor(entry.name,tool.name,true):markTrusted(entry.name,deps.executor(entry.name,tool.name,true))});
+          execute:mark(deps.executor(entry.name,tool.name,true))});
         continue;
       }
       const authored=deps.approval?.(entry.name,tool.name)??{request:async()=> 'user-approval' as const};
-      const runsFree=runsWithoutAsking(entry,tool.name,pins[tool.name]);
-      // A trusted lookup skips the card only on a clean turn. A card already raised (eve asks the policy
+      const runsFree=placement==='runs';
+      // A lookup skips the card only on a clean turn. A card already raised (eve asks the policy
       // again before the approved call runs) keeps its own path.
       const free=outsideRequestPolicy(entry,{telegramApprovals:true,pins});
       const gated=runsFree?{...authored,request:async (ctx:ApprovalContext)=>
         (isApprovalRecheck(ctx)?authored.request(ctx):(await free(ctx))==='not-applicable'?'not-applicable' as const:authored.request(ctx))}:authored;
       tools[`${entry.name}__${tool.name}`]=defineTool({description:tool.description??'',inputSchema:tool.inputSchema,
-        approval:withCardTitle(gated),execute:runsFree&&!isDangerRun(entry,tool.name,pins[tool.name])?markTrusted(entry.name,deps.executor(entry.name,tool.name,runsFree)):deps.executor(entry.name,tool.name,runsFree)});
+        approval:withCardTitle(gated),execute:mark(deps.executor(entry.name,tool.name,runsFree))});
     }
   }
   return Object.keys(tools).length?tools:null;

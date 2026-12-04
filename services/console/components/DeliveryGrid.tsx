@@ -106,7 +106,8 @@ export function DeliveryGrid({ agent, delivery, connected, notes = {}, running }
           ))}
         </tbody>
       </table></div>
-      <SaveEndsConversations running={running} />
+      {/* Delivery is a talk-only field: saving the grid never ends an open chat. */}
+      <SaveEndsConversations running={running} ends={false} />
       {msg && <Notice tone={msg.ok ? "success" : "error"}>{msg.text}</Notice>}
       <div className="lares-actions">
         <Button type="button" variant="outline" disabled={pending} onClick={submit}>{pending ? "Saving…" : "Save"}</Button>

@@ -10,12 +10,12 @@ import { DangerZone } from "../components/DangerZone";
 import { DANGER_BADGE, DANGER_CHANGED_WORDS, dangerCount, whereToolsWork } from "../lib/outside-tools-words";
 
 afterEach(() => { cleanup(); vi.clearAllMocks(); });
-const use = (tools: Array<{ name: string; kind: "read" | "change"; free?: boolean; danger?: "on" | "changed" | null }>, agent = "ada") =>
-  ({ agent, displayName: agent === "ada" ? "Ada" : "Ben", needsKey: true, tools: tools.map(t => ({ free: false, ...t })) });
+const use = (tools: Array<{ name: string; kind: "read" | "change"; danger?: "on" | "changed" | null }>, agent = "ada") =>
+  ({ agent, displayName: agent === "ada" ? "Ada" : "Ben", needsKey: true, tools: tools });
 
 describe("the danger zone section", () => {
   it("lists only the tools that change something, each with its own typed-name field", () => {
-    render(<DangerZone slug="rates" isOwner uses={[use([{ name: "find_rate", kind: "read", free: true }, { name: "set_rate", kind: "change" }, { name: "drop_rate", kind: "change" }])]} />);
+    render(<DangerZone slug="rates" isOwner uses={[use([{ name: "find_rate", kind: "read" }, { name: "set_rate", kind: "change" }, { name: "drop_rate", kind: "change" }])]} />);
     expect(screen.getByRole("heading", { name: "Danger zone" })).toBeTruthy();
     expect(screen.queryByLabelText(/find_rate/)).toBeNull();
     expect(screen.getByLabelText(/^Type set_rate to confirm/)).toBeTruthy();
@@ -74,10 +74,10 @@ describe("the danger zone section", () => {
 });
 
 describe("the count and the summary words", () => {
-  it("counts a tool that runs without asking and changes something separately from lookups, and not one that was switched off", () => {
-    const uses = [use([{ name: "find_rate", kind: "read", free: true }, { name: "set_rate", kind: "change", danger: "on" }, { name: "drop_rate", kind: "change", danger: "changed" }])];
+  it("counts a tool that runs without asking and changes something, and not one that was switched off", () => {
+    const uses = [use([{ name: "find_rate", kind: "read" }, { name: "set_rate", kind: "change", danger: "on" }, { name: "drop_rate", kind: "change", danger: "changed" }])];
     expect(dangerCount(uses)).toBe(1);
-    expect(whereToolsWork(3, 1, 1)).toBe("Where these tools work: web chat: all 3. Slack and Telegram private chats: only tools that run without asking (2 of 3, 1 of them change something).");
-    expect(whereToolsWork(3, 1)).toBe("Where these tools work: web chat: all 3. Slack and Telegram private chats: only tools that run without asking (1 of 3).");
+    expect(whereToolsWork(3, 1)).toBe("Where these tools work: web chat, all 3. Each one asks you first until it is confirmed as a lookup, which this page cannot do yet. Private chats on Slack and Telegram cannot show that question, so they get only tools that run without asking. 1 of them changes something and runs without asking.");
+    expect(whereToolsWork(3)).toBe("Where these tools work: web chat, all 3. Each one asks you first until it is confirmed as a lookup, which this page cannot do yet. Private chats on Slack and Telegram cannot show that question, so they get only tools that run without asking.");
   });
 });

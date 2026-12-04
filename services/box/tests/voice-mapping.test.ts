@@ -174,7 +174,7 @@ describe("the mapping report and apply", () => {
     expect(plan.blocking).toEqual([]);
     const owner = plan.mailboxes.find((m) => m.mailbox === "owner@example.invalid")!;
     expect(owner.toLink).toEqual({ card: true, examples: 3 });
-    expect(owner.examples).toEqual([{ lang: "en", included: 2, excluded: 0 }, { lang: "no", included: 0, excluded: 1 }]);
+    expect(owner.examples).toEqual([{ lang: "en", included: 2, excluded: 0 }, { lang: "nb", included: 0, excluded: 1 }]);
     expect(owner.voices[0]!.line).toMatch(/^English: its own card, unchanged/);
     // The blank member card borrows the owner's default card today; with profiles it would not.
     const member = plan.mailboxes.find((m) => m.mailbox === "member@example.invalid")!;

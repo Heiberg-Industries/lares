@@ -13,7 +13,7 @@ import { OutsideToolsSection } from "../components/OutsideToolsSection";
 import { getOutsideToolEvidence, type OutsideToolEvidence, type OutsideToolLock } from "../lib/outside-tools";
 
 const base = { description: "Looks up shipping rates", token: false, runsAt: undefined };
-const rates = { ...base, name: "rates", url: "https://tools.example.com/mcp", host: "tools.example.com", token: true, tools: { allow: ["find_rate", "book_rate"], read: ["find_rate"], trusted: [{ tool: "find_rate", by: "m", at: "2026-11-20T10:00:00Z", pin: "a".repeat(64) }] } };
+const rates = { ...base, name: "rates", url: "https://tools.example.com/mcp", host: "tools.example.com", token: true, tools: { allow: ["find_rate", "book_rate"], read: ["find_rate"] } };
 const notes = { ...base, name: "notes", url: "https://notes.example.org/mcp", tools: { allow: ["search"], read: ["search"] } };
 const OLD = "a1b2c3d4e5f6".padEnd(64, "0"), NEW = "0f9e8d7c6b5a".padEnd(64, "1");
 const lock = (over: Partial<OutsideToolLock> = {}): OutsideToolLock => ({
@@ -41,12 +41,11 @@ describe("OutsideToolsSection", () => {
     expect(renderToStaticMarkup(<OutsideToolsSection agent="agent-one" tools={[]} inEffect />)).toBe("");
   });
 
-  it("shows a trusted and an untrusted entry in plain words", () => {
+  it("shows two entries in plain words", () => {
     const html = renderToStaticMarkup(<OutsideToolsSection agent="agent-one" inEffect tools={[rates, notes]} />);
     expect(html).toContain("Outside tools");
     expect(html).toContain("tools.example.com");
-    expect(html).toContain("Run without asking: find_rate");
-    expect(html).toContain("Every call asks you first.");
+    expect(html).toContain("Every tool asks you first until it is confirmed as a lookup, also one the server marks as read-only.");
     expect(html).toContain("Needs a key: yes");
     expect(html).toContain("Needs a key: no");
     expect(html).toContain('aria-label="Tools rates may use"');
@@ -141,11 +140,6 @@ describe("getOutsideToolEvidence", () => {
     expect(renderToStaticMarkup(<OutsideToolsSection agent="agent-one" inEffect tools={[withDanger]} dangerLive={{}} />)).not.toContain("marked in red");
     expect(renderToStaticMarkup(<OutsideToolsSection agent="agent-one" inEffect tools={[withDanger]} dangerLive={{ [withDanger.name]: ["set_rate"] }} />)).toContain("One tool that changes something is marked in red");
     expect(renderToStaticMarkup(<OutsideToolsSection agent="agent-one" inEffect tools={[withDanger]} dangerLive={{}} />)).not.toContain("Runs without asking: changes something");
-    const dangerOnly = { ...withDanger, tools: { ...withDanger.tools, trusted: [] } } as typeof rates;
-    const live = renderToStaticMarkup(<OutsideToolsSection agent="agent-one" inEffect tools={[dangerOnly]} dangerLive={{ [dangerOnly.name]: ["set_rate"] }} />);
-    expect(live).toContain("Every other call asks you first.");
-    expect(live).not.toContain("Every call asks you first.");
-    expect(renderToStaticMarkup(<OutsideToolsSection agent="agent-one" inEffect tools={[dangerOnly]} dangerLive={{}} />)).toContain("Every call asks you first.");
     expect(renderToStaticMarkup(<OutsideToolsSection agent="agent-one" inEffect tools={[withDanger]} />)).not.toContain("Runs without asking: changes something");
   });
 });

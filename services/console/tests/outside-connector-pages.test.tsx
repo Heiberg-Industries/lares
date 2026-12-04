@@ -6,7 +6,7 @@ const mocks = vi.hoisted(() => ({ push: vi.fn(), refresh: vi.fn(), add: vi.fn(),
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: mocks.push, refresh: mocks.refresh }) }));
 vi.mock("../app/actions/outside-connectors", () => ({ addConnector: mocks.add, checkConnector: mocks.check, renameConnector: vi.fn(), removeConnector: vi.fn(), removeFromAgent: mocks.removeDecl, switchConnectorToToken: mocks.toToken }));
 vi.mock("../app/actions/outside-connect", () => ({ connectSetTools: mocks.setTools, connectDeclare: mocks.declare, connectLookUpTools: mocks.lookUp, connectReviewAndStage: mocks.review, connectRemoveDeclaration: mocks.removeDecl,
-  connectActivateCredential: vi.fn(), connectApplyAgent: vi.fn(), connectSwitchOnTrust: vi.fn() }));
+  connectActivateCredential: vi.fn(), connectApplyAgent: vi.fn() }));
 import { AddConnectorForm } from "../components/AddConnectorForm";
 import { ConnectorAccess } from "../components/ConnectorAccess";
 import { ConnectorActions } from "../components/ConnectorActions";
@@ -14,7 +14,7 @@ import { ConnectorActions } from "../components/ConnectorActions";
 afterEach(() => { cleanup(); vi.clearAllMocks(); });
 const agents = [{ name: "ada", displayName: "Ada" }, { name: "ben", displayName: "Ben" }];
 const conn = { id: "00000000-0000-4000-8000-000000000001", slug: "rates", url: "https://tools.example.org/mcp", description: "", authKind: "token" as const };
-const uses = [{ agent: "ada", displayName: "Ada", needsKey: true, tools: [{ name: "find_rate", kind: "read" as const, free: true }, { name: "set_rate", kind: "change" as const, free: false }] }];
+const uses = [{ agent: "ada", displayName: "Ada", needsKey: true, tools: [{ name: "find_rate", kind: "read" as const }, { name: "set_rate", kind: "change" as const }] }];
 
 describe("Add", () => {
   it("asks for name, address and authentication, saves, then opens the connector page with what it found", async () => {
@@ -49,21 +49,20 @@ describe("Add", () => {
 });
 
 describe("the connector page", () => {
-  it("lists each agent's tools with kind and run-without-asking, and saves them in one press", async () => {
-    mocks.setTools.mockResolvedValue({ ok: true, value: { conflicts: [], droppedTrust: [] } });
+  it("lists each agent's tools with kind, and saves them in one press", async () => {
+    mocks.setTools.mockResolvedValue({ ok: true, value: { conflicts: [] } });
     render(<ConnectorAccess conn={conn} uses={uses} allAgents={agents} canWiden keyLines={{ ada: "Needs a key: yes. Key kept in Lares." }} />);
     expect(screen.getByText("Looks things up")).toBeTruthy();
     expect(screen.getByText("Changes something")).toBeTruthy();
-    expect(screen.getByLabelText("Run find_rate without asking").getAttribute("aria-checked")).toBe("true");
     expect(screen.getByText("Needs a key: yes. Key kept in Lares.")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Save tools" }));
     await vi.waitFor(() => expect(mocks.setTools).toHaveBeenCalled());
     expect(mocks.setTools.mock.calls[0]![0]).toMatchObject({ agent: "ada", name: "rates", tools: [
-      { name: "find_rate", allowed: true, kind: "read", free: true }, { name: "set_rate", allowed: true, kind: "change", free: false }] });
+      { name: "find_rate", allowed: true, kind: "read" }, { name: "set_rate", allowed: true, kind: "change" }] });
     await screen.findByText("Saved.");
   });
   it("offers Leave it out and Let Ada ask first when a tool that changes something meets read-only access, and asks again before widening", async () => {
-    mocks.setTools.mockResolvedValueOnce({ ok: true, value: { conflicts: ["set_rate"], droppedTrust: [] } }).mockResolvedValueOnce({ ok: true, value: { conflicts: [], droppedTrust: [] } });
+    mocks.setTools.mockResolvedValueOnce({ ok: true, value: { conflicts: ["set_rate"] } }).mockResolvedValueOnce({ ok: true, value: { conflicts: [] } });
     render(<ConnectorAccess conn={conn} uses={uses} allAgents={agents} canWiden keyLines={{}} />);
     fireEvent.click(screen.getByRole("button", { name: "Save tools" }));
     await screen.findByRole("button", { name: "Leave it out" });
@@ -73,7 +72,7 @@ describe("the connector page", () => {
     expect(mocks.setTools.mock.calls[1]![0]).toMatchObject({ widen: true });
   });
   it("hides the widen choice from anyone who is not the owner", async () => {
-    mocks.setTools.mockResolvedValue({ ok: true, value: { conflicts: ["set_rate"], droppedTrust: [] } });
+    mocks.setTools.mockResolvedValue({ ok: true, value: { conflicts: ["set_rate"] } });
     render(<ConnectorAccess conn={conn} uses={uses} allAgents={agents} canWiden={false} keyLines={{}} />);
     fireEvent.click(screen.getByRole("button", { name: "Save tools" }));
     await screen.findByRole("button", { name: "Leave it out" });
@@ -99,13 +98,13 @@ describe("the connector page", () => {
     const { rerender } = render(<ConnectorAccess conn={none} uses={[]} allAgents={agents} canWiden keyLines={{}} />);
     await give("Ada");
     // The page refreshed: Ada has the connector now, so she is no longer in the list of agents to add.
-    rerender(<ConnectorAccess conn={none} uses={[{ agent: "ada", displayName: "Ada", needsKey: false, tools: [{ name: "find_rate", kind: "change", free: false }] }]} allAgents={agents} canWiden keyLines={{}} />);
+    rerender(<ConnectorAccess conn={none} uses={[{ agent: "ada", displayName: "Ada", needsKey: false, tools: [{ name: "find_rate", kind: "change" }] }]} allAgents={agents} canWiden keyLines={{}} />);
     fireEvent.click(screen.getByRole("button", { name: "Give access to more" }));
     await give("Ben");
     expect(mocks.declare.mock.calls.map(c => (c[0] as { agent: string }).agent)).toEqual(["ada", "ben"]);
   });
   it("offers the token setup to agents that use the connector without a token once a check found it needs one", () => {
-    const noToken = [{ agent: "ada", displayName: "Ada", needsKey: false, tools: [{ name: "find_rate", kind: "read" as const, free: false }] }];
+    const noToken = [{ agent: "ada", displayName: "Ada", needsKey: false, tools: [{ name: "find_rate", kind: "read" as const }] }];
     render(<ConnectorAccess conn={conn} uses={noToken} allAgents={agents} canWiden keyLines={{}} />);
     expect(screen.getByRole("heading", { name: "Set up the token" })).toBeTruthy();
     expect(screen.getByText(/Ada uses it without one/)).toBeTruthy();
@@ -146,7 +145,7 @@ describe("tools that no agent may use now", () => {
     expect(sw.hasAttribute("disabled")).toBe(false);
   });
   it("cannot be switched on for an agent that never read their description", () => {
-    const two = [...uses, { agent: "ben", displayName: "Ben", needsKey: true, tools: [{ name: "other_tool", kind: "read" as const, free: false }] }];
+    const two = [...uses, { agent: "ben", displayName: "Ben", needsKey: true, tools: [{ name: "other_tool", kind: "read" as const }] }];
     render(<ConnectorAccess conn={conn} uses={two} allAgents={agents} canWiden keyLines={{}} />);
     expect(screen.getByLabelText("Ben may use find_rate").hasAttribute("disabled")).toBe(true);
     expect(screen.getByLabelText("Ada may use find_rate").hasAttribute("disabled")).toBe(false);

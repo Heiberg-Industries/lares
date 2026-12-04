@@ -17,6 +17,7 @@ describe("voice corpus is scoped per mailbox", () => {
     container = await new PostgreSqlContainer("pgvector/pgvector:pg16").start();
     pool = quiet(new Pool({ connectionString: container.getConnectionUri() }));
     await pool.query(readFileSync(join(import.meta.dirname, "../../box/sql/001_baseline.sql"), "utf8"));
+    await pool.query(readFileSync(join(import.meta.dirname, "../../box/sql/045_voice_exemplar_languages.sql"), "utf8"));
   }, 120_000);
 
   afterAll(async () => {
@@ -28,7 +29,7 @@ describe("voice corpus is scoped per mailbox", () => {
     await pool.query(`DELETE FROM voice_exemplar`);
   });
 
-  const insert = (mailbox: string, id: string, lang: "en" | "no", text: string, included = true) =>
+  const insert = (mailbox: string, id: string, lang: "en" | "nb", text: string, included = true) =>
     pool.query(
       `INSERT INTO voice_exemplar (id, mailbox, lang, text, vector, source_message_id, included)
        VALUES ($1,$2,$3,$4,$5,$1,$6)`,
@@ -36,7 +37,7 @@ describe("voice corpus is scoped per mailbox", () => {
     );
 
   it("returns only the asked-for mailbox's exemplars", async () => {
-    await insert("owner@owner.example", "h1", "no", "example one");
+    await insert("owner@owner.example", "h1", "nb", "example one");
     await insert("owner@project.example", "z1", "en", "project-a one");
 
     expect((await loadVoiceExemplars(pool, "owner@owner.example")).map((e) => e.text)).toEqual(["example one"]);
@@ -47,7 +48,7 @@ describe("voice corpus is scoped per mailbox", () => {
     // Gmail ids are unique only WITHIN an account. Before (mailbox, id) was the key, the
     // second upsert would have overwritten the first — one mailbox silently inheriting the
     // other's text.
-    await insert("owner@owner.example", "same-id", "no", "example text");
+    await insert("owner@owner.example", "same-id", "nb", "example text");
     await insert("owner@project.example", "same-id", "en", "project-a text");
 
     expect((await loadVoiceExemplars(pool, "owner@owner.example"))[0]!.text).toBe("example text");
@@ -58,7 +59,7 @@ describe("voice corpus is scoped per mailbox", () => {
     // The migration's own default marks pre-existing rows; assert both halves: invisible to
     // retrieval, still present on disk.
     await pool.query(
-      `INSERT INTO voice_exemplar (id, lang, text, vector, source_message_id) VALUES ('legacy1','no','old blend',$1,'legacy1')`,
+      `INSERT INTO voice_exemplar (id, lang, text, vector, source_message_id) VALUES ('legacy1','nb','old blend',$1,'legacy1')`,
       [JSON.stringify([1, 0])],
     );
     await pool.query(`UPDATE voice_exemplar SET included = false WHERE mailbox = 'legacy:blended'`);
@@ -70,7 +71,7 @@ describe("voice corpus is scoped per mailbox", () => {
   });
 
   it("excludes rows a human switched off", async () => {
-    await insert("owner@owner.example", "off", "no", "rejected", false);
+    await insert("owner@owner.example", "off", "nb", "rejected", false);
     expect(await loadVoiceExemplars(pool, "owner@owner.example")).toEqual([]);
   });
 

@@ -7,6 +7,7 @@
  * goes through the owner-job path: one Keeper ticket per request, charged to the installation owner.
  * There is no gateway key and no direct fetch here.
  */
+import type { Lang } from "@lares/compose-contract";
 import { GATEWAY_EMBEDDINGS_MODEL_PATH } from "@lares/agent-kit/gateway-admission-protocol";
 import { dispatchOwnerJob } from "@lares/agent-kit/owner-job";
 
@@ -55,7 +56,7 @@ export function makeGatewayEmbedder(deps: { model: string; maxInputTokens?: numb
   };
 }
 
-export interface VoiceExemplar { id: string; text: string; vector: number[]; lang?: "en" | "no" }
+export interface VoiceExemplar { id: string; text: string; vector: number[]; lang?: Lang }
 
 function cosine(a: number[], b: number[]): number {
   let dot = 0, na = 0, nb = 0;
@@ -65,7 +66,7 @@ function cosine(a: number[], b: number[]): number {
 
 export function makeVoiceStore(deps: { embedder: { embed(t: string[]): Promise<number[][]> }; exemplars: VoiceExemplar[] }) {
   return {
-    async retrieve(query: string, k: number, opts?: { lang?: "en" | "no" }): Promise<string[]> {
+    async retrieve(query: string, k: number, opts?: { lang?: Lang }): Promise<string[]> {
       const pool = opts?.lang ? deps.exemplars.filter((e) => e.lang === opts.lang) : deps.exemplars;
       if (pool.length === 0) return [];
       const [q] = await deps.embedder.embed([query]);

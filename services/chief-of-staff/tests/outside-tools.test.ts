@@ -1,5 +1,6 @@
 import { beforeEach,afterEach,describe,expect,it,vi } from 'vitest';
 import { runDynamic } from '../../../packages/agent-kit/tests/helpers/eve-dynamic.js';
+import { toolPinHash } from '@lares/agent-kit/outside-pins';
 const fake=vi.hoisted(()=>({broker:vi.fn(),execute:vi.fn(),privateSession:vi.fn(),definition:vi.fn(),reserve:vi.fn(),reserveOrDeny:vi.fn(),response:vi.fn(),approved:vi.fn(),recheck:vi.fn()}));
 vi.mock('@lares/agent-kit/vault-broker-client',()=>({vaultBrokerRequest:fake.broker,executeApprovedOutsideCall:fake.execute}));
 vi.mock('@lares/agent-kit/private-console-surface',()=>({verifyPrivateConsoleSession:fake.privateSession}));
@@ -21,11 +22,15 @@ import hook from '../agent/hooks/private-vault-turn.js';
 import creative from '../../creative/agent/connections/outside-tools.js';
 import chiefConnections from '../agent/connections/outside-tools.js';
 const incarnation='11111111-1111-4111-8111-111111111111',nonce='n'.repeat(43),capability='c'.repeat(43);
-const definition={name:'helper',grants:[{capability:'outside',scope:'read'}],autonomy:{outside:'gated'},
- outsideTools:[{name:'registry',description:'Lookup',url:'https://tools.example.org/mcp',token:true,tools:{allow:['lookup'],read:['lookup']}}]};
+// `lookup` is NOT in `read` here: it changes something, so it always asks with a card (the flow most tests below exercise).
+const definition={name:'helper',grants:[{capability:'outside',scope:'write-with-confirm'}],autonomy:{outside:'gated'},
+ outsideTools:[{name:'registry',description:'Lookup',url:'https://tools.example.org/mcp',token:true,tools:{allow:['lookup'],read:[] as string[]}}]};
 const auth={authenticator:'lares-console',attributes:{lares_member_id:'member-a',lares_admission_nonce:nonce,lares_purpose:'human',lares_vault_pending:'p'.repeat(43)}};
 const context={session:{id:'outside-session',turn:{id:'turn-1',sequence:1},auth:{current:auth,initiator:auth}}};
 const started={data:{turnId:'turn-1',sequence:1}};
+// The owner's confirmation that `lookup` only looks something up, bound to the accepted description.
+const confirmed=[{tool:'lookup',level:'public-lookup' as const,by:'member-a',at:'2026-01-01T00:00:00.000Z',
+ pin:toolPinHash({name:'lookup',description:'Accepted lookup',inputSchema:{type:'object',properties:{company:{type:'string'}}}})}];
 beforeEach(()=>{
  clearSessionVaultTurnCapabilities(context.session.id,incarnation);
  vi.stubEnv('LARES_AGENT_NAME','helper');vi.stubEnv('LARES_AGENT_INCARNATION',incarnation);
@@ -106,23 +111,22 @@ it('offers no direct connection in either role and no outside tools on native or
  expect(await dyn(resolver,{...context,session:{...context.session,id:'fresh'}})).toBeNull();expect(fake.execute).not.toHaveBeenCalled();
 });
 
-/** A chat door (Slack, Telegram): the claimed person in a private chat is offered only the lookups the owner let run
- *  without asking, through the door's claim; a card is never raised, and nobody else gets anything. */
+/** A chat door (Slack, Telegram): the claimed person in a private chat is offered the lookups, through the door's claim;
+ *  a tool that changes something is not offered (a door has no card yet), and nobody else gets anything. */
 describe('outside tools on a chat door',()=>{
  const revision='5c1ac4e0-0000-4000-8000-000000000001',person='U0CLAIMED',lookup={name:'lookup',description:'Accepted lookup',inputSchema:{type:'object',properties:{company:{type:'string'}}}};
  const door=(user:string,channel:string)=>({authenticator:'slack-webhook',principalType:'user',attributes:{user_id:user,channel_id:channel,author_type:'user'}});
  const doorCtx=(current:unknown,initiator:unknown=current)=>({session:{id:'door_session',turn:{id:'turn-1',sequence:1},auth:{current,initiator}}});
- const withTrust=async(trusted:boolean)=>{
-  const {toolPinHash}=await import('../../../packages/agent-kit/src/outside-pins.js');
-  const entry={...definition.outsideTools[0]!,tools:{allow:['lookup'],read:['lookup'],...(trusted?{trusted:[{tool:'lookup',pin:toolPinHash(lookup),by:'member-a',at:'2026-11-20T10:00:00.000Z'}]}:{})}};
-  fake.definition.mockResolvedValue({loaded:{definition:{...definition,outsideTools:[entry]},dutiesMd:'',voiceMd:'',hash:'a'.repeat(64)}});
+ const withTrust=async(isLookup:boolean)=>{
+  const entry={...definition.outsideTools[0]!,tools:{allow:['lookup'],read:isLookup?['lookup']:[],...(isLookup?{levels:confirmed}:{})}};
+  fake.definition.mockResolvedValue({loaded:{definition:{...definition,grants:[{capability:'outside',scope:'write-with-confirm'}],outsideTools:[entry]},dutiesMd:'',voiceMd:'',hash:'a'.repeat(64)}});
  };
  beforeEach(()=>{
   fake.privateSession.mockResolvedValue(false);
   vi.stubEnv('LARES_SLACK_PRINCIPAL',person);vi.stubEnv('LARES_SLACK_CLAIM_REVISION',revision);
   fake.broker.mockImplementation(async op=>op==='outside.tools'?{tools:[lookup]}:op==='outside.run-trusted'?{result:{content:[{type:'text',text:'Example'}]}}:{});
  });
- it('offers the lookup the owner switched on to the claimed person, asks Keeper under the claim and never names a member',async()=>{
+ it('offers a lookup to the claimed person, asks Keeper under the claim and never names a member',async()=>{
   await withTrust(true);
   const ctx=doorCtx(door(person,'D0DIRECT')),tools=await dyn(resolver,ctx);
   expect(Object.keys(tools)).toEqual(['registry__lookup']);
@@ -134,7 +138,7 @@ describe('outside tools on a chat door',()=>{
   // No card, no reservation, no console admission on this path.
   expect(fake.reserveOrDeny).not.toHaveBeenCalled();expect(fake.execute).not.toHaveBeenCalled();
  });
- it('offers a lookup the owner did not switch on to nobody on a door: it would need a card, and a door has none',async()=>{
+ it('offers a tool that changes something to nobody on a door: it would need a card, and a door has none',async()=>{
   await withTrust(false);
   expect(await dyn(resolver,doorCtx(door(person,'D0DIRECT')))).toBeNull();
  });
@@ -208,16 +212,13 @@ describe('outside tools in the reply to an answered request',()=>{
  });
 });
 
-describe('a lookup the owner let run without asking',()=>{
- const catalogTool={name:'lookup',description:'Accepted lookup',inputSchema:{type:'object',properties:{company:{type:'string'}}}};
- async function trustedTools(pin?:string){
-  const {toolPinHash}=await import('../../../packages/agent-kit/src/outside-pins.js');
+describe('a lookup, which runs with no card',()=>{
+ async function trustedTools(){
   fake.definition.mockResolvedValue({loaded:{definition:{...definition,
-   outsideTools:[{...definition.outsideTools[0]!,tools:{allow:['lookup'],read:['lookup'],
-    trusted:[{tool:'lookup',by:'member-a',at:'2026-11-20T10:00:00.000Z',pin:pin??toolPinHash(catalogTool)}]}}]},dutiesMd:'',voiceMd:'',hash:'a'.repeat(64)}});
+   outsideTools:[{...definition.outsideTools[0]!,tools:{allow:['lookup'],read:['lookup'],levels:confirmed}}]},dutiesMd:'',voiceMd:'',hash:'a'.repeat(64)}});
   return dyn(resolver);
  }
- it('raises no card on a clean turn and runs through the keeper\'s own trusted check, not the card path',async()=>{
+ it('raises no card on a clean turn and runs through the keeper\'s own check, not the card path',async()=>{
   const tools=await trustedTools(),human={...context,callId:'call-t',toolName:'registry__lookup',toolInput:{company:'Acme'}};
   expect(await tools['registry__lookup'].approval.request(human)).toBe('not-applicable');
   expect(fake.reserveOrDeny).not.toHaveBeenCalled();
@@ -226,12 +227,6 @@ describe('a lookup the owner let run without asking',()=>{
   expect(fake.broker).toHaveBeenCalledWith('outside.run-trusted',{sessionId:context.session.id,memberId:'member-a',admissionNonce:nonce,
    call:{callId:'call-t',connectionName:'registry',toolName:'lookup',input:{company:'Acme'}}},10_000);
   expect(fake.execute).not.toHaveBeenCalled();
- });
- it('still raises a card when the description is no longer the one the owner switched on',async()=>{
-  const tools=await trustedTools('b'.repeat(64));
-  fake.reserveOrDeny.mockResolvedValue(null);
-  expect(await tools['registry__lookup'].approval.request({...context,callId:'call-u',toolName:'registry__lookup',toolInput:{company:'Acme'}})).toBe('user-approval');
-  expect(fake.reserveOrDeny).toHaveBeenCalledTimes(1);
  });
  it('does not run through the trusted path without a human conversation',async()=>{
   const tools=await trustedTools();

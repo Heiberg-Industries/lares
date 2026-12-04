@@ -5,9 +5,8 @@ import type { Pool, PoolClient } from 'pg';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { z } from 'zod';
 import { definitionSchema, outsideToolSchema, OUTSIDE_TOOL_NAME_RE, parseDefinition, hashOf, loadDefinition, readDefinitionFiles, doorsOf, type AgentDefinition } from '@lares/agent-kit/definition';
-import { stampTrust, outsideSecretName, OUTSIDE_CAPABILITY } from '@lares/agent-kit/outside-tools';
-import { toolPinHash } from '@lares/agent-kit/outside-pins';
-import { requireConsoleAgentUse } from '@lares/agent-kit/console-turn-authority';
+import { outsideSecretName, OUTSIDE_CAPABILITY } from '@lares/agent-kit/outside-tools';
+import { toolPinHash, type ListedTool } from '@lares/agent-kit/outside-pins';
 import { currentSession } from '@lares/agent-kit/member-store';
 import { PgGrantStore, type GrantDatabase } from '@lares/agent-kit/grant-store';
 import { validateDefinition, doorSecretName, type ToolSources } from '@lares/agent-kit/definition-validate';
@@ -332,36 +331,35 @@ export function registerDefinitionActions(o: DefinitionOptions): void {
         }
         return { name: input.name, hash: loaded.hash, backup: backedUp, runtime };
     }
-    /** The outside declarations the agent runs under now. Trust is stamped against these, not against the saved copy. */
-    async function appliedOutsideTools(name: string): Promise<NonNullable<AgentDefinition['outsideTools']>> {
-        const row = await o.pool.query<{ applied_definition: { outsideTools?: unknown } | null }>('SELECT applied_definition FROM agent_resources WHERE name=$1', [name]);
-        const parsed = z.array(outsideToolSchema).safeParse(row.rows[0]?.applied_definition?.outsideTools ?? []);
-        return parsed.success ? parsed.data : [];
-    }
-    /** The keeper's word on every "run without asking" switch, on EVERY write path (definition.save, create, import and
-     *  outside.connections.save). Nothing the client sent for the fingerprint, who or when is believed:
-     *  - a switch that is unchanged from the APPLIED definition keeps its stored fingerprint, who and when;
-     *  - a new or changed switch needs `mayGrant` (a member who could approve this agent's outside call card; edit access
-     *    alone is not enough), takes its fingerprint from the description stored in outside_tool_pins (never the client's),
-     *    and is stamped with the acting identity (`ctx.actor`, the audit address of the signed-in member, not a member id) and now;
-     *  - a tool with no stored description cannot be switched on yet.
-     *  The time of a switch that is saved but not yet applied moves each time it is saved again, until it is applied. */
     /** The description stored for one tool (what the agent last read and the owner has not yet been asked to review), or undefined. */
-    async function storedTool(name: string, connection: string, tool: string): Promise<{ name: string; description?: string; inputSchema?: unknown } | undefined> {
+    async function storedTool(name: string, connection: string, tool: string): Promise<ListedTool | undefined> {
         const stored = await o.pool.query<{ pin_tools: unknown }>('SELECT pin_tools FROM outside_tool_pins WHERE agent=$1 AND tool=$2 AND seen_hash IS NULL', [name, connection]);
         const tools = stored.rows[0]?.pin_tools;
-        const found = Array.isArray(tools) ? (tools as Array<{ name?: unknown; description?: unknown; inputSchema?: unknown }>).find(t => t.name === tool) : undefined;
+        const found = Array.isArray(tools) ? (tools as Array<{ name?: unknown; description?: unknown; inputSchema?: unknown; readOnly?: unknown; openWorld?: unknown }>).find(t => t.name === tool) : undefined;
         return found && typeof found.name === 'string'
-            ? { name: found.name, ...(typeof found.description === 'string' ? { description: found.description } : {}), inputSchema: found.inputSchema } : undefined;
+            ? { name: found.name, ...(typeof found.description === 'string' ? { description: found.description } : {}), inputSchema: found.inputSchema,
+                ...(found.readOnly === true ? { readOnly: true } : {}), ...(typeof found.openWorld === 'boolean' ? { openWorld: found.openWorld } : {}) } : undefined;
     }
-    /** A save that says nothing about the switches (a reconnect, or an edit elsewhere in the definition) keeps the applied ones whose
-     *  stored description still matches and whose tool is still a lookup. An explicit list, even an empty one, replaces them. */
-    async function carryOver(name: string, entry: NonNullable<AgentDefinition['outsideTools']>[number], applied: NonNullable<NonNullable<AgentDefinition['outsideTools']>[number]['tools']['trusted']>) {
-        const kept: typeof applied = [];
+    /** The tool levels. NOTHING a caller sends for them is believed: a saved, imported or agent-authored definition, a card answer and
+     *  the console's ordinary connection saves all arrive with whatever list they like and it is thrown away here. What stays is each
+     *  entry of the SAVED list that still points at an allowed tool and still matches the description stored for it. Only
+     *  `outside.level.set` passes a `change`, and it has already checked that the designated owner's signed-in console session is asking. */
+    type LevelGrants = NonNullable<NonNullable<AgentDefinition['outsideTools']>[number]['tools']['levels']>;
+    type LevelChange = { connection: string; tool: string; level: 'public-lookup' | 'private-lookup' | 'changes-something' };
+    async function levelsAfter(name: string, entry: NonNullable<AgentDefinition['outsideTools']>[number], applied: LevelGrants,
+        change: (LevelChange & { by: string; now: string }) | undefined): Promise<LevelGrants> {
+        const kept: LevelGrants = [];
         for (const grant of applied) {
-            if (!entry.tools.read.includes(grant.tool) || !entry.tools.allow.includes(grant.tool)) continue;
+            if (!entry.tools.allow.includes(grant.tool)) continue;
+            if (change && change.connection === entry.name && change.tool === grant.tool) continue;
             const tool = await storedTool(name, entry.name, grant.tool);
             if (tool && toolPinHash(tool) === grant.pin) kept.push(grant);
+        }
+        if (change && change.level !== 'changes-something' && change.connection === entry.name) {
+            if (!entry.tools.allow.includes(change.tool)) refused('A lookup must be a tool the agent may use.');
+            const found = await storedTool(name, entry.name, change.tool);
+            if (!found) refused('This tool cannot be set yet: the agent has not read its description from the server. Start a conversation with the agent first.');
+            kept.push({ tool: change.tool, level: change.level, by: change.by, at: change.now, pin: toolPinHash(found!) });
         }
         return kept;
     }
@@ -371,16 +369,17 @@ export function registerDefinitionActions(o: DefinitionOptions): void {
      *  for it. Only `outside.danger.set` passes a `change`, and it has already checked who is asking. */
     type DangerGrants = NonNullable<NonNullable<AgentDefinition['outsideTools']>[number]['tools']['danger']>;
     async function dangerAfter(name: string, entry: NonNullable<AgentDefinition['outsideTools']>[number], applied: DangerGrants,
-        change: { connection: string; tool: string; on: boolean; by: string; now: string } | undefined): Promise<DangerGrants> {
+        change: { connection: string; tool: string; on: boolean; by: string; now: string } | undefined, levels: LevelGrants): Promise<DangerGrants> {
         const kept: DangerGrants = [];
+        const lookups = new Set(levels.map(g => g.tool));
         for (const grant of applied) {
-            if (!entry.tools.allow.includes(grant.tool) || entry.tools.read.includes(grant.tool)) continue;
+            if (!entry.tools.allow.includes(grant.tool) || lookups.has(grant.tool)) continue;
             if (change && change.connection === entry.name && change.tool === grant.tool) continue;
             const tool = await storedTool(name, entry.name, grant.tool);
             if (tool && toolPinHash(tool) === grant.pin) kept.push(grant);
         }
         if (change && change.on && change.connection === entry.name) {
-            if (!entry.tools.allow.includes(change.tool) || entry.tools.read.includes(change.tool))
+            if (!entry.tools.allow.includes(change.tool) || lookups.has(change.tool))
                 refused('The danger zone is only for a tool the agent may use that changes something.');
             const found = await storedTool(name, entry.name, change.tool);
             if (!found) refused('This tool cannot be switched on yet: the agent has not read its description from the server. Start a conversation with the agent first.');
@@ -388,39 +387,24 @@ export function registerDefinitionActions(o: DefinitionOptions): void {
         }
         return kept;
     }
-    async function restampTrust(name: string, declared: AgentDefinition['outsideTools'], actor: string, mayGrant: () => Promise<boolean>,
-        danger?: { connection: string; tool: string; on: boolean }): Promise<NonNullable<AgentDefinition['outsideTools']>> {
+    async function restampTrust(name: string, declared: AgentDefinition['outsideTools'], actor: string,
+        danger?: { connection: string; tool: string; on: boolean }, levelSet?: LevelChange): Promise<NonNullable<AgentDefinition['outsideTools']>> {
         const entries = declared ?? [];
-        const previous = await appliedOutsideTools(name);
-        // The danger list is edited against what is SAVED now, not against what is applied. The edits do not change the definition's identity
+        // Both lists are edited against what is SAVED now, not against what is applied. The edits do not change the definition's identity
         // hash, so nothing else would notice that a switch-off is saved but not yet applied; building from the applied list would bring it back.
         // Every caller is inside the namespace lock, so two edits can never read the same saved list.
         const saved = await loadDefinition({ serviceDir: 'unused', env: { LARES_DEFINITION_DIR: active(name) } }).then(l => l.definition.outsideTools ?? [], () => []);
         const now = new Date().toISOString();
         const change = danger ? { ...danger, by: actor, now } : undefined;
+        const levelChange = levelSet ? { ...levelSet, by: actor, now } : undefined;
         const out: NonNullable<AgentDefinition['outsideTools']> = [];
-        const withDanger = async (entry: NonNullable<AgentDefinition['outsideTools']>[number]) => {
-            const { danger: _sent, ...tools } = entry.tools;
-            const list = await dangerAfter(name, entry, saved.find(p => p.name === entry.name)?.tools.danger ?? [], change);
-            return list.length > 0 ? { ...entry, tools: { ...tools, danger: list } } : { ...entry, tools };
-        };
         for (const entry of entries) {
-            const before = previous.find(p => p.name === entry.name)?.tools.trusted ?? [];
-            const sent = entry.tools.trusted ?? (await carryOver(name, entry, before));
-            if (sent.length === 0 && entry.tools.trusted === undefined) { out.push(await withDanger(entry)); continue; }
-            const fixed: typeof sent = [];
-            let allowed: boolean | undefined;
-            for (const grant of sent) {
-                const prior = before.find(b => b.tool === grant.tool && b.pin === grant.pin);
-                if (prior) { fixed.push(prior); continue; }
-                allowed ??= await mayGrant();
-                if (!allowed) refused("Only a member who can approve this agent's outside calls may switch a tool on to run without asking. Editing access alone is not enough.");
-                const found = await storedTool(name, entry.name, grant.tool);
-                if (!found)
-                    refused(`A tool you switched on to run without asking cannot do so yet: the agent has not read its description from the server. Start a conversation with the agent first, then switch it on.`);
-                fixed.push({ ...grant, pin: toolPinHash(found!) });
-            }
-            for (const stamped of stampTrust([{ ...entry, tools: { ...entry.tools, trusted: fixed } }], previous, actor, now)) out.push(await withDanger(stamped));
+            // `trusted` is retired: it is dropped here, on every save. `levels` and `danger` are rebuilt from the saved lists.
+            const { danger: _danger, trusted: _trusted, levels: _levels, ...tools } = entry.tools;
+            const before = saved.find(p => p.name === entry.name)?.tools;
+            const levelList = await levelsAfter(name, entry, before?.levels ?? [], levelChange);
+            const dangerList = await dangerAfter(name, entry, before?.danger ?? [], change, levelList);
+            out.push({ ...entry, tools: { ...tools, ...(levelList.length > 0 ? { levels: levelList } : {}), ...(dangerList.length > 0 ? { danger: dangerList } : {}) } });
         }
         return out;
     }
@@ -430,7 +414,7 @@ export function registerDefinitionActions(o: DefinitionOptions): void {
         const parsed = z.array(outsideToolSchema).safeParse(raw.outsideTools);
         if (!parsed.success) return definition;
         // No signed-in member is behind these paths, so only the host or the installation administrator may add a switch here.
-        return { ...raw, outsideTools: await restampTrust(name, parsed.data, ctx.actor, async () => mayChange(ctx)) };
+        return { ...raw, outsideTools: await restampTrust(name, parsed.data, ctx.actor) };
     }
     async function save(rawInput: z.infer<typeof writeInput>, ctx: ActionContext, create: boolean) {
         const input = { ...rawInput, definition: await restampDefinition(rawInput.name, rawInput.definition, ctx) };
@@ -457,9 +441,10 @@ export function registerDefinitionActions(o: DefinitionOptions): void {
         return { member, loaded, revision };
     }
     async function admittedConnectionEdit(input: z.infer<typeof outsideConnectionsReadInput> & Partial<z.infer<typeof outsideConnectionsWriteInput>>, ctx: ActionContext, write: boolean,
-        danger?: { connection: string; tool: string; on: boolean }) {
+        danger?: { connection: string; tool: string; on: boolean }, levelSet?: LevelChange) {
         nameOf(input.name);
         let dangerPriorPin: string | null = null;
+        let priorLevel: { level: string; pin: string } | null = null;
         return locked(async () => {
             const client = connection.getStore();
             if (!client) throw new Error('Connection access requires the definition namespace client.');
@@ -473,7 +458,7 @@ export function registerDefinitionActions(o: DefinitionOptions): void {
                 } catch (error) { await client.query('ROLLBACK').catch(() => {}); throw error; }
             }
             const initial = await connectionSnapshot(client, input, true);
-            if (!input.connections && !danger) refused('Connection changes are required.');
+            if (!input.connections && !danger && !levelSet) refused('Connection changes are required.');
             if (danger) {
                 // The danger zone belongs to the installation's designated owner alone, from this signed-in console session. Another owner of the
                 // organisation, a member, an editor, a card answer and a definition save or import all stop here or never reach this code.
@@ -481,11 +466,22 @@ export function registerDefinitionActions(o: DefinitionOptions): void {
                     ? (await client.query<{ status: string; org_role: string }>('SELECT status,org_role FROM users WHERE id=$1', [initial.member.id])).rows[0] : undefined;
                 if (!who || who.status !== 'active' || who.org_role !== 'owner') refused("Only the installation's owner can use the danger zone.");
                 const entry = (initial.loaded.definition.outsideTools ?? []).find(c => c.name === danger.connection);
-                if (!entry || !entry.tools.allow.includes(danger.tool) || entry.tools.read.includes(danger.tool))
+                if (!entry || !entry.tools.allow.includes(danger.tool) || (entry.tools.levels ?? []).some(g => g.tool === danger.tool))
                     refused('The danger zone is only for a tool this agent may use that changes something.');
                 dangerPriorPin = (entry.tools.danger ?? []).find(g => g.tool === danger.tool)?.pin ?? null;
                 if (initial.loaded.definition.grants.find(g => g.capability === OUTSIDE_CAPABILITY)?.scope === 'read')
                     refused("This agent's outside access is read-only, so a tool that changes something cannot run at all. Widen it first.");
+            }
+            if (levelSet) {
+                // A tool's level belongs to the installation's designated owner alone, from this signed-in console session, like the danger zone.
+                // A definition save or import, a card answer and the agent's own output never reach this code.
+                const who = o.designatedOwnerId === initial.member.id
+                    ? (await client.query<{ status: string; org_role: string }>('SELECT status,org_role FROM users WHERE id=$1', [initial.member.id])).rows[0] : undefined;
+                if (!who || who.status !== 'active' || who.org_role !== 'owner') refused("Only the installation's owner can set what level a tool has.");
+                const entry = (initial.loaded.definition.outsideTools ?? []).find(c => c.name === levelSet.connection);
+                if (!entry || !entry.tools.allow.includes(levelSet.tool)) refused('A level can only be set on a tool this agent may use.');
+                const before = (entry.tools.levels ?? []).find(g => g.tool === levelSet.tool);
+                priorLevel = before ? { level: before.level, pin: before.pin } : null;
             }
             // Who switched a tool on, and when, is written here by the keeper, never from the browser.
             if (input.widenOutsideGrant) {
@@ -494,7 +490,7 @@ export function registerDefinitionActions(o: DefinitionOptions): void {
                     ? (await client.query<{ status: string; org_role: string }>('SELECT status,org_role FROM users WHERE id=$1', [initial.member.id])).rows[0] : undefined;
                 if (!who || who.status !== 'active' || who.org_role !== 'owner') refused("Only the owner can widen an agent's outside access.");
             }
-            const stamped = await restampTrust(input.name, input.connections ?? initial.loaded.definition.outsideTools ?? [], ctx.actor, async () => { try { await requireConsoleAgentUse(input.name, initial.member.id, o.pool as never); return true; } catch { return false; } }, danger);
+            const stamped = await restampTrust(input.name, input.connections ?? initial.loaded.definition.outsideTools ?? [], ctx.actor, danger, levelSet);
             if (new Set(stamped.map(connection => connection.name)).size !== stamped.length)
                 refused('Connection names must be unique.');
             const definition = { ...initial.loaded.definition } as AgentDefinition & { outsideTools?: AgentDefinition['outsideTools'] };
@@ -530,7 +526,7 @@ export function registerDefinitionActions(o: DefinitionOptions): void {
             } catch (error) { await client.query('ROLLBACK').catch(() => {}); throw error; }
             const result = await finishSave(saveInput, ctx, false, prepared.d, loaded);
             const application = await connectionApplication(o.pool, input.name, connections);
-            return { name: result.name, definitionHash: result.hash, accessRevision: nextRevision, connections, ...application, ...(conflicts.length ? { conflicts } : {}), dangerPriorPin };
+            return { name: result.name, definitionHash: result.hash, accessRevision: nextRevision, connections, ...application, ...(conflicts.length ? { conflicts } : {}), dangerPriorPin, priorLevel };
         });
     }
     // `leaveOutWaiting`: a refresh applies the definition without an entry still waiting for its key, so a read
@@ -671,6 +667,22 @@ export function registerDefinitionActions(o: DefinitionOptions): void {
             const danger = { connection: input.connection, tool: input.tool, on: input.on };
             const result = await admittedConnectionEdit({ sessionToken: input.sessionToken, name: input.name, expectedDefinitionHash: input.expectedDefinitionHash, expectedAccessRevision: input.expectedAccessRevision }, ctx, true, danger);
             return { ...result, danger };
+        } });
+    // A tool's level: the designated owner confirms one tool as a Private or Public lookup, or takes that back.
+    // Every change is an audit record of who, when, which connection, which tool, the level and the description fingerprint it was bound to.
+    const outsideLevelInput = outsideConnectionsReadInput.extend({
+        expectedDefinitionHash: z.string().regex(/^[a-f0-9]{64}$/), expectedAccessRevision: z.number().int().positive(),
+        connection: z.string().regex(OUTSIDE_TOOL_NAME_RE), tool: z.string().min(1).max(200), level: z.enum(['public-lookup', 'private-lookup', 'changes-something']),
+    });
+    registerAction({ name: 'outside.level.set', input: outsideLevelInput, secretFields: ['sessionToken'],
+        successDetail: (result: { definitionHash: string; accessRevision: number; connections: NonNullable<AgentDefinition['outsideTools']>; levelSet: LevelChange; priorLevel?: { level: string; pin: string } | null }) =>
+            JSON.stringify({ definitionHash: result.definitionHash, accessRevision: result.accessRevision, connection: result.levelSet.connection, tool: result.levelSet.tool, level: result.levelSet.level,
+                priorLevel: result.priorLevel?.level ?? 'changes-something',
+                fingerprint: result.connections.find(c => c.name === result.levelSet.connection)?.tools.levels?.find(g => g.tool === result.levelSet.tool)?.pin ?? result.priorLevel?.pin ?? null }),
+        run: async (input, ctx) => {
+            const levelSet: LevelChange = { connection: input.connection, tool: input.tool, level: input.level };
+            const result = await admittedConnectionEdit({ sessionToken: input.sessionToken, name: input.name, expectedDefinitionHash: input.expectedDefinitionHash, expectedAccessRevision: input.expectedAccessRevision }, ctx, true, undefined, levelSet);
+            return { ...result, levelSet };
         } });
     const successDetail = (result: {
         hash: string;

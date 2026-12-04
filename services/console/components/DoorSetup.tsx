@@ -114,7 +114,7 @@ export function DoorSetup(p:{name:string;display:string;description?:string;role
  const expired=Number.isFinite(expiredAt)&&expiredAt<Date.now()?' (it has expired; ask for a new one above)':'';
  return <section aria-label="Door setup" className="lares-stack"><h2 className="lares-section-title">Connect doors</h2>
  <p className="lares-muted">Paste your bot's credentials and press Connect. Saving, switching the door on, applying it to this agent and checking it all happen by themselves; at the end you confirm it is you with one tap or one message.</p>
- <SaveEndsConversations running={p.running}/>
+ <SaveEndsConversations running={p.running} ends/>
  {!createUrl&&<Notice error>Set the public HTTPS address for incoming messages before creating new apps or connecting a chat door.</Notice>}
  {busy&&<Notice tone="working"><strong>{progress}</strong> Keep this page open.</Notice>}
  {/* A failed Apply's reason is the error below (and the Failed line in Status), so it is not said twice here. */}

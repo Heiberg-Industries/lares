@@ -31,6 +31,7 @@ import type {
   StartingPoint,
 } from "../lib/builder";
 import type { BoardRowDTO } from "../lib/contracts";
+import { BRIEF_LANGUAGES_MIRROR } from "../lib/brief-languages";
 import {
   createAgent,
   saveDefinition,
@@ -69,15 +70,9 @@ export interface DefinitionFormProps {
   };
   permissions?: BoardRowDTO[];
 }
-const LANGUAGES = [
-  "English",
-  "Norwegian",
-  "Swedish",
-  "Danish",
-  "French",
-  "German",
-  "Spanish",
-];
+// The one list of supported languages (lib/brief-languages.ts): the form offers exactly what the
+// rest of Lares can handle. The agent definition stores the language's English name.
+const LANGUAGES: string[] = BRIEF_LANGUAGES_MIRROR.map((l) => l.english);
 // What "Create agent" really does on the server, in order (keeper definition.create): save the
 // definition files and a backup, then start the agent. The console gets one answer at the end, so
 // the first two steps show as in progress together rather than pretending to report each one.
@@ -870,7 +865,7 @@ export function DefinitionForm(p: DefinitionFormProps) {
             </section>
           )}
           <CeilingNotice capacity={p.capacity} />
-          {editing && active && <SaveEndsConversations running={runtime?.running} />}
+          {editing && active && <SaveEndsConversations running={runtime?.running} saved={JSON.parse(savedSnapshot).definition as AgentDefinition} unsaved={definition} />}
           {!(editing && uncertain) && (
           <div
             className={editing ? "lares-editor-actions lares-save-bar" : "lares-editor-actions"}
