@@ -680,6 +680,18 @@ installer again keeps it. An older installation may still carry it in `/etc/lare
 until you choose one in the console, but the installer rewrites that file on every run, so choose it
 in the console instead.
 
+### Karakeep bookmarks (optional, not on the tested path)
+
+Karakeep is a bookmark service. If you run one, you can connect it in the console: give its address and
+its key on the connector form, and the digest pulls new saves into your inbox. The address may be on
+your own network.
+
+Karakeep is kept, but it is **not on the tested path** (see
+[the tested install path](decisions/0022-the-tested-install-path.md)). Its Check and its bookmark sync have only
+been run against test fixtures, never against a real Karakeep. The live probe
+(`services/keeper/tests/live/karakeep.live.mts`) is committed and has not been run. If you connect Karakeep
+and something does not work, say so; do not assume it was tried.
+
 ### The Notion sync (optional)
 
 The Notion sync keeps two things in Notion up to date once an hour: the **Attendees** of your

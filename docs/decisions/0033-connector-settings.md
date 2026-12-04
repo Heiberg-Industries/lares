@@ -25,7 +25,7 @@ Five connectors need the same thing: Karakeep, Readability, the CRM, Alerts (onc
 
 Exactly five connectors use this form:
 
-- Karakeep
+- Karakeep (kept, but not on the tested path: its Check and bookmark sync have only run against fixtures, and its live probe is committed but unrun)
 - Readability
 - the CRM
 - Alerts

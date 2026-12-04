@@ -6,6 +6,7 @@
 // (ADR-0033; the first entry is the Readability worker.)
 import { isIP } from 'node:net';
 import { request, ProxyAgent, type Dispatcher } from 'undici';
+import { isPrivateConnectorName } from '@lares/agent-kit/connector-address';
 import { endpointHost } from './egress.js';
 
 /** What a Check can say. It never carries a key or a response body. */
@@ -146,8 +147,7 @@ export async function classifyAddress(value: string, resolve: (name: string) => 
   const host = url.hostname.toLowerCase();
   if (host.startsWith('[') || isIP(host) === 6) throw new AddressRefused('IPv6 addresses are not supported here.');
   const ipv4 = isIP(host) === 4;
-  const dotted = host.includes('.');
-  const privateName = !ipv4 && (!dotted || host.endsWith('.local') || host.endsWith('.lan') || host.endsWith('.internal'));
+  const privateName = !ipv4 && isPrivateConnectorName(host);
   if (ipv4 && !isPrivateIpv4(host)) throw new AddressRefused('A public address must be a web name, not a number.');
   if (ipv4 || privateName) {
     const port = url.port ? Number(url.port) : url.protocol === 'https:' ? 443 : 80;

@@ -148,7 +148,7 @@ export class AgentLifecycle {
         return agents.filter(a => a.bindings?.secrets[key] || appliedHolds.has(a.name)).map(a => a.name);
     }
     /** True when the role this agent runs on now (not one still waiting to be applied) mounts the key file. */
-    private appliedBindingHolds(row: { name: unknown; applied_definition?: unknown }, key: string): boolean {
+    private appliedBindingHolds(row: { name: unknown; applied_definition?: unknown }, key: keyof NonNullable<ReturnType<typeof bindingsFor>>['secrets']): boolean {
         const parsed = row.applied_definition == null ? undefined : definitionSchema.safeParse(row.applied_definition);
         const role = parsed?.success ? parsed.data.role : undefined;
         if (!role) return false;

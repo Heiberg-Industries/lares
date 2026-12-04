@@ -12,6 +12,7 @@
   },
   "exports": {
     "./vault-files": "./src/vault-files.ts",
+    "./connector-address": "./src/connector-address.ts",
     "./secret-shaped": "./src/secret-shaped.ts",
     "./mailbox-policy": "./src/mailbox-policy.ts",
     "./confirm-markers": "./src/confirm-markers.ts",
