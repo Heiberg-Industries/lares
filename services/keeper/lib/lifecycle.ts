@@ -127,13 +127,17 @@ export class AgentLifecycle {
         }
         return { all, publicOnly, direct };
     }
-    /** Names of the agents that hold a capability: the consumers of a connector. */
+    /** Names of the agents that hold a capability: the consumers of a connector. Both the definition the agent
+     * runs on now (applied) and one still waiting to be applied count, so a running consumer is never missed. */
     async agentsHolding(capability: string): Promise<string[]> {
         const { agents, defs } = await this.render();
-        return agents.map(a => a.name).filter(n => defs.get(n)?.grants.some(g => g.capability === capability && g.scope !== 'none'));
+        const applied = new Map((await this.rows()).map(row => [row.name as string, row.applied_definition as AgentDefinition | null | undefined]));
+        const holds = (d: AgentDefinition | null | undefined) => d?.grants?.some(g => g.capability === capability && g.scope !== 'none') ?? false;
+        return agents.map(a => a.name).filter(n => holds(defs.get(n)) || holds(applied.get(n)));
     }
     /** Rebuilds the compose file and the firewall from the current settings, then restarts the connector's
-     * consumers one at a time. Returns the agents that could not be brought back. */
+     * consumers one at a time. Returns the agents that could not be brought back. Runs only while a connector
+     * change is unfinished, so each consumer is kept from starting by itself again right after its restart. */
     async restartConnectorConsumers(connector: ConnectorDeclaration): Promise<{ failed: string[] }> {
         const failed: string[] = [];
         for (const name of await this.agentsHolding(connector.capability)) {
@@ -141,6 +145,9 @@ export class AgentLifecycle {
                 // 'waiting': the agent still runs on its old settings, so the change has not reached it.
                 if (await this.applyInstallationSettings(name) === 'waiting') failed.push(name);
             } catch { failed.push(name); }
+            // Recreating the agent brought back the compose file's own restart policy, so a reboot now could start it
+            // before startup recovery. Off again at once; if that fails, the change counts as failed for this agent.
+            try { await this.docker.setAutoRestart?.(name, false); } catch { if (!failed.includes(name)) failed.push(name); }
         }
         return { failed };
     }

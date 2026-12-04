@@ -404,9 +404,7 @@ export class ConnectorSettings {
       const { failed } = await this.deps.restartConsumers(c);
       if (failed.length) throw new Error(`restart failed for ${failed.length} consumer(s)`);
       this.rows.delete(c.id);
-      // A restart may have recreated them with the usual policy. They now run on the new settings in full, so this is
-      // best effort: nothing half-applied can start, and the journal is marked committed next.
-      await this.holdBestEffort(c);
+      // restartConsumers kept each consumer from starting by itself again right after its restart.
       // Durable "fully applied" mark first: a stop before the journal is removed must not roll this back.
       this.writeJournal(c.id, previousKey, before, 'committed');
       this.clearJournal(); await this.releaseConsumers(c);

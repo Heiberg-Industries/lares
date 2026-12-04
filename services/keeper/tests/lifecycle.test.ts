@@ -1274,6 +1274,27 @@ it('lets the startup clean-up of a stranded check route wait for a Check already
  }finally{log.mockRestore();}
 });
 
+it('counts an agent as a connector consumer by the definition it runs on, also while a pending one drops the grant',async()=>{
+ const l=lifecycle();await l.create('bookkeeper',definition);
+ const withGrant={...definition,grants:[{capability:'read_url',scope:'read'}]};
+ expect(await l.agentsHolding('read_url')).toEqual([]);
+ // It runs on a definition that reads URLs; the definition waiting to be applied no longer does.
+ await pool.query('UPDATE agent_resources SET applied_definition=$1::jsonb WHERE name=$2',[JSON.stringify(withGrant),'bookkeeper']);
+ expect(await l.agentsHolding('read_url')).toEqual(['bookkeeper']);
+ // And the other way round: a definition waiting to be applied that adds the grant counts too.
+ await pool.query('UPDATE agent_resources SET applied_definition=$1::jsonb WHERE name=$2',[JSON.stringify(definition),'bookkeeper']);
+ await pool.query('UPDATE agent_definitions SET definition=$1::jsonb WHERE name=$2',[JSON.stringify(withGrant),'bookkeeper']);
+ expect(await l.agentsHolding('read_url')).toEqual(['bookkeeper']);
+});
+it('keeps each connector consumer from starting by itself again right after its restart, and counts a failure there as failed',async()=>{
+ const order:string[]=[];
+ const l=new AgentLifecycle(pool,adminPool,config,{mode:'overlay',agentsDir:join(root,'agents'),secretsDir:join(root,'secrets')},
+  {...docker,setAutoRestart:async(name:string,on:boolean)=>{order.push(`policy ${name}:${on}`);if(name==='beta')throw new Error('docker down');}},()=>{},()=>{},undefined,testWorkflowConnections,testWorkflowPrivileges);
+ vi.spyOn(l,'agentsHolding').mockResolvedValue(['alpha','beta','gamma']);
+ vi.spyOn(l,'applyInstallationSettings').mockImplementation(async(name:string)=>{order.push(`restart ${name}`);return 'restarted';});
+ expect(await l.restartConnectorConsumers(CONNECTORS[0]!)).toEqual({failed:['beta']});
+ expect(order).toEqual(['restart alpha','policy alpha:false','restart beta','policy beta:false','restart gamma','policy gamma:false']);
+});
 it('fails a consumer hold when Docker cannot change any one consumer, after still trying the others',async()=>{
  const tried:string[]=[];
  const l=new AgentLifecycle(pool,adminPool,config,{mode:'overlay',agentsDir:join(root,'agents'),secretsDir:join(root,'secrets')},
