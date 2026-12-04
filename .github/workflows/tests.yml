@@ -86,7 +86,7 @@ jobs:
             if files="$(gh api "repos/${GITHUB_REPOSITORY}/compare/${base}...${head}" --jq '[.files[] | .filename, .previous_filename // empty] | if length >= 300 then empty else .[] end')" && [ -n "$files" ]; then
               echo "Changed files:"; echo "$files"
               if ! printf '%s\n' "$files" | grep -qvE '^docs/.*\.md$'; then docs_only=true; fi
-              if printf '%s\n' "$files" | grep -qE '^services/box/sql/|^services/(keeper|box)/tests/[^/]*\.probe\.py$|^\.github/workflows/|(^|/)Dockerfile[^/]*$|^images/'; then images=true; else images=false; fi
+              if printf '%s\n' "$files" | grep -qE '^services/box/sql/|^services/(keeper|box)/tests/[^/]*\.probe\.(py|ts|mts)$|^\.github/workflows/|(^|/)Dockerfile[^/]*$|^images/'; then images=true; else images=false; fi
             fi
           fi
           echo "docs_only=$docs_only"
