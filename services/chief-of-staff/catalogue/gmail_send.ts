@@ -7,7 +7,7 @@ import { z } from "zod";
 
 import { googleClients } from "../lib/google.js";
 import { assertApproval } from "../lib/approvals.js";
-import { approvalFor } from "../lib/board.js";
+import { approvalFor, cardForEverySend } from "../lib/board.js";
 
 export default defineTool({
   description:
@@ -27,7 +27,7 @@ export default defineTool({
     signatureText: z.string().nullable().optional(),
     signatureHtml: z.string().nullable().optional(),
   }),
-  approval: approvalFor("gmail_send"),
+  approval: cardForEverySend(approvalFor("gmail_send")),
   async execute(input, ctx) {
     await assertApproval(ctx, "gmail_send", input);
 

@@ -4,7 +4,7 @@ import {
   appendAgentSignoff, computeAutonomousPreCheck, makeLivePrecheckWith, meetingFollowupItemKey,
   type FollowupPrecheckDeps,
 } from "../agent/schedules/meeting-followup.js";
-import { followupApproval, type FollowupApprovalDeps } from "../catalogue/meeting_followup_send.js";
+import { followupApproval, followupSendApproval, type FollowupApprovalDeps } from "../catalogue/meeting_followup_send.js";
 import { fingerprintRecipients } from "../lib/meeting-followup-store.js";
 
 /**
@@ -64,25 +64,29 @@ describe("computeAutonomousPreCheck (finding-1 regression fix)", () => {
     expect(decision).toBe("user-approval");
   });
 
-  it("still reports autonomous for a plain opted-in series with matching recipients", async () => {
+  it("reports a plain opted-in series with matching recipients as needing a card: every send asks for one", async () => {
     const d = deps({ level: "autonomous", lastFingerprint: fingerprintRecipients(PERSONAL) });
-    expect(await computeAutonomousPreCheck({ seriesKey: "s1", to: PERSONAL }, d)).toBe(true);
+    // The series policy alone would pass it; the tool's real approval turns that pass into a card.
+    expect(await followupApproval(d)({ toolInput: { seriesKey: "s1", to: PERSONAL } } as never)).toBe("approved");
+    expect(await followupSendApproval(d)({ toolInput: { seriesKey: "s1", to: PERSONAL } } as never)).toBe("user-approval");
+    expect(await computeAutonomousPreCheck({ seriesKey: "s1", to: PERSONAL }, d)).toBe(false);
   });
 });
 
 describe("pre-check / policy agreement (regression guard)", () => {
   async function bothAgree(seriesKey: string, to: string[], d: FollowupApprovalDeps): Promise<{ autonomous: boolean; approved: boolean }> {
     const autonomous = await computeAutonomousPreCheck({ seriesKey, to }, d);
-    const decide = followupApproval(d);
+    // The approval the tool really runs, not the series policy on its own.
+    const decide = followupSendApproval(d);
     const decision = await decide({ toolInput: { seriesKey, to } } as never);
     return { autonomous, approved: decision === "approved" };
   }
 
-  it("(a) a plain opted-in series — both say autonomous/approved", async () => {
+  it("(a) a plain opted-in series — both say a card, never autonomous, while every send asks for one", async () => {
     const d = deps({ level: "autonomous", lastFingerprint: fingerprintRecipients(PERSONAL) });
     const { autonomous, approved } = await bothAgree("s1", PERSONAL, d);
     expect(autonomous).toBe(approved);
-    expect(autonomous).toBe(true);
+    expect(autonomous).toBe(false);
   });
 
   it("(b) an opted-in series with an alias recipient — both say gated, never autonomous/approved", async () => {

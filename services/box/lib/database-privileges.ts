@@ -153,7 +153,7 @@ const ENGINE_TRIGGER_TYPES: Readonly<Record<string, number>> = {
 };
 const ENGINE_TRIGGER_UPDATE_COLUMNS: Readonly<Record<string, readonly string[]>> = {
   personal_account_history_guard: ["generation", "status"],
-  definition_agent_access_guard: ["hash", "status"],
+  definition_agent_access_guard: ["hash", "access_hash", "status"],
   studio_runs_owner_guard: ["owner_member_id"],
 };
 

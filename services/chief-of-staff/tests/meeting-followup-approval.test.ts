@@ -189,3 +189,37 @@ describe("meeting_followup_send execute() — the app-principal exemption", () =
     expect(sendMock).not.toHaveBeenCalled();
   });
 });
+
+describe("send tools always ask for a card", () => {
+  it("turns an autonomous pass into a card and keeps a refusal", async () => {
+    const { cardForEverySend } = await import("../lib/board.js");
+    expect(await cardForEverySend(async () => "approved")({})).toBe("user-approval");
+    expect(await cardForEverySend(async () => "not-applicable")({})).toBe("user-approval");
+    const denied = { type: "denied", reason: "no" };
+    expect(await cardForEverySend(async () => denied)({})).toBe(denied);
+  });
+});
+
+describe("invites always ask for a card", () => {
+  it("turns a pass into a card only when guests are named", async () => {
+    const { cardWhenInviting } = await import("../lib/board.js");
+    const withGuests = { toolInput: { attendees: ["sam@example.com"] } };
+    expect(await cardWhenInviting(async () => "approved")(withGuests)).toBe("user-approval");
+    expect(await cardWhenInviting(async () => "not-applicable")(withGuests)).toBe("user-approval");
+    expect(await cardWhenInviting(async () => "approved")({ toolInput: { attendees: [] } })).toBe("approved");
+    expect(await cardWhenInviting(async () => "approved")({ toolInput: {} })).toBe("approved");
+    const denied = { type: "denied", reason: "no" };
+    expect(await cardWhenInviting(async () => denied)(withGuests)).toBe(denied);
+  });
+});
+
+describe("changes and cancellations that notify guests ask for a card", () => {
+  it("turns a pass into a card unless notify is false", async () => {
+    const { cardWhenNotifying } = await import("../lib/board.js");
+    expect(await cardWhenNotifying(async () => "approved")({ toolInput: { eventId: "e" } })).toBe("user-approval");
+    expect(await cardWhenNotifying(async () => "not-applicable")({ toolInput: { notify: true } })).toBe("user-approval");
+    expect(await cardWhenNotifying(async () => "approved")({ toolInput: { notify: false } })).toBe("approved");
+    const denied = { type: "denied", reason: "no" };
+    expect(await cardWhenNotifying(async () => denied)({ toolInput: {} })).toBe(denied);
+  });
+});

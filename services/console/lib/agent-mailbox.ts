@@ -11,13 +11,17 @@ import { pool } from "./db";
 import { googleOrgs } from "./accounts";
 
 export type MailboxSentenceKey = AgentMailboxReason | AgentMailboxRefusal
-  | "working" | "view-unavailable" | "no-account" | "google-not-configured" | "definition-unavailable";
+  | "working" | "send-off" | "send-on" | "send-waiting" | "no-mailbox" | "view-unavailable" | "no-account" | "google-not-configured" | "definition-unavailable";
 
-const LINE = "Sorts new mail and writes reply drafts in Gmail, can read your Drive files, and adds or changes calendar events only when you approve each one. It never sends.";
+const LINE = "Sorts new mail and writes reply drafts in Gmail, can read your Drive files, and adds or changes calendar events only when you approve each one.";
 /** The only place a mailbox state or refusal becomes a sentence. A later redesign reuses it. */
 const SENTENCES: Record<MailboxSentenceKey, (address: string) => string> = {
   working: () => LINE,
   none: () => `${LINE} No mailbox is chosen yet, so it does not sort mail.`,
+  "send-off": () => "Sending is off. The agent writes drafts and you send them from Gmail.",
+  "send-on": () => "Sending is on. Every email and every calendar invite gets its own approval card with the exact recipient and text, and nothing goes out without your yes.",
+  "send-waiting": a => `Sending is switched on, but ${a || "this account"} has not given Google's permission to send yet. Reconnect it so Google can ask. Until then the agent only writes drafts.`,
+  "no-mailbox": () => "Choose a mailbox before turning sending on.",
   "view-unavailable": () => "The mailbox setting could not be loaded. Reload this page to try again.",
   "no-account": () => "No mailbox. Connect your Google account first, then choose it here.",
   "google-not-configured": () => "Google is not set up on this installation yet, so no mailbox can be chosen.",
@@ -47,6 +51,8 @@ export interface AgentMailboxViewDTO {
   confirm?: boolean;
   /** Show "Reconnect" with the drafts permission: the chosen account's current generation. */
   reconnect?: { accountId: string; generation: number };
+  /** The send switch, shown while the mailbox works. `waiting` means it is on but Google has not been asked yet. */
+  send?: { on: boolean; active: boolean; sentence: string; reconnect?: { accountId: string; generation: number } };
 }
 
 /** The member's Google accounts that can be chosen: connected, with a mailbox. */
@@ -111,7 +117,14 @@ export async function agentMailboxView(member: { id: string }, agent: string, de
   const { binding } = view;
   const chosen = { accountId: binding.accountId, resourceBindingId: binding.resourceBindingId, address: binding.accountLabel };
   const reason = view.reason;
-  if (!reason) return { ...base, state: "working", sentence: accountStatusLabel("working"), options: choices, chosen };
+  if (!reason) {
+    const waiting = binding.sendSwitch && !binding.sendAllowed;
+    const account = waiting ? await new PgAccountStore(pool).read(member.id, binding.accountId).catch(() => undefined) : undefined;
+    const send = { on: binding.sendSwitch, active: binding.sendAllowed,
+      sentence: accountStatusLabel(binding.sendAllowed ? "send-on" : waiting ? "send-waiting" : "send-off", chosen.address),
+      ...(account ? { reconnect: { accountId: account.id, generation: account.generation } } : {}) };
+    return { ...base, state: "working", sentence: accountStatusLabel("working"), options: choices, chosen, send };
+  }
   const account = await new PgAccountStore(pool).read(member.id, binding.accountId).catch(() => undefined);
   const paused = (extra: Partial<AgentMailboxViewDTO> = {}): AgentMailboxViewDTO => ({
     ...base, state: "paused", title: "Mailbox paused", sentence: accountStatusLabel(reason, chosen.address), options: choices, chosen, ...extra });

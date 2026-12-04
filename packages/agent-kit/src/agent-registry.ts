@@ -49,7 +49,7 @@ export async function registerAgent(opts: {
   pool?: Pool;
   /** What this agent's catalogue resolver hands over for the definition being registered. */
   dynamicTools?: readonly string[];
-}): Promise<void> {
+}): Promise<boolean> {
   try {
     // A DEFINITION, not a manifest. `definitionSchema` is `manifestSchema`
     // extended, so every manifest check still runs; what it gains is the definition-only
@@ -80,7 +80,9 @@ export async function registerAgent(opts: {
       ],
     );
     if (tools === null) console.warn(`[registry] ${m.name}: registered WITHOUT a tool list (no build output found)`);
+    return true;
   } catch (err) {
     console.error(`[registry] agent not registered: ${(err as Error).message}`);
+    return false;
   }
 }

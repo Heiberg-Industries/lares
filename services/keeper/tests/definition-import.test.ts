@@ -38,6 +38,7 @@ beforeAll(async () => {
     container = await new PostgreSqlContainer('pgvector/pgvector:pg16').start();
     pool = quiet(new Pool({ connectionString: container.getConnectionUri() }));
     await pool.query(readFileSync(join(repo, 'services/box/sql', '001_baseline.sql'), 'utf8'));
+    await pool.query('ALTER TABLE agent_definitions ADD COLUMN IF NOT EXISTS access_hash text');
     for (const migration of ['007_member_identity_sessions.sql', '013_console_turn_authority.sql', '014_agent_access_grants.sql'])
         await pool.query(readFileSync(join(repo, 'services/box/sql', migration), 'utf8'));
 });

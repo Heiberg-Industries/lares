@@ -2,7 +2,7 @@ import { payloadFingerprint } from '@lares/agent-kit/approval-ledger';
 import type { ExactApprovalAdapter, ExactApprovalTarget } from '@lares/agent-kit/approval-execution';
 import type { AuthorityDatabase } from '@lares/agent-kit/console-turn-authority';
 import { autonomyOf, grantFor, scopeAtLeast } from '@lares/agent-kit/manifest';
-import { parseDefinition } from '@lares/agent-kit/definition';
+import { approvalPolicyDefinition, parseDefinition } from '@lares/agent-kit/definition';
 import { checkAgentMailboxOn } from '@lares/agent-kit/agent-mailbox-store';
 import { managedIdentity } from '@lares/agent-kit/door-authority';
 
@@ -11,11 +11,11 @@ const unavailable = () => new Error('Exact calendar target is unavailable');
 
 /** The agent's ready, valid, applied definition, read under a share lock. */
 async function appliedDefinition(db: AuthorityDatabase, agent: string, incarnation: string) {
-  const { rows } = await db.query(`SELECT r.applied_definition,a.hash FROM agent_resources r JOIN agent_definitions a ON a.name=r.name
+  const { rows } = await db.query(`SELECT r.applied_definition,a.hash,a.access_hash FROM agent_resources r JOIN agent_definitions a ON a.name=r.name
     WHERE r.name=$1 AND r.ownership_token=$2::uuid AND r.runtime_control_token=r.ownership_token AND r.state='ready'
     AND NOT r.pending AND a.status='valid' AND r.applied_definition IS NOT NULL FOR SHARE OF r,a`, [agent, incarnation]);
   if (rows.length !== 1) throw new Error('Exact calendar policy is unavailable');
-  return { definition: parseDefinition(rows[0].applied_definition), hash: rows[0].hash as string };
+  return { definition: parseDefinition(rows[0].applied_definition), row: rows[0] as { hash: unknown; access_hash: unknown } };
 }
 
 /**
@@ -29,13 +29,13 @@ async function appliedDefinition(db: AuthorityDatabase, agent: string, incarnati
 export const calendarApprovalAdapter: ExactApprovalAdapter = {
   toolNames: CALENDAR_TOOLS,
   async readPolicyHash(db: AuthorityDatabase, agent: string, incarnation: string) {
-    const { definition, hash } = await appliedDefinition(db, agent, incarnation);
+    const { definition, row } = await appliedDefinition(db, agent, incarnation);
     if (!scopeAtLeast(grantFor(definition, 'calendar')?.scope ?? 'none', 'write-with-confirm') || autonomyOf(definition, 'calendar') === 'never')
       throw new Error('Exact calendar policy is unavailable');
     const { rows: board } = await db.query("SELECT level,updated_at::text AS updated_at FROM ratchet WHERE agent=$1 AND capability='calendar' AND action='' FOR SHARE", [agent]);
     const level = board[0]?.level ?? autonomyOf(definition, 'calendar');
     if (!['gated', 'autonomous'].includes(level)) throw new Error('Exact calendar policy is unavailable');
-    return payloadFingerprint('calendar-write-policy-v1', { definition, hash, board: board[0] ?? null, level });
+    return payloadFingerprint('calendar-write-policy-v2', { ...approvalPolicyDefinition(definition, row), board: board[0] ?? null, level });
   },
   async readTarget(db, input, memberId, tool, _ctx, reservedTarget) {
     if (!tool || !CALENDAR_TOOLS.includes(tool as typeof CALENDAR_TOOLS[number]) || !input || typeof input !== 'object' || Array.isArray(input)) throw unavailable();

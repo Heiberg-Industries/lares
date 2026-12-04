@@ -49,6 +49,12 @@ this record is that ruling.
    the counter as well as to the fingerprint. So an edit that goes A to B to A moves the counter
    twice, and a chat bound to the first A no longer matches, even though the fingerprint is the same
    again. The counter is not the full fingerprint and is not moved by talk edits.
+   *Amended 2026-12-03:* a save that changes only a run-without-asking switch (`trusted` or
+   `danger`) moves the access fingerprint but not the full fingerprint. It ends the agent's open web
+   chats directly and leaves the counter where it is. A stored outside-tool token is bound to the
+   counter as well as the full fingerprint (rule 7), so moving it would cut the agent off from that
+   tool until the token was sent again. A chat ended this way stays ended, so switching back (A to
+   B to A) does not revive it.
 2. **The remove-list.** The access fingerprint is computed with these parts removed, and nothing
    else: the display name; the description; the gender; the language; the duties file name; the
    schedules; the delivery settings; the duties text; and the personality text. Everything else
@@ -90,7 +96,8 @@ this record is that ruling.
 
 A "may use" edit that widens what the agent can do still ends every open web chat. Every grant,
 level, skill, outside tool, run-without-asking switch and door is in the access fingerprint, and an
-A to B to A edit is caught by the revision counter (rule 1a). A new field is in by default and old
+A to B to A edit is caught by the revision counter, or, for a switch-only edit, by ending the chat
+for good (rule 1a). A new field is in by default and old
 rows fail closed. The warning on the page is never the guard.
 
 ## Consequences

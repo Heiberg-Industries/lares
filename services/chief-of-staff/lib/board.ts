@@ -28,6 +28,34 @@ export const approvalFor = (tool: string) =>
     startingLevel: definitionLevel,
   });
 
+/** A tool that sends mail exists only while the owner has switched sending on for this agent, and the
+ * owner's promise for that switch is one card per send. So whatever the autonomy rows say (autonomous
+ * mail, a known recipient, an opted-in meeting series), a pass becomes a card. A refusal stays a refusal. */
+export const cardForEverySend = <C>(decide: (ctx: C) => unknown | Promise<unknown>) =>
+  async (ctx: C): Promise<any> => {
+    const status = await decide(ctx);
+    return status === "approved" || status === "not-applicable" ? "user-approval" : status;
+  };
+
+/** An event that names guests makes Google email them, so it is a send too: with guests on the event a
+ * pass becomes a card whatever the calendar level says. An event with no guests keeps the board's answer. */
+export const cardWhenInviting = <C extends { toolInput?: unknown }>(decide: (ctx: C) => unknown | Promise<unknown>) =>
+  async (ctx: C): Promise<any> => {
+    const status = await decide(ctx);
+    const input = ctx?.toolInput as { attendees?: unknown } | undefined;
+    const inviting = Array.isArray(input?.attendees) && input.attendees.length > 0;
+    return inviting && (status === "approved" || status === "not-applicable") ? "user-approval" : status;
+  };
+
+/** A change or cancellation tells the guests unless `notify` is false, so it is a send too: whenever it
+ * would notify, a pass becomes a card whatever the calendar level says. A refusal stays a refusal. */
+export const cardWhenNotifying = <C extends { toolInput?: unknown }>(decide: (ctx: C) => unknown | Promise<unknown>) =>
+  async (ctx: C): Promise<any> => {
+    const status = await decide(ctx);
+    const notifying = (ctx?.toolInput as { notify?: unknown } | undefined)?.notify !== false;
+    return notifying && (status === "approved" || status === "not-applicable") ? "user-approval" : status;
+  };
+
 /** Draft-only writes contact nobody, but they still write to the owner's real mailbox, so they
  * follow the definition's mail level like every other gated write: gated means a card first.
  * The board can still set either action by itself. A fixed "autonomous" default here once

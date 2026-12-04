@@ -15,6 +15,7 @@ const request = z.discriminatedUnion("operation", [
   z.strictObject({ operation: z.literal("choose"), name, accountId: z.string().trim().min(1).max(200), resourceBindingId: z.string().trim().min(1).max(200) }),
   z.strictObject({ operation: z.literal("confirm"), name }),
   z.strictObject({ operation: z.literal("clear"), name }),
+  z.strictObject({ operation: z.literal("send"), name, on: z.boolean() }),
 ]);
 function sameOrigin(req: Request): boolean {
   try {
@@ -62,6 +63,7 @@ async function handlePOST(req: Request): Promise<Response> {
   const command = parsed.data, store = new PgAgentMailboxStore(pool);
   try {
     if (command.operation === "clear") await store.clear(member.id, command.name);
+    else if (command.operation === "send") await store.setSend(member.id, command.name, command.on);
     else {
       const definition = await agentDefinitionFor(command.name);
       if (!definition) return failed("definition-unavailable", 409, accountStatusLabel("definition-unavailable"));
