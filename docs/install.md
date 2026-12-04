@@ -762,10 +762,12 @@ that fails. The Readability worker
 cannot be disconnected, because it cannot run without its key. Only the owner can change these
 settings.
 
-Available now:
+Connectors on the console form so far:
 
 - **Readability worker**: turns saved links into clean text for the digest. Connect it on its card
-  under Settings → Connections.
+  under Settings → Connections. The card appears only in a console built from a release that
+  includes this feature. The tested install path in this guide does not include it yet, so on that
+  path the card may not be there.
 
 ## 9. Backups and the restore drill
 
