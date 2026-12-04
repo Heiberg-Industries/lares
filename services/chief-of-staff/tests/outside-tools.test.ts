@@ -1,5 +1,6 @@
 import { beforeEach,afterEach,describe,expect,it,vi } from 'vitest';
 import { runDynamic } from '../../../packages/agent-kit/tests/helpers/eve-dynamic.js';
+import { toolPinHash } from '@lares/agent-kit/outside-pins';
 const fake=vi.hoisted(()=>({broker:vi.fn(),execute:vi.fn(),privateSession:vi.fn(),definition:vi.fn(),reserve:vi.fn(),reserveOrDeny:vi.fn(),response:vi.fn(),approved:vi.fn(),recheck:vi.fn()}));
 vi.mock('@lares/agent-kit/vault-broker-client',()=>({vaultBrokerRequest:fake.broker,executeApprovedOutsideCall:fake.execute}));
 vi.mock('@lares/agent-kit/private-console-surface',()=>({verifyPrivateConsoleSession:fake.privateSession}));
@@ -27,6 +28,9 @@ const definition={name:'helper',grants:[{capability:'outside',scope:'write-with-
 const auth={authenticator:'lares-console',attributes:{lares_member_id:'member-a',lares_admission_nonce:nonce,lares_purpose:'human',lares_vault_pending:'p'.repeat(43)}};
 const context={session:{id:'outside-session',turn:{id:'turn-1',sequence:1},auth:{current:auth,initiator:auth}}};
 const started={data:{turnId:'turn-1',sequence:1}};
+// The owner's confirmation that `lookup` only looks something up, bound to the accepted description.
+const confirmed=[{tool:'lookup',level:'public-lookup' as const,by:'member-a',at:'2026-01-01T00:00:00.000Z',
+ pin:toolPinHash({name:'lookup',description:'Accepted lookup',inputSchema:{type:'object',properties:{company:{type:'string'}}}})}];
 beforeEach(()=>{
  clearSessionVaultTurnCapabilities(context.session.id,incarnation);
  vi.stubEnv('LARES_AGENT_NAME','helper');vi.stubEnv('LARES_AGENT_INCARNATION',incarnation);
@@ -114,7 +118,7 @@ describe('outside tools on a chat door',()=>{
  const door=(user:string,channel:string)=>({authenticator:'slack-webhook',principalType:'user',attributes:{user_id:user,channel_id:channel,author_type:'user'}});
  const doorCtx=(current:unknown,initiator:unknown=current)=>({session:{id:'door_session',turn:{id:'turn-1',sequence:1},auth:{current,initiator}}});
  const withTrust=async(isLookup:boolean)=>{
-  const entry={...definition.outsideTools[0]!,tools:{allow:['lookup'],read:isLookup?['lookup']:[]}};
+  const entry={...definition.outsideTools[0]!,tools:{allow:['lookup'],read:isLookup?['lookup']:[],...(isLookup?{levels:confirmed}:{})}};
   fake.definition.mockResolvedValue({loaded:{definition:{...definition,grants:[{capability:'outside',scope:'write-with-confirm'}],outsideTools:[entry]},dutiesMd:'',voiceMd:'',hash:'a'.repeat(64)}});
  };
  beforeEach(()=>{
@@ -211,7 +215,7 @@ describe('outside tools in the reply to an answered request',()=>{
 describe('a lookup, which runs with no card',()=>{
  async function trustedTools(){
   fake.definition.mockResolvedValue({loaded:{definition:{...definition,
-   outsideTools:[{...definition.outsideTools[0]!,tools:{allow:['lookup'],read:['lookup']}}]},dutiesMd:'',voiceMd:'',hash:'a'.repeat(64)}});
+   outsideTools:[{...definition.outsideTools[0]!,tools:{allow:['lookup'],read:['lookup'],levels:confirmed}}]},dutiesMd:'',voiceMd:'',hash:'a'.repeat(64)}});
   return dyn(resolver);
  }
  it('raises no card on a clean turn and runs through the keeper\'s own check, not the card path',async()=>{

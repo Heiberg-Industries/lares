@@ -77,7 +77,7 @@ describe("the count and the summary words", () => {
   it("counts a tool that runs without asking and changes something, and not one that was switched off", () => {
     const uses = [use([{ name: "find_rate", kind: "read" }, { name: "set_rate", kind: "change", danger: "on" }, { name: "drop_rate", kind: "change", danger: "changed" }])];
     expect(dangerCount(uses)).toBe(1);
-    expect(whereToolsWork(3, 1)).toBe("Where these tools work: web chat and private chats on Slack and Telegram, all 3. Lookups answer without asking; a tool that changes something asks first. 1 of them changes something and runs without asking.");
-    expect(whereToolsWork(3)).toBe("Where these tools work: web chat and private chats on Slack and Telegram, all 3. Lookups answer without asking; a tool that changes something asks first.");
+    expect(whereToolsWork(3, 1)).toBe("Where these tools work: web chat, all 3. Each one asks you first until it is confirmed as a lookup, which this page cannot do yet. Private chats on Slack and Telegram cannot show that question, so they get only tools that run without asking. 1 of them changes something and runs without asking.");
+    expect(whereToolsWork(3)).toBe("Where these tools work: web chat, all 3. Each one asks you first until it is confirmed as a lookup, which this page cannot do yet. Private chats on Slack and Telegram cannot show that question, so they get only tools that run without asking.");
   });
 });

@@ -45,7 +45,7 @@ describe("OutsideToolsSection", () => {
     const html = renderToStaticMarkup(<OutsideToolsSection agent="agent-one" inEffect tools={[rates, notes]} />);
     expect(html).toContain("Outside tools");
     expect(html).toContain("tools.example.com");
-    expect(html).toContain("Lookups answer without asking. Every tool that changes something asks you first.");
+    expect(html).toContain("Every tool asks you first until it is confirmed as a lookup, also one the server marks as read-only.");
     expect(html).toContain("Needs a key: yes");
     expect(html).toContain("Needs a key: no");
     expect(html).toContain('aria-label="Tools rates may use"');

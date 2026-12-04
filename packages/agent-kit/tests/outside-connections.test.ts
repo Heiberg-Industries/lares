@@ -16,10 +16,11 @@ import {
 
 const entry = (over: Record<string, unknown> = {}) => ({
   name: "registry", url: "https://tools.example.org/mcp", description: "Looks up companies by name.",
-  token: true, tools: { allow: ["lookup", "create_note"], read: ["lookup"] }, ...over,
+  token: true, tools: { allow: ["lookup", "create_note"], read: ["lookup"], levels: [level("private-lookup")] }, ...over,
 });
+function level(l: string, pin = "a".repeat(64)) { return { tool: "lookup", level: l, by: "member-1", at: "2026-11-20T10:00:00Z", pin }; }
 const PIN = "a".repeat(64);
-const trustedLookup = { tools: { allow: ["lookup", "create_note"], read: ["lookup"], public: [{ tool: "lookup", by: "member-1", at: "2026-11-20T10:00:00Z", pin: PIN }] } };
+const trustedLookup = { tools: { allow: ["lookup", "create_note"], read: ["lookup"], levels: [level("public-lookup")] } };
 const pins = { pins: { lookup: PIN, create_note: PIN } };
 const def = (over: Record<string, unknown> = {}) =>
   parseDefinition({
@@ -46,9 +47,9 @@ describe("the request policy", () => {
     expect(await outsideRequestPolicy(open, pins)(ctx("registry__lookup"))).toBe("not-applicable");
   });
 
-  it("a Public lookup whose description changed is a Private lookup: it still runs, and the Public chaining no longer applies", async () => {
+  it("a lookup whose description changed changes something: it asks", async () => {
     const p = outsideRequestPolicy(open, { pins: { lookup: "b".repeat(64) } });
-    expect(await p(ctx("registry__lookup"))).toBe("not-applicable");
+    expect(await p(ctx("registry__lookup"))).toBe("user-approval");
   });
 
   it("a lookup asks once the turn has read somebody else's words", async () => {

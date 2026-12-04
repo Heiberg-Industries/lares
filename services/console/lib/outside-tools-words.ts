@@ -17,7 +17,7 @@ export function keyLine(needsKey: boolean, keys: OutsideToolEvidence["keys"] | u
 /** Where a connection's tools work, in plain words. `all`: tools the agent may use; `danger`: of those, the ones that change something and run without asking. */
 export function whereToolsWork(all: number, danger = 0): string {
   const changing = danger > 0 ? ` ${danger} of them change${danger === 1 ? "s" : ""} something and ${danger === 1 ? "runs" : "run"} without asking.` : "";
-  return `Where these tools work: web chat and private chats on Slack and Telegram, all ${all}. Lookups answer without asking; a tool that changes something asks first.${changing}`;
+  return `Where these tools work: web chat, all ${all}. Each one asks you first until it is confirmed as a lookup, which this page cannot do yet. Private chats on Slack and Telegram cannot show that question, so they get only tools that run without asking.${changing}`;
 }
 
 /** The choice put to the owner when a tool changes something and the agent's outside access is read-only. */
@@ -28,7 +28,7 @@ export function readOnlyChoiceWords(agent: string, tools: string[]): string {
 /** The red badge on a tool that changes something and runs without asking. The same words on the connector, agent and directory pages. */
 export const DANGER_BADGE = "Runs without asking: changes something";
 
-/** Said when the tool's description changed: the same sentence in the danger zone as for a lookup that stopped running without asking. */
+/** Said when the tool's description changed: the same sentence in the danger zone as for a lookup that lost its confirmation. */
 export const DANGER_CHANGED_WORDS = "Run without asking was switched off for this tool because the tool changed. It asks you first again. Switch it on again here if you still want that.";
 
 /** The tools the owner let run without asking although they change something, as `{ on }` for a live permission. Shown red everywhere a tool is listed. */

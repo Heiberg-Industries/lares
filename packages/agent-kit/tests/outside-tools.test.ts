@@ -178,9 +178,10 @@ describe("persona", () => {
 describe("the owner's switches in an open conversation", () => {
   const pin = "a".repeat(64);
   const grant = (tool: string) => ({ tool, pin, by: "m", at: "2026-11-20T10:00:00.000Z" });
+  const level = (tool: string) => ({ ...grant(tool), level: "public-lookup" });
   it("takes both switch lists from the definition as it is now, and nothing else", () => {
     const pinned = base({ outsideTools: [entry({ tools: { allow: ["lookup", "create_note"], read: ["lookup"], danger: [grant("create_note")] } })] });
-    const now = base({ outsideTools: [entry({ description: "Edited.", tools: { allow: ["lookup", "create_note"], read: ["lookup"], public: [grant("lookup")] } })] });
+    const now = base({ outsideTools: [entry({ description: "Edited.", tools: { allow: ["lookup", "create_note"], read: ["lookup"], levels: [level("lookup")] } })] });
     const [seen] = withSwitchesFrom(pinned, now).outsideTools!;
     // Switched off since the conversation started: it asks again. Opened up to Public since: it is a Public lookup.
     expect(isDangerRun(seen!, "create_note", pin)).toBe(false);
@@ -198,10 +199,10 @@ describe("the owner's switches in an open conversation", () => {
   it("agrees with the definition check on which switches are valid", () => {
     const tools = (extra: Record<string, unknown>) => ({ allow: ["lookup", "create_note"], read: ["lookup"], ...extra });
     const cases: Record<string, unknown>[] = [
-      { outsideTools: [entry({ tools: tools({ public: [grant("lookup")], danger: [grant("create_note")] }) })] },
-      { outsideTools: [entry({ tools: tools({ public: [grant("create_note")] }) })] },
-      { outsideTools: [entry({ tools: tools({ public: [grant("lookup"), grant("lookup")] }) })] },
-      { outsideTools: [entry({ tools: tools({ danger: [grant("lookup")] }) })] },
+      { outsideTools: [entry({ tools: tools({ levels: [level("lookup")], danger: [grant("create_note")] }) })] },
+      { outsideTools: [entry({ tools: tools({ levels: [level("unlisted")] }) })] },
+      { outsideTools: [entry({ tools: tools({ levels: [level("lookup"), level("lookup")] }) })] },
+      { outsideTools: [entry({ tools: tools({ levels: [level("lookup")], danger: [grant("lookup")] }) })] },
       { outsideTools: [entry({ tools: tools({ danger: [grant("unlisted")] }) })] },
       { outsideTools: [entry({ tools: tools({ danger: [grant("create_note"), grant("create_note")] }) })] },
       { grants: [{ capability: "outside", scope: "read" }], autonomy: { outside: "gated" }, outsideTools: [entry({ tools: { allow: ["lookup"], read: ["lookup"], danger: [] } })] },

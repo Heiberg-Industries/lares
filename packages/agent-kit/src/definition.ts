@@ -87,22 +87,22 @@ export const outsideToolSchema = z.strictObject({
   tools: z.strictObject({
     /** The only tools the agent may see; everything else the server offers stays hidden. */
     allow: z.array(z.string().min(1)).min(1),
-    /** The subset of `allow` that only looks things up. */
+    /** The subset of `allow` the connect screen marked as only looking things up. It grants nothing and never makes a tool a
+     *  lookup (`levels` alone does that); its one job is limiting what a read-only outside grant may include. */
     read: z.array(z.string().min(1)),
-    /** RETIRED. Lookups no longer ask with a card in a private chat or the web chat, so there is nothing left to switch on.
+    /** RETIRED, replaced by `levels`.
      *  The schema still accepts the field so an older saved definition loads; nothing reads it, and Keeper drops it on its next save. */
     trusted: z.array(z.strictObject({ tool: z.string().min(1), by: z.string().min(1).max(256), at: z.string().datetime({ offset: true }), pin: z.string().regex(/^[a-f0-9]{64}$/) })).optional(),
-    /** The Public lookups: tools in `read` that the installation's designated owner opened up to anyone who may talk to the agent
-     *  in a shared room. A lookup not listed here is a Private lookup. Each entry is also in `read`; `by` is who opened it, `at` when,
-     *  and `pin` the fingerprint of the tool's description and input schema as the owner saw it (`toolPinHash`): a changed description
-     *  no longer matches, so the entry is void. The keeper alone writes it, from the owner's signed-in console session; whatever a
-     *  saved, imported or agent-authored definition says here is thrown away. OPTIONAL WITH NO DEFAULT, like `danger`, so an
-     *  entry without it keeps its hash. */
-    public: z.array(z.strictObject({ tool: z.string().min(1), by: z.string().min(1).max(256), at: z.string().datetime({ offset: true }), pin: z.string().regex(/^[a-f0-9]{64}$/) })).optional(),
-    /** The danger zone: tools that CHANGE something (not in `read`) which the installation's designated owner let run without
-     *  a card, one tool at a time, from the console only. Same record and the same fingerprint binding as `public`. The keeper alone writes it: whatever a
+    /** The tools the installation's designated owner confirmed as lookups, each with its level (ADR-0037). A tool with no
+     *  entry changes something and asks with a card. `by` is who set the level, `at` when, and `pin` the fingerprint of the tool's
+     *  description and input schema as the owner saw it (`toolPinHash`): a changed description no longer matches, so the entry is
+     *  void. The keeper alone writes it, from the owner's signed-in console session; whatever a saved, imported or agent-authored
+     *  definition says here is thrown away. OPTIONAL WITH NO DEFAULT, like `danger`, so an entry without it keeps its hash. */
+    levels: z.array(z.strictObject({ tool: z.string().min(1), level: z.enum(["public-lookup", "private-lookup"]), by: z.string().min(1).max(256), at: z.string().datetime({ offset: true }), pin: z.string().regex(/^[a-f0-9]{64}$/) })).optional(),
+    /** The danger zone: tools that CHANGE something (no entry in `levels`) which the installation's designated owner let run without
+     *  a card, one tool at a time, from the console only. Same record and the same fingerprint binding as `levels`. The keeper alone writes it: whatever a
      *  saved, imported or agent-authored definition says here is thrown away and only the applied, still-matching entries are kept.
-     *  OPTIONAL WITH NO DEFAULT, like `public`. */
+     *  OPTIONAL WITH NO DEFAULT, like `levels`. */
     danger: z.array(z.strictObject({ tool: z.string().min(1), by: z.string().min(1).max(256), at: z.string().datetime({ offset: true }), pin: z.string().regex(/^[a-f0-9]{64}$/) })).optional(),
   }),
   runsAt: z.string().min(1).optional(),
@@ -187,7 +187,7 @@ function canonicalize(value: unknown): unknown {
 /** The definition with the owner's "run without asking" switches taken out of each outside tool. */
 function withoutRunSwitches(d: AgentDefinition): AgentDefinition {
   return d.outsideTools === undefined ? d
-    : { ...d, outsideTools: d.outsideTools.map(({ tools: { trusted: _trusted, public: _public, danger: _danger, ...tools }, ...entry }) => ({ ...entry, tools })) };
+    : { ...d, outsideTools: d.outsideTools.map(({ tools: { trusted: _trusted, levels: _levels, danger: _danger, ...tools }, ...entry }) => ({ ...entry, tools })) };
 }
 
 function digestOf(identity: unknown, dutiesMd: string | null, voiceMd: string | null): string {
@@ -199,7 +199,7 @@ function digestOf(identity: unknown, dutiesMd: string | null, voiceMd: string | 
 /** Stable identity of the whole definition — the three files together. A stored copy is
  *  compared with it to notice a hand edit; the keeper stores it on every save. */
 export function hashOf(loaded: Pick<LoadedDefinition, "definition" | "dutiesMd" | "voiceMd">): string {
-  // The owner's switches (`public`, `danger`, and the retired `trusted`) are NOT part of the identity. Keeper binds a stored credential to this hash,
+  // The owner's switches (`levels`, `danger`, and the retired `trusted`) are NOT part of the identity. Keeper binds a stored credential to this hash,
   // so counting them would make switching a lookup on or off force the token to be reviewed and sent again. They are
   // not credential scope: Keeper re-reads them from the applied definition on every call and checks them against the pin.
   return digestOf(withoutRunSwitches(loaded.definition), loaded.dutiesMd, loaded.voiceMd);
@@ -212,7 +212,7 @@ export const TALK_ONLY_FIELDS = ["display", "description", "gender", "language",
 
 /** What a conversation's access depends on: the definition without the talk-only fields and
  *  without the duties and personality texts. The run-without-asking switches STAY IN: turning one
- *  on or off is a "may use" edit and ends open web chats. The `public` list does not count. */
+ *  on or off is a "may use" edit and ends open web chats. The `levels` list does not count. */
 export function accessHashOf(loaded: Pick<LoadedDefinition, "definition">): string {
   return digestOf(accessViewOf(loaded.definition), null, null);
 }
@@ -220,9 +220,9 @@ export function accessHashOf(loaded: Pick<LoadedDefinition, "definition">): stri
 /** The definition without its talk-only fields: the part a conversation's access depends on. */
 export function accessViewOf(definition: AgentDefinition): Record<string, unknown> {
   const view: Record<string, unknown> = { ...definition };
-  // The Public lookup list stays out: it is read live and re-checked by Keeper on every call.
+  // The owner's tool levels stay out: they are read live and re-checked by Keeper on every call.
   if (definition.outsideTools !== undefined)
-    view.outsideTools = definition.outsideTools.map(({ tools: { public: _public, ...tools }, ...entry }) => ({ ...entry, tools }));
+    view.outsideTools = definition.outsideTools.map(({ tools: { levels: _levels, ...tools }, ...entry }) => ({ ...entry, tools }));
   for (const key of TALK_ONLY_FIELDS) delete view[key];
   return view;
 }

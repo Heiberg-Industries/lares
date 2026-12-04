@@ -96,31 +96,16 @@ export function asksAfterUntrustedTextUnlessNextPage(): (ctx?: unknown) => Promi
 }
 
 /**
- * `asksAfterUntrustedText`, except for a trusted lookup chained on the connection it already used: when
- * every piece of outside text this turn has read came from trusted lookups of `connection` (recorded at
- * the one place taint is written, `origin-taint.ts`), a further trusted lookup of the same connection does
- * not ask. Mail, a link, another connection, an untrusted tool, a call with no source, or no turn key all
- * go through the ordinary policy. The caller applies this only to a tool that is already a trusted read.
+ * The one chaining exception, for a Public lookup: it does not ask when every piece of outside text this turn has read came
+ * from Public lookups of its own connection (recorded at the one place taint is written, `origin-taint.ts`). Anything else,
+ * mail, a link, an unattributed result, a Private lookup, another connection, no turn key, goes through the ordinary policy.
+ * A Private lookup has no exception: no accepted tool says it stays inside its server, so each one counts as reaching outside.
  */
-export function asksAfterUntrustedTextUnlessSameConnection(connection: string): (ctx?: unknown) => Promise<ApprovalStatus> {
+export function asksAfterUntrustedTextUnlessPublicOnly(connection: string): (ctx?: unknown) => Promise<ApprovalStatus> {
   const ordinary = asksAfterUntrustedText();
   return async (ctx?: unknown): Promise<ApprovalStatus> => {
     const key = turnKeyFrom(ctx);
-    if (key && taintedOnlyByTrustedLookupsOf(key, connection)) return "not-applicable";
-    return ordinary(ctx);
-  };
-}
-
-/**
- * The chaining rule for a Public lookup: it does not ask when every piece of outside text this turn has read came only
- * from Public lookups of its own connection, or came from lookups of its own connection (as `asksAfterUntrustedTextUnlessSameConnection`).
- * Anything else, mail, a link, an unattributed result, a Private lookup of another connection, asks.
- */
-export function asksAfterUntrustedTextUnlessPublicOnly(connection: string): (ctx?: unknown) => Promise<ApprovalStatus> {
-  const sameConnection = asksAfterUntrustedTextUnlessSameConnection(connection);
-  return async (ctx?: unknown): Promise<ApprovalStatus> => {
-    const key = turnKeyFrom(ctx);
     if (key && taintedOnlyByPublicLookups(key) && taintedOnlyByTrustedLookupsOf(key, connection)) return "not-applicable";
-    return sameConnection(ctx);
+    return ordinary(ctx);
   };
 }

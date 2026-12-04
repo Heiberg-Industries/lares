@@ -1609,8 +1609,9 @@ describe('a lookup, which runs with no card',()=>{
   const {toolPinHash,entryConfigHash}=await import('../../../packages/agent-kit/src/outside-pins.js');
   const dangerGrant={tool:'create_note',by:ids.member,at:'2026-11-25T10:00:00.000Z',pin:toolPinHash(over.trust==='danger-stale'?{...createTool,description:'Older words.'}:createTool)};
   const isDanger=over.trust==='danger'||over.trust==='danger-stale';
-  // 'none': the tool the call names is not a lookup (not in `read`) and not in the danger zone. A plain lookup always runs.
-  const tools={allow:['lookup','create_note'],read:over.trust==='none'?[]:['lookup'],...(isDanger?{danger:[dangerGrant]}:{})};
+  // 'none': the tool the call names has no level from the owner and is not in the danger zone, though `read` lists it.
+  const levels=over.trust==='none'?{}:{levels:[{tool:'lookup',level:'private-lookup',by:ids.member,at:'2026-11-25T10:00:00.000Z',pin:toolPinHash(lookupTool)}]};
+  const tools={allow:['lookup','create_note'],read:['lookup'],...levels,...(isDanger?{danger:[dangerGrant]}:{})};
   roleDefinition=definitionSchema.parse({...defaultRoleDefinition,
    grants:[...defaultRoleDefinition.grants,{capability:'outside',scope:'write-with-confirm'}],autonomy:{...defaultRoleDefinition.autonomy,outside:'gated'},
    outsideTools:[{name:'registry',url:'https://tools.example.org/mcp',description:'Lookup',token:true,tools}]});
@@ -1692,7 +1693,7 @@ describe('a lookup, which runs with no card',()=>{
   expect(await audits()).toHaveLength(0);
  });
  it.each([
-  ['the tool is not a lookup and not in the danger zone',{trust:'none' as const}],
+  ['the owner never confirmed the tool, though `read` lists it',{trust:'none' as const}],
   ['a tool that changes something is not in the danger zone',{trust:'write' as const}],
   ['a description change is waiting for the owner',{pinRow:'unaccepted' as const}],
   ['no description has been pinned yet',{pinRow:'missing' as const}],

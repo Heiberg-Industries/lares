@@ -17,9 +17,10 @@ const edit = { name: "edit", description: "Changes a record.", inputSchema: { ty
 const other = { name: "other", description: "Changes another record.", inputSchema: { type: "object", properties: {} } };
 const grant = (t: { name: string; description: string; inputSchema: unknown }, over: Record<string, unknown> = {}) =>
   ({ tool: t.name, by: "owner@example.org", at: "2026-11-25T10:00:00Z", pin: toolPinHash(t as AcceptedOutsideTool), ...over });
+const level = (t: Parameters<typeof grant>[0]) => ({ ...grant(t), level: "private-lookup" });
 const conn = (tools: Record<string, unknown> = {}) => ({
   name: "registry", url: "https://tools.example.org/mcp", description: "Looks things up.", token: true,
-  tools: { allow: ["lookup", "edit", "other"], read: ["lookup"], danger: [grant(edit)], ...tools },
+  tools: { allow: ["lookup", "edit", "other"], read: ["lookup"], levels: [level(lookup)], danger: [grant(edit)], ...tools },
 });
 const def = (e: Record<string, unknown> = conn(), scope = "write-with-confirm") => parseDefinition({
   name: "bookkeeper", display: "Bookkeeper", model: "lares-utility", persona: "agent/instructions.md", role: "chief-of-staff",
@@ -46,12 +47,12 @@ async function build(surface: OutsidePlace, definition = def(), tools: unknown[]
 const refused = { type: "denied", reason: OUTSIDE_DOOR_NEEDS_CARD };
 
 describe("the stored list", () => {
-  it("is separate from the public list, and a public tool that changes something is still refused", () => {
+  it("is separate from the levels list", () => {
     const check = (e: Record<string, unknown>) => validateDefinition({ definition: def(e), roleMd: "", deployedTools: [], secretExists: () => true }).filter((f) => f.check === "outside-tools");
     expect(check(conn())).toEqual([]);
-    const found = check(conn({ public: [grant(lookup), grant(edit)], danger: undefined }));
+    const found = check(conn({ levels: [level(lookup), level(edit)] }));
     expect(found).toHaveLength(1);
-    expect(found[0]!.message).toMatch(/never a public lookup/);
+    expect(found[0]!.message).toMatch(/danger zone/);
   });
 
   it("is refused for a lookup, for a tool the agent may not use, twice over, and on a read-only grant", () => {
@@ -121,7 +122,8 @@ describe("on a chat door", () => {
     expect(await ask("registry__lookup", "c1")).toBe("not-applicable");
     await built!["registry__lookup"]!.execute({}, ctx("registry__lookup", "c1"));
     taintTurn(KEY, "third_party", { connection: "registry", callId: "c1" });
-    expect(await ask("registry__lookup", "c2")).toBe("not-applicable");
+    // A Private lookup's text feeds nothing without a card, and a door has no card.
+    expect(await ask("registry__lookup", "c2")).toEqual(refused);
     expect(await ask("registry__edit", "c3")).toEqual(refused);
     resetTaintForTests();
     taintTurn(KEY, "third_party");

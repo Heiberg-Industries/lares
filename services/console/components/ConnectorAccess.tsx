@@ -52,7 +52,7 @@ function WorkNotice({ chain, onStartOver }: { chain: ReturnType<typeof useChain>
   </>;
 }
 
-/** One agent's tools on this connector: which it may use, what each does, which look-ups run without asking. */
+/** One agent's tools on this connector: which it may use, what each does, what each one asks for. */
 function AgentTools({ use, universe, slug, canWiden, read }: { use: AgentUse; universe: { name: string; kind: "read" | "change" }[]; slug: string; canWiden: boolean; read: Set<string> }) {
   const router = useRouter();
   const [rows, setRows] = useState(() => universe.map(u => { const mine = use.tools.find(t => t.name === u.name); return { name: u.name, allowed: !!mine, kind: mine?.kind ?? u.kind }; }));
@@ -84,8 +84,8 @@ function AgentTools({ use, universe, slug, canWiden, read }: { use: AgentUse; un
     <ToolList label={`Tools for ${use.displayName}`}>{rows.map((row, i) => <ToolRow key={row.name} name={row.name} kind={row.kind}
       control={<Switch aria-label={`${use.displayName} may use ${row.name}`} checked={row.allowed} disabled={!read.has(row.name)} onCheckedChange={on => set(i, { allowed: on })} />}>
       {!read.has(row.name) && <span className="lares-muted">{use.displayName} has not read this tool&apos;s description. Give access again to review and add it.</span>}
-      {row.allowed && row.kind === "change" && (use.tools.find(t => t.name === row.name)?.danger === "on"
-        ? <StatusBadge tone="error">{DANGER_BADGE}</StatusBadge> : <span className="lares-muted">Always asks you first.</span>)}
+      {row.allowed && (use.tools.find(t => t.name === row.name)?.danger === "on"
+        ? <StatusBadge tone="error">{DANGER_BADGE}</StatusBadge> : <span className="lares-muted">Asks you first.</span>)}
     </ToolRow>)}</ToolList>
     {conflict && <div className="lares-stack">
       <Notice tone="needs-you">{readOnlyChoiceWords(use.displayName, conflict.tools)}</Notice>
@@ -230,7 +230,7 @@ function GiveAccess({ conn, agents, canWiden, preTicked = [] }: { conn: Conn; ag
     </div>}
     {phase === "pick" && <div className="lares-stack">
       <h3 className="lares-section-title">{serverName ? `${serverName} offers ${rows.length} tool${rows.length === 1 ? "" : "s"}` : "Tools you chose"}</h3>
-      <p>Tools the server marks as read-only start as &ldquo;Looks things up&rdquo; and run without asking; everything else changes something and always asks. If the server later changes a tool&apos;s description, that tool stops until you review it again.</p>
+      <p>&ldquo;Looks things up&rdquo; is the server&apos;s own claim about a tool. Every tool asks you first, also those, until it is confirmed as a lookup, and this page cannot confirm one yet. If the server later changes a tool&apos;s description, that tool stops until you review it again.</p>
       <ToolList label="Tools to connect">{rows.map((row, i) => <ToolRow key={row.name} name={row.name} kind={row.kind} description={row.description}
         control={<Switch aria-label={`Use ${row.name}`} checked={row.use} onCheckedChange={on => setRows(l => l.map((r, k) => k === i ? { ...r, use: on } : r))} />}>
         {row.inputSchema && <details><summary>What it asks for</summary><pre>{JSON.stringify(row.inputSchema, null, 2)}</pre></details>}

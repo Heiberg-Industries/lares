@@ -16,7 +16,7 @@ import { acceptedOutsideTools, acceptedOutsideToolsOnDoor, runOutsideTool, runTr
 export default defineDynamic(async (ctx) => {
  const privateSession=await ctx.memo(['outside-private',ctx.session.id,hasConsoleTurnAuthorityTag(ctx)],()=>verifyPrivateConsoleSession(ctx));
  // A chat door (Slack, Telegram, ...) has no console session. The claimed person in a private chat is offered the
- // lookups the owner lets run without asking, through the door's claim at Keeper; every other conversation gets nothing.
+ // tools that need no card (confirmed lookups and the danger zone), through the door's claim at Keeper; every other conversation gets nothing.
  const onDoor=!privateSession&&doorVaultRoute(ctx)!==undefined;
  if(!privateSession&&!onDoor)return null;
  const {loaded}=await thisAgent(ctx.session.id);

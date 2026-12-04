@@ -16,9 +16,10 @@ const owners = { name: "owners", description: "Lists owners.", inputSchema: { ty
 const edit = { name: "edit", description: "Changes a record.", inputSchema: { type: "object", properties: {} } };
 const trust = (t: { name: string; description: string; inputSchema: unknown }, over: Record<string, unknown> = {}) =>
   ({ tool: t.name, by: "m", at: "2026-11-20T10:00:00Z", pin: toolPinHash(t as AcceptedOutsideTool), ...over });
-const conn = (name: string, publicTools: unknown[] = []) => ({
+const level = (t: Parameters<typeof trust>[0], l = "public-lookup") => trust(t, { level: l });
+const conn = (name: string, levels: unknown[] = [level(lookup), level(owners)]) => ({
   name, url: `https://${name}.example.org/mcp`, description: "Looks things up.", token: true,
-  tools: { allow: ["lookup", "owners", "edit"], read: ["lookup", "owners"], ...(publicTools.length ? { public: publicTools } : {}) },
+  tools: { allow: ["lookup", "owners", "edit"], read: ["lookup", "owners"], ...(levels.length ? { levels } : {}) },
 });
 const def = (...e: Array<Record<string, unknown>>) => parseDefinition({
   name: "bookkeeper", display: "Bookkeeper", model: "lares-utility", persona: "agent/instructions.md", role: "chief-of-staff",
@@ -130,8 +131,8 @@ describe("a tool that is not a lookup", () => {
 });
 
 describe("a Public lookup chains on the same connection, after text that came only from Public lookups", () => {
-  const pub = (t: { name: string; description: string; inputSchema: unknown }) => trust(t);
-  const open = () => def(conn("registry", [pub(lookup), pub(owners)]), conn("other", [pub(lookup)]));
+  const own = [level(lookup, "private-lookup"), level(owners, "private-lookup")];
+  const open = () => def(conn("registry"), conn("other", [level(lookup)]));
 
   it.each(["web-chat" as const, "private-door-chat" as const])("on %s", async (place) => {
     const { ask, call } = await build(place, open());
@@ -148,14 +149,14 @@ describe("a Public lookup chains on the same connection, after text that came on
   });
 
   it("asks when one of the earlier results came from a Private lookup", async () => {
-    const mixed = def(conn("registry", [pub(lookup)]), conn("other", []));
+    const mixed = def(conn("registry", [level(lookup)]), conn("other", own));
     const { ask, call } = await build("web-chat", mixed);
     await call("other__lookup", "c1");
     expect(await ask("registry__lookup", "c2")).toBe("user-approval");
   });
 
   it("asks a Private lookup on another connection after a Public lookup's text", async () => {
-    const mixed = def(conn("registry", [pub(lookup)]), conn("other", []));
+    const mixed = def(conn("registry", [level(lookup)]), conn("other", own));
     const { ask, call } = await build("web-chat", mixed);
     await call("registry__lookup", "c1");
     expect(await ask("other__lookup", "c2")).toBe("user-approval");
@@ -168,6 +169,18 @@ describe("a Public lookup chains on the same connection, after text that came on
     resetTaintForTests();
     taintTurn(KEY, "third_party", { connection: "registry", callId: "never-run" });
     expect(await ask("other__lookup", "c2")).toBe("user-approval");
+  });
+
+  it("asks a Private lookup after any outside text, a Private lookup of its own connection included", async () => {
+    const { ask, call } = await build("web-chat", def(conn("registry", own)));
+    expect(await call("registry__lookup", "c1")).toBe("not-applicable");
+    expect(await ask("registry__owners", "c2")).toBe("user-approval");
+  });
+
+  it("asks a Public lookup after a Private lookup of its own connection", async () => {
+    const { ask, call } = await build("web-chat", def(conn("registry", [level(lookup, "private-lookup"), level(owners)])));
+    await call("registry__lookup", "c1");
+    expect(await ask("registry__owners", "c2")).toBe("user-approval");
   });
 
   it("asks a tool that changes something, whatever came before", async () => {

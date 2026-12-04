@@ -7,7 +7,7 @@ import type { AgentDefinition, OutsideToolDeclaration } from "./definition.js";
 import { registerOutsideConnections, withCardTitle } from "./approval-summary.js";
 import { outsideToolsInEffect, outsideLevelOf, isDangerRun, outsidePlacement, OUTSIDE_DOOR_NEEDS_CARD, type OutsidePlace } from "./outside-tools.js";
 import { toolPinHash } from "./outside-pins.js";
-import { asksAfterUntrustedText, asksAfterUntrustedTextUnlessSameConnection, asksAfterUntrustedTextUnlessPublicOnly } from "./tainted-approval.js";
+import { asksAfterUntrustedText, asksAfterUntrustedTextUnlessPublicOnly } from "./tainted-approval.js";
 import { isApprovalRecheck } from "./approval-execution.js";
 import { noteTrustedLookup, turnKeyFrom, type Taint } from "./origin-taint.js";
 
@@ -48,12 +48,11 @@ export function bareToolName(connection: string, toolName: string): string {
 /**
  * The request-time approval policy.
  *
- * - a lookup (a tool in `read`, Public or Private) does not ask; a tool that changes something asks, unless the installation's
+ * - a lookup (a tool the owner confirmed, Public or Private) does not ask; any other tool asks, unless the installation's
  *   designated owner put that one tool in the console's danger zone (`isDangerRun`).
- * - a lookup runs without a card only while the turn has not read somebody else's words (`asksAfterUntrustedText`), with two
- *   chaining exceptions: a further lookup on the connection that supplied all the text so far, and a Public lookup after text
- *   that came only from Public lookups, on any connection. In a role with no taint hook (`taintAware: false`) that check could
- *   never see outside text, so every call asks.
+ * - a lookup runs without a card only while the turn has not read somebody else's words (`asksAfterUntrustedText`), with one
+ *   chaining exception: a Public lookup after text that came only from Public lookups of the same connection. In a role with no
+ *   taint hook (`taintAware: false`) that check could never see outside text, so every call asks.
  * Keeper re-checks the level itself at call time; this only decides whether a card is raised.
  *
  * A function that returns eve's status, and never throws: a policy that threw would take the gate down.
@@ -62,9 +61,8 @@ export function outsideRequestPolicy(
   entry: OutsideToolDeclaration,
   opts: { taintAware?: boolean; telegramApprovals?: boolean; pins?: Readonly<Record<string, string>> } = {},
 ): (ctx: ApprovalContext) => Promise<ApprovalStatus> {
-  const afterUntrusted = asksAfterUntrustedTextUnlessSameConnection(entry.name);
   const afterUntrustedPublic = asksAfterUntrustedTextUnlessPublicOnly(entry.name);
-  // A tool that changes something never chains on text it follows: after ANY outside text, even a trusted lookup of its own connection, it asks.
+  // A Private lookup and a tool that changes something never chain on text they follow: after ANY outside text they ask.
   const afterAnyText = asksAfterUntrustedText();
   const telegramOk = opts.telegramApprovals ?? OUTSIDE_TELEGRAM_APPROVALS_PROVEN;
   return async (ctx) => {
@@ -76,7 +74,7 @@ export function outsideRequestPolicy(
         if (level === "changes-something") {
           if (isDangerRun(entry, bare, opts.pins?.[bare])) decision = await afterAnyText(ctx);
         } else {
-          decision = await (level === "public-lookup" ? afterUntrustedPublic : afterUntrusted)(ctx);
+          decision = await (level === "public-lookup" ? afterUntrustedPublic : afterAnyText)(ctx);
         }
       }
     } catch {

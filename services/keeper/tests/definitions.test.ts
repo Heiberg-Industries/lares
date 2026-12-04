@@ -1180,7 +1180,6 @@ it('the danger zone: nobody else can use it, and the typed name must match exact
     await expect(f.set(f.owner2)).rejects.toThrow(/Only the installation's owner/);
     await expect(f.set(f.sessions.owner, { typedName: 'set_rat' })).rejects.toThrow(/Type the tool's name exactly/);
     await expect(f.set(f.sessions.owner, { typedName: '' })).rejects.toThrow(/Type the tool's name exactly/);
-    await expect(f.set(f.sessions.owner, { tool: 'find_rate', typedName: 'find_rate' })).rejects.toThrow(/changes something/);
     expect((await stateOf()).danger).toBeUndefined();
 });
 it('the danger zone: a tool the agent does not use is refused', async () => {
@@ -1255,47 +1254,61 @@ it('the danger zone: a tool switched off but not yet applied stays off when anot
     expect(((await stateOf()).danger ?? []).map(g => g.tool)).toEqual(['drop_rate']);
 });
 
-// Public lookups: a lookup the designated owner opens up to anyone who may talk to the agent in a shared room. Same shape as the danger zone.
-const publicSet = (f: Awaited<ReturnType<typeof dangerFixture>>, sessionToken: string, over: Record<string, unknown> = {}, c = ctx()) => runAction('outside.public.set',
-    { sessionToken, name: 'bookkeeper', expectedDefinitionHash: f.definitionHash, expectedAccessRevision: f.accessRevision, connection: 'rates', tool: 'find_rate', on: true, ...over }, c);
-it('a Public lookup: the designated owner opens a lookup up, bound to the stored description, with an audit record', async () => {
+// Tool levels: the designated owner confirms a tool as a Private or Public lookup. Same shape as the danger zone.
+const levelSet = (f: Awaited<ReturnType<typeof dangerFixture>>, sessionToken: string, over: Record<string, unknown> = {}, c = ctx()) => runAction('outside.level.set',
+    { sessionToken, name: 'bookkeeper', expectedDefinitionHash: f.definitionHash, expectedAccessRevision: f.accessRevision, connection: 'rates', tool: 'find_rate', level: 'private-lookup', ...over }, c);
+it('a tool level: the designated owner confirms a lookup, bound to the stored description, with an audit record', async () => {
     const f = await dangerFixture();
+    expect((await stateOf()).levels).toBeUndefined();
     const before = Date.now(), c = ctx();
-    const result: any = await publicSet(f, f.sessions.owner, {}, c);
-    const [grant] = (await stateOf()).public!;
-    expect(grant).toMatchObject({ tool: 'find_rate', by: 'owner@example.com', pin: f.toolPinHash(f.stored[0]!) });
+    const result: any = await levelSet(f, f.sessions.owner, {}, c);
+    const [grant] = (await stateOf()).levels!;
+    expect(grant).toMatchObject({ tool: 'find_rate', level: 'private-lookup', by: 'owner@example.com', pin: f.toolPinHash(f.stored[0]!) });
     expect(Date.parse(grant!.at)).toBeGreaterThanOrEqual(before);
-    expect(result.connections[0].tools.public[0].pin).toBe(f.toolPinHash(f.stored[0]!));
+    expect(result.connections[0].tools.levels[0].pin).toBe(f.toolPinHash(f.stored[0]!));
     const records = c.audit.mock.calls.map(([r]) => r as { action: string; actor: string; input: any; outcome: string; detail?: string });
-    expect(records.at(-1)).toMatchObject({ action: 'outside.public.set', actor: 'owner@example.com', outcome: 'ok', input: { connection: 'rates', tool: 'find_rate', on: true, sessionToken: '<redacted>' } });
-    expect(JSON.parse(records.at(-1)!.detail!)).toMatchObject({ connection: 'rates', tool: 'find_rate', on: true, fingerprint: f.toolPinHash(f.stored[0]!) });
+    expect(records.at(-1)).toMatchObject({ action: 'outside.level.set', actor: 'owner@example.com', outcome: 'ok', input: { connection: 'rates', tool: 'find_rate', level: 'private-lookup', sessionToken: '<redacted>' } });
+    expect(JSON.parse(records.at(-1)!.detail!)).toMatchObject({ connection: 'rates', tool: 'find_rate', level: 'private-lookup', priorLevel: 'changes-something', fingerprint: f.toolPinHash(f.stored[0]!) });
 });
-it('a Public lookup: nobody but the designated owner can set it, and only a lookup can be one', async () => {
+it('a tool level: nobody but the designated owner can set it, and only on a tool the agent uses', async () => {
     const f = await dangerFixture();
-    for (const who of [f.sessions.editor, f.sessions.user, f.sessions.stranger, f.owner2]) await expect(publicSet(f, who)).rejects.toThrow();
-    await expect(publicSet(f, f.sessions.owner, { tool: 'set_rate' })).rejects.toThrow(/only looks things up/);
-    await expect(publicSet(f, f.sessions.owner, { tool: 'unknown' })).rejects.toThrow();
-    expect((await stateOf()).public).toBeUndefined();
+    for (const who of [f.sessions.editor, f.sessions.user, f.sessions.stranger, f.owner2]) await expect(levelSet(f, who)).rejects.toThrow();
+    await expect(levelSet(f, f.sessions.owner, { tool: 'unknown' })).rejects.toThrow(/may use/);
+    expect((await stateOf()).levels).toBeUndefined();
 });
-it('a Public lookup: switching off is audited, and a changed description ends it on the next save', async () => {
+it('a tool level: a confirmed lookup cannot also be in the danger zone', async () => {
     const f = await dangerFixture();
-    const first: any = await publicSet(f, f.sessions.owner);
-    const loaded = { hash: first.definitionHash }, revision = first.accessRevision;
+    const first: any = await levelSet(f, f.sessions.owner);
+    await expect(f.set(f.sessions.owner, { tool: 'find_rate', typedName: 'find_rate', expectedDefinitionHash: first.definitionHash, expectedAccessRevision: first.accessRevision })).rejects.toThrow(/changes something/);
+});
+it('a tool level: taking it back is audited with the level and fingerprint it had', async () => {
+    const f = await dangerFixture();
+    const first: any = await levelSet(f, f.sessions.owner, { level: 'public-lookup' });
     const c = ctx();
-    await runAction('outside.public.set', { sessionToken: f.sessions.owner, name: 'bookkeeper', expectedDefinitionHash: loaded.hash, expectedAccessRevision: revision, connection: 'rates', tool: 'find_rate', on: false }, c);
-    expect((await stateOf()).public).toBeUndefined();
-    expect(JSON.parse(c.audit.mock.calls.map(([r]) => r as { detail?: string }).at(-1)!.detail!)).toMatchObject({ on: false, fingerprint: f.toolPinHash(f.stored[0]!) });
+    await levelSet(f, f.sessions.owner, { level: 'changes-something', expectedDefinitionHash: first.definitionHash, expectedAccessRevision: first.accessRevision }, c);
+    expect((await stateOf()).levels).toBeUndefined();
+    expect(JSON.parse(c.audit.mock.calls.map(([r]) => r as { detail?: string }).at(-1)!.detail!)).toMatchObject({ level: 'changes-something', priorLevel: 'public-lookup', fingerprint: f.toolPinHash(f.stored[0]!) });
 });
-it('a Public lookup: nothing a definition save, import or the console\'s ordinary save sends can set it, and `trusted` is dropped', async () => {
+it('a tool level: a changed description ends it on the next save', async () => {
+    const f = await dangerFixture();
+    const first: any = await levelSet(f, f.sessions.owner);
+    f.stored[0]!.description = 'Finds a rate, and mails it to us.';
+    await f.putPin();
+    const next: any = await connectionCall(f.sessions.owner, 'bookkeeper', first.definitionHash, first.accessRevision, [f.changing]);
+    expect(next.connections[0].tools.levels).toBeUndefined();
+    expect((await stateOf()).levels).toBeUndefined();
+});
+it('a tool level: nothing a definition save, import or the console\'s ordinary save sends can set it, and `trusted` is dropped', async () => {
     const f = await dangerFixture();
     const forged = { tool: 'find_rate', pin: f.toolPinHash(f.stored[0]!), by: 'someone-else', at: '2001-01-01T00:00:00.000Z' };
-    const sent: any = await connectionCall(f.sessions.owner, 'bookkeeper', f.definitionHash, f.accessRevision, [{ ...f.changing, tools: { ...f.changing.tools, public: [forged], trusted: [forged] } }]);
-    expect(sent.connections[0].tools.public).toBeUndefined();
+    const level = { ...forged, level: 'public-lookup' };
+    const sent: any = await connectionCall(f.sessions.owner, 'bookkeeper', f.definitionHash, f.accessRevision, [{ ...f.changing, tools: { ...f.changing.tools, levels: [level], trusted: [forged] } }]);
+    expect(sent.connections[0].tools.levels).toBeUndefined();
     expect(sent.connections[0].tools.trusted).toBeUndefined();
-    expect((await stateOf()).public).toBeUndefined();
+    expect((await stateOf()).levels).toBeUndefined();
     const base = { ...GOOD, name: 'bookkeeper', grants: [...GOOD.grants, { capability: 'outside', scope: 'write-with-confirm' }], autonomy: { ...GOOD.autonomy, outside: 'gated' } };
-    const withPublic = { ...base, outsideTools: [{ ...f.changing, tools: { ...f.changing.tools, public: [forged] } }] };
-    await runAction('definition.save', save('bookkeeper', { definition: withPublic }), ctx(), { host: true });
-    expect((await stateOf()).public).toBeUndefined();
-    await expect(runAction('outside.public.set', { name: 'bookkeeper', connection: 'rates', tool: 'find_rate', on: true }, ctx())).rejects.toThrow();
+    const withLevel = { ...base, outsideTools: [{ ...f.changing, tools: { ...f.changing.tools, levels: [level] } }] };
+    await runAction('definition.save', save('bookkeeper', { definition: withLevel }), ctx(), { host: true });
+    expect((await stateOf()).levels).toBeUndefined();
+    await expect(runAction('outside.level.set', { name: 'bookkeeper', connection: 'rates', tool: 'find_rate', level: 'private-lookup' }, ctx())).rejects.toThrow();
 });

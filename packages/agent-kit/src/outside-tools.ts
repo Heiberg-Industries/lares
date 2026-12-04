@@ -76,27 +76,26 @@ export function outsideToolsInEffect(
   return tools;
 }
 
-/** The three levels an outside tool can have (ADR-0037). A tool in `read` is a lookup: Private unless the designated owner opened it
- *  up to Public (an entry in `public` whose pin still matches). Any other allowed tool changes something. */
+/** The three levels an outside tool can have (ADR-0037). A tool is a lookup only while the designated owner's confirmation
+ *  (an entry in `levels`) still matches the description in force. Any other allowed tool changes something. */
 export type OutsideLevel = "public-lookup" | "private-lookup" | "changes-something";
 
-/** The owner's recorded Public lookup for one tool: only a tool in `allow` and in `read` can have it. */
-export function publicGrantFor(entry: Pick<OutsideToolDeclaration, "tools">, bareTool: string): NonNullable<OutsideToolDeclaration["tools"]["public"]>[number] | undefined {
-  return entry.tools.allow.includes(bareTool) && entry.tools.read.includes(bareTool) ? (entry.tools.public ?? []).find((t) => t.tool === bareTool) : undefined;
+/** The owner's recorded lookup level for one tool: only a tool in `allow` can have it. */
+export function levelGrantFor(entry: Pick<OutsideToolDeclaration, "tools">, bareTool: string): NonNullable<OutsideToolDeclaration["tools"]["levels"]>[number] | undefined {
+  return entry.tools.allow.includes(bareTool) ? (entry.tools.levels ?? []).find((t) => t.tool === bareTool) : undefined;
 }
 
-/** The level of one tool NOW. `currentPin` is the description in force (`toolPinHash`); a Public lookup whose pin no longer
- *  matches, or with no current pin, is a Private lookup again. A tool that is not allowed has no level. */
+/** The level of one tool NOW. `currentPin` is the description in force (`toolPinHash`); with no entry, no current pin, or a pin
+ *  that no longer matches, the tool changes something. A tool that is not allowed has no level. */
 export function outsideLevelOf(entry: Pick<OutsideToolDeclaration, "tools">, bareTool: string, currentPin: string | undefined): OutsideLevel | undefined {
   if (!entry.tools.allow.includes(bareTool)) return undefined;
-  if (!entry.tools.read.includes(bareTool)) return "changes-something";
-  const grant = publicGrantFor(entry, bareTool);
-  return grant !== undefined && currentPin !== undefined && grant.pin === currentPin ? "public-lookup" : "private-lookup";
+  const grant = levelGrantFor(entry, bareTool);
+  return grant !== undefined && currentPin !== undefined && grant.pin === currentPin ? grant.level : "changes-something";
 }
 
-/** The owner's recorded danger-zone permission for one tool: only a tool in `allow` and NOT in `read` can have it. */
+/** The owner's recorded danger-zone permission for one tool: only a tool in `allow` with no entry in `levels` can have it. */
 export function dangerGrantFor(entry: Pick<OutsideToolDeclaration, "tools">, bareTool: string): NonNullable<OutsideToolDeclaration["tools"]["danger"]>[number] | undefined {
-  return entry.tools.allow.includes(bareTool) && !entry.tools.read.includes(bareTool) ? (entry.tools.danger ?? []).find((t) => t.tool === bareTool) : undefined;
+  return entry.tools.allow.includes(bareTool) && levelGrantFor(entry, bareTool) === undefined ? (entry.tools.danger ?? []).find((t) => t.tool === bareTool) : undefined;
 }
 
 /** Whether the designated owner let this tool, which changes something, run without a card, NOW (the description pin must still match). */
@@ -105,32 +104,32 @@ export function isDangerRun(entry: Pick<OutsideToolDeclaration, "tools">, bareTo
   return grant !== undefined && currentPin !== undefined && grant.pin === currentPin;
 }
 
-/** A conversation's definition with the owner's switches (`public`, `danger`) as they are NOW.
+/** A conversation's definition with the owner's switches (`levels`, `danger`) as they are NOW.
  *  A conversation keeps the definition it started on, but those switches are not part of that identity (`hashOf` leaves
  *  them out), so without this a switch flipped mid-conversation only reached the next one: a tool just switched on stayed
  *  behind its card, and a tool just switched off kept skipping the card and was then refused by Keeper. The caller passes
  *  `current` only when it is the SAME definition (equal `hashOf`), so nothing else about the conversation moves. Entries are
- *  matched by name; `publicGrantFor` and `dangerGrantFor` still hold each switch to the entry's own `allow` and `read`. */
+ *  matched by name; `levelGrantFor` and `dangerGrantFor` still hold each switch to the entry's own `allow`. */
 export function withSwitchesFrom<D extends Pick<AgentDefinition, "outsideTools">>(pinned: D, current: Pick<AgentDefinition, "outsideTools">): D {
   if (pinned.outsideTools === undefined) return pinned;
   return { ...pinned, outsideTools: pinned.outsideTools.map((entry) => {
-    const { trusted: _trusted, public: _public, danger: _danger, ...tools } = entry.tools;
+    const { trusted: _trusted, levels: _levels, danger: _danger, ...tools } = entry.tools;
     const now = current.outsideTools?.find((e) => e.name === entry.name)?.tools;
-    return { ...entry, tools: { ...tools, ...(now?.public ? { public: now.public } : {}), ...(now?.danger ? { danger: now.danger } : {}) } };
+    return { ...entry, tools: { ...tools, ...(now?.levels ? { levels: now.levels } : {}), ...(now?.danger ? { danger: now.danger } : {}) } };
   }) };
 }
 
 /** Whether a definition's switches obey the rules the definition check holds them to
- *  (`validateDefinition`, the outside-tools block): a public tool is a lookup, a danger-zone tool is an allowed tool that
- *  changes something on a grant that is not read-only, and no tool is listed twice. A fresh read whose switches break
- *  these is an invalid hand edit: the agent keeps its last valid switches, as it keeps its last valid definition. */
+ *  (`validateDefinition`, the outside-tools block): a level is set on an allowed tool, a danger-zone tool is an allowed tool with
+ *  no level on a grant that is not read-only, and no tool is listed twice. A fresh read whose switches break these is an invalid
+ *  hand edit: the agent keeps its last valid switches, as it keeps its last valid definition. */
 export function switchesHold(d: Pick<AgentDefinition, "grants" | "outsideTools">): boolean {
   const readOnly = d.grants.find((g) => g.capability === OUTSIDE_CAPABILITY)?.scope === "read";
   return (d.outsideTools ?? []).every(({ tools }) => {
-    const publics = (tools.public ?? []).map((t) => t.tool);
+    const levels = (tools.levels ?? []).map((t) => t.tool);
     const danger = (tools.danger ?? []).map((t) => t.tool);
-    return publics.every((t) => tools.read.includes(t) && tools.allow.includes(t)) && new Set(publics).size === publics.length
-      && danger.every((t) => tools.allow.includes(t) && !tools.read.includes(t)) && new Set(danger).size === danger.length
+    return levels.every((t) => tools.allow.includes(t)) && new Set(levels).size === levels.length
+      && danger.every((t) => tools.allow.includes(t) && !levels.includes(t)) && new Set(danger).size === danger.length
       && !(danger.length > 0 && readOnly);
   });
 }

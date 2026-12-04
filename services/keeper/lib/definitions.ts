@@ -339,26 +339,26 @@ export function registerDefinitionActions(o: DefinitionOptions): void {
         return found && typeof found.name === 'string'
             ? { name: found.name, ...(typeof found.description === 'string' ? { description: found.description } : {}), inputSchema: found.inputSchema } : undefined;
     }
-    /** The Public lookups. NOTHING a caller sends for them is believed: a saved, imported or agent-authored definition, a card answer and
+    /** The tool levels. NOTHING a caller sends for them is believed: a saved, imported or agent-authored definition, a card answer and
      *  the console's ordinary connection saves all arrive with whatever list they like and it is thrown away here. What stays is each
-     *  entry of the SAVED list that still points at an allowed lookup and still matches the description stored for it. Only
-     *  `outside.public.set` passes a `change`, and it has already checked that the designated owner's signed-in console session is asking. */
-    type PublicGrants = NonNullable<NonNullable<AgentDefinition['outsideTools']>[number]['tools']['public']>;
-    async function publicAfter(name: string, entry: NonNullable<AgentDefinition['outsideTools']>[number], applied: PublicGrants,
-        change: { connection: string; tool: string; on: boolean; by: string; now: string } | undefined): Promise<PublicGrants> {
-        const kept: PublicGrants = [];
+     *  entry of the SAVED list that still points at an allowed tool and still matches the description stored for it. Only
+     *  `outside.level.set` passes a `change`, and it has already checked that the designated owner's signed-in console session is asking. */
+    type LevelGrants = NonNullable<NonNullable<AgentDefinition['outsideTools']>[number]['tools']['levels']>;
+    type LevelChange = { connection: string; tool: string; level: 'public-lookup' | 'private-lookup' | 'changes-something' };
+    async function levelsAfter(name: string, entry: NonNullable<AgentDefinition['outsideTools']>[number], applied: LevelGrants,
+        change: (LevelChange & { by: string; now: string }) | undefined): Promise<LevelGrants> {
+        const kept: LevelGrants = [];
         for (const grant of applied) {
-            if (!entry.tools.allow.includes(grant.tool) || !entry.tools.read.includes(grant.tool)) continue;
+            if (!entry.tools.allow.includes(grant.tool)) continue;
             if (change && change.connection === entry.name && change.tool === grant.tool) continue;
             const tool = await storedTool(name, entry.name, grant.tool);
             if (tool && toolPinHash(tool) === grant.pin) kept.push(grant);
         }
-        if (change && change.on && change.connection === entry.name) {
-            if (!entry.tools.allow.includes(change.tool) || !entry.tools.read.includes(change.tool))
-                refused('A Public lookup must be a tool the agent may use that only looks things up.');
+        if (change && change.level !== 'changes-something' && change.connection === entry.name) {
+            if (!entry.tools.allow.includes(change.tool)) refused('A lookup must be a tool the agent may use.');
             const found = await storedTool(name, entry.name, change.tool);
-            if (!found) refused('This tool cannot be opened up yet: the agent has not read its description from the server. Start a conversation with the agent first.');
-            kept.push({ tool: change.tool, by: change.by, at: change.now, pin: toolPinHash(found!) });
+            if (!found) refused('This tool cannot be set yet: the agent has not read its description from the server. Start a conversation with the agent first.');
+            kept.push({ tool: change.tool, level: change.level, by: change.by, at: change.now, pin: toolPinHash(found!) });
         }
         return kept;
     }
@@ -368,16 +368,17 @@ export function registerDefinitionActions(o: DefinitionOptions): void {
      *  for it. Only `outside.danger.set` passes a `change`, and it has already checked who is asking. */
     type DangerGrants = NonNullable<NonNullable<AgentDefinition['outsideTools']>[number]['tools']['danger']>;
     async function dangerAfter(name: string, entry: NonNullable<AgentDefinition['outsideTools']>[number], applied: DangerGrants,
-        change: { connection: string; tool: string; on: boolean; by: string; now: string } | undefined): Promise<DangerGrants> {
+        change: { connection: string; tool: string; on: boolean; by: string; now: string } | undefined, levels: LevelGrants): Promise<DangerGrants> {
         const kept: DangerGrants = [];
+        const lookups = new Set(levels.map(g => g.tool));
         for (const grant of applied) {
-            if (!entry.tools.allow.includes(grant.tool) || entry.tools.read.includes(grant.tool)) continue;
+            if (!entry.tools.allow.includes(grant.tool) || lookups.has(grant.tool)) continue;
             if (change && change.connection === entry.name && change.tool === grant.tool) continue;
             const tool = await storedTool(name, entry.name, grant.tool);
             if (tool && toolPinHash(tool) === grant.pin) kept.push(grant);
         }
         if (change && change.on && change.connection === entry.name) {
-            if (!entry.tools.allow.includes(change.tool) || entry.tools.read.includes(change.tool))
+            if (!entry.tools.allow.includes(change.tool) || lookups.has(change.tool))
                 refused('The danger zone is only for a tool the agent may use that changes something.');
             const found = await storedTool(name, entry.name, change.tool);
             if (!found) refused('This tool cannot be switched on yet: the agent has not read its description from the server. Start a conversation with the agent first.');
@@ -386,7 +387,7 @@ export function registerDefinitionActions(o: DefinitionOptions): void {
         return kept;
     }
     async function restampTrust(name: string, declared: AgentDefinition['outsideTools'], actor: string,
-        danger?: { connection: string; tool: string; on: boolean }, publicSwitch?: { connection: string; tool: string; on: boolean }): Promise<NonNullable<AgentDefinition['outsideTools']>> {
+        danger?: { connection: string; tool: string; on: boolean }, levelSet?: LevelChange): Promise<NonNullable<AgentDefinition['outsideTools']>> {
         const entries = declared ?? [];
         // Both lists are edited against what is SAVED now, not against what is applied. The edits do not change the definition's identity
         // hash, so nothing else would notice that a switch-off is saved but not yet applied; building from the applied list would bring it back.
@@ -394,15 +395,15 @@ export function registerDefinitionActions(o: DefinitionOptions): void {
         const saved = await loadDefinition({ serviceDir: 'unused', env: { LARES_DEFINITION_DIR: active(name) } }).then(l => l.definition.outsideTools ?? [], () => []);
         const now = new Date().toISOString();
         const change = danger ? { ...danger, by: actor, now } : undefined;
-        const publicChange = publicSwitch ? { ...publicSwitch, by: actor, now } : undefined;
+        const levelChange = levelSet ? { ...levelSet, by: actor, now } : undefined;
         const out: NonNullable<AgentDefinition['outsideTools']> = [];
         for (const entry of entries) {
-            // `trusted` is retired: it is dropped here, on every save. `public` and `danger` are rebuilt from the saved lists.
-            const { danger: _danger, trusted: _trusted, public: _public, ...tools } = entry.tools;
+            // `trusted` is retired: it is dropped here, on every save. `levels` and `danger` are rebuilt from the saved lists.
+            const { danger: _danger, trusted: _trusted, levels: _levels, ...tools } = entry.tools;
             const before = saved.find(p => p.name === entry.name)?.tools;
-            const dangerList = await dangerAfter(name, entry, before?.danger ?? [], change);
-            const publicList = await publicAfter(name, entry, before?.public ?? [], publicChange);
-            out.push({ ...entry, tools: { ...tools, ...(publicList.length > 0 ? { public: publicList } : {}), ...(dangerList.length > 0 ? { danger: dangerList } : {}) } });
+            const levelList = await levelsAfter(name, entry, before?.levels ?? [], levelChange);
+            const dangerList = await dangerAfter(name, entry, before?.danger ?? [], change, levelList);
+            out.push({ ...entry, tools: { ...tools, ...(levelList.length > 0 ? { levels: levelList } : {}), ...(dangerList.length > 0 ? { danger: dangerList } : {}) } });
         }
         return out;
     }
@@ -439,10 +440,10 @@ export function registerDefinitionActions(o: DefinitionOptions): void {
         return { member, loaded, revision };
     }
     async function admittedConnectionEdit(input: z.infer<typeof outsideConnectionsReadInput> & Partial<z.infer<typeof outsideConnectionsWriteInput>>, ctx: ActionContext, write: boolean,
-        danger?: { connection: string; tool: string; on: boolean }, publicSwitch?: { connection: string; tool: string; on: boolean }) {
+        danger?: { connection: string; tool: string; on: boolean }, levelSet?: LevelChange) {
         nameOf(input.name);
         let dangerPriorPin: string | null = null;
-        let publicPriorPin: string | null = null;
+        let priorLevel: { level: string; pin: string } | null = null;
         return locked(async () => {
             const client = connection.getStore();
             if (!client) throw new Error('Connection access requires the definition namespace client.');
@@ -456,7 +457,7 @@ export function registerDefinitionActions(o: DefinitionOptions): void {
                 } catch (error) { await client.query('ROLLBACK').catch(() => {}); throw error; }
             }
             const initial = await connectionSnapshot(client, input, true);
-            if (!input.connections && !danger && !publicSwitch) refused('Connection changes are required.');
+            if (!input.connections && !danger && !levelSet) refused('Connection changes are required.');
             if (danger) {
                 // The danger zone belongs to the installation's designated owner alone, from this signed-in console session. Another owner of the
                 // organisation, a member, an editor, a card answer and a definition save or import all stop here or never reach this code.
@@ -464,22 +465,22 @@ export function registerDefinitionActions(o: DefinitionOptions): void {
                     ? (await client.query<{ status: string; org_role: string }>('SELECT status,org_role FROM users WHERE id=$1', [initial.member.id])).rows[0] : undefined;
                 if (!who || who.status !== 'active' || who.org_role !== 'owner') refused("Only the installation's owner can use the danger zone.");
                 const entry = (initial.loaded.definition.outsideTools ?? []).find(c => c.name === danger.connection);
-                if (!entry || !entry.tools.allow.includes(danger.tool) || entry.tools.read.includes(danger.tool))
+                if (!entry || !entry.tools.allow.includes(danger.tool) || (entry.tools.levels ?? []).some(g => g.tool === danger.tool))
                     refused('The danger zone is only for a tool this agent may use that changes something.');
                 dangerPriorPin = (entry.tools.danger ?? []).find(g => g.tool === danger.tool)?.pin ?? null;
                 if (initial.loaded.definition.grants.find(g => g.capability === OUTSIDE_CAPABILITY)?.scope === 'read')
                     refused("This agent's outside access is read-only, so a tool that changes something cannot run at all. Widen it first.");
             }
-            if (publicSwitch) {
-                // A Public lookup belongs to the installation's designated owner alone, from this signed-in console session, like the danger zone.
+            if (levelSet) {
+                // A tool's level belongs to the installation's designated owner alone, from this signed-in console session, like the danger zone.
                 // A definition save or import, a card answer and the agent's own output never reach this code.
                 const who = o.designatedOwnerId === initial.member.id
                     ? (await client.query<{ status: string; org_role: string }>('SELECT status,org_role FROM users WHERE id=$1', [initial.member.id])).rows[0] : undefined;
-                if (!who || who.status !== 'active' || who.org_role !== 'owner') refused("Only the installation's owner can open a lookup up to everyone in a shared room.");
-                const entry = (initial.loaded.definition.outsideTools ?? []).find(c => c.name === publicSwitch.connection);
-                if (!entry || !entry.tools.allow.includes(publicSwitch.tool) || !entry.tools.read.includes(publicSwitch.tool))
-                    refused('A Public lookup must be a tool this agent may use that only looks things up.');
-                publicPriorPin = (entry.tools.public ?? []).find(g => g.tool === publicSwitch.tool)?.pin ?? null;
+                if (!who || who.status !== 'active' || who.org_role !== 'owner') refused("Only the installation's owner can set what level a tool has.");
+                const entry = (initial.loaded.definition.outsideTools ?? []).find(c => c.name === levelSet.connection);
+                if (!entry || !entry.tools.allow.includes(levelSet.tool)) refused('A level can only be set on a tool this agent may use.');
+                const before = (entry.tools.levels ?? []).find(g => g.tool === levelSet.tool);
+                priorLevel = before ? { level: before.level, pin: before.pin } : null;
             }
             // Who switched a tool on, and when, is written here by the keeper, never from the browser.
             if (input.widenOutsideGrant) {
@@ -488,7 +489,7 @@ export function registerDefinitionActions(o: DefinitionOptions): void {
                     ? (await client.query<{ status: string; org_role: string }>('SELECT status,org_role FROM users WHERE id=$1', [initial.member.id])).rows[0] : undefined;
                 if (!who || who.status !== 'active' || who.org_role !== 'owner') refused("Only the owner can widen an agent's outside access.");
             }
-            const stamped = await restampTrust(input.name, input.connections ?? initial.loaded.definition.outsideTools ?? [], ctx.actor, danger, publicSwitch);
+            const stamped = await restampTrust(input.name, input.connections ?? initial.loaded.definition.outsideTools ?? [], ctx.actor, danger, levelSet);
             if (new Set(stamped.map(connection => connection.name)).size !== stamped.length)
                 refused('Connection names must be unique.');
             const definition = { ...initial.loaded.definition } as AgentDefinition & { outsideTools?: AgentDefinition['outsideTools'] };
@@ -524,7 +525,7 @@ export function registerDefinitionActions(o: DefinitionOptions): void {
             } catch (error) { await client.query('ROLLBACK').catch(() => {}); throw error; }
             const result = await finishSave(saveInput, ctx, false, prepared.d, loaded);
             const application = await connectionApplication(o.pool, input.name, connections);
-            return { name: result.name, definitionHash: result.hash, accessRevision: nextRevision, connections, ...application, ...(conflicts.length ? { conflicts } : {}), dangerPriorPin, publicPriorPin };
+            return { name: result.name, definitionHash: result.hash, accessRevision: nextRevision, connections, ...application, ...(conflicts.length ? { conflicts } : {}), dangerPriorPin, priorLevel };
         });
     }
     // `leaveOutWaiting`: a refresh applies the definition without an entry still waiting for its key, so a read
@@ -666,20 +667,21 @@ export function registerDefinitionActions(o: DefinitionOptions): void {
             const result = await admittedConnectionEdit({ sessionToken: input.sessionToken, name: input.name, expectedDefinitionHash: input.expectedDefinitionHash, expectedAccessRevision: input.expectedAccessRevision }, ctx, true, danger);
             return { ...result, danger };
         } });
-    // A Public lookup: one lookup the designated owner opens up to anyone who may talk to the agent in a shared room, or takes back.
-    // Every on and off is an audit record of who, when, which connection, which tool and the description fingerprint it was bound to.
-    const outsidePublicInput = outsideConnectionsReadInput.extend({
+    // A tool's level: the designated owner confirms one tool as a Private or Public lookup, or takes that back.
+    // Every change is an audit record of who, when, which connection, which tool, the level and the description fingerprint it was bound to.
+    const outsideLevelInput = outsideConnectionsReadInput.extend({
         expectedDefinitionHash: z.string().regex(/^[a-f0-9]{64}$/), expectedAccessRevision: z.number().int().positive(),
-        connection: z.string().regex(OUTSIDE_TOOL_NAME_RE), tool: z.string().min(1).max(200), on: z.boolean(),
+        connection: z.string().regex(OUTSIDE_TOOL_NAME_RE), tool: z.string().min(1).max(200), level: z.enum(['public-lookup', 'private-lookup', 'changes-something']),
     });
-    registerAction({ name: 'outside.public.set', input: outsidePublicInput, secretFields: ['sessionToken'],
-        successDetail: (result: { definitionHash: string; accessRevision: number; connections: NonNullable<AgentDefinition['outsideTools']>; publicSwitch: { connection: string; tool: string; on: boolean }; publicPriorPin?: string | null }) =>
-            JSON.stringify({ definitionHash: result.definitionHash, accessRevision: result.accessRevision, connection: result.publicSwitch.connection, tool: result.publicSwitch.tool, on: result.publicSwitch.on,
-                fingerprint: result.connections.find(c => c.name === result.publicSwitch.connection)?.tools.public?.find(g => g.tool === result.publicSwitch.tool)?.pin ?? result.publicPriorPin ?? null }),
+    registerAction({ name: 'outside.level.set', input: outsideLevelInput, secretFields: ['sessionToken'],
+        successDetail: (result: { definitionHash: string; accessRevision: number; connections: NonNullable<AgentDefinition['outsideTools']>; levelSet: LevelChange; priorLevel?: { level: string; pin: string } | null }) =>
+            JSON.stringify({ definitionHash: result.definitionHash, accessRevision: result.accessRevision, connection: result.levelSet.connection, tool: result.levelSet.tool, level: result.levelSet.level,
+                priorLevel: result.priorLevel?.level ?? 'changes-something',
+                fingerprint: result.connections.find(c => c.name === result.levelSet.connection)?.tools.levels?.find(g => g.tool === result.levelSet.tool)?.pin ?? result.priorLevel?.pin ?? null }),
         run: async (input, ctx) => {
-            const publicSwitch = { connection: input.connection, tool: input.tool, on: input.on };
-            const result = await admittedConnectionEdit({ sessionToken: input.sessionToken, name: input.name, expectedDefinitionHash: input.expectedDefinitionHash, expectedAccessRevision: input.expectedAccessRevision }, ctx, true, undefined, publicSwitch);
-            return { ...result, publicSwitch };
+            const levelSet: LevelChange = { connection: input.connection, tool: input.tool, level: input.level };
+            const result = await admittedConnectionEdit({ sessionToken: input.sessionToken, name: input.name, expectedDefinitionHash: input.expectedDefinitionHash, expectedAccessRevision: input.expectedAccessRevision }, ctx, true, undefined, levelSet);
+            return { ...result, levelSet };
         } });
     const successDetail = (result: {
         hash: string;

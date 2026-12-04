@@ -161,7 +161,7 @@ export function OutsideToolsSection({
               <p className="lares-muted">{t.description}</p>
               <p>Address: <span className="mono">{t.host ?? t.url}</span></p>
               <p>
-                Lookups answer without asking. Every tool that changes something asks you first.                {(dangerLive?.[t.name] ?? []).length > 0 && ` ${(dangerLive?.[t.name] ?? []).length === 1 ? "One tool that changes something is marked in red and runs without asking" : `${(dangerLive?.[t.name] ?? []).length} tools that change something are marked in red and run without asking`}.`}
+                Every tool asks you first until it is confirmed as a lookup, also one the server marks as read-only.{(dangerLive?.[t.name] ?? []).length > 0 && ` ${(dangerLive?.[t.name] ?? []).length === 1 ? "One tool that changes something is marked in red and runs without asking" : `${(dangerLive?.[t.name] ?? []).length} tools that change something are marked in red and run without asking`}.`}
               </p>
               <p>{keyLine(t.token, evidence?.keys, t.name)}</p>
               {t.tools.allow.length > 0 ? (

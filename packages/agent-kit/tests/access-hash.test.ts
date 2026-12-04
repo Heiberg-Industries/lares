@@ -47,7 +47,7 @@ describe("accessHashOf", () => {
   it("does not move when a lookup is opened up to Public", () => {
     const entry = (extra: Record<string, unknown>) => ({ name: "notes", url: "https://example.test/mcp", description: "Lookups.", tools: { allow: ["a"], read: ["a"], ...extra } });
     const pin = { tool: "a", by: "member", at: "2026-01-01T00:00:00Z", pin: "a".repeat(64) };
-    expect(access({ outsideTools: [entry({ public: [pin] })] })).toBe(access({ outsideTools: [entry({})] }));
+    expect(access({ outsideTools: [entry({ levels: [{ ...pin, level: "public-lookup" }] })] })).toBe(access({ outsideTools: [entry({})] }));
   });
 
   it("moves back to the same value after A, B, A", () => {
