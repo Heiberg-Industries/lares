@@ -86,7 +86,8 @@ the ratchet and the approval cards need to know exactly what a write does.
 4. **Owner-supplied OAuth client; no vendor in the sign-in path.** The owner pastes their own
    client id/secret into the console; Lares never operates a central account-linking service on
    the owner's behalf.
-5. **Typed adapters, never MCP, for the core concepts:** mailbox, calendar, accounting, Tracks.
+5. **Typed adapters, never MCP, for the core concepts:** mailbox, calendar, accounting, Tracks,
+   contacts. *Amended 2 December 2026 by ADR-0038: contacts added.*
    These are the concepts the ratchet and approval cards reason about; an adapter's write calls
    are named, typed and gated the way `accounting`'s contract already is
    (`accounting.inbox_submit`, `accounting.record_purchase`, etc. — deliberately no
@@ -129,7 +130,7 @@ the ratchet and the approval cards need to know exactly what a write does.
 | Field | Purpose |
 | --- | --- |
 | `name` | folder name = integration id |
-| `concept` | the neutral Lares contract it implements, if any (`mailbox`, `calendar`, `accounting`, `tracks`) — absent for a vendor-specific integration with no shared contract |
+| `concept` | the neutral Lares contract(s) it implements, if any — one or more of (`mailbox`, `calendar`, `accounting`, `tracks`, `contacts`), as a list; absent for a vendor-specific integration with no shared contract |
 | `capability` | the capability id(s) it backs, matching `packages/agent-kit/src/persona/capability-docs.ts` |
 | `region` | ISO 3166-1 alpha-3 countries + reason, or `"global"` — the existing `AdapterRegion` shape, unchanged |
 | `data_path` | `self_hosted \| eu_cloud \| non_eu_cloud \| owner_chosen` — where the vendor actually processes data |
@@ -246,9 +247,13 @@ When the owner accepts a connection's tool descriptions in the console, Keeper r
 
 Many servers offer their own sign-in page and also accept a token, usually an API key from the server's maker, sent as a bearer credential. When the owner chooses Token on Add, or presses Use a token instead on a connector recorded as a sign-in server, the keeper records the connector as a token connector, whatever the unauthenticated question got back. From then on it follows the token rules exactly: the token is typed once, sealed in custody, and sent only as the bearer credential. No sign-in material is fetched, stored or used, and sign-in custody is still not built. Without the owner's word, the login check is unchanged for a new connector: a 401 that points at protected-resource metadata is recorded as sign-in and is not usable. A connector already recorded as a token connector stays one when a later check sees a sign-in page, so Check it works cannot undo the owner's choice; a later check can still record that a server needs no login. If the server refuses the token, discovery fails in words as for any token server.
 
+## Amendment 2026-12-02 — contacts join the typed core concepts
+
+ADR-0038 adds contacts to rule 5's list of typed core concepts: mailbox, calendar, accounting, Tracks and contacts. The CRM is the connector that implements the Tracks and contacts contracts; it is not a separate core concept. Connection, field mapping and the one-CRM rule are in ADR-0038.
+
 ## Amendment 2 Dec 2026 — three levels replace "run without asking" for lookups
 
-ADR-0037 replaces the "run without asking" switch for lookups with three levels per outside tool: Public lookup, Private lookup and Changes something. Public lookups may answer in shared rooms; Private lookups answer in private chats and web chat, and never in a shared room. Every tool starts as approval-required, also one the server marks read-only: the hint only suggests Private lookup, and the tool skips approval only after the owner confirms it on the connector page. A change to the tool's pin drops the confirmation. A lookup chains without a card after a Public lookup on the same connection only. The `trusted` list is retired and replaced by `levels`. The rule that a changing tool always asks, and ADR-0029's danger zone, are unchanged.
+ADR-0037 replaces the "run without asking" switch for lookups with three levels per outside tool: Public lookup, Private lookup and Changes something. Public lookups may answer in shared rooms; Private lookups answer in private chats and web chat, and never in a shared room. Every tool starts as approval-required, also one the server marks read-only: the hint only suggests Private lookup, and the tool skips approval only after the owner confirms it on the connector page. A change to the tool's pin drops the confirmation. A lookup chains without a card only on the same connection, from Public to Public or from Private to a Private lookup that is not open-world. The `trusted` list is retired and replaced by `levels`. The rule that a changing tool always asks, and ADR-0029's danger zone, are unchanged.
 
 ## Amendment 2 Dec 2026 — a context source is an integration kind
 

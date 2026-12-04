@@ -31,6 +31,7 @@ import { connectedCrm } from "@lares/crm";
 import { emitSignal } from "../lib/signal-emit.js";
 import { errorDetail } from "../lib/error-detail.js";
 import { agentName } from "../lib/agent-name.js";
+import { cardForEverySend } from "../lib/board.js";
 
 export const FOLLOWUP_CAPABILITY = "meeting_followup";
 
@@ -138,6 +139,13 @@ export function followupApproval(deps: FollowupApprovalDeps) {
   };
 }
 
+/** The approval this tool really runs: the series policy above, and then, because sending is switched on only on
+ *  the owner's promise of one card per send, every pass becomes a card (lib/board.ts `cardForEverySend`).
+ *  Exported so the schedule's pre-check asks this SAME function and can never expect a send without a card. */
+export function followupSendApproval(deps: FollowupApprovalDeps) {
+  return cardForEverySend(followupApproval(deps));
+}
+
 export default defineTool({
   description:
     "Send a meeting follow-up email (summary + action items) to the meeting's participants. " +
@@ -156,7 +164,7 @@ export default defineTool({
     from: z.string(),
     account: z.string().optional(),
   }),
-  approval: followupApproval({
+  approval: followupSendApproval({
     level: (seriesKey) => new KitRatchet(getPool()).level(agentName(), FOLLOWUP_CAPABILITY, seriesKey),
     lastFingerprint: (seriesKey) => lastRecipientsFingerprint(getPool(), seriesKey),
   }),

@@ -225,6 +225,8 @@ it('an update whose migration adds a table gives the engine logins that table\'s
     // 042 only swaps a check on clipping_requests for a wider one and can run again, so only its ledger row goes.
     // 044 only adds nullable columns (if missing) and replaces a trigger function and trigger, so only its ledger row goes.
     await engine.query("DELETE FROM schema_migrations WHERE filename='044_access_hash.sql'");
+    // 043 only adds a column to agent_account_bindings, which is dropped and rebuilt below, so it reapplies.
+    await engine.query("DELETE FROM schema_migrations WHERE filename='043_agent_mailbox_send.sql'");
     await engine.query("DELETE FROM schema_migrations WHERE filename='042_notion_meetings_lookup.sql'");
     await engine.query('DROP TABLE schedule_run');
     await engine.query("DELETE FROM schema_migrations WHERE filename='041_schedule_run.sql'");

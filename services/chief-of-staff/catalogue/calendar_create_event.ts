@@ -7,7 +7,7 @@ import { z } from "zod";
 
 import { googleClients } from "../lib/google.js";
 import { assertApproval, runApprovedCalendarOnce } from "../lib/approvals.js";
-import { approvalFor } from "../lib/board.js";
+import { approvalFor, cardWhenInviting } from "../lib/board.js";
 
 export default defineTool({
   description:
@@ -29,7 +29,7 @@ export default defineTool({
     account: z.string().optional(),
     calendarId: z.string().optional(),
   }),
-  approval: approvalFor("calendar_create_event"),
+  approval: cardWhenInviting(approvalFor("calendar_create_event")),
   async execute(input, ctx) {
     const approved = await assertApproval(ctx, "calendar_create_event", input);
 
