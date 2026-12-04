@@ -265,7 +265,8 @@ jobs:
     # whole so its result is part of CI passed. It runs only when `changes` found a risky path. It
     # builds only the images the change affects, and never publishes. packages: write is asked for
     # only because the called workflow's publishing jobs declare it; a pull request from a fork gets
-    # a read-only token whatever is asked here.
+    # a read-only token whatever is asked here. On a pull request the called jobs skip the registry login and
+    # do not keep the checkout credential, so the code under test never holds a usable package token.
     name: images
     needs: changes
     if: ${{ needs.changes.outputs.images == 'true' }}
