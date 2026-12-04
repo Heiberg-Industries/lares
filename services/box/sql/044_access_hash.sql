@@ -1,4 +1,4 @@
--- 043_access_hash.sql: an edit to only how an agent talks no longer ends its open web chats.
+-- 044_access_hash.sql: an edit to only how an agent talks no longer ends its open web chats.
 --
 -- `agent_definitions.access_hash` is the fingerprint of everything a conversation's access depends on
 -- (`accessHashOf` in the agent kit): the definition hash without its talk-only parts. A capture of a

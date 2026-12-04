@@ -49,7 +49,7 @@ const OUTSIDE_CONNECTORS_FILENAME = "039_outside_connectors.sql";
 const ADMIN_ROLE_FILENAME = "040_admin_role.sql";
 const SCHEDULE_RUN_FILENAME = "041_schedule_run.sql";
 const NOTION_MEETINGS_LOOKUP_FILENAME = "042_notion_meetings_lookup.sql";
-const ACCESS_HASH_FILENAME = "043_access_hash.sql";
+const ACCESS_HASH_FILENAME = "044_access_hash.sql";
 
 /** Every table the numbered migrations create, plus the ledger. The list is written out so that a table the old
  *  history had and the baseline lost (outside_tool_pins once did) fails here, not on a fresh install. */

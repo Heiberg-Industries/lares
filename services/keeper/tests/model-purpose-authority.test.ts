@@ -135,7 +135,7 @@ beforeEach(async () => {
   for (const file of [
     '006_approval_session.sql', '007_member_identity_sessions.sql', '009_vault_areas.sql', '013_console_turn_authority.sql', '014_agent_access_grants.sql',
     '015_exact_approval_execution.sql', '016_console_agent_access_capture.sql', '017_private_console_surface_capture.sql',
-    '018_private_account_history.sql', '019_personal_actions.sql', '022_console_vault_source_history.sql', '043_access_hash.sql',
+    '018_private_account_history.sql', '019_personal_actions.sql', '022_console_vault_source_history.sql', '044_access_hash.sql',
   ]) await db.query(readFileSync(new URL(`../../../services/box/sql/${file}`, import.meta.url), 'utf8'));
   await new PgGrantStore(db).adoptAgent('Owner-ID', { agentName: 'helper', expectedDefinitionHash: 'c'.repeat(64) }, { designatedOwnerMemberId: 'Owner-ID' });
   await bindConsoleSession(binding, db, env);
