@@ -1,5 +1,5 @@
 import { randomUUID, createHash, randomBytes } from 'node:crypto';
-import { lstatSync, readFileSync, writeFileSync, renameSync, openSync, fsyncSync, closeSync, unlinkSync } from 'node:fs';
+import { constants as fsConstants, lstatSync, mkdirSync, readFileSync, writeFileSync, renameSync, openSync, fsyncSync, closeSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { isIP } from 'node:net';
 import { isDeepStrictEqual } from 'node:util';
@@ -42,6 +42,8 @@ finally {
 const RETIREMENT_PENDING = 'Retirement pending; retry definition.retire';
 /** In the egress folder: the stage whose nft file is the firewall last installed. Written only after nft applied it. */
 const INSTALLED_STAGE = 'installed-stage';
+/** The pending reason a settings restart sets when it stopped an agent and could not start it again. */
+const SETTINGS_RESTART_FAILED = 'A settings change stopped this agent and it could not start again; press Apply connection changes to start it.';
 const OUTSIDE_ROUTE_ATTEMPT = 'discovery-route-attempt';
 export type OutsideRouteReview = { readonly policyHash: string; readonly sourceAddress: string; readonly proxyUrl: string };
 export type OutsideRouteLease = { assertCurrent(): Promise<OutsideRouteReview> };
@@ -135,6 +137,21 @@ export class AgentLifecycle {
         const holds = (d: AgentDefinition | null | undefined) => d?.grants?.some(g => g.capability === capability && g.scope !== 'none') ?? false;
         return agents.map(a => a.name).filter(n => holds(defs.get(n)) || holds(applied.get(n)));
     }
+    /** Keeps each consumer's container log in the keeper's data folder before a connector change recreates it, so the
+     * evidence of a failed restart survives (ADR-0033). Rejects when any log could not be saved: the caller then
+     * recreates nothing. A consumer with no container has nothing to keep. */
+    async saveConnectorConsumerLogs(connector: ConnectorDeclaration): Promise<void> {
+        if (!this.docker.logs) return;
+        const dir = join(this.stateDir, 'consumer-logs');
+        mkdirSync(dir, { recursive: true, mode: 0o700 });
+        if (lstatSync(dir).isSymbolicLink()) throw new Error('the consumer log folder is a symbolic link');
+        const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+        for (const name of await this.agentsHolding(connector.capability)) {
+            const log = await this.docker.logs(name);
+            const fd = openSync(join(dir, `${name}-before-${connector.id}-change-${stamp}-${randomUUID()}.log`), fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_EXCL | fsConstants.O_NOFOLLOW, 0o600);
+            try { writeFileSync(fd, log); fsyncSync(fd); } finally { closeSync(fd); }
+        }
+    }
     /** Rebuilds the compose file and the firewall from the current settings, then restarts the connector's
      * consumers one at a time. Returns the agents that could not be brought back. Runs only while a connector
      * change is unfinished, so each consumer is kept from starting by itself again right after its restart. */
@@ -142,6 +159,10 @@ export class AgentLifecycle {
         const failed: string[] = [];
         for (const name of await this.agentsHolding(connector.capability)) {
             try {
+                // An earlier restart in this connector change that stopped the agent and could not start it again marked
+                // it pending. That mark was this change's own, not a waiting definition: clear exactly it, so putting
+                // the previous settings back can start the agent again.
+                await this.pool.query('UPDATE agent_resources SET pending=false,pending_reason=NULL,updated_at=now() WHERE name=$1 AND pending AND pending_reason=$2', [name, SETTINGS_RESTART_FAILED]);
                 // 'waiting': the agent still runs on its old settings, so the change has not reached it.
                 if (await this.applyInstallationSettings(name) === 'waiting') failed.push(name);
             } catch { failed.push(name); }
@@ -885,7 +906,7 @@ export class AgentLifecycle {
             // The firewall step or the start itself failed, so the agent is stopped. Mark it pending so
             // the console offers Apply, which starts it again; the failure still reaches the caller unchanged.
             try {
-                await this.pool.query('UPDATE agent_resources SET pending=true,pending_reason=$2,updated_at=now() WHERE name=$1', [name, 'A settings change stopped this agent and it could not start again; press Apply connection changes to start it.']);
+                await this.pool.query('UPDATE agent_resources SET pending=true,pending_reason=$2,updated_at=now() WHERE name=$1', [name, SETTINGS_RESTART_FAILED]);
             }
             catch (updateError) {
                 // Still the original failure; the one from marking the row rides along as its cause.

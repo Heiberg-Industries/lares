@@ -197,6 +197,38 @@ describe('the lock and the journal phase', () => {
       expect(await settings.settled('readability')).toBeUndefined();
     } finally { (CONNECTORS[0] as { disconnectable: boolean }).disconnectable = false; }
   });
+  it('keeps the consumers\' logs before anything is written, and again before a put-back recreates them', async () => {
+    let n = 0;
+    const { settings, calls } = make({ restart: async () => { calls.push('restart'); return ++n === 1 ? { failed: ['chief'] } : { failed: [] }; },
+      saveConsumerLogs: async () => { calls.push('logs'); } });
+    await settings.save('readability', { address: 'https://r.example.com', key: 'good' }, 'Ada');
+    expect(await settings.settled('readability')).toBe('put-back');
+    expect(calls).toEqual(['open:r.example.com', 'close', 'logs', 'reseal', 'restart', 'reseal', 'logs', 'restart']);
+  });
+  it('refuses a change, changing nothing, when the consumers\' logs cannot be saved first', async () => {
+    const holds: boolean[] = [];
+    let logsWork = false;
+    const { settings, calls } = make({ holdConsumers: async (_c, hold) => { holds.push(hold); },
+      saveConsumerLogs: async () => { if (!logsWork) throw new Error('disk full'); } });
+    writeFileSync(keyFile(), 'old\n');
+    await expect(settings.save('readability', { address: 'https://r.example.com', key: 'good' }, 'Ada')).rejects.toThrow(/logs of the agents that use this service could not be saved/);
+    expect(readFileSync(keyFile(), 'utf8')).toBe('old\n');
+    expect(existsSync(join(stateDir, 'connector-journal.json'))).toBe(false);
+    expect(calls).toEqual(['open:r.example.com', 'close']);
+    expect(holds).toEqual([true, false]);
+    logsWork = true;
+    await settings.save('readability', { address: 'https://r.example.com', key: 'good' }, 'Ada');
+    expect(await settings.settled('readability')).toBe('ok');
+  });
+  it('recreates nothing on a put-back whose logs cannot be saved: the connector is not working and its journal kept', async () => {
+    let saves = 0;
+    const { settings, calls } = make({ restart: async () => { calls.push('restart'); return { failed: ['chief'] }; },
+      saveConsumerLogs: async () => { if (++saves > 1) throw new Error('disk full'); } });
+    await settings.save('readability', { address: 'https://r.example.com', key: 'good' }, 'Ada');
+    expect(await settings.settled('readability')).toBe('not-working');
+    expect(calls.filter(c => c === 'restart')).toHaveLength(1);
+    expect(existsSync(join(stateDir, 'connector-readability.kept-journal.json'))).toBe(true);
+  });
   it('finishes a change when letting the consumers start by themselves again fails, and says so', async () => {
     const { settings } = make({ holdConsumers: async (_c, hold) => { if (!hold) throw new Error('docker down'); } });
     await settings.save('readability', { address: 'https://r.example.com', key: 'good' }, 'Ada');

@@ -58,6 +58,9 @@ export interface ConnectorDeps {
   /** Stops the consumers; names that could not be stopped. A repair that did not work leaves them off, as startup
    * left them: the values put back are not known to be good. */
   stopConsumers?(connector: ConnectorDeclaration): Promise<{ failed: string[] }>;
+  /** Keeps each consumer's container log in the keeper's data folder before the consumers are recreated (ADR-0033).
+   * Rejects when any log could not be saved; nothing is then recreated. */
+  saveConsumerLogs?(connector: ConnectorDeclaration): Promise<void>;
   /** Stops Docker from starting the consumers by itself after a reboot (true) or lets it again (false), so none
    * starts on a half-applied setting while a change is unfinished. Rejects when any consumer could not be changed:
    * a change is refused before anything is written if the hold fails; letting them start again is best effort. */
@@ -244,6 +247,13 @@ export class ConnectorSettings {
       await this.releaseConsumers(c);
       throw new KeeperRefusedError('Nothing was changed: the agents that use this service could not be kept from starting by themselves during the change. Try again; if it keeps failing, check that Docker is running.');
     }
+    // Then their logs, before anything is written: recreating a consumer discards its log, the evidence of what went wrong.
+    try { await this.deps.saveConsumerLogs?.(c); }
+    catch (error) {
+      this.log(`keeper: connector ${c.id}: the logs of its consumers could not be saved (${(error as Error).name}); the change was refused and nothing was changed`);
+      await this.releaseConsumers(c);
+      throw new KeeperRefusedError('Nothing was changed: the logs of the agents that use this service could not be saved first, and restarting them would discard those logs. Free disk space or check that Docker is running, then try again.');
+    }
   }
   /** Lets Docker start the consumers by itself again. Best effort: the keeper still starts them at its own start. */
   private async releaseConsumers(c: ConnectorDeclaration) {
@@ -288,6 +298,7 @@ export class ConnectorSettings {
       this.writeKey(c, j.previousKey);
       this.restoreEntry(c.id, j.before);
       await this.deps.reseal();
+      await this.deps.saveConsumerLogs?.(c);
       const { failed } = await this.deps.restartConsumers(c);
       if (failed.length) throw new Error('restart failed after put-back');
       // A connector also marked "Not working" stays held: what was put back is not known to be good.
@@ -333,6 +344,7 @@ export class ConnectorSettings {
       this.writeKey(c, j.previousKey);
       this.restoreEntry(c.id, j.before);
       await this.deps.reseal();
+      await this.deps.saveConsumerLogs?.(c);
       const { failed } = await this.deps.restartConsumers(c);
       if (failed.length) throw new Error('restart failed after put-back');
       this.clearJournal(); await this.releaseConsumers(c);
@@ -437,6 +449,9 @@ export class ConnectorSettings {
           this.log(`keeper: connector ${c.id} repair (${fields}) by ${actor}: did not work, still not working, its consumers are stopped (${(cause as Error).name})`);
           return 'repair-failed';
         }
+        // The candidate's log explains why the change failed: kept before the put-back recreates the consumers. If it
+        // cannot be kept, nothing is recreated and the connector is not working (its journal is kept).
+        await this.deps.saveConsumerLogs?.(c);
         const again = await this.deps.restartConsumers(c);
         if (again.failed.length) throw new Error('restart failed after put-back');
         this.clearJournal(); await this.releaseConsumers(c);

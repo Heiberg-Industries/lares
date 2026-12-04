@@ -1329,6 +1329,36 @@ it('keeps each connector consumer from starting by itself again right after its 
  expect(await l.restartConnectorConsumers(CONNECTORS[0]!)).toEqual({failed:['beta']});
  expect(order).toEqual(['restart alpha','policy alpha:false','restart beta','policy beta:false','restart gamma','policy gamma:false']);
 });
+it('clears the pending mark its own failed settings restart left, so putting the previous settings back can start the agent again',async()=>{
+ const l=lifecycle();await l.create('bookkeeper',definition);
+ vi.spyOn(l,'agentsHolding').mockResolvedValue(['bookkeeper']);
+ // Stands in for the real restart: an agent still marked pending is left waiting, as applyInstallationSettings does.
+ vi.spyOn(l,'applyInstallationSettings').mockImplementation(async(name:string)=>(await pool.query('SELECT pending FROM agent_resources WHERE name=$1',[name])).rows[0].pending?'waiting':'restarted');
+ const restartFailed='A settings change stopped this agent and it could not start again; press Apply connection changes to start it.';
+ await pool.query('UPDATE agent_resources SET pending=true,pending_reason=$2 WHERE name=$1',['bookkeeper',restartFailed]);
+ expect(await l.restartConnectorConsumers(CONNECTORS[0]!)).toEqual({failed:[]});
+ expect((await pool.query('SELECT pending FROM agent_resources WHERE name=$1',['bookkeeper'])).rows[0].pending).toBe(false);
+ // Any other pending reason, such as a definition waiting to be applied, is left as it is: the agent is waiting.
+ await pool.query('UPDATE agent_resources SET pending=true,pending_reason=$2 WHERE name=$1',['bookkeeper','A definition change is waiting to be applied.']);
+ expect(await l.restartConnectorConsumers(CONNECTORS[0]!)).toEqual({failed:['bookkeeper']});
+ expect((await pool.query('SELECT pending_reason FROM agent_resources WHERE name=$1',['bookkeeper'])).rows[0].pending_reason).toBe('A definition change is waiting to be applied.');
+});
+it('keeps each connector consumer\'s log in the keeper\'s data folder, owner-only, and fails when one cannot be read',async()=>{
+ const {statSync}=await import('node:fs');
+ let broken=false;
+ const l=new AgentLifecycle(pool,adminPool,config,{mode:'overlay',agentsDir:join(root,'agents'),secretsDir:join(root,'secrets')},
+  {...docker,logs:async(name:string)=>{if(broken)throw new Error('docker down');return `log of ${name}\n`;}},()=>{},()=>{},undefined,testWorkflowConnections,testWorkflowPrivileges);
+ vi.spyOn(l,'agentsHolding').mockResolvedValue(['alpha','beta']);
+ await l.saveConnectorConsumerLogs(CONNECTORS[0]!);
+ const dir=join(l.stateDir,'consumer-logs');
+ const files=readdirSync(dir).sort();
+ expect(files).toHaveLength(2);
+ expect(files[0]).toMatch(/^alpha-before-readability-change-.*\.log$/);
+ expect(readFileSync(join(dir,files[0]!),'utf8')).toBe('log of alpha\n');
+ expect(statSync(join(dir,files[1]!)).mode&0o777).toBe(0o600);
+ broken=true;
+ await expect(l.saveConnectorConsumerLogs(CONNECTORS[0]!)).rejects.toThrow('docker down');
+});
 it('stops every connector consumer it can and names those it could not',async()=>{
  const tried:string[]=[];
  const l=new AgentLifecycle(pool,adminPool,config,{mode:'overlay',agentsDir:join(root,'agents'),secretsDir:join(root,'secrets')},
