@@ -223,6 +223,8 @@ it('an update whose migration adds a table gives the engine logins that table\'s
     // its columns stay and only its ledger row goes.
     // 040 only swaps a check on users for a wider one and can run again, so only its ledger row goes.
     // 042 only swaps a check on clipping_requests for a wider one and can run again, so only its ledger row goes.
+    // 046 only rewrites stored names and can run again, so only its ledger row goes.
+    await engine.query("DELETE FROM schema_migrations WHERE filename='046_crm_neutral_names.sql'");
     // 045 only swaps a check on voice_exemplar for a wider one and can run again, so only its ledger row goes.
     await engine.query("DELETE FROM schema_migrations WHERE filename='045_voice_exemplar_languages.sql'");
     // 044 only adds nullable columns (if missing) and replaces a trigger function and trigger, so only its ledger row goes.
