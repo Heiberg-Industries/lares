@@ -1,6 +1,9 @@
 import Link from "next/link";
+import { cookies } from "next/headers";
 import { notFound } from "next/navigation";
-import { mayUse, requirePage } from "../../../../lib/auth";
+import { mayUse, memberAuditAddress, requirePage } from "../../../../lib/auth";
+import { connectorStatusFor } from "../../../../lib/connectors";
+import { ConnectorForm } from "../../../../components/ConnectorForm";
 import { Notice, Page } from "@lares/ui/patterns";
 import { getConnectionRows } from "../../../../lib/connections";
 import { getBoardRows } from "../../../../lib/board";
@@ -91,9 +94,16 @@ export default async function IntegrationPage({ params }: { params: Promise<{ id
     const ids = card.id === "gateway" && r.usedBy.length === 0 ? gatewayAgents(gateway) : r.usedBy;
     return { ...r, usedBy: agentNames(ids, agents) };
   });
+  // The shared connector form (ADR-0033). Readability is its first user; the owner alone sees it.
+  const sessionToken = (await cookies()).get("lares_session")?.value;
+  const auditAddress = card.id === "readability" && mayUse(member, "owner") ? await memberAuditAddress(member.id) : null;
+  const connectors = sessionToken && auditAddress ? await connectorStatusFor(sessionToken, auditAddress) : null;
+  const connector = connectors?.kind === "status" ? connectors.connectors.find((c) => c.id === card.id) : undefined;
   return (
     <Page className="lares-stack">
       <IntegrationDetail card={card} rows={shown} board={board} owner={mayUse(member, "owner")} usage={!notion}>
+        {card.id === "readability" && connectors?.kind === "status" && connector && <ConnectorForm connector={connector} initial={connector} privateNote={connectors.privateNote} />}
+        {card.id === "readability" && connectors?.kind === "unavailable" && <Notice tone="needs-you">The connection settings could not be read. Reload the page to try again.</Notice>}
         {notion && <NotionExtras credential={credential} notion={notion} owner={mayUse(member, "owner")}
           names={Object.fromEntries([...agents.map((a) => [a.name, a.displayName] as const), ...(notion.agents ?? []).map((a) => [a.name, a.displayName] as const)])} />}
       </IntegrationDetail>

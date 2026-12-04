@@ -1,0 +1,116 @@
+'use client';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { Field, Notice } from '@lares/ui/patterns';
+import { Button } from '@lares/ui/primitives/button';
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@lares/ui/primitives/card';
+import { Input } from '@lares/ui/primitives/input';
+import { checkAnswer, connectorStatusSchema, type ConnectorStatus } from '../lib/connector-schema';
+
+const messages: Record<string, string> = {
+  'sign-in-required': 'Sign in again before changing this.',
+  'owner-required': 'Only the owner can change a connection.',
+  'origin-refused': 'This request was refused. Open the console at its configured address.',
+  'invalid-request': 'That was not accepted. Check the address and the key.',
+  'unavailable-before-send': 'The server could not be reached. Nothing was changed. Try again.',
+  'outcome-unknown': 'The result is not certain. Reload this page to see the current setting.',
+  'request-refused': 'The change was refused.',
+};
+const STATE_TEXT: Record<ConnectorStatus['state'], string> = {
+  connected: 'Connected.', 'not-connected': 'Not connected.', restarting: 'Restarting…',
+  'put-back': 'The change did not work, so the previous setting was put back.',
+  'not-working': 'Not working. The previous setting could not be put back.',
+};
+const when = (iso: string) => iso.slice(0, 10);
+
+/** One form for every connector: Address, Key, Check, Save. Save stays greyed until Check passes with exactly what is in the
+ *  form. A saved key is never shown again; there is only Replace and Disconnect. Only the owner is shown this form. */
+export function ConnectorForm({ connector, initial, privateNote }: { connector: ConnectorStatus; initial: ConnectorStatus; privateNote: string }) {
+  const [status, setStatus] = useState(initial);
+  const [address, setAddress] = useState(initial.address ?? '');
+  const [checked, setChecked] = useState<string | null>(null);
+  const [isPrivate, setIsPrivate] = useState(initial.addressKind === 'private');
+  const [busy, setBusy] = useState(false), [message, setMessage] = useState(''), [failed, setFailed] = useState(false);
+  const [replacing, setReplacing] = useState(!initial.hasKey);
+  const field = useRef<HTMLInputElement>(null);
+  const stamp = (key: string) => JSON.stringify([address.trim(), key]);
+
+  async function post(body: object) {
+    const result = await fetch('/api/connectors', { method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+    return { ok: result.ok, json: await result.json().catch(() => ({})) } as { ok: boolean; json: { ok?: boolean; code?: string; message?: string; check?: unknown; connectors?: unknown[] } };
+  }
+  function refresh(json: { connectors?: unknown[] }) {
+    const mine = (json.connectors ?? []).map(c => connectorStatusSchema.safeParse(c)).find(c => c.success && c.data.id === connector.id);
+    if (mine?.success) { setStatus(mine.data); return mine.data; }
+    return null;
+  }
+  // While the keeper restarts the agents the row reads "Restarting…"; look again until it settles.
+  useEffect(() => {
+    if (status.state !== 'restarting') return;
+    const timer = setInterval(() => { void post({ operation: 'status' }).then(({ json }) => { const next = refresh(json); if (next && next.state !== 'restarting') { setFailed(next.state !== 'connected' && next.state !== 'not-connected'); setMessage(next.note ?? ''); } }).catch(() => undefined); }, 3000);
+    return () => clearInterval(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [status.state]);
+
+  async function check() {
+    if (busy) return; setBusy(true); setMessage(''); setChecked(null);
+    try {
+      const key = field.current?.value ?? '';
+      const { ok, json } = await post({ operation: 'check', id: connector.id, address: address.trim(), ...(key ? { key } : {}) });
+      const answer = checkAnswer.safeParse(json.check);
+      if (!ok || !answer.success) { setFailed(true); setMessage(json.message ?? messages[json.code ?? ''] ?? messages['outcome-unknown']!); return; }
+      setIsPrivate(answer.data.private === true); setFailed(answer.data.result !== 'ok'); setMessage(answer.data.message);
+      if (answer.data.result === 'ok') setChecked(stamp(key));
+    } catch { setFailed(true); setMessage(messages['outcome-unknown']!); }
+    finally { setBusy(false); }
+  }
+  async function save(event: FormEvent) {
+    event.preventDefault();
+    const key = field.current?.value ?? '';
+    if (busy || checked !== stamp(key)) return; setBusy(true); setMessage('');
+    try {
+      const { ok, json } = await post({ operation: 'save', id: connector.id, address: address.trim(), ...(key ? { key } : {}) });
+      if (!ok || json.ok !== true) { setFailed(true); setMessage(json.message ?? messages[json.code ?? ''] ?? messages['outcome-unknown']!); return; }
+      if (field.current) field.current.value = '';
+      setChecked(null); setReplacing(false); setFailed(false); setMessage('');
+      if (!refresh(json)) setStatus({ ...status, state: 'restarting' });
+    } catch { setFailed(true); setMessage(messages['outcome-unknown']!); }
+    finally { setBusy(false); }
+  }
+  async function disconnect() {
+    if (busy) return; setBusy(true); setMessage('');
+    try {
+      const { ok, json } = await post({ operation: 'disconnect', id: connector.id });
+      if (!ok || json.ok !== true) { setFailed(true); setMessage(json.message ?? messages[json.code ?? ''] ?? messages['outcome-unknown']!); return; }
+      setAddress(''); setChecked(null); setReplacing(true); setFailed(false); refresh(json);
+    } catch { setFailed(true); setMessage(messages['outcome-unknown']!); }
+    finally { setBusy(false); }
+  }
+  const restarting = status.state === 'restarting';
+  return <Card role="region" aria-labelledby={`connector-${connector.id}`}>
+    <CardHeader>
+      <CardTitle id={`connector-${connector.id}`} role="heading" aria-level={2}>Connection</CardTitle>
+      <CardDescription>The address and key of the {connector.label} service. Check tests them with one harmless call. Save is available once the check passes. Only the owner can change this.</CardDescription>
+    </CardHeader>
+    <CardContent className="lares-stack">
+      <p>{STATE_TEXT[status.state]}{status.changedAt && status.changedBy ? ` Last changed ${when(status.changedAt)} by ${status.changedBy}.` : ''}</p>
+      <form onSubmit={save} className="lares-stack" autoComplete="off">
+        <Field label="Address">
+          <Input value={address} onChange={e => { setAddress(e.target.value); setChecked(null); }} disabled={busy || restarting} maxLength={200} inputMode="url" />
+        </Field>
+        {isPrivate && <Notice tone="info">{privateNote}</Notice>}
+        {status.hasKey && !replacing
+          ? <p>A key is saved and is never shown again. <Button type="button" variant="outline" disabled={busy || restarting} onClick={() => { setReplacing(true); setChecked(null); }}>Replace key</Button></p>
+          : <Field label={status.hasKey ? 'New key' : 'Key'}>
+              <Input ref={field} type="password" autoComplete="new-password" maxLength={4096} disabled={busy || restarting} onChange={() => setChecked(null)} />
+            </Field>}
+        <div className="lares-actions">
+          <Button type="button" variant="outline" disabled={busy || restarting || !address.trim()} onClick={() => void check()}>Check</Button>
+          <Button type="submit" disabled={busy || restarting || checked !== stamp(field.current?.value ?? '')}>Save</Button>
+          {status.address && status.disconnectable && <Button type="button" variant="destructive" disabled={busy || restarting} onClick={() => void disconnect()}>Disconnect</Button>}
+        </div>
+      </form>
+      {message && <Notice tone={failed ? 'error' : 'success'}>{message}</Notice>}
+      {!message && status.note && <Notice tone="error">{status.note}</Notice>}
+    </CardContent>
+  </Card>;
+}

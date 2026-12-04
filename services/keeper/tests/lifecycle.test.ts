@@ -6,6 +6,7 @@ import { Pool } from 'pg';
 import { quiet } from './helpers/quiet-pool.js';
 import { beforeAll,afterAll,beforeEach,it,expect,vi } from 'vitest';
 import { AgentLifecycle, NATIVE_KEY_STORE_BUSY } from '../lib/lifecycle.js';
+import { CONNECTORS } from '../lib/connectors.js';
 import { withDefinitionNamespace } from '../lib/definition-namespace.js';
 import { WorkflowStorage } from '../lib/workflow-storage.js';
 import type { WorkflowDatabaseConnections, WorkflowPrivilegeContract } from '../lib/workflow-storage.js';
@@ -1240,6 +1241,144 @@ it('opens nothing for the keeper without outside custody, which is what names it
  expect(readFileSync(join(config.egressDir,'squid.conf'),'utf8')).not.toContain('keeper_check');
 });
 
+it('lets the startup clean-up of a stranded check route wait for a Check already running, never removing its route or marker',async()=>{
+ const marker=join(config.egressDir,'connector-check.pending');
+ // A fresh install, so the seal needs no registered agent.
+ await pool.query('DELETE FROM agent_definitions');
+ mkdirSync(config.egressDir,{recursive:true});writeFileSync(marker,'1\n');
+ const l=lifecycle();
+ const log=vi.spyOn(console,'log').mockImplementation(()=>{});
+ try{
+  let release!:()=>void;const gate=new Promise<void>(r=>{release=r;});
+  let checking=false;
+  const check=l.withCheckRoute({kind:'private',address:'http://10.0.0.5:8080',host:'10.0.0.5',port:8080,ip:'10.0.0.5'},async()=>{checking=true;await gate;return 'checked';});
+  let cleared:boolean|undefined;
+  const clear=l.clearStrandedCheckRoute().then(ok=>{cleared=ok;return ok;});
+  await new Promise(r=>setTimeout(r,200));
+  // The Check holds its route: the clean-up has not run, so the marker of the running Check is still there.
+  expect(checking).toBe(true);
+  expect(cleared).toBeUndefined();
+  expect(existsSync(marker)).toBe(true);
+  release();
+  expect(await check).toBe('checked');
+  expect(await clear).toBe(true);
+  expect(existsSync(marker)).toBe(false);
+  expect(readFileSync(join(config.egressDir,'squid.conf'),'utf8')).not.toContain('10.0.0.5');
+  // And the other way round: a Check that arrives during the clean-up waits for it.
+  writeFileSync(marker,'1\n');
+  const order:string[]=[];
+  const clean=l.clearStrandedCheckRoute().then(ok=>{order.push('cleared');return ok;});
+  const next=l.withCheckRoute({kind:'private',address:'http://10.0.0.5:8080',host:'10.0.0.5',port:8080,ip:'10.0.0.5'},async()=>{order.push('check');return 'checked';});
+  expect(await clean).toBe(true);expect(await next).toBe('checked');
+  expect(order).toEqual(['cleared','check']);
+  expect(existsSync(marker)).toBe(false);
+ }finally{log.mockRestore();}
+});
+
+it('seals afresh at startup after a Check was cut short, never replaying its temporary private route',async()=>{
+ const marker=join(config.egressDir,'connector-check.pending');
+ const installedNft=()=>readFileSync(join(config.egressDir,readFileSync(join(config.egressDir,'installed-stage'),'utf8').trim()+'.nft'),'utf8');
+ const log=vi.spyOn(console,'log').mockImplementation(()=>{}),error=vi.spyOn(console,'error').mockImplementation(()=>{});
+ try{
+  await lifecycle().create('bookkeeper',definition);
+  // A Check whose route could not be closed: the installed firewall still carries it, and the marker stays.
+  const l=lifecycle();
+  await expect(l.withCheckRoute({kind:'private',address:'http://10.0.0.5:8080',host:'10.0.0.5',port:8080,ip:'10.0.0.5'},async()=>{fail='parse-squid';return 'checked';})).rejects.toThrow('could not be closed');
+  fail=undefined;
+  const widened=readFileSync(join(config.egressDir,'installed-stage'),'utf8').trim();
+  expect(installedNft()).toContain('10.0.0.5');expect(existsSync(marker)).toBe(true);
+  // The next start seals from the settings alone: the recorded stage with the route is never applied again.
+  events=[];const firewall=vi.spyOn(docker,'firewall');
+  try{
+   await lifecycle().resealAtStart();
+   expect(firewall.mock.calls.some(([stage])=>stage===widened)).toBe(false);
+  }finally{firewall.mockRestore();}
+  expect(installedNft()).not.toContain('10.0.0.5');
+  expect(existsSync(marker)).toBe(false);
+  expect(await lifecycle().clearStrandedCheckRoute()).toBe(true);
+  // If that fresh seal fails, the recorded firewall is replayed (better than none) and the marker stays for the clean-up.
+  writeFileSync(marker,'1\n');
+  const recorded=readFileSync(join(config.egressDir,'installed-stage'),'utf8').trim();
+  const again=vi.spyOn(docker,'firewall');
+  try{
+   events=[];fail='parse-squid';await lifecycle().resealAtStart();fail=undefined;
+   expect(again.mock.calls).toEqual([[recorded,true],[recorded,false]]);
+  }finally{again.mockRestore();}
+  expect(existsSync(marker)).toBe(true);
+  expect(error.mock.calls.map(c=>String(c[0])).join('\n')).toContain('could not seal the outbound firewall afresh at startup');
+ }finally{log.mockRestore();error.mockRestore();}
+});
+it('counts an agent as a connector consumer by the definition it runs on, also while a pending one drops the grant',async()=>{
+ const l=lifecycle();await l.create('bookkeeper',definition);
+ const withGrant={...definition,grants:[{capability:'read_url',scope:'read'}]};
+ expect(await l.agentsHolding('read_url')).toEqual([]);
+ // It runs on a definition that reads URLs; the definition waiting to be applied no longer does.
+ await pool.query('UPDATE agent_resources SET applied_definition=$1::jsonb WHERE name=$2',[JSON.stringify(withGrant),'bookkeeper']);
+ expect(await l.agentsHolding('read_url')).toEqual(['bookkeeper']);
+ // And the other way round: a definition waiting to be applied that adds the grant counts too.
+ await pool.query('UPDATE agent_resources SET applied_definition=$1::jsonb WHERE name=$2',[JSON.stringify(definition),'bookkeeper']);
+ await pool.query('UPDATE agent_definitions SET definition=$1::jsonb WHERE name=$2',[JSON.stringify(withGrant),'bookkeeper']);
+ expect(await l.agentsHolding('read_url')).toEqual(['bookkeeper']);
+});
+it('keeps each connector consumer from starting by itself again right after its restart, and counts a failure there as failed',async()=>{
+ const order:string[]=[];
+ const l=new AgentLifecycle(pool,adminPool,config,{mode:'overlay',agentsDir:join(root,'agents'),secretsDir:join(root,'secrets')},
+  {...docker,setAutoRestart:async(name:string,on:boolean)=>{order.push(`policy ${name}:${on}`);if(name==='beta')throw new Error('docker down');}},()=>{},()=>{},undefined,testWorkflowConnections,testWorkflowPrivileges);
+ vi.spyOn(l,'agentsHolding').mockResolvedValue(['alpha','beta','gamma']);
+ vi.spyOn(l,'applyInstallationSettings').mockImplementation(async(name:string)=>{order.push(`restart ${name}`);return 'restarted';});
+ expect(await l.restartConnectorConsumers(CONNECTORS[0]!)).toEqual({failed:['beta']});
+ expect(order).toEqual(['restart alpha','policy alpha:false','restart beta','policy beta:false','restart gamma','policy gamma:false']);
+});
+it('clears the pending mark its own failed settings restart left, so putting the previous settings back can start the agent again',async()=>{
+ const l=lifecycle();await l.create('bookkeeper',definition);
+ vi.spyOn(l,'agentsHolding').mockResolvedValue(['bookkeeper']);
+ // Stands in for the real restart: an agent still marked pending is left waiting, as applyInstallationSettings does.
+ vi.spyOn(l,'applyInstallationSettings').mockImplementation(async(name:string)=>(await pool.query('SELECT pending FROM agent_resources WHERE name=$1',[name])).rows[0].pending?'waiting':'restarted');
+ const restartFailed='A settings change stopped this agent and it could not start again; press Apply connection changes to start it.';
+ await pool.query('UPDATE agent_resources SET pending=true,pending_reason=$2 WHERE name=$1',['bookkeeper',restartFailed]);
+ expect(await l.restartConnectorConsumers(CONNECTORS[0]!)).toEqual({failed:[]});
+ expect((await pool.query('SELECT pending FROM agent_resources WHERE name=$1',['bookkeeper'])).rows[0].pending).toBe(false);
+ // Any other pending reason, such as a definition waiting to be applied, is left as it is: the agent is waiting.
+ await pool.query('UPDATE agent_resources SET pending=true,pending_reason=$2 WHERE name=$1',['bookkeeper','A definition change is waiting to be applied.']);
+ expect(await l.restartConnectorConsumers(CONNECTORS[0]!)).toEqual({failed:['bookkeeper']});
+ expect((await pool.query('SELECT pending_reason FROM agent_resources WHERE name=$1',['bookkeeper'])).rows[0].pending_reason).toBe('A definition change is waiting to be applied.');
+});
+it('keeps each connector consumer\'s log in the keeper\'s data folder, owner-only, and fails when one cannot be read',async()=>{
+ const {statSync}=await import('node:fs');
+ let broken=false;
+ const l=new AgentLifecycle(pool,adminPool,config,{mode:'overlay',agentsDir:join(root,'agents'),secretsDir:join(root,'secrets')},
+  {...docker,logs:async(name:string)=>{if(broken)throw new Error('docker down');return `log of ${name}\n`;}},()=>{},()=>{},undefined,testWorkflowConnections,testWorkflowPrivileges);
+ vi.spyOn(l,'agentsHolding').mockResolvedValue(['alpha','beta']);
+ await l.saveConnectorConsumerLogs(CONNECTORS[0]!);
+ const dir=join(l.stateDir,'consumer-logs');
+ const files=readdirSync(dir).sort();
+ expect(files).toHaveLength(2);
+ expect(files[0]).toMatch(/^alpha-before-readability-change-.*\.log$/);
+ expect(readFileSync(join(dir,files[0]!),'utf8')).toBe('log of alpha\n');
+ expect(statSync(join(dir,files[1]!)).mode&0o777).toBe(0o600);
+ broken=true;
+ await expect(l.saveConnectorConsumerLogs(CONNECTORS[0]!)).rejects.toThrow('docker down');
+});
+it('stops every connector consumer it can and names those it could not',async()=>{
+ const tried:string[]=[];
+ const l=new AgentLifecycle(pool,adminPool,config,{mode:'overlay',agentsDir:join(root,'agents'),secretsDir:join(root,'secrets')},
+  {...docker,stop:async(name:string)=>{tried.push(name);if(name==='alpha')throw new Error('docker down');}},()=>{},()=>{},undefined,testWorkflowConnections,testWorkflowPrivileges);
+ vi.spyOn(l,'agentsHolding').mockResolvedValue(['alpha','beta']);
+ expect(await l.stopConnectorConsumers(CONNECTORS[0]!)).toEqual({failed:['alpha']});
+ expect(tried).toEqual(['alpha','beta']);
+});
+it('fails a consumer hold when Docker cannot change any one consumer, after still trying the others',async()=>{
+ const tried:string[]=[];
+ const l=new AgentLifecycle(pool,adminPool,config,{mode:'overlay',agentsDir:join(root,'agents'),secretsDir:join(root,'secrets')},
+  {...docker,setAutoRestart:async(name:string,on:boolean)=>{tried.push(`${name}:${on}`);if(name==='alpha')throw new Error('docker down');}},()=>{},()=>{},undefined,testWorkflowConnections,testWorkflowPrivileges);
+ vi.spyOn(l,'agentsHolding').mockResolvedValue(['alpha','beta']);
+ await expect(l.holdConnectorConsumers(CONNECTORS[0]!,true)).rejects.toThrow('docker down');
+ expect(tried).toEqual(['alpha:false','beta:false']);
+ tried.length=0;
+ await expect(l.holdConnectorConsumers(CONNECTORS[0]!,false)).rejects.toThrow('docker down');
+ expect(tried).toEqual(['alpha:true','beta:true']);
+});
+
 // After a reboot Docker leaves agents whose runtime folder was missing at that moment off for good.
 async function bootServer(names:string[]){
  config.runtime.gatewayKeys=Object.fromEntries(names.map(n=>[n,join(root,'secrets','key-'+n)]));
@@ -1287,6 +1426,18 @@ it('does not start a retired agent, one never started, or one with changes waiti
   expect(events).toEqual(['start:scribe']);
   expect(error).toHaveBeenCalledTimes(1);
   expect(String(error.mock.calls[0]![0])).toContain('agent ledger was not started at startup because it has changes waiting');
+ }finally{error.mockRestore();}
+});
+it('leaves off the consumers of a connector startup recovery left not working, and starts every other agent',async()=>{
+ const l=await bootServer(['bookkeeper','ledger']);
+ const error=vi.spyOn(console,'error').mockImplementation(()=>{});
+ try{
+  l.attachConnectors({saved:()=>undefined,notWorkingAtStart:()=>[CONNECTORS[0]!]} as never);
+  vi.spyOn(l,'agentsHolding').mockResolvedValue(['ledger']);
+  await withInspect({bookkeeper:'stopped',ledger:'stopped'},()=>l.startAgentsAtBoot());
+  expect(events).toEqual(['start:bookkeeper']);
+  expect(error).toHaveBeenCalledTimes(1);
+  expect(String(error.mock.calls[0]![0])).toContain(`agent ledger was not started at startup because the ${CONNECTORS[0]!.label} connection is not working`);
  }finally{error.mockRestore();}
 });
 it('starts nothing at startup while a credential change is waiting to be finished, and says so once',async()=>{
