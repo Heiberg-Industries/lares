@@ -250,11 +250,6 @@ export class AgentLifecycle {
      * leaves a marker; the next start removes the rule before anything else is done. */
     withCheckRoute<T>(target: ClassifiedAddress, run: () => Promise<T>): Promise<T> {
         const turn = this.checking.then(async () => {
-            // A public address is checked from the keeper's own pinned address, which is known only when the outside
-            // route is configured. Without it the proxy would refuse every public host, so say so instead of
-            // reporting the address as unreachable.
-            if (target.kind === 'public' && !this.outsideConsumer())
-                throw new KeeperRefusedError('This installation has no outside route for the keeper, so a public address cannot be checked from here; use an address on your own network');
             this.checkRoute = target.kind === 'public' ? { hosts: [target.host], direct: [] } : { hosts: [], direct: target.ip ? [{ ip: target.ip, port: target.port }] : [] };
             try {
                 writeFileSync(this.checkMarker, `${Date.now()}\n`, { mode: 0o600 });
@@ -325,6 +320,8 @@ export class AgentLifecycle {
         vaultRuntimeDir?: string;
         modelPurposeRuntimeDir?: string;
         outsideCustody?: KeeperConfig['outsideCustody'];
+        /** The keeper container's own pinned address (keeper.json's keeperAddress). */
+        keeperAddress?: string;
         credentials?: { administrator?: string };
         /** `https://<install domain>`, where the console is served (keeper.json's publicDoorOrigin). */
         publicDoorOrigin?: string;
@@ -586,6 +583,7 @@ export class AgentLifecycle {
         // set up or are connected (so a connector no agent uses yet can be checked). Nothing else can
         // add one; a retired agent, a removed tool or a retired connector drops its host.
         const selectedRoute = this.outsideConsumer();
+        const keeperAddress = this.keeperAddress();
         const outsideRoute = selectedRoute ? { ...selectedRoute, hosts: mergeRouteHosts(selectedRoute.hosts,
             agents.flatMap(a => outsideHttpsHosts(outsideToolsInEffect(defs.get(a.name)!))),
             await connectorRouteHosts(this.pool)) } : undefined;
@@ -595,10 +593,10 @@ export class AgentLifecycle {
             }[], infrastructureHosts: c.egress.infrastructureHosts, outsideHosts: outsideHttpsHosts(outsideToolsInEffect(defs.get(a.name)!)), connectorEndpoints: this.keyBoundEndpoints(a) })),
             { ...c.egress, endpoints: this.connectorEndpoints().publicOnly, directEndpoints: [...this.connectorEndpoints().direct, ...await this.startingDirectEndpoints(), ...(this.checkRoute?.direct ?? [])], legacyConsumers: c.egress.legacyConsumers.map(x => outsideRoute && x.name === outsideRoute.name ? outsideRoute : x),
                 managedServices: await this.managedServices?.egress(), tolerateUnknownGrantsFor: new Set(agents.map(a => a.name).filter(n => n !== override?.name)),
-                // The keeper's own checks (the Notion key test) leave from the outside route's
-                // address, which is the keeper container's pinned address. Present in EVERY seal,
+                // The keeper's own checks (the Notion key test, a connector Check) leave from the keeper
+                // container's pinned address: its own configured one, or the outside route's. Present in EVERY seal,
                 // with or without agents, so a fresh install's first key test can reach Notion.
-                ...(selectedRoute ? { keeper: { address: selectedRoute.address, ...(this.checkRoute?.hosts.length ? { checkHosts: this.checkRoute.hosts } : {}) } } : {}) });
+                ...(keeperAddress ? { keeper: { address: keeperAddress, ...(this.checkRoute?.hosts.length ? { checkHosts: this.checkRoute.hosts } : {}) } } : {}) });
         for (const s of e.skipped)
             console.warn(`keeper: agent ${s.agent} still grants ${s.capability}; it opens no network hosts until the agent is saved in the new style`);
         return Object.assign(e, { outsideRoute });
@@ -646,6 +644,12 @@ export class AgentLifecycle {
     private readonly outsideControllerEpoch = randomUUID();
     private outsideRouteReady?: { epoch: string; stage: string; sourceAddress: string; squidHash: string; nftHash: string; basePolicyHash: string; hosts: readonly string[] };
     private readonly outsideRouteLeases = new WeakMap<object, { active: boolean; destination: string; policyHash: string; sourceAddress: string; proxyUrl: string; epoch: string; stage: string; deadlineAtMs: number; namespaceClient: ReturnType<typeof requireDefinitionNamespace> }>();
+    /** The keeper container's pinned address, the source of its own checks. The outside route's address when
+     * outside custody is on (the same address by construction), else the one keeper.json carries. Undefined on an
+     * older keeper.json with neither: the keeper then opens no check rule. */
+    private keeperAddress(): string | undefined {
+        return this.outsideConsumer()?.address ?? this.paths.keeperAddress;
+    }
     private outsideConsumer(): OutsideRouteConsumer | undefined {
         const selected = this.paths.outsideCustody;
         if (!selected) return undefined;
@@ -749,11 +753,11 @@ export class AgentLifecycle {
     private keeperChecksStage?: string;
     /** Before a key test the keeper runs itself: make sure the proxy carries the keeper's own
      * check rule. Waits for the startup seal first (it normally installs the rule); only when that
-     * did not, seals once now. Needs the outside route (the keeper's address); without it there
+     * did not, seals once now. Needs the keeper's address (its own, or the outside route's); without it there
      * is nothing to open. Never throws: a failure logs one line and the test reports what it meets. */
     async prepareKeeperChecks(): Promise<void> {
         await this.resealing;
-        if (this.keeperChecksStage || !this.paths.outsideCustody) return;
+        if (this.keeperChecksStage || !this.keeperAddress()) return;
         try {
             // Plan AND apply under the definition namespace: a plan made before a concurrent
             // definition change finishes would install a seal that misses that change.

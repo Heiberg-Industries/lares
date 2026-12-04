@@ -7,42 +7,38 @@ import { Button } from "@lares/ui/primitives/button";
 import { Card } from "@lares/ui/primitives/card";
 import { Input } from "@lares/ui/primitives/input";
 import { STATUS_BADGE, STATUS_TEXT, type IntegrationCard } from "../lib/integrations-grid";
+import { LogoTile } from "./LogoTile";
 
-/** One plain row per service: its name, one line of purpose, its status in words and one link to its page. */
-function List({ id, title, cards }: { id: string; title: string; cards: IntegrationCard[] }) {
-  return (
-    <section aria-labelledby={id} className="lares-stack">
-      <h2 id={id} className="lares-section-title">{title}</h2>
-      <Card>
-        <Rows>
-          {cards.map(c => (
-            <Row key={c.id} title={c.name} description={c.line} control={<>
-              <Badge variant={STATUS_BADGE[c.status]}>{STATUS_TEXT[c.status]}</Badge>
-              <Button variant="outline" size="sm" asChild><Link href={c.href} aria-label={`Open ${c.name}`}>Open</Link></Button>
-            </>} />
-          ))}
-        </Rows>
-      </Card>
-    </section>
-  );
-}
-
-/** Enabled services first, then the rest. Without JavaScript the search does nothing and every row shows. */
+/** One list: a logo, the name (a link to the service's details), one plain line, and on the right
+ *  Connect, "Connected" or a status word. The last row adds a custom (MCP) connection. Without JavaScript
+ *  the search does nothing and every row shows. */
 export function IntegrationsGrid({ cards }: { cards: IntegrationCard[] }) {
   const [query, setQuery] = useState("");
   const q = query.trim().toLowerCase();
   const shown = q ? cards.filter(c => c.name.toLowerCase().includes(q)) : cards;
-  const enabled = shown.filter(c => c.status === "enabled");
-  const rest = shown.filter(c => c.status !== "enabled");
   return (
     <>
       <div className="lares-stack">
-        <label htmlFor="integrations-search" className="sr-only">Search integrations</label>
-        <Input id="integrations-search" type="search" placeholder="Search: Notion, Slack, CRM…" value={query} onChange={e => setQuery(e.target.value)} />
+        <label htmlFor="connections-search" className="sr-only">Search connections</label>
+        <Input id="connections-search" type="search" placeholder="Search: Notion, Slack, CRM…" value={query} onChange={e => setQuery(e.target.value)} />
       </div>
-      {enabled.length > 0 && <List id="sec-enabled" title="Enabled" cards={enabled} />}
-      {rest.length > 0 && <List id="sec-available" title="Available" cards={rest} />}
-      {shown.length === 0 && <Notice>No integration matches “{query.trim()}”.</Notice>}
+      {shown.length === 0 && <Notice>No connection matches “{query.trim()}”.</Notice>}
+      <Card>
+        <Rows label="Connections">
+          {shown.map(c => (
+            <Row key={c.id}
+              title={<span className="lares-actions"><LogoTile logo={c.logo} label="" /><Link href={c.href}>{c.name}</Link></span>}
+              description={c.line}
+              control={c.status === "available"
+                ? <Button variant="outline" size="sm" asChild><Link href={c.href} aria-label={`Connect ${c.name}`}>Connect</Link></Button>
+                : <Badge variant={STATUS_BADGE[c.status]}>{STATUS_TEXT[c.status]}</Badge>} />
+          ))}
+          <Row key="custom"
+            title={<span className="lares-actions"><LogoTile logo={{ kind: "icon", name: "outside" }} label="" /><Link href="/settings/connections/outside-tools/new">Add a custom connection</Link> <small className="lares-muted">MCP</small></span>}
+            description="Add a tool from a server outside Lares."
+            control={<Button variant="outline" size="sm" asChild><Link href="/settings/connections/outside-tools/new" aria-label="Add a custom connection">Add</Link></Button>} />
+        </Rows>
+      </Card>
     </>
   );
 }

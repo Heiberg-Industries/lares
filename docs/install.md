@@ -762,6 +762,24 @@ into these stores, use `lares vault import` (preview first); see the
 These stores do not enable agent tools or mounts. `/srv/taste` stays in its existing location;
 converting its existing writers is a separate step. No agent receives a mount of `/srv`.
 
+### Connect optional services
+
+Some services are optional. You connect them from the console, under **Settings → Connections**,
+on the service's own card. Each one has an address and a key. Press **Check** first: for a new
+connection it tests the address and key with one harmless call. **Save** becomes available once the
+check passes with the values in the form. A saved key is never shown again; you can replace it. When
+you replace a saved key, Check only shows that the service can be reached. It cannot confirm the new
+key, and Save does not test it either. If you save a wrong key, the service refuses requests until you
+save the correct one. The Readability worker cannot be disconnected, because it cannot run without its
+key. Only the owner can change these settings.
+
+Connectors on the console form so far:
+
+- **Readability worker**: turns saved links into clean text for the digest. Connect it on its card
+  under Settings → Connections. The card appears only in a console built from a release that
+  includes this feature. The tested install path in this guide does not include it yet, so on that
+  path the card may not be there.
+
 ## 9. Backups and the restore drill
 
 The installer refreshes the installed recovery programs and services without changing the backup

@@ -291,6 +291,16 @@ describe("the generated keeper configuration", () => {
     expect(loadAsKeeperWould(config).outsideCustody).toEqual(outside);
   });
 
+  it("writes the keeper's own address with or without outside custody, and an outside route shares it", () => {
+    const without = renderKeeperConfig(MANIFEST, OPTS);
+    expect(without.outsideCustody).toBeUndefined();
+    expect(without.keeperAddress).toBe("172.30.0.249");
+    expect(loadAsKeeperWould(without).keeperAddress).toBe("172.30.0.249");
+    const withCustody = renderKeeperConfig(MANIFEST, { ...OPTS, newOutsideKeyFingerprint: "b".repeat(64) });
+    expect(withCustody.keeperAddress).toBe(withCustody.lifecycle!.egress.legacyConsumers[0]!.address);
+    expect(loadAsKeeperWould(withCustody).keeperAddress).toBe("172.30.0.249");
+  });
+
   describe("outside custody on a first install and on an update", () => {
     const fingerprint = "b".repeat(64);
     const prepared = { ...OPTS, newOutsideKeyFingerprint: fingerprint };

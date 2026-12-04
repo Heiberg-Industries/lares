@@ -185,10 +185,10 @@
       "kind": "page",
       "file": "app/settings/connections/page.tsx",
       "see": "admin",
-      "act": "none",
-      "guards": ["requirePage"],
+      "act": "admin",
+      "guards": ["requireAction", "requirePage"],
       "source": "derived",
-      "actions": [],
+      "actions": ["outside-connect.connectApplicationStates", "outside-connectors.listConnectors"],
       "routes": []
     },
     {
@@ -1055,6 +1055,7 @@
       "guards": ["requireAction"],
       "source": "derived",
       "usedBy": [
+        "/settings/connections",
         "/settings/connections/outside-tools",
         "/settings/connections/outside-tools/[id]",
         "/settings/personality/[name]"
@@ -1168,7 +1169,11 @@
       "act": "admin",
       "guards": ["requireAction"],
       "source": "derived",
-      "usedBy": ["/settings/connections/outside-tools", "/settings/connections/outside-tools/[id]"],
+      "usedBy": [
+        "/settings/connections",
+        "/settings/connections/outside-tools",
+        "/settings/connections/outside-tools/[id]"
+      ],
       "see": "admin"
     },
     {
