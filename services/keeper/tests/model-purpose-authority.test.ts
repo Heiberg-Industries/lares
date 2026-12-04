@@ -9,7 +9,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 import { PgGrantStore } from '@lares/agent-kit/grant-store';
 import { bindConsoleSession, requireConsoleSessionBinding } from '@lares/agent-kit/console-turn-authority';
 import { consoleSourceTransaction } from '@lares/agent-kit/console-source-transaction';
-import { captureBudgetAuthorityReference, captureDoorBudgetAuthorityReference, validateBudgetAuthorityReference } from '@lares/agent-kit/budget-model-authority';
+import { captureBudgetAuthorityReference, captureDoorBudgetAuthorityReference, captureDoorOtherBudgetAuthorityReference, validateBudgetAuthorityReference } from '@lares/agent-kit/budget-model-authority';
 import { gatewayRawRequestHash } from '@lares/agent-kit/gateway-admission-protocol';
 import { assertPrivateConsoleRequest, PRIVATE_CONSOLE_MODEL_CAPSULE_HEADER, verifiedPrivateConsoleModelMessageReceipt } from '@lares/agent-kit/private-console-envelope';
 import { PgPersonalActionStore } from '@lares/agent-kit/personal-action-store';
@@ -588,5 +588,50 @@ describe('door turns: a Slack or Telegram message is paid for by the member behi
       await grants.updateAgentAccess('Owner-ID',{agentName:'helper',expectedRevision:access!.accessRevision,grants:[]});
       expect(await claim(capability)).toBe(false);
     }finally{await stopBroker?.();rmSync(files.root,{recursive:true,force:true});}
+  });
+});
+
+describe('door turns: someone else mentioning the agent in a shared room, paid for by the owner',()=>{
+  beforeEach(async()=>{
+    await seedDoors();
+    await db.query(`CREATE TABLE IF NOT EXISTS outside_rooms(agent text NOT NULL,door text NOT NULL,room_id text NOT NULL,display_name text,
+      first_seen_at timestamptz DEFAULT now() NOT NULL,last_seen_at timestamptz DEFAULT now() NOT NULL,others_may_ask boolean DEFAULT true NOT NULL,
+      others_set_by text,others_set_at timestamptz,PRIMARY KEY(agent,door,room_id))`);
+    await db.query("DELETE FROM outside_rooms");
+    await db.query("INSERT INTO outside_rooms(agent,door,room_id) VALUES('helper','slack','C0ROOM')");
+  });
+  const otherInput=(overrides:Record<string,unknown>={})=>({door:'slack',room:'C0ROOM',speaker:'U0OTHER',sessionId:'slack_session_2',turnId:'turn_0',sequence:0,...overrides});
+  const capture=(input:Record<string,unknown>,ownerId:string|undefined='Owner-ID')=>consoleSourceTransaction(db,client=>captureDoorOtherBudgetAuthorityReference(client as never,input as never,ownerId,env));
+  const validate=(reference:Awaited<ReturnType<typeof capture>>)=>consoleSourceTransaction(db,client=>validateBudgetAuthorityReference(client as never,reference,env));
+
+  it('charges the designated owner, names no claim, and ends when the owner switches the room off',async()=>{
+    const reference=await capture(otherInput());
+    expect(reference).toEqual({kind:'door-other',binding:{agent:'helper',incarnation,sessionId:'slack_session_2',memberId:'Owner-ID',agentAccessRevision:expect.any(Number),
+      door:'slack',room:'C0ROOM',speaker:'U0OTHER'},turnId:'turn_0',turnSequence:0});
+    await expect(validate(reference)).resolves.toBeNull();
+    await db.query("UPDATE outside_rooms SET others_may_ask=false");
+    await expect(validate(reference)).rejects.toThrow();
+    await expect(capture(otherInput())).rejects.toThrow();
+  });
+
+  it('refuses a room Keeper has not seen, a missing payer, a payer who is not an owner, and a bad shape',async()=>{
+    await expect(capture(otherInput({room:'C0UNSEEN'}))).rejects.toThrow();
+    await expect(consoleSourceTransaction(db,client=>captureDoorOtherBudgetAuthorityReference(client as never,otherInput() as never,undefined,env))).rejects.toThrow();
+    await expect(capture(otherInput(),'Other-ID')).rejects.toThrow();
+    await expect(capture(otherInput({speaker:'a b'}))).rejects.toThrow();
+    await expect(capture(otherInput({door:'unknown'}))).rejects.toThrow();
+  });
+
+  it('opens on the socket with exactly the other-speaker keys, and refuses extra or claim keys',async()=>{
+    const files=brokerFiles();let stopBroker:(()=>Promise<void>)|undefined;
+    try{
+      const running=await startBroker(db,files,db,{designatedOwnerId:'Owner-ID'});stopBroker=running.stopBroker;
+      const opened=await socketRequest(running.runtimeSocket,runtimeEnvelope('door.open',otherInput(),files.runtimeKey));
+      expect(opened.ok).toBe(true);expect(opened.capability).toMatch(/^[A-Za-z0-9_-]{43}$/);
+      const withClaim=otherInput({principal:'U0EXAMPLE',claimRevision:slackRevision,sequence:1,turnId:'turn_1'});
+      expect((await socketRequest(running.runtimeSocket,runtimeEnvelope('door.open',withClaim,files.runtimeKey))).ok).toBe(false);
+      await db.query("UPDATE outside_rooms SET others_may_ask=false");
+      expect((await socketRequest(running.runtimeSocket,runtimeEnvelope('door.open',otherInput({sequence:2,turnId:'turn_2'}),files.runtimeKey))).ok).toBe(false);
+    }finally{await stopBroker?.();}
   });
 });

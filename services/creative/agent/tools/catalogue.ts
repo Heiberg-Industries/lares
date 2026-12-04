@@ -1,5 +1,5 @@
 import { verifyPrivateConsoleSession, privateToolAllowed } from "@lares/agent-kit/private-console-surface";
-import { sharedRoomAllows, startedIn } from "@lares/agent-kit/shared-room";
+import { roomSpeakerOf, sharedRoomAllows, startedIn } from "@lares/agent-kit/shared-room";
 import { isExactApprovalContext } from "@lares/agent-kit/approval-execution";
 import { catalogueApprovalRequest, catalogueApprovalResponse, guardCatalogueExecution } from "../../lib/approvals.js";
 // The one seam that turns a definition into a toolset (ADR-0015 rule 4).
@@ -60,12 +60,12 @@ export default defineDynamic(async (ctx) => {
   // changes) gets its own key, so a list saved without that rule is never reused for it. It is
   // offered only what the room rule lists (`@lares/agent-kit/shared-room`).
   const sharedRoom = startedIn(ctx) === "shared-room";
-  const decided: CatalogueDecision = await ctx.memo(["catalogue", ctx.session.id, isExactApprovalContext(ctx), ...(sharedRoom ? ["shared-room"] : [])], async () => {
+  const decided: CatalogueDecision = await ctx.memo(["catalogue", ctx.session.id, isExactApprovalContext(ctx), ...(sharedRoom ? ["shared-room", roomSpeakerOf(ctx)] : [])], async () => {
     const privateSession = await verifyPrivateConsoleSession(ctx);
     const { loaded } = await thisAgent(ctx.session.id);
     const names = grantedToolNames(CATALOGUE, loaded.definition).filter(name => privateSession
       ? privateToolAllowed("creative", name)
-      : !sharedRoom || sharedRoomAllows(name));
+      : !sharedRoom || sharedRoomAllows(name, roomSpeakerOf(ctx)));
     return { names };
   });
   return Object.fromEntries(

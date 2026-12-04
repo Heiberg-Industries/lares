@@ -60,6 +60,8 @@
  * from here on. None of the buffering or attribution reasoning above changes; only what a
  * finished exchange carries when it is handed off.
  */
+import { roomOtherPersonKey } from "@lares/agent-kit/conversation-record";
+import { roomOtherOf } from "@lares/agent-kit/shared-room";
 import { isPrivateConsoleContext } from "@lares/agent-kit/private-console-surface";
 import { interaction } from "eve/events";
 import { defineHook, type HookContext, type HookEvent } from "eve/hooks";
@@ -186,6 +188,9 @@ interface PendingExchange {
   audienceMemberId?: string;
   audienceAddress?: string;
   audienceAccessRevision?: number;
+  /** Set when someone other than the claimed person spoke in a shared room: the exchange is kept under their own key
+   *  and never learned from. */
+  roomOtherKey?: string;
 }
 
 /** These attributes are stamped only by the authored private-channel admission or trusted
@@ -382,8 +387,8 @@ export function makeTurnCapture(deps: TurnCaptureDeps) {
       // naming who spoke. The conversation record's `person_key` is this same value
       // (`lib/turn-capture.ts` copies `principal` straight across) — the same identity
       // resolution the door already uses for the principal, never a display name.
-      principal: configuredOwnerId(),
-      ...(x.audienceMemberId ? {
+      principal: x.roomOtherKey ?? configuredOwnerId(),
+      ...(x.audienceMemberId && !x.roomOtherKey ? {
         audienceMemberId: x.audienceMemberId,
         audienceAddress: x.audienceAddress,
         audienceAccessRevision: x.audienceAccessRevision,
@@ -392,7 +397,7 @@ export function makeTurnCapture(deps: TurnCaptureDeps) {
       // class it carries — computed once, here, at write time.
       sessionId: key,
       turnId: x.turnId,
-      origin: originForTurn(x.lane, { sessionId: key, turnId: x.turnId }),
+      origin: x.roomOtherKey ? "third_party" : originForTurn(x.lane, { sessionId: key, turnId: x.turnId }),
       input: x.input,
       reply: x.reply,
       proposals: x.proposals,
@@ -431,7 +436,8 @@ export function makeTurnCapture(deps: TurnCaptureDeps) {
     const door = doorOf(ctx);
     if (!door) return;
     const lane = laneOf(ctx);
-    pending.set(key, { startedAt: now(), turnId, door, ...(lane ? { lane } : {}), ...audienceOf(ctx), input, reply: "", proposals: [] });
+    const other = roomOtherOf(ctx);
+    pending.set(key, { startedAt: now(), turnId, door, ...(lane ? { lane } : {}), ...audienceOf(ctx), ...(other ? { roomOtherKey: roomOtherPersonKey(other.door, other.speaker) } : {}), input, reply: "", proposals: [] });
   }
 
   /**

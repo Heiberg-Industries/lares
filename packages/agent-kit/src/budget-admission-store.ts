@@ -233,7 +233,7 @@ export class PgBudgetAdmissionStore {
         !installation.recovery_epoch||!iCap||!mCap||!await this.ready(db,installation)||!await this.ready(db,member))throw new Error('Budget policy unavailable');
       // One step of one conversation is charged once. A door turn has no admission nonce; its claim
       // revision (a uuid, never 43 base64url characters like a nonce) takes that place in the same tuple.
-      const admissionOrClaim=reference.kind==='door'?reference.binding.claimRevision:reference.binding.admissionNonce;
+      const admissionOrClaim=reference.kind==='door'?reference.binding.claimRevision:reference.kind==='door-other'?`other:${reference.binding.door}:${reference.binding.room}:${reference.binding.speaker}`:reference.binding.admissionNonce;
       const invocationHash=createHmac('sha256',Buffer.from(member.canonical_suppression_hash,'hex')).update(JSON.stringify([
         'lares.budget.invocation.v1','conversation-step',installation.id,member.id,reference.binding.memberId,
         source.agent,source.incarnation,reference.binding.sessionId,admissionOrClaim,event.turnId,event.sequence,event.stepIndex,

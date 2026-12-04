@@ -28,6 +28,8 @@ import { calls, type SessionView } from "eve/events";
 import { slackDoorVerifier, interceptSlackClaim, tellRefusedSlackTapper, slackFailureCode, type SlackRefusalNoticeContext } from "./door-channels.js";
 import { assertDoorAuthority, managedIdentity } from "./door-authority.js";
 import { isAllowedSlackUserId } from "./principals.js";
+import { admitSpeaker } from "./room-admission.js";
+import { chatKindOf } from "./shared-room.js";
 import { decideTap } from "./card-layer.js";
 import { askedCallOf } from "./approval-events.js";
 import { recordCardPosted } from "./approval-ledger.js";
@@ -131,15 +133,25 @@ export const SLACK_BUDGET_EXCEEDED_TEXT = SPENDING_CAP_REFUSED_TEXT;
 const FAILURE_OPTIONS = { refusalText: SLACK_BUDGET_EXCEEDED_TEXT, dialect: "slack" } as const;
 
 /**
- * Admits an allowed human's message. eve drops Slack audio and video clips before the turn, so a
+ * Admits a human's message by the kit's rule: an allowed person anywhere, anyone else only by a mention in a shared room. eve drops Slack audio and video clips before the turn, so a
  * clip-only message reached the agent as "an empty message". The note tells the agent what
  * arrived, so it can say it plainly.
  */
 export function admitSlackMessage(
   ctx: Parameters<typeof defaultSlackAuth>[1],
   message: SlackMessage,
+  how: { readonly mention: boolean } = { mention: false },
 ): { auth: ReturnType<typeof defaultSlackAuth>; context?: string[] } | null {
-  if (!isAllowedSlackUser(message)) return null;
+  // The adapter passes facts; the kit's rule (`room-admission.ts`) decides.
+  const author = message.author;
+  const verdict = admitSpeaker({
+    human: !!author && !author.isBot,
+    allowed: isAllowedSlackUser(message),
+    privateChat: chatKindOf({ authenticator: "slack-webhook", attributes: { channel_id: message.channelId } }) === "private-chat",
+    mention: how.mention,
+    payer: Boolean(process.env.LARES_MODEL_PURPOSE_RUNTIME_SOCKET),
+  });
+  if (verdict === "refuse") return null;
   const note = slackUnreadableNote(message.attachments);
   return note ? { auth: defaultSlackAuth(message, ctx), context: [note] } : { auth: defaultSlackAuth(message, ctx) };
 }
@@ -372,7 +384,7 @@ export function slackDoor(settings: SlackDoorSettings): SlackDoor {
     credentials: slackCredentials as { botToken: SlackBotToken; signingSecret: string },
     // Both enabled inbound handlers are overridden. Overriding only one would leave eve's
     // permissive default in place for the other — the documented footgun.
-    onAppMention: async (ctx, message) => await interceptSlackClaim(message, undefined, process.env, claimReply(message)) ? null : admitSlackMessage(ctx, message),
+    onAppMention: async (ctx, message) => await interceptSlackClaim(message, undefined, process.env, claimReply(message)) ? null : admitSlackMessage(ctx, message, { mention: true }),
     onDirectMessage: async (ctx, message) => await interceptSlackClaim(message, undefined, process.env, claimReply(message)) ? null : admitDirect(ctx, message),
     onMessageEdited: ignoreSlackMessageEdit,
     // The third way in: a tap on a card. The card layer decides whether it counts.

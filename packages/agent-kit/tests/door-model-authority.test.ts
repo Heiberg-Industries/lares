@@ -206,10 +206,33 @@ describe('per door: Telegram only in a private chat, Slack wherever the claimed 
     expect(ops('door.open')[0]!.input).toMatchObject({ door: 'slack', principal: 'U0EXAMPLE' });
   });
 
-  it('another person writing in that Slack room thread is refused and causes no spending', async () => {
-    const s = session(slackRoom('U0OTHER'), slackRoom());
-    expect(() => modelAuthorityRoute(s)).toThrow(new Error(DOOR_MODEL_REFUSED));
-    await expect(selectModel(s)).rejects.toThrow(new Error(DOOR_MODEL_REFUSED));
+  it('another person mentioning the agent in a Slack room is a "someone else in a room" turn, asked with no claim', async () => {
+    const s = session(slackRoom('U0OTHER'), slackRoom('U0OTHER'));
+    expect(modelAuthorityRoute(s)).toBe('door-other');
+    await expect(selectModel(s)).resolves.toBe('door-other');
+    const open = ops('door.open')[0]!.input as Record<string, unknown>;
+    expect(open).toMatchObject({ door: 'slack', room: 'C0EXAMPLE', speaker: 'U0OTHER' });
+    expect(Object.keys(open)).not.toContain('principal');
+    expect(Object.keys(open)).not.toContain('claimRevision');
+  });
+
+  it('another person joining a room thread the claimed person started, and the claimed person joining theirs, are admitted', () => {
+    expect(modelAuthorityRoute(session(slackRoom('U0OTHER'), slackRoom()))).toBe('door-other');
+    expect(modelAuthorityRoute(session(slackRoom(), slackRoom('U0OTHER')))).toBe('door');
+  });
+
+  it('a person in a direct message, a bot in a room, and a room thread from another room start nothing', async () => {
+    const otherRoom = { ...slackRoom('U0OTHER'), attributes: { ...slackRoom('U0OTHER').attributes, channel_id: 'C0ELSEWHERE' } };
+    for (const s of [
+      session(slack('U0OTHER'), slack('U0OTHER')),
+      session(slackRoom('U0OTHER'), slack('U0OTHER')),
+      session(slackRoom('U0OTHER'), otherRoom),
+      session({ ...slackRoom('U0OTHER'), attributes: { ...slackRoom('U0OTHER').attributes, author_type: 'bot' } }, slackRoom('U0OTHER')),
+      session(slackRoom('U0OTHER'), schedule()),
+    ]) {
+      expect(() => modelAuthorityRoute(s)).toThrow(new Error(DOOR_MODEL_REFUSED));
+      await expect(selectModel(s)).rejects.toThrow(new Error(DOOR_MODEL_REFUSED));
+    }
     expect(frames).toEqual([]);
   });
 

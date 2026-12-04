@@ -92,6 +92,8 @@ Built: the table is `outside_rooms` (box SQL 046). Keeper writes "seen" when the
 4. Turns started by someone else are stored, but never learned from. The speaker is identified by platform, workspace and user id together (ADR-0023 §2), never by the user id alone. Audit, export and erasure (ADR-0020) use all three, so two people in different workspaces are never mixed up.
 5. Telegram still admits private chats only.
 
+Built: the admission rule is `room-admission.ts` (the Slack adapter passes facts only, and only a managed runtime that has a payer admits anyone off the allow-list). The model route is `door-other`; Keeper's `door.open` takes it as door, room and speaker with no claim, checks the room row and its switch at every step, and charges the designated owner. The room list splits into what anyone may use (`SHARED_ROOM_ANYONE`) and what only the claimed person may use (`SHARED_ROOM_CLAIMED_ONLY`). Such turns are stored under the key `room-other:<door>:<platform id>`, carry the origin `third_party`, and are never read by the dream cycle; erasing that key removes them. Not built yet: the room's display name (it needs `conversations.info` and the `channels:read` and `groups:read` permissions) and the live probe with a second Slack user.
+
 ### 6. Cards for Changes something reuse the door's exact card
 
 1. A Changes something tool asked for in a room is refused, and the agent says "ask me in a direct message". The owner can then ask in a direct message, where a card is shown.

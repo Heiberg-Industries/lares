@@ -17,6 +17,14 @@
 import type { Pool } from "pg";
 import { isOrigin, type Origin } from "./origin.js";
 
+/** The `person_key` of an entry from someone other than the claimed person, who mentioned the agent in a shared room.
+ *  It names the door and the person's platform id, so erasing that person finds these rows, and nothing that learns
+ *  (the dream cycle's `since`) ever reads them: they are kept with the conversation and never learned from. */
+export const ROOM_OTHER_KEY_PREFIX = "room-other:";
+export function roomOtherPersonKey(door: string, platformId: string): string {
+  return `${ROOM_OTHER_KEY_PREFIX}${door}:${platformId}`;
+}
+
 export interface ConversationEntry {
   id: string; // uuid
   agent: string; // LARES_AGENT_NAME
@@ -315,6 +323,8 @@ export function makeConversationRecord(db: Pick<Pool, "query">): {
   forAudience(opts: { agent: string; memberId: string; address: string; door: string; accessRevision: number; since: Date; limit?: number }): Promise<ConversationEntry[]>;
   forPerson(personKey: string): Promise<ConversationEntry[]>;
   pruneBefore(before: Date): Promise<number>;
+  /** Erase one person's entries by their key. For someone from a shared room the key is {@link roomOtherPersonKey}. Returns the count. */
+  erasePerson(personKey: string): Promise<number>;
 } {
   return {
     /** Append-only. Returns the stored row. Re-appending the same (agent, session, turn) is a NEW row —
@@ -334,7 +344,7 @@ export function makeConversationRecord(db: Pick<Pool, "query">): {
       const { rows } = await db.query<ConversationEntryRow>(
         `SELECT ${ROW_COLUMNS}
            FROM conversation_entries
-          WHERE agent = $1 AND at > $2 ${opts.excludeLanes ? "AND lane IS NULL" : ""}
+          WHERE agent = $1 AND at > $2 AND person_key NOT LIKE '${ROOM_OTHER_KEY_PREFIX}%' ${opts.excludeLanes ? "AND lane IS NULL" : ""}
           ORDER BY at ASC
           LIMIT $3`,
         [opts.agent, opts.since, opts.limit ?? null],
@@ -368,6 +378,11 @@ export function makeConversationRecord(db: Pick<Pool, "query">): {
         [personKey],
       );
       return rows.map(toEntry);
+    },
+
+    async erasePerson(personKey: string): Promise<number> {
+      const result = await db.query("DELETE FROM conversation_entries WHERE person_key = $1", [personKey]);
+      return result.rowCount ?? 0;
     },
 
     /** Rows older than `before`. Returns the count deleted. Used only by the prune job. */

@@ -6,6 +6,7 @@ import { privateResumeAdmission, requirePersistedConsoleModelResume } from './pr
 import { PgGrantStore } from './grant-store.js';
 import { managedIdentity, type ChatDoor } from './door-authority.js';
 import { requireDoorClaim, isValidDoorClaim } from './door-claim.js';
+import { isKnownDoor } from './door-kinds.js';
 import { payloadFingerprint } from './approval-ledger.js';
 import { ownerOnlyAgentStatement } from './owner-only-agent.js';
 
@@ -26,7 +27,14 @@ export type OwnerJobBudgetAuthorityReference={kind:'owner-job';binding:{agent:st
 export type DoorBudgetAuthorityReference={kind:'door';
   binding:{agent:string;incarnation:string;sessionId:string;memberId:string;agentAccessRevision:number;door:ChatDoor;principal:string;claimRevision:string};
   turnId:string;turnSequence:number};
-export type BudgetAuthorityReference=ConversationBudgetAuthorityReference|OwnerJobBudgetAuthorityReference|DoorBudgetAuthorityReference;
+/** A turn someone other than the claimed person started by mentioning the agent in a shared room. The designated
+ * owner pays; Keeper found the owner itself. There is no claim: what it checks, now and at every step, is that the room
+ * exists and still lets others ask. `speaker` is the platform's own id of the person, for the audit trail only. */
+export type DoorOtherBudgetAuthorityReference={kind:'door-other';
+  binding:{agent:string;incarnation:string;sessionId:string;memberId:string;agentAccessRevision:number;door:ChatDoor;room:string;speaker:string};
+  turnId:string;turnSequence:number};
+export type BudgetAuthorityReference=ConversationBudgetAuthorityReference|OwnerJobBudgetAuthorityReference|DoorBudgetAuthorityReference|DoorOtherBudgetAuthorityReference;
+export type DoorOtherTurnRequest={door:ChatDoor;room:string;speaker:string;sessionId:string;turnId:string;sequence:number};
 /** What the agent may say when it opens a door turn. It names the door and the claim it speaks
  * under, never a member, an address or a payer. */
 export type DoorTurnRequest={door:ChatDoor;principal:string;claimRevision:string;sessionId:string;turnId:string;sequence:number};
@@ -110,6 +118,36 @@ export async function captureDoorBudgetAuthorityReference(db:SourceDatabase,inpu
     door:input.door,principal:input.principal,claimRevision:input.claimRevision},turnId:input.turnId,turnSequence:input.sequence};
 }
 
+const ROOM_OR_SPEAKER=/^[^\s,;\x00-\x1f\x7f]{1,256}$/;
+export function isValidDoorOtherTurn(input:DoorOtherTurnRequest):boolean {
+  return !!input&&isKnownDoor(input.door)&&typeof input.room==='string'&&ROOM_OR_SPEAKER.test(input.room)&&
+    typeof input.speaker==='string'&&ROOM_OR_SPEAKER.test(input.speaker)&&
+    typeof input.sessionId==='string'&&/^[A-Za-z0-9_-]{1,64}$/.test(input.sessionId)&&
+    typeof input.turnId==='string'&&/^[A-Za-z0-9._:-]{1,128}$/.test(input.turnId)&&
+    Number.isSafeInteger(input.sequence)&&input.sequence>=0;
+}
+
+/** The room is known to Keeper and its owner switch "Others may ask here" is on. Locked shared until the transaction ends. */
+async function requireRoomOpenToOthers(db:SourceDatabase,agent:string,door:string,room:string):Promise<void> {
+  const row=await db.query('SELECT others_may_ask FROM outside_rooms WHERE agent=$1 AND door=$2 AND room_id=$3 FOR SHARE',[agent,door,room]);
+  if(row.rows.length!==1||row.rows[0].others_may_ask!==true)throw new Error('Stale authority');
+}
+
+/** Capture the authority for one turn someone else started in a shared room. The payer is `ownerId`, Keeper's
+ * own designated owner: an active owner holding a current use grant on the agent. No claim is involved; the room
+ * must be one Keeper has seen, with "Others may ask here" on. */
+export async function captureDoorOtherBudgetAuthorityReference(db:SourceDatabase,input:DoorOtherTurnRequest,ownerId:string|undefined,env:NodeJS.ProcessEnv):Promise<DoorOtherBudgetAuthorityReference> {
+  requireSourceTransactionOwner(db);
+  const own=managedIdentity(env);
+  if(!own||!isValidDoorOtherTurn(input)||typeof ownerId!=='string'||!MEMBER_ID.test(ownerId))throw new Error('Unsupported budget authority');
+  await requireActiveOwner(db,ownerId);
+  await requireRoomOpenToOthers(db,own.name,input.door,input.room);
+  const grant=await new PgGrantStore().captureUseWithExpiry(ownerId,own.name,{db:db as unknown as import('pg').PoolClient});
+  if(!grant)throw new Error('Stale grant');
+  return {kind:'door-other',binding:{agent:own.name,incarnation:own.incarnation,sessionId:input.sessionId,memberId:ownerId,agentAccessRevision:grant.accessRevision,
+    door:input.door,room:input.room,speaker:input.speaker},turnId:input.turnId,turnSequence:input.sequence};
+}
+
 async function requireActiveOwner(db:SourceDatabase,ownerId:string):Promise<void> {
   // The organisation gate comes first, as it does for every other authority; it also locks the member row.
   await gateConsoleOrganisation(db,ownerId,undefined,{lock:'share'});
@@ -145,6 +183,9 @@ export async function validateBudgetAuthorityReference(db:SourceDatabase,ref:Bud
     await requireActiveOwner(db,ref.binding.memberId);
   }else if(ref.kind==='door'){
     await requireDoorClaim(db,{door:ref.binding.door,principal:ref.binding.principal,claimRevision:ref.binding.claimRevision,memberId:ref.binding.memberId},env);
+  }else if(ref.kind==='door-other'){
+    await requireActiveOwner(db,ref.binding.memberId);
+    await requireRoomOpenToOthers(db,ref.binding.agent,ref.binding.door,ref.binding.room);
   }else throw new Error('Unsupported authority');
   // This value is the PostgreSQL client already owned by the source transaction. The
   // grant store's legacy type names PoolClient's overloaded query API more narrowly.
