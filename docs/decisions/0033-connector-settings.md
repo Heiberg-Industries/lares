@@ -105,3 +105,14 @@ Anti-goals:
 ## Amendment 2026-12-03 — the CRM row has a "which CRM" choice
 
 The CRM row on the form (ADR-0038) adds one choice to the parts in item 3: which CRM is connected (for example Twenty or Pipedrive). The choice is saved with the connector's address and key in the keeper-owned settings store, under item 15. The choice is one of the saved values of the CRM row: a save keeps the previous choice beside the previous key and address, and a failed save or an interrupted one (items 6 and 17) puts all three back together. Disconnect (item 18) removes it with them. Changing the CRM or its address is one save, never a Disconnect first, so the previous connection comes back if the new one fails. A successful change of either also clears the field mapping and the won and lost stages (ADR-0038 Decision 6); a failed one leaves them. One function reads that saved choice to say which CRM is connected. Every other connector's form is unchanged, and the rules in items 1 to 19 apply to the CRM row as they do to the rest.
+
+## Amendment, 3 December 2026: removing a vendor key
+
+ADR-0034 adds OpenAI and Mistral keys to the form. They are extra keys of the main AI connector, so
+the list of five connectors does not change. This amends items 3 and 18 for those extra keys only:
+
+- The connector page can remove a vendor key once no job uses that vendor. While a job uses it,
+  removal is refused and the message names the job to move first (ADR-0034 decision 8).
+- Removal is the same journaled transaction as Disconnect (item 18): owner only, logged, and the
+  previous value comes back if it fails.
+- The main AI key is unchanged. It can only be replaced.
