@@ -5,7 +5,7 @@ const m = vi.hoisted(() => ({
   guard: vi.fn(), rows: vi.fn(), board: vi.fn(), credential: vi.fn(), clipping: vi.fn(), sync: vi.fn(), proposals: vi.fn(), people: vi.fn(), chiefs: vi.fn(),
   inUse: vi.fn(), evidence: vi.fn(), gateway: vi.fn(), agents: vi.fn(),
 }));
-vi.mock("../lib/auth", () => ({ requirePage: m.guard, mayUse: (member: unknown, _level: string) => !!member }));
+vi.mock("../lib/auth", () => ({ requirePage: m.guard, mayUse: (member: unknown, _level: string) => !!member, memberAuditAddress: async () => null }));
 vi.mock("next/navigation", () => ({ notFound: () => { throw new Error("NEXT_NOT_FOUND"); } }));
 vi.mock("../lib/connections", () => ({ getConnectionRows: m.rows }));
 vi.mock("../lib/board", () => ({ getBoardRows: m.board }));
@@ -26,6 +26,9 @@ vi.mock("../components/NotionConnection", () => ({
 }));
 vi.mock("../components/NotionProposalsCard", () => ({ NotionProposalsCard: () => <section>NOTION-PROPOSALS</section> }));
 vi.mock("../components/ClippingCard", () => ({ ClippingCard: () => <section>CLIPPING-CARD</section> }));
+vi.mock("next/headers", () => ({ cookies: async () => ({ get: () => undefined }) }));
+vi.mock("../lib/connectors", () => ({ connectorStatusFor: vi.fn() }));
+vi.mock("../components/ConnectorForm", () => ({ ConnectorForm: () => <section>CONNECTOR-FORM</section> }));
 vi.mock("next/link", () => ({ default: ({ href, children, ...p }: React.ComponentProps<"a">) => <a href={href} {...p}>{children}</a> }));
 import IntegrationPage from "../app/settings/connections/[id]/page";
 import type { BoardRowDTO, ConnectionRowDTO } from "../lib/contracts";

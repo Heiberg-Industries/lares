@@ -194,6 +194,8 @@ export interface ActionContext {
   /** Set by runAction from the trusted transport, never from actor text. */
   host?: boolean;
   audit(record: AuditRecord): Promise<void>;
+  /** Set by runAction: this attempt's audit operation id, so a result that settles later can name it. */
+  operationId?: string;
   /** Close this action's audit before publishing durable success evidence. Only runAction
    * supplies this callback; failures leave the action's journal incomplete and inspectable. */
   finalizeAudit?: (result: unknown) => Promise<void>;
@@ -294,7 +296,7 @@ export async function runAction(name: string, rawInput: unknown, ctx: ActionCont
   let auditFinalized = false;
   let finalizeFailure: { error: unknown } | undefined;
   try {
-    result = await action.run(parsed.data as never, { ...ctx, host: opts.host === true, finalizeAudit: async result => {
+    result = await action.run(parsed.data as never, { ...ctx, host: opts.host === true, operationId: reference, finalizeAudit: async result => {
       if (auditFinalized) throw new KeeperOutcomeUncertainError();
       auditFinalized = true;
       try {

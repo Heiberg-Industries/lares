@@ -1,5 +1,5 @@
 import { randomUUID, createHash, randomBytes } from 'node:crypto';
-import { lstatSync, readFileSync, writeFileSync, renameSync, openSync, fsyncSync, closeSync } from 'node:fs';
+import { constants as fsConstants, lstatSync, mkdirSync, readFileSync, writeFileSync, renameSync, openSync, fsyncSync, closeSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { isIP } from 'node:net';
 import { isDeepStrictEqual } from 'node:util';
@@ -9,6 +9,8 @@ import { outsideHttpsHosts, outsideToolsInEffect } from '@lares/agent-kit/outsid
 import { connectorRouteHosts } from './outside-connectors.js';
 import { CAPABILITY_DOCS } from '@lares/agent-kit/persona';
 import { generateEgress, KEEPER_CHECK_ALLOW } from './egress.js';
+import { CONNECTORS, type ClassifiedAddress, type ConnectorDeclaration } from './connectors.js';
+import type { ConnectorSettings } from './connector-settings.js';
 import { renderAgentsCompose, nextAddress, DOOR_FILES, ROLE_DOORS, type AgentContainer } from './compose-agents.js';
 import { AgentNotHealthyError, NoOwnedContainerError, type DockerBoundary } from './docker.js';
 import type { LifecycleConfig } from './lifecycle-config.js';
@@ -40,6 +42,8 @@ finally {
 const RETIREMENT_PENDING = 'Retirement pending; retry definition.retire';
 /** In the egress folder: the stage whose nft file is the firewall last installed. Written only after nft applied it. */
 const INSTALLED_STAGE = 'installed-stage';
+/** The pending reason a settings restart sets when it stopped an agent and could not start it again. */
+const SETTINGS_RESTART_FAILED = 'A settings change stopped this agent and it could not start again; press Apply connection changes to start it.';
 const OUTSIDE_ROUTE_ATTEMPT = 'discovery-route-attempt';
 export type OutsideRouteReview = { readonly policyHash: string; readonly sourceAddress: string; readonly proxyUrl: string };
 export type OutsideRouteLease = { assertCurrent(): Promise<OutsideRouteReview> };
@@ -100,6 +104,134 @@ export class AgentLifecycle {
     }
     /** Re-installs the firewall and proxy rules from the current inventory. */
     async resealNow(): Promise<void> { await this.seal(); }
+    // ---- console-set connectors (ADR-0033) ----
+    private connectors?: ConnectorSettings;
+    private checkRoute?: { hosts: string[]; direct: { ip: string; port: number }[] };
+    private checking: Promise<unknown> = Promise.resolve();
+    /** Keeper-owned state that survives upgrades and is readable before the database. */
+    get stateDir(): string { return this.config.egressDir; }
+    attachConnectors(settings: ConnectorSettings): void { this.connectors = settings; }
+    /** The connector addresses agents are given and the firewall opens. A saved console value replaces the
+     * installation file's starting value (null: disconnected). Public: the proxy's host rule. Private: one
+     * address and port in the firewall, never the proxy. */
+    private connectorEndpoints(): { all: Record<string, string>; publicOnly: Record<string, string>; direct: { ip: string; port: number }[] } {
+        const all: Record<string, string> = { ...this.config.egress.endpoints };
+        const publicOnly: Record<string, string> = { ...this.config.egress.endpoints };
+        const direct: { ip: string; port: number }[] = [];
+        for (const c of CONNECTORS) {
+            const entry = this.connectors?.saved(c.id);
+            if (!entry) continue;
+            delete all[c.addressEnv]; delete publicOnly[c.addressEnv];
+            if (!entry.address) continue;
+            all[c.addressEnv] = entry.address.address;
+            if (entry.address.kind === 'public') publicOnly[c.addressEnv] = entry.address.address;
+            else if (entry.address.ip) direct.push({ ip: entry.address.ip, port: entry.address.port });
+        }
+        return { all, publicOnly, direct };
+    }
+    /** Names of the agents that hold a capability: the consumers of a connector. Both the definition the agent
+     * runs on now (applied) and one still waiting to be applied count, so a running consumer is never missed. */
+    async agentsHolding(capability: string): Promise<string[]> {
+        const { agents, defs } = await this.render();
+        const applied = new Map((await this.rows()).map(row => [row.name as string, row.applied_definition as AgentDefinition | null | undefined]));
+        const holds = (d: AgentDefinition | null | undefined) => d?.grants?.some(g => g.capability === capability && g.scope !== 'none') ?? false;
+        return agents.map(a => a.name).filter(n => holds(defs.get(n)) || holds(applied.get(n)));
+    }
+    /** Keeps each consumer's container log in the keeper's data folder before a connector change recreates it, so the
+     * evidence of a failed restart survives (ADR-0033). Rejects when any log could not be saved: the caller then
+     * recreates nothing. A consumer with no container has nothing to keep. */
+    async saveConnectorConsumerLogs(connector: ConnectorDeclaration): Promise<void> {
+        if (!this.docker.logs) return;
+        const dir = join(this.stateDir, 'consumer-logs');
+        mkdirSync(dir, { recursive: true, mode: 0o700 });
+        if (lstatSync(dir).isSymbolicLink()) throw new Error('the consumer log folder is a symbolic link');
+        const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+        for (const name of await this.agentsHolding(connector.capability)) {
+            const log = await this.docker.logs(name);
+            const fd = openSync(join(dir, `${name}-before-${connector.id}-change-${stamp}-${randomUUID()}.log`), fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_EXCL | fsConstants.O_NOFOLLOW, 0o600);
+            try { writeFileSync(fd, log); fsyncSync(fd); } finally { closeSync(fd); }
+        }
+    }
+    /** Rebuilds the compose file and the firewall from the current settings, then restarts the connector's
+     * consumers one at a time. Returns the agents that could not be brought back. Runs only while a connector
+     * change is unfinished, so each consumer is kept from starting by itself again right after its restart. */
+    async restartConnectorConsumers(connector: ConnectorDeclaration): Promise<{ failed: string[] }> {
+        const failed: string[] = [];
+        for (const name of await this.agentsHolding(connector.capability)) {
+            try {
+                // An earlier restart in this connector change that stopped the agent and could not start it again marked
+                // it pending. That mark was this change's own, not a waiting definition: clear exactly it, so putting
+                // the previous settings back can start the agent again.
+                await this.pool.query('UPDATE agent_resources SET pending=false,pending_reason=NULL,updated_at=now() WHERE name=$1 AND pending AND pending_reason=$2', [name, SETTINGS_RESTART_FAILED]);
+                // 'waiting': the agent still runs on its old settings, so the change has not reached it.
+                if (await this.applyInstallationSettings(name) === 'waiting') failed.push(name);
+            } catch { failed.push(name); }
+            // Recreating the agent brought back the compose file's own restart policy, so a reboot now could start it
+            // before startup recovery. Off again at once; if that fails, the change counts as failed for this agent.
+            try { await this.docker.setAutoRestart?.(name, false); } catch { if (!failed.includes(name)) failed.push(name); }
+        }
+        return { failed };
+    }
+    /** Stops the connector's consumers, each one tried. Returns the agents that could not be stopped. */
+    async stopConnectorConsumers(connector: ConnectorDeclaration): Promise<{ failed: string[] }> {
+        const failed: string[] = [];
+        for (const name of await this.agentsHolding(connector.capability)) {
+            try { await this.docker.stop(name); } catch { failed.push(name); }
+        }
+        return { failed };
+    }
+    /** Docker's own restart policy would start the consumers at boot, before startup recovery has run. While a
+     * connector change is unfinished the policy is off; it is restored when the change settles. Rejects when any
+     * consumer could not be changed (the others are still tried), so a change can be refused before it writes. */
+    async holdConnectorConsumers(connector: ConnectorDeclaration, hold: boolean): Promise<void> {
+        if (!this.docker.setAutoRestart) return;
+        let failure: unknown;
+        for (const name of await this.agentsHolding(connector.capability)) {
+            try { await this.docker.setAutoRestart(name, !hold); } catch (error) { failure ??= error; }
+        }
+        if (failure) throw failure;
+    }
+    private get checkMarker(): string { return join(this.config.egressDir, 'connector-check.pending'); }
+    /** Opens the keeper's way to a candidate address for ONE Check and always closes it again. A crash in between
+     * leaves a marker; the next start removes the rule before anything else is done. */
+    withCheckRoute<T>(target: ClassifiedAddress, run: () => Promise<T>): Promise<T> {
+        const turn = this.checking.then(async () => {
+            // A public address is checked from the keeper's own pinned address, which is known only when the outside
+            // route is configured. Without it the proxy would refuse every public host, so say so instead of
+            // reporting the address as unreachable.
+            if (target.kind === 'public' && !this.outsideConsumer())
+                throw new KeeperRefusedError('This installation has no outside route for the keeper, so a public address cannot be checked from here; use an address on your own network');
+            this.checkRoute = target.kind === 'public' ? { hosts: [target.host], direct: [] } : { hosts: [], direct: target.ip ? [{ ip: target.ip, port: target.port }] : [] };
+            try {
+                writeFileSync(this.checkMarker, `${Date.now()}\n`, { mode: 0o600 });
+                await this.seal();
+                return await run();
+            } finally {
+                this.checkRoute = undefined;
+                // A route that cannot be closed fails the Check: it never reports success with the candidate route still open.
+                // The marker stays, so the next start removes the route.
+                try { await this.seal(); try { unlinkSync(this.checkMarker); } catch { /* already gone */ } }
+                catch (error) {
+                    console.error(`keeper: could not remove the temporary check route (${(error as Error).message}); it is removed at the next start`);
+                    throw new Error('the temporary check route could not be closed');
+                }
+            }
+        });
+        this.checking = turn.catch(() => undefined);
+        return turn;
+    }
+    /** At start: a marker means a Check was cut short. Seal again from the settings alone. Never throws.
+     * Resolves false when the route could not be removed. It takes its turn in the same queue as the Checks, so
+     * a Check that arrives meanwhile never has its route or its marker removed under it. */
+    clearStrandedCheckRoute(): Promise<boolean> {
+        const turn = this.checking.then(async () => {
+            try { lstatSync(this.checkMarker); } catch { return true; }
+            try { await this.seal(); unlinkSync(this.checkMarker); console.log('keeper: removed a temporary check route left by an earlier run'); return true; }
+            catch (error) { console.error(`keeper: could not remove a stranded check route (${(error as Error).message})`); return false; }
+        });
+        this.checking = turn;
+        return turn;
+    }
     private async notionRevision(): Promise<string | null | undefined> {
         const credential = await this.credentialState?.();
         return credential ? credential.effectiveRevision === undefined ? credential.activeRevision : credential.effectiveRevision : undefined;
@@ -342,7 +474,7 @@ export class AgentLifecycle {
             const { NOTION_TOKEN_FILE: _, ...secrets } = binding.secrets;
             binding = { ...binding, secrets };
         }
-        return { name: row.name, incarnation: row.ownership_token, role, notionRevision: managedRevision, bindings: bindingsFor(role, binding), address: String(row.address).split('/')[0], doors: doorsOf(d), ...(personalGoogle ? { personalGoogle } : {}), ...(personalMicrosoft ? { personalMicrosoft } : {}), runtime: { databaseUrl: r.databaseUrl, workflowUrl: url.toString(), gatewayUrl: r.gatewayUrl, proxyUrl: r.proxyUrl, schedulesLive: r.schedulesLive, ...(gatewayKeyFile ? { gatewayKeyFile } : {}), passwordFile: r.passwordFile, workflowPasswordFile: r.workflowPasswordFile, endpoints: c.egress.endpoints } };
+        return { name: row.name, incarnation: row.ownership_token, role, notionRevision: managedRevision, bindings: bindingsFor(role, binding), address: String(row.address).split('/')[0], doors: doorsOf(d), ...(personalGoogle ? { personalGoogle } : {}), ...(personalMicrosoft ? { personalMicrosoft } : {}), runtime: { databaseUrl: r.databaseUrl, workflowUrl: url.toString(), gatewayUrl: r.gatewayUrl, proxyUrl: r.proxyUrl, schedulesLive: r.schedulesLive, ...(gatewayKeyFile ? { gatewayKeyFile } : {}), passwordFile: r.passwordFile, workflowPasswordFile: r.workflowPasswordFile, endpoints: this.connectorEndpoints().all } };
     }
     private async render(override?: {
         name: string;
@@ -407,12 +539,12 @@ export class AgentLifecycle {
                 kind: 'slack' | 'telegram';
                 enabled: boolean;
             }[], infrastructureHosts: c.egress.infrastructureHosts, outsideHosts: outsideHttpsHosts(outsideToolsInEffect(defs.get(a.name)!)) })),
-            { ...c.egress, legacyConsumers: c.egress.legacyConsumers.map(x => outsideRoute && x.name === outsideRoute.name ? outsideRoute : x),
+            { ...c.egress, endpoints: this.connectorEndpoints().publicOnly, directEndpoints: [...this.connectorEndpoints().direct, ...(this.checkRoute?.direct ?? [])], legacyConsumers: c.egress.legacyConsumers.map(x => outsideRoute && x.name === outsideRoute.name ? outsideRoute : x),
                 managedServices: await this.managedServices?.egress(), tolerateUnknownGrantsFor: new Set(agents.map(a => a.name).filter(n => n !== override?.name)),
                 // The keeper's own checks (the Notion key test) leave from the outside route's
                 // address, which is the keeper container's pinned address. Present in EVERY seal,
                 // with or without agents, so a fresh install's first key test can reach Notion.
-                ...(selectedRoute ? { keeper: { address: selectedRoute.address } } : {}) });
+                ...(selectedRoute ? { keeper: { address: selectedRoute.address, ...(this.checkRoute?.hosts.length ? { checkHosts: this.checkRoute.hosts } : {}) } } : {}) });
         for (const s of e.skipped)
             console.warn(`keeper: agent ${s.agent} still grants ${s.capability}; it opens no network hosts until the agent is saved in the new style`);
         return Object.assign(e, { outsideRoute });
@@ -583,36 +715,28 @@ export class AgentLifecycle {
     }
     /** Startup: a reboot empties the kernel's nft tables, so re-apply the last firewall this keeper
      * installed, unchanged. Not a fresh render: that reads the database, and a definition gone invalid
-     * would block it. The proxy needs nothing; it reads squid.conf from disk when it starts. One
-     * attempt; never throws. On failure it logs one line and the next agent change seals afresh. */
+     * would block it. The one exception is a Check cut short (its marker is there): then a fresh seal is
+     * tried first, so its temporary route is not put back. The proxy needs nothing; it reads squid.conf
+     * from disk when it starts. One attempt; never throws. On failure it logs one line and the next agent
+     * change seals afresh. */
     resealAtStart(): Promise<void> {
         this.outsideRouteReady = undefined;
         const reapplied = withDefinitionNamespace(this.pool, async () => {
-            const dir = this.config.egressDir;
-            const read = (file: string, missing: string) => {
-                try { return readFileSync(join(dir, file), 'utf8'); }
-                catch (error) { throw new Error((error as NodeJS.ErrnoException).code === 'ENOENT' ? missing : `${file} is unreadable`); }
-            };
-            let stage: string;
+            // A Check cut short leaves its marker, and the recorded firewall may still carry its temporary route,
+            // open to the whole server for a private address. Never replay that: seal afresh from the settings
+            // alone. Only if that fails is the recorded firewall replayed (a firewall with one extra destination is
+            // safer than none); the marker then stays, and the clean-up after this refuses connector changes and
+            // keeps the keeper from starting agents.
+            try { lstatSync(this.checkMarker); } catch { return await this.replayInstalled(); }
             try {
-                stage = read(INSTALLED_STAGE, 'no firewall is on record yet').trim();
-                if (!/^[a-f0-9-]{36}$/.test(stage)) throw new Error(`${INSTALLED_STAGE} does not name a stage`);
-                const nft = read(`${stage}.nft`, `the recorded ${stage}.nft is missing`);
-                // An installed table without a drop rule seals no source: never re-apply an empty seal.
-                if (!nft.includes('table inet lares_egress {') || !/^\s*counter drop$/m.test(nft)) throw new Error('the recorded firewall seals no agent');
-            }
-            catch (error) {
-                console.error(`keeper: nothing to re-apply for the outbound firewall at startup (${(error as Error).message}); nothing was changed, the next agent change installs it`);
+                await this.seal();
+                unlinkSync(this.checkMarker);
+                console.log('keeper: sealed the outbound firewall afresh at startup, without the temporary check route an earlier run left');
                 return;
+            } catch (error) {
+                console.error(`keeper: could not seal the outbound firewall afresh at startup (${(error as Error).message}); the installed one is re-applied, and the temporary check route an earlier run left may still be open`);
             }
-            try {
-                await this.docker.firewall(stage, true);
-                await this.docker.firewall(stage, false);
-                console.log('keeper: re-applied the installed outbound firewall at startup');
-            }
-            catch (error) {
-                console.error(`keeper: could not re-apply the outbound firewall at startup (${(error as Error).message}); agents run without it until the next agent change`);
-            }
+            await this.replayInstalled();
         });
         // The outside route is acknowledged only by a full seal, never by the replay above. With
         // outside custody on, take one so the route is usable after a restart; a failure only logs.
@@ -626,6 +750,33 @@ export class AgentLifecycle {
             }
         });
         return this.resealing;
+    }
+    private async replayInstalled(): Promise<void> {
+        const dir = this.config.egressDir;
+        const read = (file: string, missing: string) => {
+            try { return readFileSync(join(dir, file), 'utf8'); }
+            catch (error) { throw new Error((error as NodeJS.ErrnoException).code === 'ENOENT' ? missing : `${file} is unreadable`); }
+        };
+        let stage: string;
+        try {
+            stage = read(INSTALLED_STAGE, 'no firewall is on record yet').trim();
+            if (!/^[a-f0-9-]{36}$/.test(stage)) throw new Error(`${INSTALLED_STAGE} does not name a stage`);
+            const nft = read(`${stage}.nft`, `the recorded ${stage}.nft is missing`);
+            // An installed table without a drop rule seals no source: never re-apply an empty seal.
+            if (!nft.includes('table inet lares_egress {') || !/^\s*counter drop$/m.test(nft)) throw new Error('the recorded firewall seals no agent');
+        }
+        catch (error) {
+            console.error(`keeper: nothing to re-apply for the outbound firewall at startup (${(error as Error).message}); nothing was changed, the next agent change installs it`);
+            return;
+        }
+        try {
+            await this.docker.firewall(stage, true);
+            await this.docker.firewall(stage, false);
+            console.log('keeper: re-applied the installed outbound firewall at startup');
+        }
+        catch (error) {
+            console.error(`keeper: could not re-apply the outbound firewall at startup (${(error as Error).message}); agents run without it until the next agent change`);
+        }
     }
     /** Startup, after a reboot: Docker restarts every container at once, and an agent whose folder from
      * this keeper (the model-purpose socket folder under /run, empty after every boot) does not exist yet
@@ -644,7 +795,13 @@ export class AgentLifecycle {
             if (!this.docker.inspect) return;
             const rows = (await this.pool.query(`SELECT r.name FROM agent_resources r JOIN agent_definitions d ON d.name=r.name
                 WHERE r.state='ready' AND d.status='valid' ORDER BY r.name`)).rows;
+            // A connector startup recovery left "Not working" keeps its consumers off; every other agent starts.
+            const heldBy = new Map<string, string>();
+            for (const connector of this.connectors?.notWorkingAtStart() ?? [])
+                for (const name of await this.agentsHolding(connector.capability)) if (!heldBy.has(name)) heldBy.set(name, connector.label);
             for (const { name } of rows) {
+                const label = heldBy.get(name);
+                if (label) { console.error(`keeper: agent ${name} was not started at startup because the ${label} connection is not working; save it again in the console, then run: sudo lares agent start ${name}`); continue; }
                 try {
                     // A busy key store is tried again, not held; the namespace is free between tries.
                     let outcome: string;
@@ -749,7 +906,7 @@ export class AgentLifecycle {
             // The firewall step or the start itself failed, so the agent is stopped. Mark it pending so
             // the console offers Apply, which starts it again; the failure still reaches the caller unchanged.
             try {
-                await this.pool.query('UPDATE agent_resources SET pending=true,pending_reason=$2,updated_at=now() WHERE name=$1', [name, 'A settings change stopped this agent and it could not start again; press Apply connection changes to start it.']);
+                await this.pool.query('UPDATE agent_resources SET pending=true,pending_reason=$2,updated_at=now() WHERE name=$1', [name, SETTINGS_RESTART_FAILED]);
             }
             catch (updateError) {
                 // Still the original failure; the one from marking the row rides along as its cause.

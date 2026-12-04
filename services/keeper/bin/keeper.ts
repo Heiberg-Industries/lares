@@ -27,6 +27,10 @@ import { GitBackup } from "../lib/git-backup.js";
 import { readSetting } from "../lib/settings.js";
 import { ownedDocker } from "../lib/docker.js";
 import { AgentLifecycle } from "../lib/lifecycle.js";
+import { lookup } from "node:dns/promises";
+import { ConnectorSettings } from "../lib/connector-settings.js";
+import { registerConnectorActions } from "../lib/connector-actions.js";
+import { CONNECTORS } from "../lib/connectors.js";
 import { NotionSyncService, registerSyncActions } from "../lib/sync-service.js";
 import { keeperFinancialPool, keeperOutsideCustodyPool, keeperPool, loadKeeperConfig } from "../lib/config.js";
 import { loadBoundOutsideCustodyKey, OutsideCustodyStore } from "../lib/outside-custody.js";
@@ -120,6 +124,7 @@ async function main(): Promise<void> {
     }):undefined;
     // Lifecycle construction precedes journal preparation; the reader above resolves custody,
     // journal and transport state on every check instead of capturing startup-time absence.
+    let connectorSettings:ConnectorSettings|undefined;
     const lifecycle=config.lifecycle&&admin&&docker?new AgentLifecycle(pool,admin,config.lifecycle,{...config,vaultRuntimeDir,modelPurposeRuntimeDir},docker,
         undefined,undefined,undefined,undefined,undefined,nativeRuntimeReader):undefined;
     if(lifecycle)await lifecycle.storage.verifyReadyDatabases();
@@ -258,6 +263,18 @@ async function main(): Promise<void> {
                     return lifecycle!.withAppliedOutsideRoute(url, review.policyHash, deadlineAtMs,
                         lease => routeProbe(url, review.proxyUrl, deadlineAtMs, () => lease.assertCurrent()));
                 } } : {}) });
+        if (lifecycle) {
+            const settings = connectorSettings = new ConnectorSettings({ stateDir: lifecycle.stateDir, secretsDir: config.secretsDir,
+                startingAddress: id => CONNECTORS.find(c => c.id === id) ? config.lifecycle?.egress.endpoints[CONNECTORS.find(c => c.id === id)!.addressEnv] : undefined,
+                resolve: async name => (await lookup(name, { family: 4 })).address, proxyUrl: config.lifecycle?.runtime.proxyUrl,
+                withCheckRoute: (target, run) => lifecycle.withCheckRoute(target, run), reseal: () => lifecycle.resealNow(),
+                restartConsumers: connector => lifecycle.restartConnectorConsumers(connector),
+                stopConsumers: connector => lifecycle.stopConnectorConsumers(connector),
+                saveConsumerLogs: connector => lifecycle.saveConnectorConsumerLogs(connector),
+                holdConsumers: (connector, hold) => lifecycle.holdConnectorConsumers(connector, hold) });
+            lifecycle.attachConnectors(settings);
+            registerConnectorActions({ pool, settings, designatedOwnerId: config.designatedOwnerId });
+        }
         stops.push(await serve({ socket: "/run/lares/keeper.sock", host: false, context }));
         stops.push(await serve({ socket: "/run/lares-host/keeper.sock", host: true, context }));
         if(financialPool&&financialJournal?.prepared)stops.push(scheduleNightlyLedgerCheck(financialJournal,financialPool));
@@ -291,9 +308,17 @@ async function main(): Promise<void> {
         }
         // After a reboot the kernel holds no firewall. Not awaited: the sockets serve meanwhile,
         // and any seal an action starts waits for this one. It logs its own outcome and never throws.
-        void lifecycle?.resealAtStart();
+        const reconciled = lifecycle ? lifecycle.resealAtStart().then(async () => {
+            if (!await lifecycle.clearStrandedCheckRoute()) { connectorSettings?.refuseChanges(); return false; }
+            return connectorSettings ? await connectorSettings.recover() : true;
+        }).catch(() => false) : Promise.resolve(true);
         // Then bring back the agents that were running before the reboot: their runtime folders exist now.
-        void lifecycle?.startAgentsAtBoot();
+        // An unfinished connector change is put back first, and if that or the removal of a stranded check route
+        // fails, no agent is started by the keeper: it could run on half-applied settings or a widened route.
+        void reconciled.then(ok => {
+            if (ok) return lifecycle?.startAgentsAtBoot();
+            console.error('keeper: agents were not started at startup because a connector change could not be put back; fix it, then run: sudo lares agent start <name>');
+        });
         // The sync is only ever STOPPED here, never started: a keeper that has just come up (perhaps on a restored
         // copy) must not begin syncing by itself. A service still allowed to run is left as the host's Docker keeps it.
         void sync?.apply("keeper", { start: false }).catch(() => console.error("keeper: could not check the Notion sync at startup; check it in the console"));
