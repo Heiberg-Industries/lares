@@ -10,7 +10,7 @@ import { consoleAdmission,requireConsoleSessionBinding,type ConsoleAuthorityCont
 import { managedIdentity } from '@lares/agent-kit/door-authority';
 import {privateResolverAdmission} from '@lares/agent-kit/private-console-resume';
 import { payloadFingerprint,callIdFrom } from '@lares/agent-kit/approval-ledger';
-import { parseDefinition } from '@lares/agent-kit/definition';
+import { approvalPolicyDefinition, parseDefinition } from '@lares/agent-kit/definition';
 import { grantFor,scopeAtLeast,autonomyOf } from '@lares/agent-kit/manifest';
 import { googlePersonalSend } from './google-personal-send.js';
 import { microsoftPersonalSend } from './microsoft-personal-send.js';
@@ -33,7 +33,7 @@ export const mountedPersonalSendRuntime:PersonalSendRuntime={async open({account
  * lock also protects an ABSENT ratchet row from a concurrent first 'never' insertion. */
 export async function requirePersonalSendPolicy(db:PoolClient,agent:string,incarnation:string,member:string):Promise<string> {
   await db.query('LOCK TABLE ratchet IN SHARE MODE');
-  const {rows}=await db.query(`SELECT r.applied_definition FROM agent_resources r JOIN agent_definitions d ON d.name=r.name
+  const {rows}=await db.query(`SELECT r.applied_definition,d.hash,d.access_hash FROM agent_resources r JOIN agent_definitions d ON d.name=r.name
     WHERE r.name=$1 AND r.ownership_token=$2::uuid AND r.runtime_control_token=r.ownership_token
     AND r.state='ready' AND NOT r.pending AND d.status='valid' AND r.applied_definition IS NOT NULL FOR SHARE OF r,d`,[agent,incarnation]);
   if(rows.length!==1)throw new PersonalSendError();
@@ -52,7 +52,7 @@ export async function requirePersonalSendPolicy(db:PoolClient,agent:string,incar
     WHERE agent=$1 AND capability='personal_mailbox'`,[agent]);
   const access=await db.query('SELECT revision::text AS revision FROM agent_access WHERE agent_name=$1 FOR SHARE',[agent]);
   if(!access.rows[0])throw new PersonalSendError();
-  return payloadFingerprint('personal-mail-policy',{definition,memberPolicy:policy.rows[0].allowed_capabilities,
+  return payloadFingerprint('personal-mail-policy-v2',{...approvalPolicyDefinition(definition,rows[0]),memberPolicy:policy.rows[0].allowed_capabilities,
     accessRevision:access.rows[0].revision,ratchetRevision:history.rows[0].revision,board:board.rows.sort((a,b)=>a.action.localeCompare(b.action)),alwaysAsk:true});
 }
 export async function requirePersonalSendApprovalPolicy(db:PoolClient,ref:PersonalActionApprovedReference){

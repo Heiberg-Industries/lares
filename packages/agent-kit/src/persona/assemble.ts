@@ -2,7 +2,7 @@ import { areaOfTool } from "../always-ask.js";
 import type { AgentManifest, Scope, AutonomyLevel } from "../manifest.js";
 import { autonomyOf, grantedVaultAreas, skillToolsFor } from "../manifest.js";
 import type { OutsideToolDeclaration } from "../definition.js";
-import { withheldByMailboxPolicy } from "../mailbox-policy.js";
+import { withheldByMailboxPolicy, type MailboxPolicy } from "../mailbox-policy.js";
 import { docFor, renderSummary } from "./capability-docs.js";
 import type { CapabilityRule } from "./capability-docs.js";
 
@@ -24,6 +24,8 @@ function scopeInWords(scope: Scope, level: AutonomyLevel): string {
  *  to read from still gets a complete picture. */
 export interface RenderOptions {
   deployedTools?: string[];
+  /** What the agent's chosen mailbox lets it do with mail, read when the session starts. Omitted means drafts only. */
+  mailboxPolicy?: MailboxPolicy;
 }
 
 /** The rules that actually hold HERE, in declaration order.
@@ -53,7 +55,7 @@ export function renderEnvironment(m: AgentManifest, opts: RenderOptions = {}): s
   // false denial this whole section exists to end, generated rather than hand-written this time.
   const canSearchTheWeb = m.framework_tools.includes("web_search");
   // A tool the mailbox policy withholds is not handed to the agent, so the persona neither lists it nor describes it.
-  const deployed = opts.deployedTools ? new Set(opts.deployedTools.filter((t) => !withheldByMailboxPolicy(t))) : undefined;
+  const deployed = opts.deployedTools ? new Set(opts.deployedTools.filter((t) => !withheldByMailboxPolicy(t, opts.mailboxPolicy))) : undefined;
   // THE AREA NARROWING, ALONGSIDE THE DEPLOYED-TOOLS ONE (ADR-0017 rule 1).
   //
   // `deployedTools` is a FILE-name list, and it counts an `agent-kit__*` disable sentinel as a
@@ -152,7 +154,7 @@ export interface AssembleInput extends RenderOptions {
   outsideTools?: readonly Pick<OutsideToolDeclaration, "name" | "description">[];
 }
 
-export function assemblePersona({ manifest, roleMd, voiceMd, dutiesMd, displayName, deployedTools, outsideTools }: AssembleInput): string {
+export function assemblePersona({ manifest, roleMd, voiceMd, dutiesMd, displayName, deployedTools, outsideTools, mailboxPolicy }: AssembleInput): string {
   // The order is the instruction stack and is load-bearing: the engine's rules
   // come BEFORE the owner's words, and the owner's words can only add. 1 who I am, 2 where I
   // run, 3 memory precedence (engine-owned and rule-bearing, not descriptive — ADR-0015 rule 5:
@@ -164,7 +166,7 @@ export function assemblePersona({ manifest, roleMd, voiceMd, dutiesMd, displayNa
     `I am ${displayName} (agent \`${manifest.name}\`). What I am for is in my role below; how I sound is in my voice; what I can touch is generated from my declaration and is the only truth about my tools.`,
     ``,
     `# ${displayName} — where I run`,
-    renderEnvironment(manifest, { deployedTools }) + (outsideTools && outsideTools.length > 0 ? `\n\n${renderOutsideTools(outsideTools)}` : ""),
+    renderEnvironment(manifest, { deployedTools, ...(mailboxPolicy ? { mailboxPolicy } : {}) }) + (outsideTools && outsideTools.length > 0 ? `\n\n${renderOutsideTools(outsideTools)}` : ""),
     ``,
     `# ${displayName} — how I use what I remember`,
     [

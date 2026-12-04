@@ -71,7 +71,7 @@ describe("agent registry", () => {
   });
   it("never throws when the database is unreachable", async () => {
     const broken = quiet(new Pool({ connectionString: "postgres://x@127.0.0.1:1/x", connectionTimeoutMillis: 200 }));
-    await expect(registerAgent({ manifest, serviceDir: fakeService(), pool: broken })).resolves.toBeUndefined();
+    await expect(registerAgent({ manifest, serviceDir: fakeService(), pool: broken })).resolves.toBe(false);
     await broken.end();
   });
 });

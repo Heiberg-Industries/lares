@@ -20,7 +20,7 @@ import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
 import {
   mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, chmodSync, rmSync, statSync, realpathSync,
-  symlinkSync, cpSync, readdirSync, lstatSync,
+  symlinkSync, linkSync, cpSync, readdirSync, lstatSync, renameSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
@@ -134,7 +134,7 @@ beforeEach(() => {
   log = join(dir, "stubs.log"); writeFileSync(log, "");
   releaseFile = join(dir, "release.json"); writeFileSync(releaseFile, release());
   for (const name of ["docker", "systemctl", "useradd", "groupadd", "chown", "chmod", "ufw", "curl", "openssl"]) stub(name);
-  stub("stat", 'case "$*" in *database-password*) echo 0:600 ;; *) echo 0:700 ;; esac');
+  stub("stat", 'case "$*" in *%h*) /usr/bin/stat "$@" ;; *database-password*) echo 0:600 ;; *) echo 0:700 ;; esac');
   stub("lares-doctor");
   // Only the box's own renderers run for real; migrate and first-owner are logged and skipped.
   stub("pnpm", `case "$*" in *render-stack*|*render-keeper-config*) exec ${REAL_PNPM} "$@" ;; esac\nexit 0`);
@@ -852,12 +852,189 @@ describe("the keeper the installer configures and starts", () => {
       expect(install().code).toBe(0);
       expect(readKeeperConfig().lifecycle.runtime.google).toEqual(block);
       expect(recreates()).toBe(1);
+      // The container's log is saved before the recreate discards it.
+      const logAt = calls().search(/docker compose --env-file \S+ logs --no-color lares-keeper/);
+      expect(logAt).toBeGreaterThan(-1);
+      expect(logAt).toBeLessThan(calls().search(/--force-recreate lares-keeper/));
       expect(install().code).toBe(0);
       expect(recreates()).toBe(1);
       // Three whole installer runs. Measured on one re-run (2.2 s on a laptop): the stack and
       // keeper-config renderers, real TypeScript started through tsx, take 1.3 s of it, the python
       // helpers most of the rest; the update-lock wrapper adds about 20 ms. A CI runner is about
       // three times slower, so three runs land near 19 s: slow by nature, not a wait.
+    }, 60_000);
+
+    it("leaves keeper.json on the same file when a run renders it byte-identical", () => {
+      expect(install().code).toBe(0);
+      const before = statSync(keeperConfigPath()).ino;
+      const text = readFileSync(keeperConfigPath(), "utf8");
+      keeperIsRunning();
+      expect(install().code).toBe(0);
+      expect(readFileSync(keeperConfigPath(), "utf8")).toBe(text);
+      // Same inode: the running keeper's bind mount still points at the current file.
+      expect(statSync(keeperConfigPath()).ino).toBe(before);
+      expect(recreates()).toBe(0);
+    }, 60_000);
+
+    it("sets keeper.json back to 0600 in place when a run renders it byte-identical", () => {
+      expect(install().code).toBe(0);
+      const before = statSync(keeperConfigPath()).ino;
+      expect(install().code).toBe(0);
+      expect(statSync(keeperConfigPath()).ino).toBe(before);
+      // chmod is stubbed here, so the recorded call is the proof: it names the existing file.
+      expect(calls()).toContain(`chmod 0600 ${keeperConfigPath()}`);
+      expect(calls()).toContain(`chown 0:0 ${keeperConfigPath()}`);
+    }, 60_000);
+
+    it("replaces a symlinked keeper.json with a real file even when the bytes match", () => {
+      expect(install().code).toBe(0);
+      const target = `${keeperConfigPath()}.target`;
+      renameSync(keeperConfigPath(), target);
+      symlinkSync(target, keeperConfigPath());
+      keeperIsRunning();
+      expect(install().code).toBe(0);
+      expect(lstatSync(keeperConfigPath()).isSymbolicLink()).toBe(false);
+      // The running keeper is bound to the old link target, so it is recreated.
+      expect(recreates()).toBe(1);
+    }, 60_000);
+
+    it("replaces a hard-linked keeper.json with its own file even when the bytes match", () => {
+      expect(install().code).toBe(0);
+      const old = statSync(keeperConfigPath()).ino;
+      linkSync(keeperConfigPath(), `${keeperConfigPath()}.other`);
+      keeperIsRunning();
+      expect(install().code).toBe(0);
+      expect(statSync(keeperConfigPath()).nlink).toBe(1);
+      expect(statSync(keeperConfigPath()).ino).not.toBe(old);
+      expect(recreates()).toBe(1);
+    }, 60_000);
+
+    const keeperLogDir = () => join(prefix, "var", "log", "lares");
+    const recreatePending = () => join(prefix, "etc", "lares", "keeper.recreate-pending");
+
+    it("stops without recreating the keeper when docker cannot read its log, and recreates it on the next run", () => {
+      expect(install().code).toBe(0);
+      setRuntime("google", google());
+      // The keeper is running, but asking docker for its log fails.
+      stub("docker", 'case "$*" in *" ps -q lares-keeper"*) echo abc123 ;; *" logs --no-color lares-keeper"*) echo "log read failed" >&2; exit 1 ;; esac\nexit 0');
+      const r = install();
+      expect(r.code).toBe(78);
+      expect(r.stderr).toMatch(/the keeper's log could not be saved to \S+keeper-before-recreate-\S+\.log/);
+      expect(r.stderr).toContain("The keeper was NOT restarted");
+      expect(r.stdout).not.toContain("saved the keeper's log");
+      expect(recreates()).toBe(0);
+      expect(existsSync(recreatePending())).toBe(true);
+      // A run where docker cannot say whether the keeper is running keeps the note and stops: the keeper may still run old settings.
+      stub("docker", 'case "$*" in *" ps -q lares-keeper"*) exit 1 ;; esac\nexit 0');
+      expect(install().code).toBe(75);
+      expect(recreates()).toBe(0);
+      expect(existsSync(recreatePending())).toBe(true);
+      // keeper.json now matches what a run renders, so only the note makes the next run recreate.
+      keeperIsRunning();
+      expect(install().code).toBe(0);
+      expect(recreates()).toBe(1);
+      expect(existsSync(recreatePending())).toBe(false);
+      expect(readdirSync(keeperLogDir()).filter((f) => f.startsWith("keeper-before-recreate-"))).not.toHaveLength(0);
+    }, 60_000);
+
+    it("writes the recreate note and stops before starting the keeper when docker cannot say whether it runs, so the next run recreates it", () => {
+      expect(install().code).toBe(0);
+      setRuntime("google", google());
+      stub("docker", 'case "$*" in *" ps -q lares-keeper"*) exit 1 ;; esac\nexit 0');
+      const plainUps = () => (calls().match(/keeper\.env up -d$/gm) ?? []).length;
+      const upsBefore = plainUps();
+      const r = install();
+      expect(r.code).toBe(75);
+      expect(r.stderr).toContain("stopped before starting or restarting it");
+      // No `up -d` at all: compose would recreate a keeper whose settings changed, discarding its unsaved log.
+      expect(plainUps()).toBe(upsBefore);
+      expect(recreates()).toBe(0);
+      expect(existsSync(recreatePending())).toBe(true);
+      // keeper.json no longer differs, but the note makes this run ask again and recreate.
+      keeperIsRunning();
+      expect(install().code).toBe(0);
+      expect(recreates()).toBe(1);
+      expect(existsSync(recreatePending())).toBe(false);
+    }, 60_000);
+
+    it("clears the recreate note once the keeper is recreated, even when a later step fails", () => {
+      expect(install().code).toBe(0);
+      setRuntime("google", google());
+      // The keeper is recreated, then bringing the rest of its compose up fails.
+      stub("docker", 'case "$*" in *" ps -q lares-keeper"*) echo abc123 ;; *"keeper.env up -d") exit 1 ;; esac\nexit 0');
+      const r = install();
+      expect(r.code).toBe(78);
+      expect(r.stderr).toContain("the keeper did not come up");
+      expect(recreates()).toBe(1);
+      expect(existsSync(recreatePending())).toBe(false);
+      // The next run does not recreate the keeper again: nothing is owed.
+      keeperIsRunning();
+      expect(install().code).toBe(0);
+      expect(recreates()).toBe(1);
+    }, 60_000);
+
+    it("refuses to write the recreate note or the log through a symbolic link", () => {
+      expect(install().code).toBe(0);
+      setRuntime("google", google());
+      keeperIsRunning();
+      const elsewhere = join(dir, "elsewhere.txt");
+      writeFileSync(elsewhere, "keep me\n");
+      symlinkSync(elsewhere, recreatePending());
+      let r = install();
+      expect(r.code).toBe(78);
+      expect(r.stderr).toContain("is a symbolic link");
+      expect(readFileSync(elsewhere, "utf8")).toBe("keep me\n");
+      // A real note this time, so the run still owes the keeper a restart.
+      rmSync(recreatePending()); writeFileSync(recreatePending(), "");
+      mkdirSync(join(dir, "logs-elsewhere"));
+      mkdirSync(dirname(keeperLogDir()), { recursive: true });
+      symlinkSync(join(dir, "logs-elsewhere"), keeperLogDir());
+      r = install();
+      expect(r.code).toBe(78);
+      expect(r.stderr).toContain(`${keeperLogDir()} is a symbolic link`);
+      expect(readdirSync(join(dir, "logs-elsewhere"))).toEqual([]);
+      expect(recreates()).toBe(0);
+      // A dangling link as the note is refused too, also when docker cannot say whether the keeper runs.
+      rmSync(keeperLogDir()); rmSync(recreatePending());
+      symlinkSync(join(dir, "nowhere"), recreatePending());
+      stub("docker", 'case "$*" in *" ps -q lares-keeper"*) exit 1 ;; esac\nexit 0');
+      r = install();
+      expect(r.code).toBe(78);
+      expect(r.stderr).toContain(`${recreatePending()} is a symbolic link`);
+      expect(existsSync(join(dir, "nowhere"))).toBe(false);
+    }, 60_000);
+
+    it("refuses a linked recreate note on the first run even when the keeper is stopped, before starting it", () => {
+      expect(install().code).toBe(0);
+      const elsewhere = join(dir, "elsewhere.txt");
+      writeFileSync(elsewhere, "keep me\n");
+      symlinkSync(elsewhere, recreatePending());
+      // docker answers, and no keeper is running: before, this run started it and left the link behind.
+      const r = install();
+      expect(r.code).toBe(78);
+      expect(r.stderr).toContain(`${recreatePending()} is a symbolic link`);
+      expect(r.stderr).toContain("the keeper has not been touched");
+      expect(readFileSync(elsewhere, "utf8")).toBe("keep me\n");
+      expect(recreates()).toBe(0);
+      // Once the link is removed, the run goes through.
+      rmSync(recreatePending());
+      expect(install().code).toBe(0);
+      expect(existsSync(recreatePending())).toBe(false);
+    }, 60_000);
+
+    it("stops without recreating the keeper when its log folder cannot be written", () => {
+      expect(install().code).toBe(0);
+      setRuntime("google", google());
+      keeperIsRunning();
+      // A plain file where the log folder should be: the folder cannot be made, so no log is written.
+      mkdirSync(dirname(keeperLogDir()), { recursive: true });
+      writeFileSync(keeperLogDir(), "not a folder\n");
+      const r = install();
+      expect(r.code).toBe(78);
+      expect(r.stderr).toContain(`the keeper's log could not be saved to ${keeperLogDir()}/keeper-before-recreate-`);
+      expect(r.stderr).toContain(`make ${keeperLogDir()} writable`);
+      expect(calls()).not.toMatch(/logs --no-color lares-keeper/);
+      expect(recreates()).toBe(0);
     }, 60_000);
 
     it("mounts exactly the Google files its settings name, read-only, at the same path", () => {

@@ -1,5 +1,5 @@
 import {consoleSourceTransaction,gateConsoleOrganisation,invalidateConsoleSource,noteConsoleSourceBindingLocked,SourceAuthorityDenied,SourceAuthorityUnavailable,retainConsoleSourceDeadline,checkConsoleSourceDeadlines,type SourceDatabase,type SourceTransactionOptions} from './console-source-transaction.js';
-import {retainedConsoleSources,prepareConsoleVaultSources,insertConsoleVaultSources,type RequestedVaultSources} from './console-vault-source-history.js';
+import {captureMatchesSession,retainedConsoleSources,prepareConsoleVaultSources,insertConsoleVaultSources,type RequestedVaultSources} from './console-vault-source-history.js';
 import {currentMember} from './member-store.js';
 import {verifiedPrivateConsoleResponse} from './private-console-envelope.js';
 import {personalActionForRequest} from './personal-action-store.js';
@@ -125,7 +125,7 @@ export async function withConsoleVaultSourceRead<T>(input:ConsoleBindingInput,re
   return consoleSourceTransaction(db??getPool(),async client=>{
     const current=await checkedConsoleSessionBinding(input,client,env,requested,{...(options.deadlineAtMs===undefined?{}:{deadlineAtMs:options.deadlineAtMs})});
     const retained=await retainedConsoleSources(client as SourceDatabase,current);
-    const captured=new Set(retained.filter(c=>c.session_definition_hash===requested.sessionDefinition.hash).map(c=>c.area_id));
+    const captured=new Set(retained.filter(c=>captureMatchesSession(c,requested.sessionDefinition)).map(c=>c.area_id));
     if(requested.areaIds.some(id=>!captured.has(id)))denied();
     const result=await use(client,current);
     await checkConsoleSourceDeadlines(client as SourceDatabase);

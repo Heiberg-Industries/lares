@@ -13,8 +13,9 @@ import { accountRedirect, finishAccountConsent, callbackRedirect, consoleOrigin 
 export const runtime = "nodejs";
 async function handleGET(req: Request): Promise<Response> {
   const jar = await cookies(), origin = consoleOrigin();
+  let returnAgent: string | undefined;
   const terminal = (result: { added?: string; error?: string }) => {
-    const response = NextResponse.redirect(callbackRedirect(origin, result), { status: 303 });
+    const response = NextResponse.redirect(callbackRedirect(origin, { ...result, agent: returnAgent }), { status: 303 });
     response.cookies.set(ACCOUNT_FLOW_COOKIE, "", { httpOnly: true, sameSite: "lax", secure: origin.startsWith("https:"), path: "/api/accounts/google", maxAge: 0 });
     return response;
   };
@@ -24,6 +25,7 @@ async function handleGET(req: Request): Promise<Response> {
     const session = jar.get("lares_session")?.value;
     const member = await sessionMember(session);
     const flow = await openAccountFlow(jar.get(ACCOUNT_FLOW_COOKIE)?.value);
+    returnAgent = flow?.returnAgent;
     const supplied = new URL(req.url);
     if (session && member && flow && flow.provider === "google" && flow.memberId === member.id && !googleOrgClientConfig(flow.org)) {
       console.warn("[accounts] Google consent could not be saved: the Google client for mailbox and calendar access is no longer set up.");

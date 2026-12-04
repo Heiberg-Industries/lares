@@ -184,21 +184,59 @@ function canonicalize(value: unknown): unknown {
   return value;
 }
 
+/** The definition with the owner's "run without asking" switches taken out of each outside tool. */
+function withoutRunSwitches(d: AgentDefinition): AgentDefinition {
+  return d.outsideTools === undefined ? d
+    : { ...d, outsideTools: d.outsideTools.map(({ tools: { trusted: _trusted, public: _public, danger: _danger, ...tools }, ...entry }) => ({ ...entry, tools })) };
+}
+
+function digestOf(identity: unknown, dutiesMd: string | null, voiceMd: string | null): string {
+  const h = createHash("sha256").update(JSON.stringify(canonicalize(identity)));
+  if (dutiesMd !== null && voiceMd !== null) h.update("\n--\n").update(dutiesMd).update("\n--\n").update(voiceMd);
+  return h.digest("hex");
+}
+
 /** Stable identity of the whole definition — the three files together. A stored copy is
  *  compared with it to notice a hand edit; the keeper stores it on every save. */
 export function hashOf(loaded: Pick<LoadedDefinition, "definition" | "dutiesMd" | "voiceMd">): string {
   // The owner's switches (`public`, `danger`, and the retired `trusted`) are NOT part of the identity. Keeper binds a stored credential to this hash,
   // so counting them would make switching a lookup on or off force the token to be reviewed and sent again. They are
   // not credential scope: Keeper re-reads them from the applied definition on every call and checks them against the pin.
-  const d = loaded.definition;
-  const identity = d.outsideTools === undefined ? d
-    : { ...d, outsideTools: d.outsideTools.map(({ tools: { trusted: _trusted, public: _public, danger: _danger, ...tools }, ...entry }) => ({ ...entry, tools })) };
-  const canonical = JSON.stringify(canonicalize(identity));
-  return createHash("sha256")
-    .update(canonical).update("\n--\n")
-    .update(loaded.dutiesMd).update("\n--\n")
-    .update(loaded.voiceMd)
-    .digest("hex");
+  return digestOf(withoutRunSwitches(loaded.definition), loaded.dutiesMd, loaded.voiceMd);
+}
+
+/** Fields that only change how the agent talks or when and where it speaks up. An edit to these
+ *  alone must not end an open web chat. Every other field, including any added later, counts
+ *  towards the access fingerprint (privacy first: when in doubt the chat ends). */
+export const TALK_ONLY_FIELDS = ["display", "description", "gender", "language", "duties", "schedules", "delivery"] as const;
+
+/** What a conversation's access depends on: the definition without the talk-only fields and
+ *  without the duties and personality texts. The run-without-asking switches STAY IN: turning one
+ *  on or off is a "may use" edit and ends open web chats. The `public` list does not count. */
+export function accessHashOf(loaded: Pick<LoadedDefinition, "definition">): string {
+  return digestOf(accessViewOf(loaded.definition), null, null);
+}
+
+/** The definition without its talk-only fields: the part a conversation's access depends on. */
+export function accessViewOf(definition: AgentDefinition): Record<string, unknown> {
+  const view: Record<string, unknown> = { ...definition };
+  // The Public lookup list stays out: it is read live and re-checked by Keeper on every call.
+  if (definition.outsideTools !== undefined)
+    view.outsideTools = definition.outsideTools.map(({ tools: { public: _public, ...tools }, ...entry }) => ({ ...entry, tools }));
+  for (const key of TALK_ONLY_FIELDS) delete view[key];
+  return view;
+}
+
+/** What a waiting approval card's policy fingerprint binds to (ADR-0036 rule 7): the access view of the applied
+ *  definition and the stored access fingerprint, so a talk-only edit keeps the card and any "may use" edit,
+ *  a run-without-asking switch included, ends it. A row with no access fingerprint yet binds the whole
+ *  definition and its whole hash, as before (stricter, never looser). */
+export function approvalPolicyDefinition(definition: AgentDefinition, row: { hash: unknown; access_hash?: unknown }):
+    { definition: Record<string, unknown>; accessHash: string } | { definition: AgentDefinition; hash: string } {
+  if (typeof row.access_hash === "string" && /^[a-f0-9]{64}$/.test(row.access_hash))
+    return { definition: accessViewOf(definition), accessHash: row.access_hash };
+  if (typeof row.hash !== "string" || row.hash === "") throw new Error("definition: approval policy has no fingerprint");
+  return { definition, hash: row.hash };
 }
 
 async function readOr(path: string, fallback: string | null): Promise<string> {

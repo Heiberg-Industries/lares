@@ -10,8 +10,8 @@ import { personalConsentPower, googlePersonalConsentScopes, validateGooglePerson
 const ISSUER = "https://accounts.google.com";
 export function consoleOrigin(): string { return new URL(consoleRedirect()).origin; }
 export function accountRedirect(): string { return new URL("/api/accounts/google/callback", consoleOrigin()).href; }
-export function callbackRedirect(origin: string, result: { added?: string; error?: string }): string {
-  const url = new URL("/settings/your-accounts", origin);
+export function callbackRedirect(origin: string, result: { added?: string; error?: string; agent?: string }): string {
+  const url = new URL(result.agent ? `/settings/personality/${encodeURIComponent(result.agent)}` : "/settings/your-accounts", origin);
   if (result.added) url.searchParams.set("added", result.added);
   if (result.error) url.searchParams.set("error", result.error);
   return url.href;
@@ -23,11 +23,12 @@ async function configuration(org: string, expectedClientId?: string) {
   oidc.enableNonRepudiationChecks(config);
   return { config, settings };
 }
-export async function startAccountConsent(args: { memberId: string; session: string; org: string; power?: PersonalConsentPower; update?: AccountUpdate }) {
+export async function startAccountConsent(args: { memberId: string; session: string; org: string; power?: PersonalConsentPower; update?: AccountUpdate; returnAgent?: string }) {
   const power = personalConsentPower(args.power === undefined ? "read" : args.power);
   const { config, settings } = await configuration(args.org);
   const common = { power, provider: "google" as const, memberId: args.memberId, sessionHash: accountSessionHash(args.session), org: args.org,
-    clientId: settings.clientId, state: oidc.randomState(), nonce: oidc.randomNonce(), verifier: oidc.randomPKCECodeVerifier() };
+    clientId: settings.clientId, state: oidc.randomState(), nonce: oidc.randomNonce(), verifier: oidc.randomPKCECodeVerifier(),
+    ...(args.returnAgent ? { returnAgent: args.returnAgent } : {}) };
   const flow: AccountFlow = args.update ? { ...common, intent: "reconnect", update: { ...args.update } } : { ...common, intent: "new" };
   const url = oidc.buildAuthorizationUrl(config, { redirect_uri: accountRedirect(), response_type: "code",
     scope: googlePersonalConsentScopes(power).join(" "), access_type: "offline", prompt: args.update ? "consent" : "select_account consent", state: flow.state, nonce: flow.nonce,

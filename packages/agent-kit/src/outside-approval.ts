@@ -2,7 +2,7 @@
  * No provider lookup, credential access, or model-authored identity is used here. */
 import { payloadFingerprint, callIdFrom } from './approval-ledger.js';
 import type { ExactApprovalAdapter } from './approval-execution.js';
-import { parseDefinition } from './definition.js';
+import { approvalPolicyDefinition, parseDefinition } from './definition.js';
 import { autonomyOf } from './manifest.js';
 import { outsideToolsInEffect } from './outside-tools.js';
 import { outsidePayloadHash } from './outside-execution-receipts.js';
@@ -12,7 +12,7 @@ export function outsideApprovalAdapter(connectionName:string,toolName:string):Ex
  return {
   toolNames:[name],
   async readPolicyHash(db,agent,incarnation){
-   const {rows}=await db.query(`SELECT r.applied_definition,a.hash FROM agent_resources r JOIN agent_definitions a ON a.name=r.name
+   const {rows}=await db.query(`SELECT r.applied_definition,a.hash,a.access_hash FROM agent_resources r JOIN agent_definitions a ON a.name=r.name
     WHERE r.name=$1 AND r.ownership_token=$2::uuid AND r.runtime_control_token=r.ownership_token AND r.state='ready'
     AND NOT r.pending AND a.status='valid' AND r.applied_definition IS NOT NULL FOR SHARE OF r,a`,[agent,incarnation]);
    if(rows.length!==1)throw new Error('Outside approval policy is unavailable');
@@ -26,7 +26,7 @@ export function outsideApprovalAdapter(connectionName:string,toolName:string):Ex
    // lock through its final policy read and custody dispatch, including an absent row.
    const history=await db.query(`SELECT COALESCE(max(id),0)::text AS revision FROM ratchet_audit
     WHERE agent=$1 AND capability='outside'`,[agent]);
-   return payloadFingerprint('outside-exact-policy-v1',{definition,hash:rows[0].hash,board:board.rows[0]??null,
+   return payloadFingerprint('outside-exact-policy-v2',{...approvalPolicyDefinition(definition,rows[0]),board:board.rows[0]??null,
     ratchetRevision:history.rows[0].revision,level,connectionName,toolName});
   },
   async readTarget(_db,input,memberId,tool,ctx,reserved){
