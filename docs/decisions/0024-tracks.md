@@ -33,7 +33,8 @@ without introducing a new identity or permission system.
 ## Decision
 
 1. **A track is an owner-defined workflow.** It has an id, name, purpose, ordered steps (with
-   one or more closing steps), and exactly one home. An item records a person, an organisation,
+   one or more closing steps), and exactly one home. *Amended by ADR-0038: a track in a CRM home
+   may have no closing steps.* An item records a person, an organisation,
    or both; the current step; the date it entered that step; a short note; and the source signal
    that created or last moved it. Lares ships no installation's tracks or sales assumptions.
    A setup may offer an optional template, which the owner may change or remove.
@@ -60,9 +61,10 @@ without introducing a new identity or permission system.
    general rule that dated records belong in tables (ADR-0017 §2). It does not become the
    canonical profile for the person or organisation it references.
 
-   A track may instead live in a typed CRM adapter, with that CRM's own steps read live, or in
-   an owner's CRM reached through a per-connection MCP mapping under ADR-0019. Writes through
-   an MCP mapping remain approval-gated. An installation needs no CRM to use tracks. Until a
+   A track may instead live in a typed CRM adapter, with that CRM's own steps read live. An
+   owner's CRM reached only through a per-connection MCP mapping is not a track home: ADR-0038
+   withdraws that allowance, and core reads and writes never go through an MCP server. An
+   installation needs no CRM to use tracks. Until a
    Notion home exists, a Vault track can appear through the existing Vault-to-Notion sync; a
    Notion-owned home is a separate future adapter.
 
@@ -126,9 +128,7 @@ without introducing a new identity or permission system.
 1. **Concurrent Vault edits.** The Vault writer locks against Lares's own writers. Does it
    detect an Obsidian edit between read and write? If not, it must re-read and refuse when the
    file hash has changed, as the Notion apply step does.
-2. **MCP mapping shape.** Should an owner's CRM mapping live in the agent definition per
-   connection, or in a small mapping file the owner maintains? Settle this in the slice that
-   builds the mapping.
+2. **MCP mapping shape.** Withdrawn by ADR-0038: a CRM is no longer a track home through an MCP mapping.
 3. **Owner view.** What console view should show tracks to owners who use neither Obsidian nor
    Notion? Settle it in the console slice.
 
@@ -138,3 +138,7 @@ without introducing a new identity or permission system.
 - ADR-0017 §2 — the one-home rule and the Vault item exception for Tracks.
 - ADR-0019 §5 and its resolved contract question — typed core adapters and the `tracks` contract.
 - ADR-0023 — member, grant, audience, resource and approval authority remain separate.
+
+## Amendment 2026-12-02 — the CRM connector implements Tracks and contacts
+
+ADR-0038 sets how a connected CRM supplies Tracks (pipelines and deals, read live) alongside the contacts contract. It replaces the per-connection MCP track home this record used to allow, with approval-gated writes. Pipelines and stages are never mapped by the owner. Switching CRM and closing deals are also set there. Closing a deal is a gated closing step, and each CRM adapter says how it is done (ADR-0038 Decision 5). On Twenty, won and lost are stages, and the owner picks the pair for each pipeline. On Pipedrive, closing sets the deal's status to won or lost, so no stage pair is asked for. This amends how this record closes an item in a CRM home: a CRM deal is closed through the `Crm` contract's neutral "close a deal as won or lost" operation, not by a caller choosing a step for `moveItem`. It stays behind the same approval gate. It also amends rule 1: a track in a CRM home may have no closing steps, because its CRM closes by status (Pipedrive) or the owner has not yet picked the pair (Twenty). Every other track still needs one or more.
