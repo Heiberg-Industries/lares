@@ -441,7 +441,7 @@ beforeAll(async()=>{
  await pool.query("GRANT lares_workflow_owner TO lares_workflow_provisioner");
  await pool.query("CREATE ROLE lares_workflow LOGIN NOINHERIT PASSWORD 'test-only-workflow'");
  for(const name of ['001_baseline.sql','007_member_identity_sessions.sql','008_connected_accounts.sql','012_connected_account_credentials.sql',
-   '013_console_turn_authority.sql','014_agent_access_grants.sql','035_agent_provider_keys.sql','039_outside_connectors.sql']) await pool.query(readFileSync(join(repo,'services/box/sql',name),'utf8'));
+   '013_console_turn_authority.sql','014_agent_access_grants.sql','035_agent_provider_keys.sql','039_outside_connectors.sql','046_outside_rooms.sql']) await pool.query(readFileSync(join(repo,'services/box/sql',name),'utf8'));
  await pool.query('ALTER TABLE agent_definitions ADD COLUMN IF NOT EXISTS access_hash text');
  await pool.query('CREATE DATABASE empty_workflow OWNER lares_workflow_owner');
  const template=quiet(new Pool({connectionString:pg.getConnectionUri().replace(/\/[^/]+$/,'/empty_workflow')}));

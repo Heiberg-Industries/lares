@@ -44,7 +44,7 @@ export const ENGINE_TABLE_PRIVILEGES = {
     "meeting_followup_sent", "member_invitations", "member_provider_identities", "member_sessions",
     "memory_proposals", "memory_reads", "memory_use", "model_steps", "notion_sync_docs",
     "notion_sync_fidelity", "notion_sync_proposals", "notion_sync_run", "oauth_tokens",
-    "obligation_threads", "org_member_policy", "orgs", "outside_tool_pins", "outreach_threads",
+    "obligation_threads", "org_member_policy", "orgs", "outside_rooms", "outside_tool_pins", "outreach_threads",
     "owner_clock_signals", "personal_action_calls", "personal_actions", "proactivity_settings",
     "ratchet", "ratchet_audit", "reminders", "repairs", "resource_grants", "route_cursor",
     "route_proposals", "route_proposal_approval_links", "schedule_run", "schedule_settings", "sessions", "settings", "settings_audit",

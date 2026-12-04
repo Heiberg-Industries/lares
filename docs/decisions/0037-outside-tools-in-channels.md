@@ -61,6 +61,8 @@ Facts that bound the design:
 3. The switch can be changed only by an owner action in the console, and each change is audited.
 4. The room's display name is shown only. It is never used for a decision.
 
+Built: the table is `outside_rooms` (box SQL 046). Keeper writes "seen" when the claimed person's room listing request (`outside.tools`) passes the claim check; a person who is not the claimed one never creates a row. A door that does not say which room a message came from (today, Telegram) has no room place, so nothing is offered there until a live probe shows the attribute. The console actions are `outside.room.list` and `outside.room.set`.
+
 ### 4. One placement rule, checked by Keeper
 
 1. Every outside request carries exactly one place:

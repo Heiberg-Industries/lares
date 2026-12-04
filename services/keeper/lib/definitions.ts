@@ -25,6 +25,7 @@ import { withDefinitionNamespace } from './definition-namespace.js';
 import { NATIVE_KEY_STORE_BUSY } from './lifecycle.js';
 import { isRetiredRole } from './runtime-bindings.js';
 import { ProviderKeyFiles } from './provider-keys.js';
+import { registerOutsideRoomActions } from './outside-rooms.js';
 const NAME_RE = /^[a-z][a-z0-9-]{1,30}$/;
 const ROLES = ['chief-of-staff', 'creative'] as const;
 export type DefinitionRole = typeof ROLES[number];
@@ -134,6 +135,7 @@ export function registerDefinitionActions(o: DefinitionOptions): void {
     const db = () => connection.getStore() ?? o.pool;
     const nameInput = z.strictObject({ name: z.string() });
     const writeInput = z.strictObject({ name: z.string(), definition: z.unknown(), duties: z.string(), voice: z.string() });
+    registerOutsideRoomActions({ pool: o.pool, designatedOwnerId: o.designatedOwnerId });
     const outsideConnectionsReadInput = z.strictObject({ sessionToken: z.string().regex(/^[A-Za-z0-9_-]{43}$/), name: z.string() });
     const outsideConnectionsWriteInput = outsideConnectionsReadInput.extend({
         expectedDefinitionHash: z.string().regex(/^[a-f0-9]{64}$/), expectedAccessRevision: z.number().int().positive(),
@@ -905,6 +907,7 @@ export function registerDefinitionActions(o: DefinitionOptions): void {
                     unlinkSync(secret);
             syncDefinitionDirectory(o.secretsDir);
             await db().query('DELETE FROM agent_doors WHERE agent=$1', [name]);
+            await db().query('DELETE FROM outside_rooms WHERE agent=$1', [name]);
             // The agent's own provider key (row and file) goes with the agent; a retired agent keeps both, inert.
             // The file first: a repeat of an interrupted delete finds it already gone and carries on.
             const providerKey = (await db().query('SELECT revision FROM agent_provider_keys WHERE agent=$1', [name])).rows[0]?.revision as string | undefined;

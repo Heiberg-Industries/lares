@@ -446,6 +446,12 @@ const SEED_ROWS: SeedRow[] = [
       [`fixture-shared-${index}`,member,`fixture-account-${index+1}`,`fixture-account-${index+1}-resource`,`44444444-4444-4444-8444-${String(index+1).padStart(12,'0')}`]),
   ]),
 
+  // ── 046_outside_rooms.sql — which owner last changed a room's switch ──────────────────────
+  ...[FIXTURE_OWNER, FIXTURE_SECOND].map((member, index) =>
+    row("outside_rooms", "others_set_by", member,
+      `INSERT INTO outside_rooms (agent, door, room_id, others_may_ask, others_set_by, others_set_at) VALUES ($1, 'slack', $2, false, $3, now())`,
+      [`fixture-room-agent-${index}`, `C-fixture-room-${index}`, member])),
+
   // ── 037_person_voice_profiles.sql — one writing profile per member ────────────────────────
   ...[FIXTURE_OWNER, FIXTURE_SECOND].map((member) =>
     row("person_voice_profiles", "owner_member_id", member,

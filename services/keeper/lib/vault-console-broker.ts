@@ -6,6 +6,8 @@ import { tmpdir } from 'node:os';
 import { authorityTransaction, requireConsoleSessionBinding, type AuthorityPool } from '@lares/agent-kit/console-turn-authority';
 import { consoleSourceTransaction, checkConsoleSourceDeadlines, retainSourceTransactionDeadline } from '@lares/agent-kit/console-source-transaction';
 import { isValidDoorClaim, requireDoorClaim } from '@lares/agent-kit/door-claim';
+import { parseOutsideWirePlace, isRoomPlace, type OutsideWirePlace } from '@lares/agent-kit/outside-place';
+import { requireOutsidePlace, requirePlacementRuns } from './outside-rooms.js';
 import { managedIdentity } from '@lares/agent-kit/door-authority';
 import { captureConsoleVaultSources, withConsoleVaultSourceRead } from '@lares/agent-kit/console-turn-authority';
 import { definitionSchema, accessHashOf, approvalPolicyDefinition, hashOf, parseDefinition } from '@lares/agent-kit/definition';
@@ -56,7 +58,7 @@ type SocketState={clients:Set<Socket>;inFlight:number};
  *  message from the database, the file system or a library, which can carry a path or an id, is never logged. */
 const FAILURE_CODES:ReadonlySet<string>=new Set([...VAULT_BROKER_REFUSAL_REASONS,'identity','signature','not found','note exists','track path','track target changed','track target revision','vault read grant']);
 /** The operations the two sockets serve. Closed for the same reason: the log never copies text out of a request. */
-const OPERATIONS:ReadonlySet<unknown>=new Set(['challenge','request.admit','turn.open','turn.close','door.turn.open','door.turn.close','vault.read','vault.write','vault.scheduled','tracks.write','outside.tools','outside.approve','outside.execute']);
+const OPERATIONS:ReadonlySet<unknown>=new Set(['challenge','request.admit','turn.open','turn.close','door.turn.open','door.turn.close','vault.read','vault.write','vault.scheduled','tracks.write','outside.tools','outside.approve','outside.execute','outside.run']);
 function failedOperation(line:string):string{
  try{const req=JSON.parse(line),kind=req?.input?.operation;if(!OPERATIONS.has(req?.op))return 'unknown';return req.op==='vault.read'&&(kind==='list'||kind==='read'||kind==='search')?`vault.read ${kind}`:req.op;}catch{return 'unknown';}
 }
@@ -128,6 +130,10 @@ const TRACK_WRITE:ApprovedWrite={tools:TRACK_WRITE_TOOLS,area:'shared',policy:'t
 const NOTE_WRITE:ApprovedWrite={tools:new Set([VAULT_NOTE_WRITE_TOOL]),area:'private',policy:VAULT_NOTE_WRITE_POLICY,requestedArea:()=>undefined,
  targetPath:(_tool,raw,reserved)=>{const target=object(reserved),path=vaultNotePath(parseVaultNoteInput(raw).title);
   if(target.kind!=='vault-note'||target.id!==path||typeof target.ownerMemberId!=='string')throw new Error('approval');return path;}};
+/** What the audit keeps of a place: the kind, and for a door its name and room. A speaker who is not the claimed person is named here and nowhere else. */
+function placeAudit(place:OutsideWirePlace):Record<string,unknown>{
+ return {place:place.kind,...(place.kind==='web-chat'?{}:{door:place.door}),...(isRoomPlace(place)?{room:place.room}:{}),...(place.kind==='room-other'?{speaker:place.speaker}:{})};
+}
 async function trackArea(db:AuthorityPool,agent:string,incarnation:string,proof:Record<string,unknown>,operation:string,rawInput:unknown,
  lockApproval=false,claimed=false,use?:(client:any,meta:any)=>Promise<unknown>,write:ApprovedWrite=TRACK_WRITE,door?:DoorWrite):Promise<any>{
  const sessionId=proof.sessionId,memberId=proof.memberId,nonce=proof.admissionNonce,approval=object(proof.approval),requestId=approval.requestId,callId=approval.callId,tool=approval.toolName;
@@ -185,7 +191,7 @@ async function trackArea(db:AuthorityPool,agent:string,incarnation:string,proof:
 }
 /** What custody has accepted for a connection IS what the owner reviewed, so it is what "run without asking" is bound to.
  *  Recorded each time the accepted descriptions are read (the same pin the owner's switch takes its fingerprint from, and
- *  `outside.run-trusted` compares against). Nothing else writes it. A changed description gives a different pin, so a switch
+ *  `outside.run` compares against). Nothing else writes it. A changed description gives a different pin, so a switch
  *  made for the old words stops matching. Never throws: with no pin recorded a switch cannot be made and a call asks. */
 async function recordAcceptedPin(pool:AuthorityPool,agent:string,connectionName:string,accepted:ReadonlyArray<{name:string;description?:string;inputSchema?:unknown}>):Promise<void>{
  try{
@@ -246,7 +252,7 @@ export async function serveConsoleVaultBroker(pool:AuthorityPool,consoleSigningK
  }
  async function runtimeHandle(line:string,signal:AbortSignal):Promise<Record<string,unknown>>{
   const operation=object(JSON.parse(line)).op;
-  const requestDeadline=Date.now()+(operation==='outside.execute'||operation==='outside.run-trusted'?8000:operation==='vault.scheduled'?SCHEDULED_VAULT_DEADLINE_MS:1700),transactionDeadline={deadlineAtMs:requestDeadline};
+  const requestDeadline=Date.now()+(operation==='outside.execute'||operation==='outside.run'?8000:operation==='vault.scheduled'?SCHEDULED_VAULT_DEADLINE_MS:1700),transactionDeadline={deadlineAtMs:requestDeadline};
   const assertNotAborted=()=>{if(signal.aborted||Date.now()>=requestDeadline)throw new Error('deadline')};assertNotAborted();
   const req=object(JSON.parse(line)),agent=req.agent,incarnation=req.incarnation,requestId=req.requestId,timestamp=req.timestamp,op=req.op,input=object(req.input);
   if(typeof agent!=='string'||!/^[a-z][a-z0-9-]{1,30}$/.test(agent)||typeof incarnation!=='string'||!/^[a-f0-9-]{36}$/.test(incarnation)||typeof requestId!=='string'||!/^[A-Za-z0-9_-]{32,64}$/.test(requestId)||!Number.isSafeInteger(timestamp)||Math.abs(Date.now()-Number(timestamp))>30_000||typeof op!=='string'||typeof req.mac!=='string')throw new Error('identity');
@@ -255,24 +261,25 @@ export async function serveConsoleVaultBroker(pool:AuthorityPool,consoleSigningK
   prune(Date.now(),turnNow());if(given.length!==expected.length||!timingSafeEqual(given,expected)||runtimeRequests.has(requestId)||runtimeRequests.size>=MAX_LIVE)throw new Error('signature');
   runtimeRequests.set(requestId,Date.now()+60_000);
   const active=await authorityTransaction(pool,async db=>{await db.query("SELECT set_config('statement_timeout','1000ms',true)");await db.query("SELECT set_config('lock_timeout','500ms',true)");return db.query("SELECT d.hash FROM agent_resources r JOIN agent_definitions d ON d.name=r.name WHERE r.name=$1 AND r.ownership_token=$2::uuid AND r.runtime_control_token=r.ownership_token AND r.state='ready' AND NOT r.pending AND d.status='valid'",[agent,incarnation])},transactionDeadline);assertNotAborted();if(active.rows.length!==1)throw new Error('runtime');
-  if(op==='outside.run-trusted'){
+  if(op==='outside.run'){
    // A lookup the owner let run without a card. Nothing the runtime says is believed: the applied definition,
    // the per-tool trust, the pin, the ratchet level and the session are all read here, and any doubt is a
    // refusal (the runtime then raises an ordinary card on the next call, it never runs).
    const requested=object(input.call);
    // A chat door's call carries the door and the claim it speaks under (as a door's private note read does) and no member or
    // admission: Keeper takes the member from its own configuration and checks the claim itself, below.
-   const doorMode=input.door!==undefined,doorOwner=socketOptions.designatedOwnerId;
+   // Every request names its one place (`outside-place.ts`). A web chat session is bound by its own admission; any door place has no
+   // console session, so Keeper's own configured owner is the payer and the place is checked below.
+   const place=parseOutsideWirePlace(input.place),placeOwner=socketOptions.designatedOwnerId;
    if(Object.keys(requested).some(key=>!['callId','connectionName','toolName','input'].includes(key))||
       typeof requested.callId!=='string'||typeof requested.connectionName!=='string'||typeof requested.toolName!=='string'||
-      typeof input.sessionId!=='string'||!socketOptions.outsideCustody||
-      (doorMode?Object.keys(input).sort().join(',')!=='call,chat,claimRevision,door,principal,sessionId'||!isValidDoorClaim(input as never)||input.chat!=='private'||
-        !/^[A-Za-z0-9_-]{1,64}$/.test(input.sessionId)||typeof doorOwner!=='string'||!/^[^\s,;\x00-\x1f\x7f]{1,256}$/.test(doorOwner)
-       :typeof input.memberId!=='string'||typeof input.admissionNonce!=='string'))throw new Error('outside');
+      typeof input.sessionId!=='string'||!socketOptions.outsideCustody||!place||
+      (place.kind==='web-chat'?Object.keys(input).sort().join(',')!=='admissionNonce,call,memberId,place,sessionId'||typeof input.memberId!=='string'||typeof input.admissionNonce!=='string'
+       :Object.keys(input).sort().join(',')!=='call,place,sessionId'||!/^[A-Za-z0-9_-]{1,64}$/.test(input.sessionId)||typeof placeOwner!=='string'||!/^[^\s,;\x00-\x1f\x7f]{1,256}$/.test(placeOwner)))throw new Error('outside');
    const call=requested as unknown as OutsideToolCallRequest,auditId=randomUUID();
    outsidePayloadHash(call.toolName,call.input);
-   const doorClaim=doorMode?{door:String(input.door),principal:String(input.principal),claimRevision:String(input.claimRevision)}:undefined;
-   const tuple={agent,incarnation,sessionId:input.sessionId,memberId:doorMode?doorOwner as string:input.memberId as string,admissionNonce:doorMode?'':input.admissionNonce as string};
+   const doorMode=place.kind!=='web-chat';
+   const tuple={agent,incarnation,sessionId:input.sessionId,memberId:doorMode?placeOwner as string:input.memberId as string,admissionNonce:doorMode?'':input.admissionNonce as string};
    const checked=await authorityTransaction(pool,async db=>{
     await db.query("SELECT set_config('statement_timeout','1000ms',true)");await db.query("SELECT set_config('lock_timeout','500ms',true)");
     const rows=await db.query(`SELECT r.applied_definition,a.hash FROM agent_resources r JOIN agent_definitions a ON a.name=r.name
@@ -280,13 +287,14 @@ export async function serveConsoleVaultBroker(pool:AuthorityPool,consoleSigningK
      AND NOT r.pending AND a.status='valid' AND r.applied_definition IS NOT NULL FOR SHARE OF r,a`,[agent,incarnation]);
     if(rows.rows.length!==1)throw new Error('trust');
     const definition=parseDefinition(rows.rows[0].applied_definition),entry=outsideToolsInEffect(definition).find(e=>e.name===call.connectionName);
-    // A lookup (a tool the owner confirmed, Public or Private: both run in a web chat and in the claimed person's private chat), or a tool
-    // that changes something which the designated owner put in the danger zone. The danger zone is a separate list, so a changing tool is
-    // never found through the lookups' list. A Private lookup is never run for a shared room: this entry point only has those two places.
+    // A lookup (a tool the owner confirmed, Public or Private), or a tool that changes something which the designated owner put in the danger
+    // zone. The danger zone is a separate list, so a changing tool is never found through the lookups' list. The kit's placement rule then
+    // decides on the place: a Private lookup, and a tool that changes something, never run in a room, whoever asks and whatever the runtime says.
     const levelGrant=entry?levelGrantFor(entry,call.toolName):undefined;
     const dangerGrant=entry&&!levelGrant?dangerGrantFor(entry,call.toolName):undefined;
     const grant=levelGrant??dangerGrant;
     if(!entry||!grant)throw new Error('trust');
+    requirePlacementRuns(place,levelGrant?.level??'changes-something',dangerGrant!==undefined);
     const board=await db.query("SELECT level FROM ratchet WHERE agent=$1 AND capability='outside' AND action='' FOR SHARE",[agent]);
     if(!['gated','autonomous'].includes(String(board.rows[0]?.level??autonomyOf(definition,'outside'))))throw new Error('trust');
     // The pin is what the owner reviewed. A different address or allow-list, or a description change the owner has not
@@ -299,16 +307,16 @@ export async function serveConsoleVaultBroker(pool:AuthorityPool,consoleSigningK
     // The person: a web chat session's binding, or a chat door's claim (the applied claim is still this one, and its holder
     // is still the active owner). Custody cannot read the door tables, so the claim is checked here, before it is asked.
     let policyRevision=0;
-    if(doorClaim)await requireDoorClaim(db as never,{...doorClaim,memberId:tuple.memberId},{...process.env,LARES_AGENT_NAME:agent,LARES_AGENT_INCARNATION:incarnation} as NodeJS.ProcessEnv);
+    if(doorMode)await requireOutsidePlace(db,{agent,place,ownerId:tuple.memberId,env:{...process.env,LARES_AGENT_NAME:agent,LARES_AGENT_INCARNATION:incarnation} as NodeJS.ProcessEnv});
     else policyRevision=(await requireConsoleSessionBinding(tuple,db)).policyRevision;
-    await db.query("INSERT INTO keeper_audit (operation_id,action,actor,input,outcome,detail,completed_at) VALUES ($1,'outside.run-trusted',$2,$3::jsonb,'pending',$4,NULL)",
+    await db.query("INSERT INTO keeper_audit (operation_id,action,actor,input,outcome,detail,completed_at) VALUES ($1,'outside.run',$2,$3::jsonb,'pending',$4,NULL)",
      [auditId,tuple.memberId,JSON.stringify({agent,connection:call.connectionName,tool:call.toolName,sessionId:tuple.sessionId,callId:call.callId,
-      ...(doorClaim?{door:doorClaim.door}:{}),...(dangerGrant?{dangerZone:true}:{}),...(dangerGrant?{trustGrantedBy:dangerGrant.by,trustGrantedAt:dangerGrant.at,trustPin:dangerGrant.pin}:{})}),dangerGrant?'started from the danger zone the owner switched on, no card':'a lookup, no card']);
+      ...placeAudit(place),...(dangerGrant?{dangerZone:true}:{}),...(dangerGrant?{trustGrantedBy:dangerGrant.by,trustGrantedAt:dangerGrant.at,trustPin:dangerGrant.pin}:{})}),dangerGrant?'started from the danger zone the owner switched on, no card':'a lookup, no card']);
     return {hash:String(rows.rows[0].hash),policyRevision};
    },transactionDeadline);
    assertNotAborted();
    const binding={agent,incarnation,sessionId:tuple.sessionId,memberId:tuple.memberId,admissionNonce:tuple.admissionNonce,
-    approverMemberId:tuple.memberId,policyRevision:checked.policyRevision,...(doorClaim?{door:true as const}:{})};
+    approverMemberId:tuple.memberId,policyRevision:checked.policyRevision,...(doorMode?{door:true as const}:{})};
    const expiresAt=Math.min(Date.now()+60_000,requestDeadline);
    const assertCurrent=()=>{assertNotAborted();if(expiresAt<=Date.now())throw new Error('expired')};assertCurrent();
    // The same custody path as an approved call: a one-use receipt, then dispatch. No new way for the token to move.
@@ -338,6 +346,8 @@ export async function serveConsoleVaultBroker(pool:AuthorityPool,consoleSigningK
    if(Object.keys(requested).some(key=>!['callId','connectionName','toolName','input'].includes(key))||
       typeof requested.callId!=='string'||typeof requested.connectionName!=='string'||typeof requested.toolName!=='string'||
       typeof input.sessionId!=='string'||typeof input.memberId!=='string'||typeof input.admissionNonce!=='string'||
+      // A card is only ever answered in the console's web chat: no door place has one (a room never offers a tool that asks).
+      parseOutsideWirePlace(input.place)?.kind!=='web-chat'||
       !socketOptions.outsideCustody)throw new Error('outside');
    const call=requested as unknown as OutsideToolCallRequest,tool=`${call.connectionName}__${call.toolName}`;
    const tuple={agent,incarnation,sessionId:input.sessionId,memberId:input.memberId,admissionNonce:input.admissionNonce,callId:call.callId};
@@ -393,28 +403,29 @@ export async function serveConsoleVaultBroker(pool:AuthorityPool,consoleSigningK
     assertCurrent();return {result};
    },transactionDeadline);
   }
-  if(op==='outside.tools'&&input.door!==undefined){
-   // The accepted descriptions for the person who claimed a chat door, in a private chat: no console session exists, so the
-   // claim is the authority (the member is Keeper's own configured owner, never named by the agent).
-   const owner=socketOptions.designatedOwnerId;
-   if(!socketOptions.outsideCustody||Object.keys(input).sort().join(',')!=='chat,claimRevision,connectionName,door,principal,sessionId'||!isValidDoorClaim(input as never)||
-      input.chat!=='private'||typeof input.sessionId!=='string'||!/^[A-Za-z0-9_-]{1,64}$/.test(input.sessionId)||typeof input.connectionName!=='string'||
+  if(op==='outside.tools'&&parseOutsideWirePlace(input.place)?.kind!=='web-chat'){
+   // The accepted descriptions for a chat door place: the claimed person's private chat, or a shared room. No console session exists,
+   // so the place is the authority (the member is Keeper's own configured owner, never named by the agent). The tools are listed for
+   // any of these places; what each one may run there is decided again, on the tool's level, at every run.
+   const owner=socketOptions.designatedOwnerId,place=parseOutsideWirePlace(input.place);
+   if(!socketOptions.outsideCustody||!place||Object.keys(input).sort().join(',')!=='connectionName,place,sessionId'||
+      typeof input.sessionId!=='string'||!/^[A-Za-z0-9_-]{1,64}$/.test(input.sessionId)||typeof input.connectionName!=='string'||
       typeof owner!=='string'||!/^[^\s,;\x00-\x1f\x7f]{1,256}$/.test(owner))throw new Error('outside');
-   const claim={door:String(input.door),principal:String(input.principal),claimRevision:String(input.claimRevision)};
    const env={...process.env,LARES_AGENT_NAME:agent,LARES_AGENT_INCARNATION:incarnation} as NodeJS.ProcessEnv;
-   const check=()=>authorityTransaction(pool,async db=>{
+   // A room turn opens here for the claimed person: Keeper writes the room's "seen" (and the row, on first contact) once the claim holds.
+   const check=(seen:boolean)=>authorityTransaction(pool,async db=>{
     await db.query("SELECT set_config('statement_timeout','900ms',true)");await db.query("SELECT set_config('lock_timeout','500ms',true)");
-    await requireDoorClaim(db as never,{...claim,memberId:owner},env);
+    await requireOutsidePlace(db,{agent,place,ownerId:owner,env,seen});
    },transactionDeadline);
-   await check();assertNotAborted();
+   await check(true);assertNotAborted();
    const tools=await socketOptions.outsideCustody.acceptedRuntimeTools({agent,incarnation,sessionId:input.sessionId,
     memberId:owner,approverMemberId:owner,admissionNonce:'',policyRevision:0,door:true},
     String(active.rows[0]!.hash),input.connectionName,{deadlineAtMs:requestDeadline,assertCurrent:assertNotAborted});
-   await check();assertNotAborted();await recordAcceptedPin(pool,agent,input.connectionName,tools);return {tools};
+   await check(false);assertNotAborted();await recordAcceptedPin(pool,agent,input.connectionName,tools);return {tools};
   }
   if(op==='outside.tools'){
    if(!socketOptions.outsideCustody||typeof input.sessionId!=='string'||typeof input.memberId!=='string'||
-      typeof input.admissionNonce!=='string'||typeof input.connectionName!=='string')throw new Error('outside');
+      typeof input.admissionNonce!=='string'||typeof input.connectionName!=='string'||parseOutsideWirePlace(input.place)?.kind!=='web-chat')throw new Error('outside');
    const session=await requireConsoleSessionBinding({agent,incarnation,sessionId:input.sessionId,memberId:input.memberId,
     admissionNonce:input.admissionNonce},pool as never);
    assertNotAborted();
