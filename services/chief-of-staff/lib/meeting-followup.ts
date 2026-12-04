@@ -13,7 +13,7 @@
  */
 import { createHash } from "node:crypto";
 
-import { contractClauses, labeledContext, type Lang } from "@lares/compose-contract";
+import { contractClauses, labeledContext, languageClause, type Lang } from "@lares/compose-contract";
 
 /**
  * Notion renders a summary bullet's transcript citations as `[^<url>]`, sometimes several per
@@ -98,9 +98,7 @@ export interface FollowupDraft {
 
 export function buildFollowupPrompt(input: FollowupInput): string {
   const rules = [
-    input.lang === "no"
-      ? "Skriv på norsk. Hele e-posten, inkludert emnefeltet."
-      : "Write in English. The whole email, including the subject line.",
+    `${languageClause(input.lang)} The whole email, including the subject line.`,
     `Write as ${input.ownerName?.trim() || "the owner"}, to people who were in the meeting with them. Not a report to a stranger.`,
     "Two to four sentences of recap, then the action items as a short list. Do NOT write any closing line or sign-off (no \"Mvh\", no name) — the closing is appended automatically after your text. End with your final action item or recap sentence.",
     "Keep every action item listed below. Do not filter them per recipient — the list is already the shared record.",

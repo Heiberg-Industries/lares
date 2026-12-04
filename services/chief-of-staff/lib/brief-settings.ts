@@ -13,18 +13,15 @@
  * it warns once and returns `"en"`, the same fail-open posture as `readLadderEnabled`.
  */
 import type { Pool } from "pg";
+import { LANGUAGES, LANG_CODES, type Lang } from "@lares/compose-contract";
 
-export const BRIEF_LANGUAGES = ["en", "nb", "sv", "da", "fi"] as const;
-export type BriefLanguage = (typeof BRIEF_LANGUAGES)[number];
+export const BRIEF_LANGUAGES = LANG_CODES;
+export type BriefLanguage = Lang;
 
 /** The language's own name in English, for an instruction to a model ("Write in Norwegian"). */
-export const BRIEF_LANGUAGE_NAMES: Record<BriefLanguage, string> = {
-  en: "English",
-  nb: "Norwegian (bokmål)",
-  sv: "Swedish",
-  da: "Danish",
-  fi: "Finnish",
-};
+export const BRIEF_LANGUAGE_NAMES: Record<BriefLanguage, string> = Object.fromEntries(
+  LANGUAGES.map((l) => [l.code, l.name]),
+) as Record<BriefLanguage, string>;
 
 export function isBriefLanguage(x: string): x is BriefLanguage {
   return (BRIEF_LANGUAGES as readonly string[]).includes(x);

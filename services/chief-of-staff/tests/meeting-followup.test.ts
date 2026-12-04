@@ -102,7 +102,7 @@ describe("buildFollowupPrompt", () => {
     summaryBlock: "### Handlingspunkter\n- Henrik: domener",
     actionItems: ["Henrik: sjekker domener", "Alle: ett navn"],
     recipients: ["sam@example.com", "taylor@example.com"],
-    lang: "no" as const,
+    lang: "nb" as const,
     voiceBlock: "VOICE CARD: kort, direkte.",
   };
 

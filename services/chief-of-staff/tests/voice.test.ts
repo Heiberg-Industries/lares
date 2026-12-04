@@ -39,7 +39,7 @@ const profile: VoiceProfile = {
 
 describe("detectLanguage", () => {
   it("detects Norwegian via distinctive letters + common words", () => {
-    expect(detectLanguage("Hei, takk for sist. Jeg gleder meg til å høre fra deg.")).toBe("no");
+    expect(detectLanguage("Hei, takk for sist. Jeg gleder meg til å høre fra deg.")).toBe("nb");
   });
   it("detects English", () => {
     expect(detectLanguage("Hi there, thanks for the note — happy to help with this.")).toBe("en");
@@ -63,7 +63,7 @@ describe("buildVoiceBlock", () => {
     expect(b).not.toContain("Beste hilsen");
   });
   it("includes core + the Norsk section for no", () => {
-    const b = buildVoiceBlock(profile, "no");
+    const b = buildVoiceBlock(profile, "nb");
     expect(b).toContain("Beste hilsen");
     expect(b).not.toMatch(/Best, [A-Z]/);
   });
@@ -74,12 +74,12 @@ describe("buildVoiceBlock", () => {
 
 describe("pickModel", () => {
   it("uses model_no for Norwegian", () => {
-    expect(pickModel(profile, "no", "default-model")).toBe("borealis-no");
+    expect(pickModel(profile, "nb", "default-model")).toBe("borealis-no");
   });
   it("falls back when the language model is blank", () => {
     expect(pickModel(profile, "en", "default-model")).toBe("default-model");
   });
   it("falls back when profile is null", () => {
-    expect(pickModel(null, "no", "default-model")).toBe("default-model");
+    expect(pickModel(null, "nb", "default-model")).toBe("default-model");
   });
 });

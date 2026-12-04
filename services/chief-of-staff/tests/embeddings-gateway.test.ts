@@ -78,10 +78,10 @@ describe("makeVoiceStore", () => {
       embedder,
       exemplars: [
         { id: "a", text: "en-one", vector: [1, 0], lang: "en" },
-        { id: "b", text: "no-one", vector: [1, 0], lang: "no" },
+        { id: "b", text: "no-one", vector: [1, 0], lang: "nb" },
       ],
     });
-    await expect(store.retrieve("q", 1, { lang: "no" })).resolves.toEqual(["no-one"]);
+    await expect(store.retrieve("q", 1, { lang: "nb" })).resolves.toEqual(["no-one"]);
   });
 
   it("returns [] when the (filtered) pool is empty — no model call needed", async () => {

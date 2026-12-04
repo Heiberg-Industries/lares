@@ -20,6 +20,7 @@ describe("voice-store", () => {
     container = await new PostgreSqlContainer("pgvector/pgvector:pg16").start();
     pool = quiet(new Pool({ connectionString: container.getConnectionUri() }));
     await pool.query(readFileSync(join(import.meta.dirname, "../../box/sql/001_baseline.sql"), "utf8"));
+    await pool.query(readFileSync(join(import.meta.dirname, "../../box/sql/045_voice_exemplar_languages.sql"), "utf8"));
   }, 120_000);
 
   afterAll(async () => {
@@ -49,7 +50,7 @@ describe("voice-store", () => {
       await pool.query(
         `INSERT INTO voice_exemplar (id, mailbox, lang, text, vector, included) VALUES
            ('m1',$1,'en','hello world','[1,2,3]',true),
-           ('m2',$1,'no','hei der','[4,5,6]',false)`,
+           ('m2',$1,'nb','hei der','[4,5,6]',false)`,
         [MAILBOX],
       );
       const rows = await loadVoiceExemplars(pool, MAILBOX);
@@ -69,12 +70,12 @@ describe("voice-store", () => {
     it("retrieve reads real exemplar rows and ranks with the injected embedder", async () => {
       await pool.query(
         `INSERT INTO voice_exemplar (id, mailbox, lang, text, vector) VALUES
-           ('a',$1,'no','far','[0,1]'),
-           ('b',$1,'no','near','[1,0]')`,
+           ('a',$1,'nb','far','[0,1]'),
+           ('b',$1,'nb','near','[1,0]')`,
         [MAILBOX],
       );
       const v = makeDbVoiceAccess({ db: pool, mailbox: MAILBOX, embedder: fakeEmbedder });
-      await expect(v.retrieve("q", 1, "no")).resolves.toEqual(["near"]);
+      await expect(v.retrieve("q", 1, "nb")).resolves.toEqual(["near"]);
     });
   });
 });

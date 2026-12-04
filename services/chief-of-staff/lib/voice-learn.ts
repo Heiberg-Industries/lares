@@ -23,7 +23,7 @@
  * sample — not per email. That matters: a billed call inside an uncapped retry is how a job's
  * cost runs away, and this job's cost must stay proportional to mail volume, nothing else.
  */
-import { detectLanguage } from "./voice.js";
+import { detectLanguage, type Lang } from "./voice.js";
 
 /** The subset of a sent message this engine needs. Structurally compatible with
  *  `lib/google.ts`'s MailMessage, declared locally so the engine stays testable without a
@@ -80,7 +80,7 @@ export function parseProposedCard(raw: string): { core: string; notes_en: string
   return { core: String(o.core ?? ""), notes_en: String(o.notes_en ?? ""), notes_no: String(o.notes_no ?? "") };
 }
 
-export interface LearnExemplar { id: string; mailbox: string; lang: "en" | "no"; text: string; vector: number[]; sourceMessageId: string }
+export interface LearnExemplar { id: string; mailbox: string; lang: Lang; text: string; vector: number[]; sourceMessageId: string }
 
 export interface ProposedCard { core: string; notes_en: string; notes_no: string; learnedAt: string; sampleSize: number }
 

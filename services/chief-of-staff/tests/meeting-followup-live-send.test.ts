@@ -34,7 +34,7 @@ describe("appendAgentSignoff", () => {
   const draft = { subject: "Follow-up", bodyText: "Recap and action items." };
 
   it("appends the Norwegian disclosure as the final body paragraph", () => {
-    expect(appendAgentSignoff(draft, "no", "Agent One", "Owen Example").bodyText)
+    expect(appendAgentSignoff(draft, "nb", "Agent One", "Owen Example").bodyText)
       .toBe("Recap and action items.\n\nFra Agent One, på vegne av Owen");
   });
 
@@ -46,7 +46,7 @@ describe("appendAgentSignoff", () => {
   it("says the owner, not a guessed name, when the registry has none", () => {
     expect(appendAgentSignoff(draft, "en", "Agent One", null).bodyText)
       .toBe("Recap and action items.\n\nFrom Agent One, on behalf of the owner");
-    expect(appendAgentSignoff(draft, "no", "Agent One", "  ").bodyText)
+    expect(appendAgentSignoff(draft, "nb", "Agent One", "  ").bodyText)
       .toBe("Recap and action items.\n\nFra Agent One, på vegne av eieren");
   });
 });
