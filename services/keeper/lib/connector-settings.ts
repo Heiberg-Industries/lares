@@ -53,6 +53,8 @@ export interface ConnectorDeps {
   withCheckRoute<T>(target: ClassifiedAddress, run: () => Promise<T>): Promise<T>;
   /** Rebuilds the egress rules and the agents' settings from the state file. */
   reseal(): Promise<void>;
+  /** True when at least one agent really has the key mounted. A key-bound connector with none is not "Connected". */
+  hasMountedConsumer?(connector: ConnectorDeclaration): Promise<boolean>;
   /** Restarts the consumers; names that could not be brought back. */
   restartConsumers(connector: ConnectorDeclaration): Promise<{ failed: string[] }>;
   /** Stops the consumers; names that could not be stopped. A repair that did not work leaves them off, as startup
@@ -177,6 +179,16 @@ export class ConnectorSettings {
     });
   }
 
+  /** The rows as the console shows them: a key-bound connector says Connected only when an agent has its key mounted. */
+  async statusChecked(actorNames?: (id: string) => string | null): Promise<ConnectorStatus[]> {
+    const rows = this.status(actorNames);
+    return Promise.all(rows.map(async row => {
+      const c = connectorById(row.id);
+      if (row.state !== 'connected' || !c || !('keyBinding' in c.consumers) || !this.deps.hasMountedConsumer) return row;
+      const mounted = await this.deps.hasMountedConsumer(c).catch(() => false);
+      return mounted ? row : { ...row, state: 'not-connected' as const, note: 'No agent has this key yet, so nothing uses it.' };
+    }));
+  }
   private readKeySafe(c: ConnectorDeclaration): string | null { try { return this.readKey(c); } catch { return null; } }
   private connector(id: string): ConnectorDeclaration {
     const c = connectorById(id);

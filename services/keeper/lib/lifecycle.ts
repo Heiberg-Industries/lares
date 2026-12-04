@@ -25,7 +25,7 @@ import { verifyCurrentStateSchema, deleteAgentCurrentState } from './agent-curre
 import { runtimeSecret, verifySecretRoot } from './secret-permissions.js';
 import { personalReadSecretFiles, personalMicrosoftEnabled, verifyPersonalReadSecretSources } from './personal-microsoft.js';
 import { personalGoogleConfig, personalGoogleEnabled } from './personal-google.js';
-import { bindingsFor, verifyBindingSources, INTEGRATION_SECRET_FILES, isRetiredRole } from './runtime-bindings.js';
+import { bindingsFor, verifyBindingSources, INTEGRATION_SECRET_FILES, isRetiredRole, type RuntimeBindings } from './runtime-bindings.js';
 import { LiteLLMGatewayKeys, gatewayModels, type GatewayKeyProvisioner } from './gateway-keys.js';
 import { readSetting } from './settings.js';
 import { CONSOLE_ENVIRONMENT, CONSOLE_ENVIRONMENT_BY_KEY } from './agent-environment.js';
@@ -146,7 +146,36 @@ export class AgentLifecycle {
         const rows = await this.rows();
         // A running agent keeps mounting its applied role's key file until the pending role change is applied.
         const appliedHolds = new Set(rows.filter(r => this.appliedBindingHolds(r, key)).map(r => String(r.name)));
-        return agents.filter(a => a.bindings?.secrets[key] || appliedHolds.has(a.name)).map(a => a.name);
+        // The console adds and removes the mount for the connector's roles, so every agent of those roles is a consumer
+        // (a disconnect must still reach an agent that no longer mounts the key but still runs with it).
+        const roles = connector.consumers.roles;
+        const appliedRole = new Map(rows.map(r => { const p = r.applied_definition == null ? undefined : definitionSchema.safeParse(r.applied_definition); return [String(r.name), p?.success ? p.data.role : undefined] as const; }));
+        return agents.filter(a => a.bindings?.secrets[key] || appliedHolds.has(a.name) || roles.includes(a.role) || roles.includes(appliedRole.get(a.name) ?? '')).map(a => a.name);
+    }
+    /** A key-bound connector connected from the console (ADR-0033) mounts its key file in every agent of its roles,
+     * and Disconnect takes the mount away again. Installation config is never edited: the mount is added to what the
+     * keeper runs. A connector never saved from the console keeps whatever the installation's own binding says, and a
+     * role with no installation binding is left as it is (a binding is never invented). */
+    private withConsoleKeyMounts(role: string, binding: RuntimeBindings | undefined): RuntimeBindings | undefined {
+        if (!binding) return binding;
+        let secrets = binding.secrets;
+        for (const c of CONNECTORS) {
+            if (!('keyBinding' in c.consumers) || !c.consumers.roles.includes(role)) continue;
+            const entry = this.connectors?.saved(c.id);
+            if (!entry) continue;
+            const key = c.consumers.keyBinding;
+            if (!entry.address) { const { [key]: _gone, ...rest } = secrets; secrets = rest; }
+            else secrets = { ...secrets, [key]: join(this.paths.secretsDir, c.keyFile) };
+        }
+        return secrets === binding.secrets ? binding : { ...binding, secrets };
+    }
+    /** True when at least one running-or-pending agent has the connector's key mounted in the setup the keeper
+     * would give it now. A connector the owner connected must reach an agent, or the row does not say Connected. */
+    async hasMountedConsumer(connector: ConnectorDeclaration): Promise<boolean> {
+        if (!('keyBinding' in connector.consumers)) return true;
+        const key = connector.consumers.keyBinding;
+        const { agents } = await this.render();
+        return agents.some(a => Boolean(a.bindings?.secrets[key]));
     }
     /** True when the role this agent runs on now (not one still waiting to be applied) mounts the key file. */
     private appliedBindingHolds(row: { name: unknown; applied_definition?: unknown }, key: keyof NonNullable<ReturnType<typeof bindingsFor>>['secrets']): boolean {
@@ -518,6 +547,7 @@ export class AgentLifecycle {
             if (notionRevision)
                 binding = { ...binding, secrets: { ...binding.secrets, NOTION_TOKEN_FILE: join(this.paths.secretsDir, INTEGRATION_SECRET_FILES.NOTION_TOKEN_FILE) } };
         }
+        binding = this.withConsoleKeyMounts(role, binding);
         const personalGoogle = personalGoogleEnabled(d) ? personalGoogleConfig(r.google) : undefined;
         const personalMicrosoft = personalMicrosoftEnabled(d) ? r.microsoft : undefined;
         const managedRevision = binding?.secrets.NOTION_TOKEN_FILE ? notionRevision : undefined;

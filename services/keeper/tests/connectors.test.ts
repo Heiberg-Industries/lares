@@ -108,3 +108,34 @@ describe('direct egress for a private starting address', () => {
   it('opens nothing once the console saved an entry', async () =>
     expect(await direct({ kind: 'private', ip: '192.168.1.20', port: 80 }, { address: null })).toEqual([]));
 });
+
+describe('the Karakeep key mount for the default agent (ADR-0033)', () => {
+  type Fn = (...a: unknown[]) => unknown;
+  const proto = () => (Object.values(lifecycleModule).find(v => typeof v === 'function' && 'withConsoleKeyMounts' in (v as { prototype: object }).prototype) as { prototype: Record<string, Fn> }).prototype;
+  const base = { role: 'chief-of-staff', environment: {}, mounts: [], secrets: {} } as never;
+  const mount = (role: string, binding: unknown, saved: unknown) =>
+    proto().withConsoleKeyMounts!.call({ connectors: { saved: (id: string) => id === 'karakeep' ? saved : undefined }, paths: { secretsDir: '/srv/secrets' } }, role, binding) as { secrets: Record<string, string> } | undefined;
+  it('mounts the key in a fresh chief agent once Karakeep is saved from the console', () => {
+    expect(mount('chief-of-staff', base, { address: { address: 'https://k.example.com' } })?.secrets).toEqual({ KARAKEEP_API_KEY_FILE: '/srv/secrets/karakeep-api-key' });
+  });
+  it('mounts nothing before a console save, for another role, or with no installation binding', () => {
+    expect(mount('chief-of-staff', base, undefined)?.secrets).toEqual({});
+    expect(mount('creative', { ...(base as object), role: 'creative' }, { address: { address: 'https://k.example.com' } })?.secrets).toEqual({});
+    expect(mount('chief-of-staff', undefined, { address: { address: 'https://k.example.com' } })).toBeUndefined();
+  });
+  it('takes the mount away again on Disconnect, even one the installation file set', () => {
+    const bound = { ...(base as object), secrets: { KARAKEEP_API_KEY_FILE: '/x', NOTION_TOKEN_FILE: '/n' } } as never;
+    expect(mount('chief-of-staff', bound, { address: null })?.secrets).toEqual({ NOTION_TOKEN_FILE: '/n' });
+  });
+  it('counts every agent of the role as a consumer, so Save and Disconnect restart the chief agent', async () => {
+    const karakeep = CONNECTORS.find(c => c.id === 'karakeep')!;
+    const self = { render: async () => ({ agents: [{ name: 'chief', role: 'chief-of-staff', bindings: base }, { name: 'art', role: 'creative' }] }), rows: async () => [], appliedBindingHolds: () => false };
+    expect(await proto().consumersOf!.call(self, karakeep)).toEqual(['chief']);
+  });
+  it('says an agent has the key only when the key is really mounted', async () => {
+    const karakeep = CONNECTORS.find(c => c.id === 'karakeep')!;
+    const has = (secrets: object) => proto().hasMountedConsumer!.call({ render: async () => ({ agents: [{ name: 'chief', bindings: { secrets } }] }) }, karakeep);
+    expect(await has({ KARAKEEP_API_KEY_FILE: '/k' })).toBe(true);
+    expect(await has({})).toBe(false);
+  });
+});

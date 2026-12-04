@@ -270,6 +270,7 @@ async function main(): Promise<void> {
                 withCheckRoute: (target, run) => lifecycle.withCheckRoute(target, run), reseal: () => lifecycle.resealNow(),
                 restartConsumers: connector => lifecycle.restartConnectorConsumers(connector),
                 stopConsumers: connector => lifecycle.stopConnectorConsumers(connector),
+                hasMountedConsumer: connector => lifecycle.hasMountedConsumer(connector),
                 saveConsumerLogs: connector => lifecycle.saveConnectorConsumerLogs(connector),
                 holdConsumers: (connector, hold) => lifecycle.holdConnectorConsumers(connector, hold) });
             lifecycle.attachConnectors(settings);

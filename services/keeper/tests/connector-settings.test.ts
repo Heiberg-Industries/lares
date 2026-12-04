@@ -470,3 +470,23 @@ describe('disconnecting a connector whose key file an agent mounts', () => {
     expect(settings.status().find(c => c.id === 'karakeep')).toMatchObject({ hasKey: false, address: null });
   });
 });
+
+describe('the row of a key-bound connector', () => {
+  it('says Connected only when an agent has the key mounted', async () => {
+    let mounted = false;
+    const { settings } = make({ hasMountedConsumer: async () => mounted });
+    writeFileSync(join(secrets, 'karakeep-api-key'), 'k\n');
+    await settings.save('karakeep', { address: 'https://k.example.com', key: 'good' }, 'Ada');
+    await settings.settled('karakeep');
+    expect((await settings.statusChecked()).find(s => s.id === 'karakeep')).toMatchObject({ state: 'not-connected' });
+    mounted = true;
+    expect((await settings.statusChecked()).find(s => s.id === 'karakeep')).toMatchObject({ state: 'connected' });
+  });
+  it('puts the previous state back when the chief agent cannot be restarted on Save', async () => {
+    let n = 0;
+    const { settings } = make({ restart: async () => (++n === 1 ? { failed: ['chief'] } : { failed: [] }) });
+    await settings.save('karakeep', { address: 'https://k.example.com', key: 'good' }, 'Ada');
+    expect(await settings.settled('karakeep')).toBe('put-back');
+    expect(settings.saved('karakeep')).toBeUndefined();
+  });
+});

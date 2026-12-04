@@ -34,8 +34,10 @@ export interface ConnectorDeclaration {
   /** The key's file name under the host secrets directory. */
   keyFile: string;
   /** Who consumes the connector: agents holding a capability (scope other than none), or agents whose runtime
-   * binding mounts a key file (a service with no capability of its own, such as the digest's bookmarks). */
-  consumers: { capability: string } | { keyBinding: 'KARAKEEP_API_KEY_FILE' };
+   * binding mounts a key file (a service with no capability of its own, such as the digest's bookmarks). The keeper
+   * mounts that key file in every agent of the listed roles while the connector is connected from the console,
+   * and removes it again on Disconnect. */
+  consumers: { capability: string } | { keyBinding: 'KARAKEEP_API_KEY_FILE'; roles: readonly string[] };
   /** False when the service cannot run without its key (its worker refuses to start), so the console offers no Disconnect. */
   disconnectable: boolean;
   /** True when an agent's runtime binding mounts the key file, so removing the file would stop the agent from
@@ -104,7 +106,7 @@ async function checkKarakeep(input: CheckInput): Promise<CheckOutcome> {
 
 export const CONNECTORS: readonly ConnectorDeclaration[] = [
   { id: 'readability', label: 'Readability', addressEnv: 'READABILITY_URL', keyFile: 'readability-token', consumers: { capability: 'read_url' }, disconnectable: false, loadsKeyAtStart: true, check: checkReadability },
-  { id: 'karakeep', label: 'Karakeep', addressEnv: 'KARAKEEP_URL', keyFile: 'karakeep-api-key', consumers: { keyBinding: 'KARAKEEP_API_KEY_FILE' }, disconnectable: true, keepKeyFile: true, check: checkKarakeep },
+  { id: 'karakeep', label: 'Karakeep', addressEnv: 'KARAKEEP_URL', keyFile: 'karakeep-api-key', consumers: { keyBinding: 'KARAKEEP_API_KEY_FILE', roles: ['chief-of-staff'] }, disconnectable: true, keepKeyFile: true, check: checkKarakeep },
 ];
 export function connectorById(id: string): ConnectorDeclaration | undefined { return CONNECTORS.find(c => c.id === id); }
 
