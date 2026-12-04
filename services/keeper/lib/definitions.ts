@@ -971,11 +971,19 @@ export function registerDefinitionActions(o: DefinitionOptions): { renameCrmName
                     if (!hasPath(path)) continue;
                     const files = await readDefinitionFiles(path);
                     const { definition, changed } = renameCrmInDefinition(JSON.parse(files['agent.json']));
-                    if (!changed) continue;
+                    if (!changed) {
+                        // The file may already say `crm` because an earlier run stopped after writing it. If the database copy
+                        // still has the old name, finish the job instead of leaving the two out of step.
+                        const stored = (await db().query('SELECT definition FROM agent_definitions WHERE name=$1', [name])).rows[0]?.definition;
+                        if (!stored || !renameCrmInDefinition(stored).changed) continue;
+                    }
                     const input = { name, definition, duties: files['duties.md'], voice: files['voice.md'] };
                     const prepared = await prepareSave(input, false);
                     await publishSave(input, false, prepared);
                     await backup(name, { actor: 'keeper', audit: async () => { } }, 'Renamed CRM capability to crm');
+                    // The normal lifecycle step after a save: records the new definition as applied for the running agent,
+                    // so approval checks that read the applied definition see `crm` too.
+                    await o.compose.saved?.(name, prepared.d);
                     rewritten.push(name);
                     log(`crm rename: ${name} rewritten`);
                 } catch (error) {
