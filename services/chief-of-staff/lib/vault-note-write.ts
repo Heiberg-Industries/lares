@@ -7,7 +7,7 @@ import { payloadFingerprint } from '@lares/agent-kit/approval-ledger';
 import { ApprovalRefusal, approvalResponderOf, type ApprovedExecution, type ExactApprovalAdapter } from '@lares/agent-kit/approval-execution';
 import type { AuthorityDatabase } from '@lares/agent-kit/console-turn-authority';
 import { consoleAdmission } from '@lares/agent-kit/console-turn-authority';
-import { parseDefinition } from '@lares/agent-kit/definition';
+import { approvalPolicyDefinition, parseDefinition } from '@lares/agent-kit/definition';
 import { managedIdentity } from '@lares/agent-kit/door-authority';
 import { canWriteVaultArea } from '@lares/agent-kit/manifest';
 import { stampFor, turnKeyFrom } from '@lares/agent-kit/origin-taint';
@@ -51,13 +51,13 @@ async function currentPrivateNote(ctx: NoteContext, path: string): Promise<strin
 export const vaultNoteApprovalAdapter: ExactApprovalAdapter = {
   toolNames: [VAULT_NOTE_WRITE_TOOL],
   async readPolicyHash(db: AuthorityDatabase, agent: string, incarnation: string) {
-    const { rows } = await db.query(`SELECT r.applied_definition,a.hash FROM agent_resources r JOIN agent_definitions a ON a.name=r.name
+    const { rows } = await db.query(`SELECT r.applied_definition,a.hash,a.access_hash FROM agent_resources r JOIN agent_definitions a ON a.name=r.name
       WHERE r.name=$1 AND r.ownership_token=$2::uuid AND r.runtime_control_token=r.ownership_token AND r.state='ready'
       AND NOT r.pending AND a.status='valid' AND r.applied_definition IS NOT NULL FOR SHARE OF r,a`, [agent, incarnation]);
     if (rows.length !== 1) throw new Error('Exact Vault note policy is unavailable');
     const definition = parseDefinition(rows[0].applied_definition);
     if (!canWriteVaultArea(definition, 'private')) throw new Error('Exact Vault note policy is unavailable');
-    return payloadFingerprint(VAULT_NOTE_WRITE_POLICY, { definition, hash: rows[0].hash });
+    return payloadFingerprint(VAULT_NOTE_WRITE_POLICY, approvalPolicyDefinition(definition, rows[0]));
   },
   async readTarget(_db, input, memberId, tool, ctx, reservedTarget) {
     if (tool !== VAULT_NOTE_WRITE_TOOL) throw new Error('Exact Vault note target is unavailable');

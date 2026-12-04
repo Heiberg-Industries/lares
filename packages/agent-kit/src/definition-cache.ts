@@ -23,7 +23,7 @@
 import type { Pool } from "pg";
 
 import { getPool } from "./db.js";
-import { loadDefinition, parseDefinition, type LoadedDefinition } from "./definition.js";
+import { accessHashOf, loadDefinition, parseDefinition, type LoadedDefinition } from "./definition.js";
 import { assertDefinitionValid, type ToolSources } from "./definition-validate.js";
 
 export interface ResolveOptions {
@@ -52,12 +52,12 @@ export interface Resolved {
 
 export async function rememberValid(pool: Pool, loaded: LoadedDefinition): Promise<void> {
   await pool.query(
-    `INSERT INTO agent_definitions (name, definition, duties, voice, hash, status, status_reason, valid_at, checked_at)
-     VALUES ($1, $2::jsonb, $3, $4, $5, 'valid', NULL, now(), now())
+    `INSERT INTO agent_definitions (name, definition, duties, voice, hash, access_hash, status, status_reason, valid_at, checked_at)
+     VALUES ($1, $2::jsonb, $3, $4, $5, $6, 'valid', NULL, now(), now())
      ON CONFLICT (name) DO UPDATE SET definition = EXCLUDED.definition, duties = EXCLUDED.duties,
-       voice = EXCLUDED.voice, hash = EXCLUDED.hash, status = 'valid', status_reason = NULL,
+       voice = EXCLUDED.voice, hash = EXCLUDED.hash, access_hash = EXCLUDED.access_hash, status = 'valid', status_reason = NULL,
        valid_at = now(), checked_at = now()`,
-    [loaded.definition.name, JSON.stringify(loaded.definition), loaded.dutiesMd, loaded.voiceMd, loaded.hash],
+    [loaded.definition.name, JSON.stringify(loaded.definition), loaded.dutiesMd, loaded.voiceMd, loaded.hash, accessHashOf(loaded)],
   );
 }
 

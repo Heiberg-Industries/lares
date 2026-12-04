@@ -8,7 +8,7 @@ import { turnAuthoritySchema, type TurnAuthority } from './authority-contract.js
 import { consoleAdmission, hasConsoleTurnAuthorityTag, requireConsoleTurnAuthority, requireConsoleSessionBinding,
   type AuthorityDatabase, type ConsoleAuthorityContext } from './console-turn-authority.js';
 import { managedIdentity } from './door-authority.js';
-import { parseDefinition } from './definition.js';
+import { approvalPolicyDefinition, parseDefinition } from './definition.js';
 import { exactReservationSchema as reservationSchema, exactTargetSchema as targetSchema } from './exact-approval-request.js';
 import { autonomyOf, grantFor, scopeAtLeast } from './manifest.js';
 import { exactResolverAdmission, rememberAcceptedAnswer } from './private-console-resume.js';
@@ -60,7 +60,7 @@ export function isExactApprovalResponse(ctx: unknown): boolean {
  * These share locks last through a caller's transaction; a standalone policy read is a snapshot.
  */
 export async function freshExactApprovalPolicy(db: AuthorityDatabase, agent: string, incarnation: string): Promise<string> {
-  const {rows} = await db.query(`SELECT r.applied_definition FROM agent_resources r JOIN agent_definitions a ON a.name=r.name
+  const {rows} = await db.query(`SELECT r.applied_definition,a.hash,a.access_hash FROM agent_resources r JOIN agent_definitions a ON a.name=r.name
     WHERE r.name=$1 AND r.ownership_token=$2::uuid AND r.runtime_control_token=r.ownership_token
     AND r.state='ready' AND NOT r.pending AND a.status='valid' AND r.applied_definition IS NOT NULL FOR SHARE OF r,a`,[agent,incarnation]);
   if (rows.length !== 1) refuse();
@@ -69,7 +69,7 @@ export async function freshExactApprovalPolicy(db: AuthorityDatabase, agent: str
   const board = await db.query("SELECT level,updated_at::text AS updated_at FROM ratchet WHERE agent=$1 AND capability='deadline' AND action='' FOR SHARE",[agent]);
   const level = board.rows[0]?.level ?? autonomyOf(d,'deadline');
   if (!['gated','autonomous'].includes(level)) refuse();
-  return payloadFingerprint('deadline_dismiss-policy-v1',{appliedDefinition:d,board:board.rows[0] ?? null,level,alwaysAsk:true});
+  return payloadFingerprint('deadline_dismiss-policy-v2',{...approvalPolicyDefinition(d,rows[0]),board:board.rows[0] ?? null,level,alwaysAsk:true});
 }
 async function rowForCall(db: AuthorityDatabase, callId: string): Promise<Row> {
   if (!callId) refuse();

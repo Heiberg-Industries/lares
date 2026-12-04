@@ -7,12 +7,12 @@ import { execFileSync } from 'node:child_process';
 import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { readFileSync, mkdirSync, writeFileSync, symlinkSync, linkSync, rmSync } from 'node:fs';
+import { existsSync, readFileSync, mkdirSync, writeFileSync, symlinkSync, linkSync, rmSync } from 'node:fs';
 import { quiet } from '../../../packages/agent-kit/tests/helpers/quiet-pool.js';
 import { PgGrantStore } from '../../../packages/agent-kit/src/grant-store.js';
 import { PgVaultStore } from '../../../packages/agent-kit/src/vault-area-store.js';
 import { bindConsoleSession } from '../../../packages/agent-kit/src/console-turn-authority.js';
-import { definitionSchema, hashOf } from '../../../packages/agent-kit/src/definition.js';
+import { accessHashOf, definitionSchema, hashOf } from '../../../packages/agent-kit/src/definition.js';
 import { reserveExactApproval, attachExactApproval, approveExactResponse, requireApprovedExecution } from '../../../packages/agent-kit/src/approval-execution.js';
 import { recordOutsideExecutionApproval, consumeOutsideExecutionApproval, outsidePayloadHash } from '../../../packages/agent-kit/src/outside-execution-receipts.js';
 import { payloadFingerprint } from '../../../packages/agent-kit/src/approval-ledger.js';
@@ -132,9 +132,9 @@ async function runtime(op: string, input: unknown): Promise<any> {
   return vaultBrokerRequest(op, input);
 }
 
-async function openTurn(sequence: number) {
+async function openTurn(sequence: number, accessHash?: string) {
   const rawBodyHash = createHash('sha256').update('{"message":"read"}').digest('hex');
-  const input = { agent, incarnation, session, member: ids.member, admissionNonce, method: 'POST', path: `/eve/v1/session/${session}`, rawBodyHash, policyRevision: 2, definitionHash };
+  const input = { agent, incarnation, session, member: ids.member, admissionNonce, method: 'POST', path: `/eve/v1/session/${session}`, rawBodyHash, policyRevision: 2, definitionHash, ...(accessHash ? { accessHash } : {}) };
   const issued = await challenge(input);
   const payload = Buffer.from(JSON.stringify({ version: 1, purpose: 'human', ...input, challenge: issued.challenge, nonce: 'n'.repeat(43), expiry: issued.expiry })).toString('base64url');
   const capsule = `${payload}.${createHmac('sha256', Buffer.from(consoleKey, 'hex')).update(payload).digest('base64url')}`;
@@ -245,7 +245,7 @@ beforeEach(async () => {
   if(!auditFunction)throw new Error('Production ratchet audit trigger is unavailable');
   await pool.query(auditFunction);
   await pool.query('CREATE TRIGGER ratchet_audit_trg AFTER INSERT OR DELETE OR UPDATE ON ratchet FOR EACH ROW EXECUTE FUNCTION ratchet_audit_fn()');
-  for (const file of ['006_approval_session.sql','007_member_identity_sessions.sql','009_vault_areas.sql','013_console_turn_authority.sql','014_agent_access_grants.sql','015_exact_approval_execution.sql','016_console_agent_access_capture.sql','017_private_console_surface_capture.sql','018_private_account_history.sql','020_vault_resource_grants.sql','022_console_vault_source_history.sql','038_approval_card_record.sql'])
+  for (const file of ['006_approval_session.sql','007_member_identity_sessions.sql','009_vault_areas.sql','013_console_turn_authority.sql','014_agent_access_grants.sql','015_exact_approval_execution.sql','016_console_agent_access_capture.sql','017_private_console_surface_capture.sql','018_private_account_history.sql','020_vault_resource_grants.sql','022_console_vault_source_history.sql','038_approval_card_record.sql','044_access_hash.sql'])
     await pool.query(readFileSync(new URL(`../../../services/box/sql/${file}`, import.meta.url), 'utf8'));
   await new PgGrantStore(pool).adoptAgent(ids.member, { agentName: agent, expectedDefinitionHash: definitionHash }, { designatedOwnerMemberId: ids.member });
   await bindConsoleSession({ agent, incarnation, sessionId: session, memberId: ids.member, admissionNonce }, pool as never, env);
@@ -274,7 +274,7 @@ const trackAdapter = {
   async readTarget(_db: unknown, _input: unknown, memberId: string) {
     return { kind: 'track-create', id: 'tracks/follow-up/track.md', ownerMemberId: memberId, fingerprint: payloadFingerprint('tracks-vault-target-v1', null), approvedOrigin: 'agent' };
   },
-  async readPolicyHash() { return payloadFingerprint('tracks-write-policy-v1', { definition: roleDefinition, hash: definitionHash }); },
+  async readPolicyHash() { return payloadFingerprint('tracks-write-policy-v2', { definition: roleDefinition, hash: definitionHash }); },
 };
 
 it('scheduled routing can read only visible shared track files for the current owner and cannot write', async () => {
@@ -434,6 +434,29 @@ it('writes one approved private note through Keeper and the real writer, once', 
   await expect(runtime('vault.write', { sessionId: session, memberId: ids.member, admissionNonce, approval: proof, input: noteInput })).rejects.toThrow('Vault reader unavailable');
 });
 
+/** A save as the keeper makes one: the stored definition with both fingerprints, and the applied definition. */
+async function savedAndApplied(definition: typeof roleDefinition, hash: string) {
+  await pool.query('UPDATE agent_definitions SET hash=$1,definition=$2::jsonb,access_hash=$3 WHERE name=$4', [hash, JSON.stringify(definition), accessHashOf({ definition }), agent]);
+  await pool.query('UPDATE agent_resources SET applied_definition=$1::jsonb WHERE name=$2', [JSON.stringify(definition), agent]);
+}
+it('writes an approved note after an edit to only how the agent talks, made between the Approve and the write', async () => {
+  const { notePath } = await realAreasAndTurn();
+  await pool.query('UPDATE agent_definitions SET access_hash=$1 WHERE name=$2', [accessHashOf({ definition: roleDefinition }), agent]);
+  const approved = await approvedExactTrack('agent-kit__vault_write', noteInput, vaultNoteApprovalAdapter);
+  await savedAndApplied(definitionSchema.parse({ ...roleDefinition, description: 'A different description', language: 'no' }), 'e'.repeat(64));
+  const result = await runtime('vault.write', { sessionId: session, memberId: ids.member, admissionNonce, approval: noteProof(approved), input: noteInput });
+  expect(result.path).toBe('_inbox/oslo.md');
+  expect(readFileSync(notePath, 'utf8')).toContain('Trip to Oslo Wednesday');
+});
+it('refuses an approved note after an edit to what the agent may use, made between the Approve and the write', async () => {
+  const { notePath } = await realAreasAndTurn();
+  await pool.query('UPDATE agent_definitions SET access_hash=$1 WHERE name=$2', [accessHashOf({ definition: roleDefinition }), agent]);
+  const approved = await approvedExactTrack('agent-kit__vault_write', noteInput, vaultNoteApprovalAdapter);
+  await savedAndApplied(definitionSchema.parse({ ...roleDefinition, model: 'other-brain' }), 'f'.repeat(64));
+  await expect(runtime('vault.write', { sessionId: session, memberId: ids.member, admissionNonce, approval: noteProof(approved), input: noteInput })).rejects.toThrow('Vault reader unavailable');
+  expect(existsSync(notePath)).toBe(false);
+  expect(await noteUses()).toBe(0);
+});
 it('raises no card for a title that already has a note, and leaves that note alone', async () => {
   const { notePath } = await realAreasAndTurn();
   mkdirSync(dirname(notePath), { recursive: true }); writeFileSync(notePath, 'the first Oslo note');
@@ -672,6 +695,22 @@ it('captures and reads only the area kinds granted by the exact loaded definitio
   expect(privateRead.content).toBe('private note content');
   await expect(runtime('vault.read', { turnCapability: opened.turnCapability, sessionId: session, memberId: ids.member, admissionNonce, turnId, sequence: 20, operation: 'read', area: 'shared', path: 'owner.md' })).rejects.toThrow('Vault reader unavailable');
   expect(ids.reads).toBe(1);
+});
+
+it('keeps reading notes after an edit to only how the agent talks, and refuses after an edit to what it may use', async () => {
+  const pinned = accessHashOf({ definition: roleDefinition });
+  await pool.query('UPDATE agent_definitions SET access_hash=$1 WHERE name=$2', [pinned, agent]);
+  const first = await openTurn(30, pinned);
+  expect(first.opened).toBeTruthy();
+  const talked = definitionSchema.parse({ ...roleDefinition, description: 'A different description', language: 'no' });
+  expect(accessHashOf({ definition: talked })).toBe(pinned);
+  await pool.query('UPDATE agent_definitions SET hash=$1,definition=$2::jsonb,access_hash=$3 WHERE name=$4', ['e'.repeat(64), JSON.stringify(talked), pinned, agent]);
+  const second = await openTurn(31, pinned);
+  const read = await runtime('vault.read', { turnCapability: second.opened.turnCapability, sessionId: session, memberId: ids.member, admissionNonce, turnId: second.turnId, sequence: 31, operation: 'read', area: 'private', path: 'owner.md' });
+  expect(read.content).toBe('private note content');
+  const widened = definitionSchema.parse({ ...talked, model: 'other-brain' });
+  await pool.query('UPDATE agent_definitions SET hash=$1,definition=$2::jsonb,access_hash=$3 WHERE name=$4', ['f'.repeat(64), JSON.stringify(widened), accessHashOf({ definition: widened }), agent]);
+  await expect(openTurn(32, pinned)).rejects.toThrow();
 });
 
 it('withholds buffered content if turn.close races a file read', async () => {

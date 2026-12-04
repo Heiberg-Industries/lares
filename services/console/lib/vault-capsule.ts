@@ -6,7 +6,7 @@ import { PRIVATE_CONSOLE_VAULT_CAPSULE_HEADER } from '@lares/agent-kit/private-c
 const DEFAULT_SOCKET = '/run/lares/vault-console.sock';
 const DEFAULT_KEY_FILE = '/run/secrets/console-vault-signing-key';
 const MAX_FRAME = 16_384;
-type VaultCapsuleInput = Readonly<{agent:string;incarnation:string;session:string;member:string;admissionNonce:string;method:string;path:string;rawBodyHash:string;policyRevision:number;definitionHash:string}>;
+type VaultCapsuleInput = Readonly<{agent:string;incarnation:string;session:string;member:string;admissionNonce:string;method:string;path:string;rawBodyHash:string;policyRevision:number;definitionHash:string;accessHash?:string}>;
 function key(): Buffer {
   const value=readFileSync(process.env.CONSOLE_VAULT_SIGNING_KEY_FILE??DEFAULT_KEY_FILE,'utf8').trim();
   if(!/^[a-f0-9]{64}$/.test(value))throw new Error('Vault request authority unavailable');

@@ -8,7 +8,7 @@ import { payloadFingerprint } from './approval-ledger.js';
 
 export const VAULT_NOTE_WRITE_TOOL = 'agent-kit__vault_write';
 /** Labels for the two fingerprints the card carries and Keeper recomputes. */
-export const VAULT_NOTE_WRITE_POLICY = 'vault-note-write-policy-v1';
+export const VAULT_NOTE_WRITE_POLICY = 'vault-note-write-policy-v2';
 export const VAULT_NOTE_TARGET = 'vault-note-target-v1';
 
 export interface VaultNoteInput { area: 'private'; title: string; body: string; tags?: string[] }

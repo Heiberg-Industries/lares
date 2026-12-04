@@ -13,6 +13,7 @@ import {provisionEngineDatabasePrivileges} from '../../box/lib/database-privileg
 const http=vi.hoisted(()=>({request:vi.fn()}));
 vi.mock('undici',()=>({request:http.request,ProxyAgent:class{destroy(){return Promise.resolve();}},Client:class{}}));
 import {OutsideCustodyStore,OutsideRefusal} from '../lib/outside-custody.js';
+import {accessHashOf} from '@lares/agent-kit/definition';
 import {KeeperRefusedError} from '../lib/actions.js';
 import {plainOutsideRefusal} from '../lib/outside-refusals.js';
 
@@ -311,6 +312,36 @@ it('never uses a retired account: an approval made before Remove, a tombstone na
   // The live account is the only one that works.
   expect(await oneToolCall('connector',hashOf(version))).toMatchObject({content:[{text:'Example company AS'}]});
   expect(await store.heldConnections('worker')).toEqual(['connector']);
+},300_000);
+
+// Receipts and custody of outside calls stay on the whole hash (ADR-0036 rule 7), so a talk-only edit is not something
+// they survive: this records what an approved call does after one. Nothing is widened here to make it run.
+it('after a talk-only edit an approved outside call does not run: its receipt and the held token are bound to the whole hash',async()=>{
+  await wholeConnect('vendor-key-for-the-test');
+  const current=(await admin.query("SELECT definition FROM agent_definitions WHERE name='worker'")).rows[0].definition;
+  // The first start after the upgrade fills the access fingerprint; that changes nothing else.
+  await admin.query("UPDATE agent_definitions SET access_hash=$1 WHERE name='worker'",[accessHashOf({definition:current})]);
+  const revision=async()=>(await admin.query("SELECT revision::text FROM agent_access WHERE agent_name='worker'")).rows[0].revision;
+  const revisionBefore=await revision();
+  await admin.query('DELETE FROM console_session_bindings WHERE session_id=$1',[sessionId]);
+  await admin.query(`INSERT INTO console_session_bindings(agent,incarnation,session_id,admission_nonce,place_id,member_id,
+      agent_access_revision,private_surface_revision,source_history_guard_revision,policy_revision)
+    SELECT 'worker',$1,$2,$3,'fixture',$4,a.revision,2,1,2 FROM agent_access a WHERE a.agent_name='worker'`,[incarnation,sessionId,admissionNonce,owner]);
+  const binding={agent:'worker',incarnation,sessionId,memberId:owner,approverMemberId:owner,admissionNonce,policyRevision:2};
+  const approvedBefore={callId:randomUUID(),connectionName:'connector',toolName:'lookup-company',input:{query:'Example company'}};
+  await store.approveExecution(binding,approvedBefore,{requestId:randomUUID(),definitionHash:hashOf(version),expiresAt:Date.now()+60_000},deadline());
+  // A talk-only save: a new description, so a new whole hash; the access fingerprint and the access revision stay.
+  const talked={...current,description:'Company lookups, and nothing else'};
+  expect(accessHashOf({definition:talked})).toBe(accessHashOf({definition:current}));
+  version++;
+  await admin.query("UPDATE agent_definitions SET definition=$1::jsonb,hash=$2 WHERE name='worker'",[JSON.stringify(talked),hashOf(version)]);
+  expect(await revision()).toBe(revisionBefore);
+  const callsBefore=serverCalls;
+  // The call approved before the edit is refused, and the vendor's server is not reached.
+  await expect(store.dispatchApproved(binding,approvedBefore,{deadlineAtMs:Date.now()+10_000})).rejects.toThrow();
+  // A call approved after the edit, under the new whole hash, is refused too: the held token was accepted under the old one.
+  await expect(oneToolCall('connector',hashOf(version))).rejects.toThrow();
+  expect(serverCalls).toBe(callsBefore);
 },300_000);
 
 it('says the route is unavailable (not "session failed") when the keeper\'s own route review refuses',async()=>{

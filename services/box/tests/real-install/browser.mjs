@@ -134,10 +134,10 @@ const steps = {
     await page.locator(".lares-message-agent", { hasText: settings.followUpReply }).first().waitFor({ timeout: STEP_MS });
     if (await page.getByText("This conversation is unavailable").count()) throw new Error("The conversation became unavailable");
   },
-  // A started agent takes an edit. One message in a new conversation; then the description is saved on
-  // the agent's own page, which says first that saving ends open conversations. Back in the same tab the
-  // old conversation is refused and reaches nothing; a new conversation is answered.
-  async "edit-after-start"(page) {
+  // A talk-only edit keeps the open web chat (Lares ADR-0036). One message in a new conversation; then only
+  // the description is saved on the agent's own page. Back in the same tab the same conversation is still
+  // open, and a second message in it is answered.
+  async "talk-edit-keeps-chat"(page) {
     const agentReplies = () => page.locator(".lares-message-agent", { hasText: settings.afterUpdateReply }).count();
     await page.goto(`${origin}/chat/${settings.agent}`);
     await page.getByPlaceholder(/^Message /).fill(settings.beforeEditPrompt, { timeout: 60_000 });
@@ -151,21 +151,15 @@ const steps = {
     await page.getByText("Definition saved.").waitFor({ timeout: STEP_MS });
     // The same tab keeps the conversation it had: the chat page opens it again.
     await page.goto(`${origin}/chat/${settings.agent}`);
-    const box = page.getByPlaceholder(/^Message /);
+    await page.getByText(settings.beforeEditPrompt).first().waitFor({ timeout: 60_000 });
     await page.waitForTimeout(3000);
-    if (!(await page.getByText(/This conversation (has ended|is unavailable)/).count()) && await box.isEnabled().catch(() => false)) {
-      await box.fill(settings.oldConversationPrompt);
-      await page.getByRole("button", { name: "Send message" }).click();
-    }
-    // The console's own sentence for a conversation the save revoked: nothing reached the agent.
-    await page.getByText("This conversation has ended. Start a new one.").waitFor({ timeout: 60_000 });
-    console.log(`the old conversation says: ${(await page.locator("main").innerText().catch(() => "")).split("\n").filter((line) => /conversation/i.test(line)).join(" | ")}`);
-    if ((await agentReplies()) > 1) throw new Error("The old conversation was answered after the save");
-    await page.getByRole("button", { name: "Start a new conversation" }).click();
-    await page.getByPlaceholder(/^Message /).fill(settings.afterEditPrompt, { timeout: 60_000 });
+    if (await page.getByText(/This conversation (has ended|is unavailable)/).count()) throw new Error("The talk-only save ended the open conversation");
+    const before = await agentReplies();
+    await page.getByPlaceholder(/^Message /).fill(settings.oldConversationPrompt, { timeout: 60_000 });
     await page.getByRole("button", { name: "Send message" }).click();
-    await page.locator(".lares-message-agent", { hasText: settings.afterUpdateReply }).first().waitFor({ timeout: STEP_MS });
-    if (await page.getByText("This conversation is unavailable").count()) throw new Error("The new conversation became unavailable");
+    await page.locator(".lares-message-agent", { hasText: settings.afterUpdateReply }).nth(before).waitFor({ timeout: STEP_MS });
+    console.log(`the old conversation after the save has ${await agentReplies()} answer(s)`);
+    if (await page.getByText(/This conversation (has ended|is unavailable)/).count()) throw new Error("The open conversation ended after the talk-only save");
   },
   // After `lares update`: the chat page opens a new conversation; one message there must get the
   // model's answer, not a refusal.
