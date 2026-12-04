@@ -691,6 +691,18 @@ export const MEMBER_SCOPE: readonly ScopedTable[] = [
   },
 
   {
+    table: "outside_rooms",
+    scope: "member",
+    column: "others_set_by",
+    idKind: "registry",
+    createdBy: `${BOX}/046_outside_rooms.sql`,
+    reason:
+      "The rooms an agent was used in (the platform's own room id, a display name, first and last seen) and the owner's switch " +
+      "'Others may ask here'. others_set_by names the owner who last changed the switch, so it is the member column; the rest " +
+      "describes a room, not a person.",
+  },
+
+  {
     table: "update_history",
     scope: "operational",
     createdBy: `${BOX}/001_baseline.sql`,

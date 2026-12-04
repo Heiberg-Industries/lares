@@ -1,7 +1,7 @@
 -- The rooms an agent was used in (a Slack channel, a group chat), one row per agent, door and room, so the owner
 -- can decide per room whether other people may ask for outside tools there. Keeper writes "seen" when a room
 -- turn opens, and the owner's switch only through a console action. "Others may ask" is on by default.
-CREATE TABLE outside_rooms (
+CREATE TABLE IF NOT EXISTS outside_rooms (
     agent text NOT NULL,
     door text NOT NULL,
     room_id text NOT NULL,
