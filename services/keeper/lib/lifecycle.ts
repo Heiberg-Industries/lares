@@ -141,7 +141,20 @@ export class AgentLifecycle {
     async consumersOf(connector: ConnectorDeclaration): Promise<string[]> {
         if ('capability' in connector.consumers) return this.agentsHolding(connector.consumers.capability);
         const key = connector.consumers.keyBinding;
-        return (await this.render()).agents.filter(a => a.bindings?.secrets[key]).map(a => a.name);
+        const { agents } = await this.render();
+        const rows = await this.rows();
+        // A running agent keeps mounting its applied role's key file until the pending role change is applied.
+        const appliedHolds = new Set(rows.filter(r => this.appliedBindingHolds(r, key)).map(r => String(r.name)));
+        return agents.filter(a => a.bindings?.secrets[key] || appliedHolds.has(a.name)).map(a => a.name);
+    }
+    /** True when the role this agent runs on now (not one still waiting to be applied) mounts the key file. */
+    private appliedBindingHolds(row: { name: unknown; applied_definition?: unknown }, key: string): boolean {
+        const parsed = row.applied_definition == null ? undefined : definitionSchema.safeParse(row.applied_definition);
+        const role = parsed?.success ? parsed.data.role : undefined;
+        if (!role) return false;
+        const roleDefault = role === 'chief-of-staff' || role === 'creative' ? this.config.defaultBindings?.[role] : undefined;
+        const binding = this.config.bindings?.[String(row.name)] ?? roleDefault;
+        return Boolean(bindingsFor(role, binding)?.secrets[key]);
     }
     /** Public endpoints of the connectors this agent consumes through a key binding (no capability opens their host). */
     private keyBoundEndpoints(agent: AgentContainer): string[] {

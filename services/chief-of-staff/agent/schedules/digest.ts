@@ -47,6 +47,7 @@ import { readdirSync, readFileSync, statSync, promises as fsPromises } from "nod
 
 import { slackCredentials } from "@lares/agent-kit/slack-door";
 import { getPool } from "@lares/agent-kit/db";
+import { addEgressHosts } from "@lares/agent-kit/slack-dispatcher";
 import { scheduleGate } from "@lares/agent-kit/schedule-gate";
 import { scheduleEnabled } from "@lares/agent-kit/schedule-switch";
 import { recordSchedulePass, recordScheduleTick } from "@lares/agent-kit/schedule-heartbeat";
@@ -195,6 +196,12 @@ async function karakeepPass(log: (m: string) => void, ports: DigestPorts): Promi
     ).trim();
   } catch { /* unconfigured — skip */ }
   if (!base || !token) return;
+  // A public https address leaves through the egress proxy; the keeper opened its host there.
+  // A private address is reached directly, so only https hosts are registered.
+  try {
+    const u = new URL(base);
+    if (u.protocol === "https:") addEgressHosts([u.hostname]);
+  } catch { /* a malformed address fails at the first request, with its own message */ }
 
   const db = getPool();
   const seen = makePgSeenStore(db);
