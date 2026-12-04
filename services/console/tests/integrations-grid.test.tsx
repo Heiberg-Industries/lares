@@ -55,8 +55,8 @@ it("is one list titled Connections: every service, each outside tool and a last 
   render(await IntegrationsPage());
   expect(screen.getByRole("heading", { name: "Connections" })).toBeTruthy();
   const items = screen.getAllByRole("listitem").map(li => li.textContent ?? "");
-  expect(items.length).toBe(9 + 2 + 1);
-  expect(items[0]).toContain("Notion"); expect(items[9]).toContain("File server"); expect(items[10]).toContain("Wiki");
+  expect(items.length).toBe(8 + 2 + 1);
+  expect(items[0]).toContain("Notion"); expect(items[8]).toContain("File server"); expect(items[9]).toContain("Wiki");
   expect(items.at(-1)).toContain("Add a custom connection"); expect(items.at(-1)).toContain("MCP");
   expect(screen.getAllByRole("link", { name: "Add a custom connection" })[0].getAttribute("href")).toBe("/settings/connections/outside-tools/new");
 });

@@ -28,9 +28,8 @@ function pageTitle(href: string): string | null {
 /** Pages whose title does not say what the menu says yet, with the title they show today. The slices that
     restyle these pages rename them and delete their line. Nothing may be added here. */
 const NOT_YET: Record<string, string> = {
-  // Personality lists the agents when there is more than one; Connections opens today's Integrations page.
+  // Personality lists the agents when there is more than one.
   "/settings/personality": "Agents",
-  "/settings/connections": "Integrations",
 };
 
 /** Activity opens on its first tab; each tab is a page with its own title, checked below. */
