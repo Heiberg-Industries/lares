@@ -508,6 +508,10 @@ export function registerDefinitionActions(o: DefinitionOptions): void {
                 if (!who || who.status !== 'active' || who.org_role !== 'owner') refused("Only the installation's owner can set what level a tool has.");
                 const entry = (initial.loaded.definition.outsideTools ?? []).find(c => c.name === levelSet.connection);
                 if (!entry || !entry.tools.allow.includes(levelSet.tool)) refused('A level can only be set on a tool this agent may use.');
+                // On a read-only agent, a tool that changes something cannot run at all. Setting a server-marked read-only tool back to
+                // Changes something would leave it on the list behind an approval card, so it is refused until the owner widens the agent or takes the tool off.
+                if (levelSet.level === 'changes-something' && initial.loaded.definition.grants.find(g => g.capability === OUTSIDE_CAPABILITY)?.scope === 'read')
+                    refused("This agent's outside access is read-only, so a tool that changes something cannot run at all. Take this tool off the agent, or widen its outside access first.");
                 const before = (entry.tools.levels ?? []).find(g => g.tool === levelSet.tool);
                 priorLevel = before ? { level: before.level, pin: before.pin } : null;
             }
