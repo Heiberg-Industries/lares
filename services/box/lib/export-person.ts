@@ -589,7 +589,7 @@ function uniqueVaultName(root: string, used: Set<string>): string {
 }
 
 /** Every reason this is not a place an export may be written. */
-function outDirRefusals(outDir: string, vaults: readonly string[]): string[] {
+export function outDirRefusals(outDir: string, vaults: readonly string[]): string[] {
   const refusals: string[] = [];
 
   for (const forbidden of FORBIDDEN_OUT_DIRS) {

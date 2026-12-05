@@ -125,14 +125,16 @@ function roomOf(auth: unknown): { door: DoorKind; room: string } | undefined {
 }
 
 /** A person (never a bot) other than the claimed one, speaking in a shared room: door, room and platform id. */
-export function otherInRoom(auth: unknown): { door: DoorKind; room: string; speaker: string } | undefined {
+export function otherInRoom(auth: unknown): { door: DoorKind; workspace: string; room: string; speaker: string } | undefined {
   const entry = doorOf(auth), where = roomOf(auth);
   if (!entry || !where) return undefined;
   const speaker = entry.speaker(auth as Auth);
   if (typeof speaker !== 'string' || !ROOM_OR_SPEAKER.test(speaker)) return undefined;
   const claim = claimFor(entry.door);
   if (claim && claim.principal === speaker) return undefined;
-  return { ...where, speaker };
+  const workspace = entry.workspace(auth as Auth);
+  if (typeof workspace !== 'string' || !ROOM_OR_SPEAKER.test(workspace)) return undefined; // the verified workspace is part of who this is
+  return { ...where, workspace, speaker };
 }
 
 // ── One Keeper turn per door turn, held only in this process ─────────────────────────────
@@ -220,13 +222,13 @@ function validAnswer(result: Record<string, unknown>): { capability: string; exp
 }
 
 /** One `door.open` per open point; concurrent and later calls of the turn share it. */
-function openDoor(entry: Entry, door: { door: string; principal: string; revision: string } | { door: string; room: string; speaker: string }, room?: string): Promise<string> {
+function openDoor(entry: Entry, door: { door: string; principal: string; revision: string } | { door: string; workspace: string; room: string; speaker: string }, room?: string): Promise<string> {
   if (entry.capability) return Promise.resolve(entry.capability);
   entry.openRequest ??= (async () => {
     const { point } = entry;
     try {
       const answer = validAnswer(await modelPurposeRequest<Record<string, unknown>>('door.open', {
-        ...('speaker' in door ? { door: door.door, room: door.room, speaker: door.speaker }
+        ...('speaker' in door ? { door: door.door, workspace: door.workspace, room: door.room, speaker: door.speaker }
           : { door: door.door, principal: door.principal, claimRevision: door.revision, ...(room ? { room } : {}) }),
         sessionId: point.sessionId, turnId: point.turnId, sequence: point.sequence,
       }));

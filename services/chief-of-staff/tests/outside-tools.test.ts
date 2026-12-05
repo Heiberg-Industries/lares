@@ -115,7 +115,7 @@ it('offers no direct connection in either role and no outside tools on native or
  *  a tool that changes something is not offered (a door has no card yet), and nobody else gets anything. */
 describe('outside tools on a chat door',()=>{
  const revision='5c1ac4e0-0000-4000-8000-000000000001',person='U0CLAIMED',lookup={name:'lookup',description:'Accepted lookup',inputSchema:{type:'object',properties:{company:{type:'string'}}}};
- const door=(user:string,channel:string)=>({authenticator:'slack-webhook',principalType:'user',attributes:{user_id:user,channel_id:channel,author_type:'user'}});
+ const door=(user:string,channel:string)=>({authenticator:'slack-webhook',principalType:'user',attributes:{user_id:user,channel_id:channel,author_type:'user',team_id:'T0WORK'}});
  const doorCtx=(current:unknown,initiator:unknown=current)=>({session:{id:'door_session',turn:{id:'turn-1',sequence:1},auth:{current,initiator}}});
  const withTrust=async(isLookup:boolean)=>{
   const entry={...definition.outsideTools[0]!,tools:{allow:['lookup'],read:isLookup?['lookup']:[],...(isLookup?{levels:confirmed}:{})}};
@@ -158,7 +158,7 @@ describe('outside tools on a chat door',()=>{
    call:{callId:'call-r',connectionName:'registry',toolName:'lookup',input:{company:'Example'}}},10_000);
   const theirs=doorCtx(door('U0STRANGER','C0ROOM'),door(person,'C0ROOM'));
   expect(Object.keys(await dyn(resolver,theirs))).toEqual(['registry__lookup']);
-  expect(fake.broker).toHaveBeenLastCalledWith('outside.tools',{place:{kind:'room-other',door:'slack',room:'C0ROOM',speaker:'U0STRANGER'},sessionId:'door_session',connectionName:'registry'});
+  expect(fake.broker).toHaveBeenLastCalledWith('outside.tools',{place:{kind:'room-other',door:'slack',workspace:'T0WORK',room:'C0ROOM',speaker:'U0STRANGER'},sessionId:'door_session',connectionName:'registry'});
  });
  it('in a room, offers neither a Private lookup nor a tool that changes something, but both still in a private chat',async()=>{
   const entry={...definition.outsideTools[0]!,tools:{allow:['lookup'],read:['lookup'],levels:[{...confirmed[0]!,level:'private-lookup' as const}]}};

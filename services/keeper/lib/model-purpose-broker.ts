@@ -426,8 +426,8 @@ export async function serveModelPurposeBroker(pool:SourcePool,options:ModelPurpo
       // claim: the agent names the door, the room and the speaker's platform id; Keeper finds the payer (its
       // designated owner) and checks the room's row, with "Others may ask here" on.
       if(req.outcomeDigest!==EMPTY_DIGEST||req.payloadDigest!==modelPurposeDigest(input)||
-        Object.keys(input).sort().join(',')!=='door,room,sequence,sessionId,speaker,turnId'||!options.designatedOwnerId)throw deny();
-      const other:DoorOtherTurnRequest={door:input.door as DoorOtherTurnRequest['door'],room:String(input.room),speaker:String(input.speaker),sessionId:String(input.sessionId),turnId:String(input.turnId),sequence:Number(input.sequence)};
+        Object.keys(input).sort().join(',')!=='door,room,sequence,sessionId,speaker,turnId,workspace'||!options.designatedOwnerId)throw deny();
+      const other:DoorOtherTurnRequest={door:input.door as DoorOtherTurnRequest['door'],workspace:String(input.workspace),room:String(input.room),speaker:String(input.speaker),sessionId:String(input.sessionId),turnId:String(input.turnId),sequence:Number(input.sequence)};
       if(!isValidDoorOtherTurn(other))throw deny();
       const agent=String(req.agent),incarnation=String(req.incarnation),env=runtimeEnv(agent,incarnation);
       let reference!:DoorOtherBudgetAuthorityReference,definition!:{hash:string;alias:string};

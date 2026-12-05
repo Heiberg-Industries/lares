@@ -136,7 +136,7 @@ const slack = (user: unknown = 'U0EXAMPLE', over: { principalType?: string; auth
 /** A mention of the agent in a Slack room: eve's identity has a room channel id and no verified
  * kind of chat, so the claimed person is a door turn there too. */
 const slackRoom = (user = 'U0EXAMPLE') => ({
-  ...slack(user), attributes: { author_type: 'user', channel_id: 'C0EXAMPLE', thread_ts: '1700000000.000100', user_id: user },
+  ...slack(user), attributes: { author_type: 'user', channel_id: 'C0EXAMPLE', team_id: 'T0EXAMPLE', thread_ts: '1700000000.000100', user_id: user },
 });
 const telegram = (user: unknown = '700000001', chatType = 'private') => ({
   authenticator: 'telegram-webhook', issuer: 'telegram', principalId: `telegram:${String(user)}`, principalType: 'user',
@@ -218,11 +218,15 @@ describe('per door: Telegram only in a private chat, Slack wherever the claimed 
     expect(modelAuthorityRoute(s)).toBe('door-other');
     await expect(selectModel(s)).resolves.toBe('door-other');
     const open = ops('door.open')[0]!.input as Record<string, unknown>;
-    expect(open).toMatchObject({ door: 'slack', room: 'C0EXAMPLE', speaker: 'U0OTHER' });
+    expect(open).toMatchObject({ door: 'slack', workspace: 'T0EXAMPLE', room: 'C0EXAMPLE', speaker: 'U0OTHER' });
     expect(Object.keys(open)).not.toContain('principal');
     expect(Object.keys(open)).not.toContain('claimRevision');
   });
 
+  it('someone in a room whose verified workspace is not known is refused', () => {
+    const { team_id: _unused, ...rest } = slackRoom('U0OTHER').attributes;
+    expect(() => modelAuthorityRoute(session({ ...slackRoom('U0OTHER'), attributes: rest }, slackRoom('U0OTHER')))).toThrow();
+  });
   it('another person joining a room thread the claimed person started, and the claimed person joining theirs, are admitted', () => {
     expect(modelAuthorityRoute(session(slackRoom('U0OTHER'), slackRoom()))).toBe('door-other');
     expect(modelAuthorityRoute(session(slackRoom(), slackRoom('U0OTHER')))).toBe('door');

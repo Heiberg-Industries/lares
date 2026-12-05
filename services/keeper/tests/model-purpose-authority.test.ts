@@ -600,14 +600,14 @@ describe('door turns: someone else mentioning the agent in a shared room, paid f
     await db.query("DELETE FROM outside_rooms");
     await db.query("INSERT INTO outside_rooms(agent,door,room_id) VALUES('helper','slack','C0ROOM')");
   });
-  const otherInput=(overrides:Record<string,unknown>={})=>({door:'slack',room:'C0ROOM',speaker:'U0OTHER',sessionId:'slack_session_2',turnId:'turn_0',sequence:0,...overrides});
+  const otherInput=(overrides:Record<string,unknown>={})=>({door:'slack',workspace:'T0WORK',room:'C0ROOM',speaker:'U0OTHER',sessionId:'slack_session_2',turnId:'turn_0',sequence:0,...overrides});
   const capture=(input:Record<string,unknown>,ownerId:string|undefined='Owner-ID')=>consoleSourceTransaction(db,client=>captureDoorOtherBudgetAuthorityReference(client as never,input as never,ownerId,env));
   const validate=(reference:Awaited<ReturnType<typeof capture>>)=>consoleSourceTransaction(db,client=>validateBudgetAuthorityReference(client as never,reference,env));
 
   it('charges the designated owner, names no claim, and ends when the owner switches the room off',async()=>{
     const reference=await capture(otherInput());
     expect(reference).toEqual({kind:'door-other',binding:{agent:'helper',incarnation,sessionId:'slack_session_2',memberId:'Owner-ID',agentAccessRevision:expect.any(Number),
-      door:'slack',room:'C0ROOM',speaker:'U0OTHER'},turnId:'turn_0',turnSequence:0});
+      door:'slack',workspace:'T0WORK',room:'C0ROOM',speaker:'U0OTHER'},turnId:'turn_0',turnSequence:0});
     await expect(validate(reference)).resolves.toBeNull();
     await db.query("UPDATE outside_rooms SET others_may_ask=false");
     await expect(validate(reference)).rejects.toThrow();
@@ -619,6 +619,7 @@ describe('door turns: someone else mentioning the agent in a shared room, paid f
     await expect(consoleSourceTransaction(db,client=>captureDoorOtherBudgetAuthorityReference(client as never,otherInput() as never,undefined,env))).rejects.toThrow();
     await expect(capture(otherInput(),'Other-ID')).rejects.toThrow();
     await expect(capture(otherInput({speaker:'a b'}))).rejects.toThrow();
+    await expect(capture(otherInput({workspace:undefined}))).rejects.toThrow();
     await expect(capture(otherInput({door:'unknown'}))).rejects.toThrow();
   });
 

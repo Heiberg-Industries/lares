@@ -29,12 +29,12 @@ export type DoorBudgetAuthorityReference={kind:'door';
   turnId:string;turnSequence:number};
 /** A turn someone other than the claimed person started by mentioning the agent in a shared room. The designated
  * owner pays; Keeper found the owner itself. There is no claim: what it checks, now and at every step, is that the room
- * exists and still lets others ask. `speaker` is the platform's own id of the person, for the audit trail only. */
+ * exists and still lets others ask. `workspace` and `speaker` are the platform's own ids of the workspace and the person, for the audit trail only. */
 export type DoorOtherBudgetAuthorityReference={kind:'door-other';
-  binding:{agent:string;incarnation:string;sessionId:string;memberId:string;agentAccessRevision:number;door:ChatDoor;room:string;speaker:string};
+  binding:{agent:string;incarnation:string;sessionId:string;memberId:string;agentAccessRevision:number;door:ChatDoor;workspace:string;room:string;speaker:string};
   turnId:string;turnSequence:number};
 export type BudgetAuthorityReference=ConversationBudgetAuthorityReference|OwnerJobBudgetAuthorityReference|DoorBudgetAuthorityReference|DoorOtherBudgetAuthorityReference;
-export type DoorOtherTurnRequest={door:ChatDoor;room:string;speaker:string;sessionId:string;turnId:string;sequence:number};
+export type DoorOtherTurnRequest={door:ChatDoor;workspace:string;room:string;speaker:string;sessionId:string;turnId:string;sequence:number};
 /** What the agent may say when it opens a door turn. It names the door and the claim it speaks
  * under, never a member, an address or a payer. */
 export type DoorTurnRequest={door:ChatDoor;principal:string;claimRevision:string;sessionId:string;turnId:string;sequence:number};
@@ -120,7 +120,7 @@ export async function captureDoorBudgetAuthorityReference(db:SourceDatabase,inpu
 
 const ROOM_OR_SPEAKER=/^[^\s,;\x00-\x1f\x7f]{1,256}$/;
 export function isValidDoorOtherTurn(input:DoorOtherTurnRequest):boolean {
-  return !!input&&isKnownDoor(input.door)&&typeof input.room==='string'&&ROOM_OR_SPEAKER.test(input.room)&&
+  return !!input&&isKnownDoor(input.door)&&typeof input.room==='string'&&ROOM_OR_SPEAKER.test(input.room)&&typeof input.workspace==='string'&&ROOM_OR_SPEAKER.test(input.workspace)&&
     typeof input.speaker==='string'&&ROOM_OR_SPEAKER.test(input.speaker)&&
     typeof input.sessionId==='string'&&/^[A-Za-z0-9_-]{1,64}$/.test(input.sessionId)&&
     typeof input.turnId==='string'&&/^[A-Za-z0-9._:-]{1,128}$/.test(input.turnId)&&
@@ -145,7 +145,7 @@ export async function captureDoorOtherBudgetAuthorityReference(db:SourceDatabase
   const grant=await new PgGrantStore().captureUseWithExpiry(ownerId,own.name,{db:db as unknown as import('pg').PoolClient});
   if(!grant)throw new Error('Stale grant');
   return {kind:'door-other',binding:{agent:own.name,incarnation:own.incarnation,sessionId:input.sessionId,memberId:ownerId,agentAccessRevision:grant.accessRevision,
-    door:input.door,room:input.room,speaker:input.speaker},turnId:input.turnId,turnSequence:input.sequence};
+    door:input.door,workspace:input.workspace,room:input.room,speaker:input.speaker},turnId:input.turnId,turnSequence:input.sequence};
 }
 
 async function requireActiveOwner(db:SourceDatabase,ownerId:string):Promise<void> {

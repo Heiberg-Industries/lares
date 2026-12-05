@@ -26,6 +26,7 @@
 // doing something irreversible, and is not necessarily a developer. `main` never throws.
 
 import { runErase, renderRunEraseReport } from "../lib/run-erase.js";
+import { eraseRoomSpeaker, renderRoomSpeakerErase, ROOM_SPEAKER_HELP } from "../lib/room-speaker.js";
 import type {BudgetNativeCustodyStore} from '../../keeper/lib/budget-native-custody.js';
 import type { Pool } from "pg";
 import type {HostFinancialJournal} from "../../keeper/lib/financial-journal.js";
@@ -36,6 +37,8 @@ export interface ParsedEraseArgs {
   help: boolean;
   vaults: string[];
   operatorPasswordFile?: string;
+  /** `<door>:<workspace>:<id>`: someone who is not a member and spoke in a shared room. */
+  roomSpeaker?: string;
 }
 
 export function rootApplyRefusal(platform:string,uid:number|undefined):string|undefined{
@@ -57,6 +60,8 @@ const HELP_TEXT = [
   "  --operator-password-file <path>  Required for a full dry run when no prepared financial",
   "                 database binding exists. The protected host-only",
   "                 file is read only for this command; it is never an application fallback.",
+  "  --room-speaker <door:workspace:id>  Erase, instead, what someone who is NOT a member said in a shared",
+  "                 room (for example slack:T0WORKSPACE:U0PERSON). Needs --operator-password-file; takes no <who>.",
   "  --help         Show this message.",
   "",
   "Exit codes:",
@@ -72,12 +77,19 @@ export function parseArgs(argv: readonly string[]): ParsedEraseArgs {
   let help = false;
   const vaults: string[] = [];
   let operatorPasswordFile: string | undefined;
+  let roomSpeaker: string | undefined;
 
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i]!;
     // `pnpm run <script> -- <args>` hands the bare separator through; it carries no meaning.
     if (arg === "--") continue;
     if (arg === "--apply") apply = true;
+    else if (arg === "--room-speaker") {
+      const value = argv[i + 1];
+      if (value === undefined || value.startsWith("--")) throw new Error(`erase-person: --room-speaker needs a name. ${ROOM_SPEAKER_HELP}`);
+      roomSpeaker = value;
+      i += 1;
+    }
     else if (arg === "--help") help = true;
     else if (arg === "--vault") {
       const value = argv[i + 1];
@@ -94,7 +106,7 @@ export function parseArgs(argv: readonly string[]): ParsedEraseArgs {
       i += 1;
     } else if (arg.startsWith("--")) {
       throw new Error(
-        `erase-person: unknown flag "${arg}". Known flags: --vault · --apply · --operator-password-file · --help`,
+        `erase-person: unknown flag "${arg}". Known flags: --vault · --apply · --operator-password-file · --room-speaker · --help`,
       );
     } else if (person === undefined) person = arg;
     else {
@@ -105,7 +117,10 @@ export function parseArgs(argv: readonly string[]): ParsedEraseArgs {
     }
   }
 
-  return { ...(person !== undefined ? { person } : {}), apply, help, vaults, ...(operatorPasswordFile ? { operatorPasswordFile } : {}) };
+  if (roomSpeaker !== undefined && (person !== undefined || vaults.length > 0)) {
+    throw new Error("erase-person: --room-speaker erases someone who is not a member and takes no <who> and no --vault. Run the member erase separately.");
+  }
+  return { ...(person !== undefined ? { person } : {}), apply, help, vaults, ...(operatorPasswordFile ? { operatorPasswordFile } : {}), ...(roomSpeaker !== undefined ? { roomSpeaker } : {}) };
 }
 
 function messageOf(err: unknown): string {
@@ -128,6 +143,16 @@ export async function main(
   if (args.help) {
     deps.out(HELP_TEXT);
     return 0;
+  }
+  if (args.roomSpeaker !== undefined) {
+    try {
+      const report = await eraseRoomSpeaker(deps.db, { speaker: args.roomSpeaker, apply: args.apply });
+      deps.out(renderRoomSpeakerErase(report));
+      return report.refusals.length > 0 ? 1 : 0;
+    } catch (err) {
+      deps.out(`The erase stopped because the database could not be reached or answered unexpectedly: ${messageOf(err)}`);
+      return 1;
+    }
   }
   if (!args.person) {
     deps.out("erase-person: say who. \n\n" + HELP_TEXT);
@@ -167,7 +192,14 @@ if (process.argv[1] && import.meta.url === `file://${process.argv[1]}`) {
     process.stdout.write(rootRefusal+"\n");process.exit(1);
   }
   try{
-    if(parsed.help){
+    if(parsed.roomSpeaker!==undefined&&!parsed.help){
+      // Not a member, no money and no vault: one table, reached with the operator credential like the dry run.
+      if(!parsed.operatorPasswordFile)throw new Error('--room-speaker needs --operator-password-file <absolute-path>. Nothing was changed.');
+      const {loadKeeperConfig}=await import('../../keeper/lib/config.js');
+      const {operatorPoolFromFile}=await import('../lib/db.js');
+      db=await operatorPoolFromFile(parsed.operatorPasswordFile,loadKeeperConfig().db);
+      process.exitCode=await main(args,{db,out:(s)=>process.stdout.write(s+"\n")});
+    }else if(parsed.help){
       process.exitCode=await main(args,{db:{} as Pool,out:(s)=>process.stdout.write(s+"\n")});
     }else{
       const {loadKeeperConfig,keeperFinancialPool}=await import('../../keeper/lib/config.js');
@@ -190,7 +222,7 @@ if (process.argv[1] && import.meta.url === `file://${process.argv[1]}`) {
         }
       }
     }
-    if(!parsed.help)process.exitCode=earlyExitCode??await main(args, { db:db!,journal,nativeCustody,out: (s) => process.stdout.write(s + "\n") });
+    if(!parsed.help&&parsed.roomSpeaker===undefined)process.exitCode=earlyExitCode??await main(args, { db:db!,journal,nativeCustody,out: (s) => process.stdout.write(s + "\n") });
   }
   catch(err){process.stdout.write(messageOf(err)+"\n");process.exitCode=1;}
   finally{
