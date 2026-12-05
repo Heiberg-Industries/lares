@@ -54,3 +54,6 @@ export function levelChangedLine(level: { by: string; at: string } | null | unde
   const date = Number.isNaN(when.getTime()) ? level.at : when.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
   return `Changed ${date} by ${level.by}`;
 }
+
+/** Shown before an owner makes a tool a lookup when its server did not say the tool is read-only. */
+export const UNMARKED_TOOL_WARNING = "The server did not say whether this tool changes anything. Check before you accept.";

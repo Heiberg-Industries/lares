@@ -13,7 +13,7 @@ import { connectActivateCredential, connectApplyAgent, connectDeclare, connectLo
 import { removeFromAgent, switchConnectorToToken } from "../app/actions/outside-connectors";
 import type { OutsidePendingApplyDto } from "../lib/outside-discovery-dto";
 import { toolNamesOf } from "../lib/outside-connect-words";
-import { DANGER_BADGE, LEVELS, levelChangedLine, readOnlyChoiceWords, whereToolsWork } from "../lib/outside-tools-words";
+import { DANGER_BADGE, LEVELS, UNMARKED_TOOL_WARNING, levelChangedLine, readOnlyChoiceWords, whereToolsWork } from "../lib/outside-tools-words";
 import type { AgentUse, ToolLevel } from "../lib/outside-connector-view";
 
 type Agent = { name: string; displayName: string };
@@ -60,6 +60,7 @@ function AgentTools({ use, universe, slug, canWiden, read }: { use: AgentUse; un
   const [busy, setBusy] = useState(false), [note, setNote] = useState<{ tone: "success" | "needs-you" | "error" | "info"; text: string } | null>(null);
   const [conflict, setConflict] = useState<Conflict | null>(null);
   const [removing, setRemoving] = useState(false);
+  const [unmarked, setUnmarked] = useState<{ tool: string; level: ToolLevel } | null>(null);
 
   async function save(widen = false) {
     setBusy(true); setNote(null); setConflict(null);
@@ -103,12 +104,19 @@ function AgentTools({ use, universe, slug, canWiden, read }: { use: AgentUse; un
           {canWiden
             ? <label className="lares-stack">
                 <span className="lares-muted">What this tool does</span>
-                <Select aria-label={`Level of ${row.name}`} value={current} disabled={busy} onChange={e => void chooseLevel(row.name, e.target.value as ToolLevel)}>
+                <Select aria-label={`Level of ${row.name}`} value={current} disabled={busy} onChange={e => { const level = e.target.value as ToolLevel; if (level !== "changes-something" && !use.tools.find(t => t.name === row.name)?.marked) setUnmarked({ tool: row.name, level }); else { setUnmarked(null); void chooseLevel(row.name, level); } }}>
                   {LEVELS.map(l => <option key={l.level} value={l.level}>{l.label}</option>)}
                 </Select>
               </label>
             : <span>{chosen.label}</span>}
           <span className="lares-muted">{chosen.line}</span>
+          {unmarked?.tool === row.name && <div className="lares-stack">
+            <Notice tone="needs-you">{UNMARKED_TOOL_WARNING}</Notice>
+            <div className="lares-actions">
+              <Button type="button" disabled={busy} onClick={() => { const u = unmarked; setUnmarked(null); void chooseLevel(u.tool, u.level); }}>Accept as {LEVELS.find(l => l.level === unmarked.level)!.label.toLowerCase()}</Button>
+              <Button type="button" variant="outline" onClick={() => setUnmarked(null)}>Cancel</Button>
+            </div>
+          </div>}
           {changed && <span className="lares-muted">{changed}</span>}
         </>;
       })()}
