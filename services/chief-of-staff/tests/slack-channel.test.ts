@@ -104,6 +104,31 @@ describe("chief-of-staff Slack channel", () => {
     });
   });
 
+  describe("someone else in a room (the kit's admission rule)", () => {
+    const stranger = (over: Record<string, unknown> = {}) => message({ channelId: "C0ROOM", author: { userId: "U0STRANGER", isBot: false }, ...over });
+
+    it("admits a non-allowed person who mentions the agent in a shared room, on a managed runtime", async () => {
+      process.env["LARES_MODEL_PURPOSE_RUNTIME_SOCKET"] = join(dir, "keeper.sock");
+      try {
+        const { admitSlackMessage } = await freshModule();
+        const admitted = admitSlackMessage({ slack: { channelId: "C0ROOM", threadTs: "1700000000.000100" } } as never, stranger(), { mention: true });
+        expect(admitted?.auth).toMatchObject({ authenticator: "slack-webhook", attributes: { channel_id: "C0ROOM", user_id: "U0STRANGER" } });
+      } finally { delete process.env["LARES_MODEL_PURPOSE_RUNTIME_SOCKET"]; }
+    });
+
+    it("starts nothing for a non-allowed person in a direct message, without a mention, as a bot, or with no payer", async () => {
+      const { admitSlackMessage } = await freshModule();
+      process.env["LARES_MODEL_PURPOSE_RUNTIME_SOCKET"] = join(dir, "keeper.sock");
+      try {
+        expect(admitSlackMessage({} as never, stranger({ channelId: "D0STRANGERDM" }), { mention: true })).toBeNull();
+        expect(admitSlackMessage({} as never, stranger({ channelId: "D0STRANGERDM" }))).toBeNull();
+        expect(admitSlackMessage({} as never, stranger())).toBeNull();
+        expect(admitSlackMessage({} as never, stranger({ author: { userId: "U0STRANGER", isBot: true } }), { mention: true })).toBeNull();
+      } finally { delete process.env["LARES_MODEL_PURPOSE_RUNTIME_SOCKET"]; }
+      expect(admitSlackMessage({} as never, stranger(), { mention: true })).toBeNull();
+    });
+  });
+
   describe("inbound allowlist — fail closed", () => {
     it("admits the configured principal", async () => {
       const { isAllowedSlackUser } = await freshModule();

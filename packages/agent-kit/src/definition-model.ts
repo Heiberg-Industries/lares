@@ -121,7 +121,7 @@ export interface DefinitionModelInput {
    * started, whose model calls then run as owner jobs. Roles that do not pass it are unchanged. */
   readonly managedAuthority?: {
     readonly prepare: (event: unknown, session: ModelInvocationSession | undefined) => void;
-    readonly claim: (invocation: ModelInvocation) => Promise<'door' | 'owner-job' | 'none'>;
+    readonly claim: (invocation: ModelInvocation) => Promise<'door' | 'door-other' | 'owner-job' | 'none'>;
   };
   /** Builds the LiteLLM-backed provider for an alias. Never a bare id string. */
   readonly provider: (alias: string) => LanguageModel;

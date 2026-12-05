@@ -19,6 +19,7 @@
 
 import { operatorPoolFromFile } from "../lib/db.js";
 import { exportPerson, renderExportReport } from "../lib/export-person.js";
+import { exportRoomSpeaker, renderRoomSpeakerExport, ROOM_SPEAKER_HELP } from "../lib/room-speaker.js";
 import type { Pool } from "pg";
 
 export interface ParsedExportArgs {
@@ -27,6 +28,8 @@ export interface ParsedExportArgs {
   help: boolean;
   vaults: string[];
   operatorPasswordFile?: string;
+  /** `<door>:<workspace>:<id>`: someone who is not a member and spoke in a shared room. */
+  roomSpeaker?: string;
 }
 
 const HELP_TEXT = [
@@ -43,6 +46,8 @@ const HELP_TEXT = [
   "                 notes are read at all, and the report says so.",
   "  --operator-password-file <path>  Required absolute path to the protected host-only database",
   "                 operator credential. It is used only for this offline export command.",
+  "  --room-speaker <door:workspace:id>  Export, instead, what someone who is NOT a member said in a shared",
+  "                 room (for example slack:T0WORKSPACE:U0PERSON). Takes no <who> and no --vault.",
   "  --help         Show this message.",
   "",
   "Exit codes:",
@@ -58,6 +63,7 @@ export function parseArgs(argv: readonly string[]): ParsedExportArgs {
   let help = false;
   const vaults: string[] = [];
   let operatorPasswordFile: string | undefined;
+  let roomSpeaker: string | undefined;
 
   const valueAfter = (argv_: readonly string[], i: number, flag: string, example: string): string => {
     const value = argv_[i + 1];
@@ -72,7 +78,12 @@ export function parseArgs(argv: readonly string[]): ParsedExportArgs {
     // `pnpm run <script> -- <args>` hands the bare separator through; it carries no meaning.
     if (arg === "--") continue;
     if (arg === "--help") help = true;
-    else if (arg === "--out") {
+    else if (arg === "--room-speaker") {
+      const value = argv[i + 1];
+      if (value === undefined || value.startsWith("--")) throw new Error(`export-person: --room-speaker needs a name. ${ROOM_SPEAKER_HELP}`);
+      roomSpeaker = value;
+      i += 1;
+    } else if (arg === "--out") {
       outDir = valueAfter(argv, i, "--out", "/var/tmp/their-export");
       i += 1;
     } else if (arg === "--vault") {
@@ -85,7 +96,7 @@ export function parseArgs(argv: readonly string[]): ParsedExportArgs {
       i += 1;
     } else if (arg.startsWith("--")) {
       throw new Error(
-        `export-person: unknown flag "${arg}". Known flags: --out · --vault · --operator-password-file · --help`,
+        `export-person: unknown flag "${arg}". Known flags: --out · --vault · --operator-password-file · --room-speaker · --help`,
       );
     } else if (person === undefined) person = arg;
     else {
@@ -96,7 +107,11 @@ export function parseArgs(argv: readonly string[]): ParsedExportArgs {
     }
   }
 
+  if (roomSpeaker !== undefined && (person !== undefined || vaults.length > 0)) {
+    throw new Error("export-person: --room-speaker exports someone who is not a member and takes no <who> and no --vault. Run the member export separately.");
+  }
   return {
+    ...(roomSpeaker !== undefined ? { roomSpeaker } : {}),
     ...(person !== undefined ? { person } : {}),
     ...(outDir !== undefined ? { outDir } : {}),
     help,
@@ -125,6 +140,20 @@ export async function main(
   if (args.help) {
     deps.out(HELP_TEXT);
     return 0;
+  }
+  if (args.roomSpeaker !== undefined) {
+    if (!args.outDir) {
+      deps.out("export-person: say where to write it, with --out <dir>. \n\n" + HELP_TEXT);
+      return 1;
+    }
+    try {
+      const report = await exportRoomSpeaker(deps.db, { speaker: args.roomSpeaker, outDir: args.outDir });
+      deps.out(renderRoomSpeakerExport(report));
+      return report.refusals.length > 0 ? 1 : 0;
+    } catch (err) {
+      deps.out(`This export stopped, because the database could not be reached or answered unexpectedly: ${messageOf(err)}`);
+      return 1;
+    }
   }
   if (!args.person) {
     deps.out("export-person: say who. \n\n" + HELP_TEXT);

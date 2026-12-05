@@ -27,11 +27,14 @@ import { requestAndAttachModelPurposeClaim, type ModelInvocation } from './model
 import { modelPurposeRequest } from './model-purpose-client.js';
 
 export { DOOR_MODEL_REFUSED };
-export type ModelAuthorityRoute = 'door' | 'owner-job' | 'none';
+export type ModelAuthorityRoute = 'door' | 'door-other' | 'owner-job' | 'none';
 
 type Session = { id?: unknown; auth?: { current?: unknown; initiator?: unknown } | null } | null | undefined;
 
 import { DOORS, type DoorAuth as Auth, type DoorKind } from './door-kinds.js';
+import { chatKindOf } from './shared-room.js';
+
+const ROOM_OR_SPEAKER = /^[^\s,;\x00-\x1f\x7f]{1,256}$/;
 
 const PRINCIPAL = /^[A-Za-z0-9_-]{1,128}$/;
 const REVISION = /^[a-f0-9-]{36}$/;
@@ -84,10 +87,25 @@ export function modelAuthorityRoute(session: unknown): ModelAuthorityRoute {
   const auth = (session as Session)?.auth;
   const current = auth?.current, initiator = auth?.initiator;
   if (doorOf(current)) {
-    const speaker = claimedSender(current);
+    let speaker: ReturnType<typeof claimedSender> | undefined;
+    try { speaker = claimedSender(current); } catch { speaker = undefined; }
+    if (!speaker) {
+      // Not the claimed person: only someone speaking in a shared room, in a conversation that started in that room.
+      const other = otherInRoom(current);
+      const first = otherInRoom(initiator) ?? roomOf(initiator);
+      if (!other || !first || first.door !== other.door || first.room !== other.room) throw refused();
+      return 'door-other';
+    }
     if (isScheduleAuth(initiator as never)) return 'door';
-    const first = claimedSender(initiator);
-    if (first.door !== speaker.door || first.principal !== speaker.principal) throw refused();
+    let first: ReturnType<typeof claimedSender> | undefined;
+    try { first = claimedSender(initiator); } catch { first = undefined; }
+    if (first) {
+      if (first.door !== speaker.door || first.principal !== speaker.principal) throw refused();
+      return 'door';
+    }
+    // The claimed person joining a room conversation someone else started: same door, same room.
+    const here = roomOf(current), there = otherInRoom(initiator);
+    if (!here || !there || here.door !== there.door || here.room !== there.room) throw refused();
     return 'door';
   }
   if (isScheduleAuth(current as never)) {
@@ -96,6 +114,27 @@ export function modelAuthorityRoute(session: unknown): ModelAuthorityRoute {
     return 'owner-job';
   }
   return 'none';
+}
+
+/** The door and room a shared-room identity names, or nothing. */
+function roomOf(auth: unknown): { door: DoorKind; room: string } | undefined {
+  const entry = doorOf(auth);
+  if (!entry || chatKindOf(auth as never) !== 'shared-room') return undefined;
+  const room = entry.room(auth as Auth);
+  return typeof room === 'string' && ROOM_OR_SPEAKER.test(room) ? { door: entry.door, room } : undefined;
+}
+
+/** A person (never a bot) other than the claimed one, speaking in a shared room: door, room and platform id. */
+export function otherInRoom(auth: unknown): { door: DoorKind; workspace: string; room: string; speaker: string } | undefined {
+  const entry = doorOf(auth), where = roomOf(auth);
+  if (!entry || !where) return undefined;
+  const speaker = entry.speaker(auth as Auth);
+  if (typeof speaker !== 'string' || !ROOM_OR_SPEAKER.test(speaker)) return undefined;
+  const claim = claimFor(entry.door);
+  if (claim && claim.principal === speaker) return undefined;
+  const workspace = entry.workspace(auth as Auth);
+  if (typeof workspace !== 'string' || !ROOM_OR_SPEAKER.test(workspace)) return undefined; // the verified workspace is part of who this is
+  return { ...where, workspace, speaker };
 }
 
 // ── One Keeper turn per door turn, held only in this process ─────────────────────────────
@@ -156,7 +195,8 @@ function active(entry: Entry): boolean {
  * route throws here; web chat, owner jobs and unmanaged runtimes reserve nothing.
  */
 export function prepareDoorModelInvocation(event: unknown, session: unknown): void {
-  if (modelAuthorityRoute(session) !== 'door') return;
+  const route = modelAuthorityRoute(session);
+  if (route !== 'door' && route !== 'door-other') return;
   const point = pointFrom(event, session);
   const id = key(point);
   prune();
@@ -182,13 +222,14 @@ function validAnswer(result: Record<string, unknown>): { capability: string; exp
 }
 
 /** One `door.open` per open point; concurrent and later calls of the turn share it. */
-function openDoor(entry: Entry, door: { door: string; principal: string; revision: string }): Promise<string> {
+function openDoor(entry: Entry, door: { door: string; principal: string; revision: string } | { door: string; workspace: string; room: string; speaker: string }, room?: string): Promise<string> {
   if (entry.capability) return Promise.resolve(entry.capability);
   entry.openRequest ??= (async () => {
     const { point } = entry;
     try {
       const answer = validAnswer(await modelPurposeRequest<Record<string, unknown>>('door.open', {
-        door: door.door, principal: door.principal, claimRevision: door.revision,
+        ...('speaker' in door ? { door: door.door, workspace: door.workspace, room: door.room, speaker: door.speaker }
+          : { door: door.door, principal: door.principal, claimRevision: door.revision, ...(room ? { room } : {}) }),
         sessionId: point.sessionId, turnId: point.turnId, sequence: point.sequence,
       }));
       if (!active(entry)) {
@@ -215,16 +256,20 @@ function openDoor(entry: Entry, door: { door: string; principal: string; revisio
  */
 export async function claimDoorModelAuthority(invocation: ModelInvocation): Promise<ModelAuthorityRoute> {
   const route = modelAuthorityRoute(invocation.session);
-  if (route !== 'door') return route;
+  if (route !== 'door' && route !== 'door-other') return route;
   try {
-    const door = claimedSender(invocation.session.auth?.current);
+    const current = invocation.session.auth?.current;
+    const door = route === 'door-other' ? otherInRoom(current) : claimedSender(current);
+    if (!door) throw refused();
+    // The claimed person's room is told to Keeper so it records the sighting on every role's path.
+    const room = route === 'door' ? roomOf(current)?.room : undefined;
     const point = pointFrom(invocation.event, invocation.session);
     const entry = entries.get(key(point));
     if (!entry || !active(entry)) throw refused();
-    const capability = await openDoor(entry, door);
+    const capability = await openDoor(entry, door, room);
     if (!active(entry)) throw refused();
     await requestAndAttachModelPurposeClaim(invocation, capability, () => active(entry));
-    return 'door';
+    return route;
   } catch {
     throw refused();
   }

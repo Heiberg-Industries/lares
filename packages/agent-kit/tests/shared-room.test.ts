@@ -1,9 +1,9 @@
 import { readFileSync } from 'node:fs';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { privateOnlyTool, privateToolAllowed } from '../src/private-console-surface.js';
 import { CONSOLE_SESSION_AUTHENTICATOR } from '../src/door-authority.js';
 import {
-  chatKindOf, startedIn, sharedRoomAllows, sharedRoomRefusal, assertSharedRoomAllows, SHARED_ROOM_ALLOWED,
+  chatKindOf, startedIn, sharedRoomAllows, SHARED_ROOM_ANYONE, roomSpeakerOf, roomOtherOf, hiddenInSharedRoom, sharedRoomRefusal, assertSharedRoomAllows, SHARED_ROOM_ALLOWED,
   SHARED_ROOM_REFUSED, SHARED_ROOM_UNAVAILABLE, SHARED_ROOM_INSTRUCTIONS,
 } from '../src/shared-room.js';
 
@@ -75,6 +75,31 @@ describe('where a conversation started', () => {
   });
 });
 
+describe('what someone else in a shared room may use', () => {
+  it('is the anyone list only: language, public pages and public transport', () => {
+    expect([...SHARED_ROOM_ANYONE].sort()).toEqual(['agent-kit__transit_plan', 'lares-docs', 'lares_read_public_doc', 'set_language']);
+    for (const name of SHARED_ROOM_ANYONE) expect(sharedRoomAllows(name, 'other'), name).toBe(true);
+    for (const name of ['twenty_lookup', 'twenty_get_person', 'twenty_company_for_person', 'deadline_list', 'remind_list', 'gmail_read', 'remember'])
+      expect(sharedRoomAllows(name, 'other'), name).toBe(false);
+  });
+
+  it('is told apart from the claimed person by the identity speaking now, not by who started the thread', () => {
+    vi.stubEnv('LARES_SLACK_PRINCIPAL', 'U0CLAIMED');
+    const room = (user: string) => ({ authenticator: 'slack-webhook', attributes: { channel_id: 'C0ROOM', user_id: user } });
+    const ctx = (current: unknown, initiator: unknown) => ({ session: { auth: { current, initiator } } });
+    expect(roomSpeakerOf(ctx(room('U0CLAIMED'), room('U0CLAIMED')))).toBe('claimed');
+    expect(roomSpeakerOf(ctx(room('U0OTHER'), room('U0CLAIMED')))).toBe('other');
+    expect(hiddenInSharedRoom(ctx(room('U0OTHER'), room('U0CLAIMED')), 'deadline_list')).toBe(true);
+    expect(hiddenInSharedRoom(ctx(room('U0CLAIMED'), room('U0OTHER')), 'deadline_list')).toBe(false);
+    expect(hiddenInSharedRoom(ctx(room('U0OTHER'), room('U0OTHER')), 'lares_read_public_doc')).toBe(false);
+    expect(roomOtherOf(ctx(room('U0OTHER'), room('U0OTHER')))).toEqual({ door: 'slack', speaker: 'U0OTHER', workspace: 'unknown' });
+    const inTeam = (team: string) => ({ authenticator: 'slack-webhook', attributes: { user_id: 'U0OTHER', channel_id: 'C0ROOM', team_id: team } });
+    expect(roomOtherOf(ctx(inTeam('T0ONE'), inTeam('T0ONE')))).toEqual({ door: 'slack', speaker: 'U0OTHER', workspace: 'T0ONE' });
+    expect(roomOtherOf(ctx(room('U0CLAIMED'), room('U0CLAIMED')))).toBeUndefined();
+    vi.unstubAllEnvs();
+  });
+});
+
 describe('what a shared room may use', () => {
   it('allows the public material and the read-only looks the owner chose', () => {
     for (const name of ['set_language', 'lares_read_public_doc', 'agent-kit__transit_plan', 'lares-docs',
@@ -139,7 +164,7 @@ describe('what a conversation started in a shared room is told', () => {
     }
   });
 
-  it('does not forbid contacts, deadlines or reminders, which a room may look up read-only', () => {
+  it('does not name contacts, deadlines or reminders, which the claimed person may look up read-only', () => {
     expect(SHARED_ROOM_INSTRUCTIONS).not.toMatch(/contacts|deadlines|reminders/i);
   });
 
@@ -150,7 +175,9 @@ describe('what a conversation started in a shared room is told', () => {
 
   it('does not claim that only the owner can ask, because a door may admit several allowed people', () => {
     expect(SHARED_ROOM_INSTRUCTIONS).not.toMatch(/only the owner/i);
-    expect(SHARED_ROOM_INSTRUCTIONS).toContain('Only people allowed to use you can ask you things here, and the owner is one of them');
+    expect(SHARED_ROOM_INSTRUCTIONS).not.toMatch(/only people allowed/i);
+    expect(SHARED_ROOM_INSTRUCTIONS).toContain('Anyone in the channel may ask you');
+    expect(SHARED_ROOM_INSTRUCTIONS).toContain('The owner pays for those answers');
   });
 
   it('is one paragraph', () => {

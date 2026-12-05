@@ -1774,7 +1774,7 @@ describe('a lookup, which runs with no card',()=>{
  });
  describe('in a shared room',()=>{
   const roomPlace=(kind:string,over:Record<string,unknown>={})=>({kind:'room-claimed',door:kind,room:'C0ROOM',principal:DOOR_PRINCIPAL,claimRevision:DOOR_REVISION,...over});
-  const otherPlace=(kind:string,over:Record<string,unknown>={})=>({kind:'room-other',door:kind,room:'C0ROOM',speaker:'U0STRANGER',...over});
+  const otherPlace=(kind:string,over:Record<string,unknown>={})=>({kind:'room-other',door:kind,workspace:'T0WORK',room:'C0ROOM',speaker:'U0STRANGER',...over});
   const doorInput=(kind:string,f:{call:unknown})=>({place:{kind:'private-door-chat',door:kind,principal:DOOR_PRINCIPAL,claimRevision:DOOR_REVISION},sessionId:'door_session_1',call:f.call});
   const rooms=async()=>(await pool.query('SELECT door,room_id,others_may_ask FROM outside_rooms')).rows;
   const listIn=(kind:string,place:unknown)=>runtime('outside.tools',{place,sessionId:'door_session_1',connectionName:'registry'});
@@ -1810,7 +1810,7 @@ describe('a lookup, which runs with no card',()=>{
    await expect(listIn(kind,otherPlace(kind))).rejects.toThrow();await expect(runIn(f,otherPlace(kind))).rejects.toThrow();expect(await rooms()).toEqual([]);
    await listIn(kind,roomPlace(kind));
    expect(await runIn(f,otherPlace(kind))).toMatchObject({result:expect.anything()});
-   expect((await audits()).at(-1)!.input).toMatchObject({place:'room-other',room:'C0ROOM',speaker:'U0STRANGER'});
+   expect((await audits()).at(-1)!.input).toMatchObject({place:'room-other',workspace:'T0WORK',room:'C0ROOM',speaker:'U0STRANGER'});
    // The owner's switch is read on every call.
    await pool.query("UPDATE outside_rooms SET others_may_ask=false");
    await expect(runIn(f,otherPlace(kind))).rejects.toThrow();await expect(listIn(kind,otherPlace(kind))).rejects.toThrow();
@@ -1829,7 +1829,7 @@ describe('a lookup, which runs with no card',()=>{
    await expect(listIn(kind,roomPlace(kind,{claimRevision:'6d1c0000-0000-4000-8000-000000000002'}))).rejects.toThrow();
    expect(await rooms()).toEqual([]);
    await listIn(kind,roomPlace(kind));ids.outsideTools.mockClear();
-   for(const bad of [roomPlace(kind,{room:undefined}),roomPlace(kind,{room:'a b'}),otherPlace(kind,{speaker:undefined}),otherPlace(kind,{principal:DOOR_PRINCIPAL}),roomPlace(kind,{door:'carrier-pigeon'})]){
+   for(const bad of [roomPlace(kind,{room:undefined}),roomPlace(kind,{room:'a b'}),otherPlace(kind,{speaker:undefined}),otherPlace(kind,{workspace:undefined}),otherPlace(kind,{principal:DOOR_PRINCIPAL}),roomPlace(kind,{door:'carrier-pigeon'})]){
     await expect(runIn(f,bad)).rejects.toThrow();await expect(listIn(kind,bad)).rejects.toThrow();
    }
    expect(ids.outsideDispatch).not.toHaveBeenCalled();expect(ids.outsideTools).not.toHaveBeenCalled();expect(await audits()).toHaveLength(0);
