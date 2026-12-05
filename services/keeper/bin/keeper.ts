@@ -265,11 +265,12 @@ async function main(): Promise<void> {
                 } } : {}) });
         if (lifecycle) {
             const settings = connectorSettings = new ConnectorSettings({ stateDir: lifecycle.stateDir, secretsDir: config.secretsDir,
-                startingAddress: id => CONNECTORS.find(c => c.id === id) ? config.lifecycle?.egress.endpoints[CONNECTORS.find(c => c.id === id)!.addressEnv] : undefined,
+                startingAddress: id => { const c = CONNECTORS.find(x => x.id === id); return c ? lifecycle.startingValue(c.addressEnv) : undefined; },
                 resolve: async name => (await lookup(name, { family: 4 })).address, proxyUrl: config.lifecycle?.runtime.proxyUrl,
                 withCheckRoute: (target, run) => lifecycle.withCheckRoute(target, run), reseal: () => lifecycle.resealNow(),
                 restartConsumers: connector => lifecycle.restartConnectorConsumers(connector),
                 stopConsumers: connector => lifecycle.stopConnectorConsumers(connector),
+                hasMountedConsumer: connector => lifecycle.hasMountedConsumer(connector),
                 saveConsumerLogs: connector => lifecycle.saveConnectorConsumerLogs(connector),
                 holdConsumers: (connector, hold) => lifecycle.holdConnectorConsumers(connector, hold) });
             lifecycle.attachConnectors(settings);

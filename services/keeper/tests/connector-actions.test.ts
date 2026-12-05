@@ -6,7 +6,7 @@ const token = 'A'.repeat(43);
 const audit = async () => undefined;
 function setup(member: { id: string; display_name: string; org_role: string } | undefined, outcome: string | undefined = 'ok') {
   resetActions();
-  const settings = { status: vi.fn(() => []), check: vi.fn(async () => ({ result: 'ok', message: 'The check passed.' })),
+  const settings = { statusChecked: vi.fn(async () => []), check: vi.fn(async () => ({ result: 'ok', message: 'The check passed.' })),
     save: vi.fn(async () => ({ state: 'restarting', private: false })), disconnect: vi.fn(async () => ({ state: 'restarting' })),
     settled: vi.fn(async () => outcome) };
   const pool = { query: vi.fn(async () => ({ rows: member ? [member] : [] })) };
