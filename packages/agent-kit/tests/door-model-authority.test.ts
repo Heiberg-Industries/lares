@@ -206,6 +206,13 @@ describe('per door: Telegram only in a private chat, Slack wherever the claimed 
     expect(ops('door.open')[0]!.input).toMatchObject({ door: 'slack', principal: 'U0EXAMPLE' });
   });
 
+  it('the claimed person in a room tells Keeper the room (for every role), and in a direct message tells it nothing', async () => {
+    await selectModel(session(slackRoom(), slackRoom()));
+    expect(ops('door.open')[0]!.input).toMatchObject({ room: 'C0EXAMPLE' });
+    await selectModel(session(slack(), slack()));
+    expect(Object.keys(ops('door.open').at(-1)!.input as object)).not.toContain('room');
+  });
+
   it('another person mentioning the agent in a Slack room is a "someone else in a room" turn, asked with no claim', async () => {
     const s = session(slackRoom('U0OTHER'), slackRoom('U0OTHER'));
     expect(modelAuthorityRoute(s)).toBe('door-other');

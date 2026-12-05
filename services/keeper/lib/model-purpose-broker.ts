@@ -9,6 +9,7 @@ import { isValidDoorOtherTurn } from '@lares/agent-kit/budget-model-authority';
 import { captureBudgetAuthorityReference, captureDoorBudgetAuthorityReference, captureDoorOtherBudgetAuthorityReference, validateBudgetAuthorityReference, type ConversationBudgetAuthorityReference, type DoorBudgetAuthorityReference, type DoorOtherBudgetAuthorityReference, type DoorTurnRequest, type DoorOtherTurnRequest } from '@lares/agent-kit/budget-model-authority';
 import {PgBudgetAdmissionStore,type BudgetFinancialWriter,type GatewayModelRequestIdentity,type ModelPurposeClaimSource} from '@lares/agent-kit/budget-admission-store';
 import {GATEWAY_ANTHROPIC_MODEL_PATH,GATEWAY_OPENAI_MODEL_PATH} from '@lares/agent-kit/gateway-admission-protocol';
+import { recordRoomSeen } from './outside-rooms.js';
 import { checkConsoleSourceDeadlines, consoleSourceTransaction, retainSourceTransactionDeadline, type SourceDatabase, type SourcePool } from '@lares/agent-kit/console-source-transaction';
 import { consoleAdmission, requireConsoleSessionBinding, type ConsoleAuthorityContext } from '@lares/agent-kit/console-turn-authority';
 import { MODEL_PURPOSE_EMPTY_DIGEST, modelPurposeAckFields, modelPurposeAdmissionResponse, modelPurposeChallengeFields, modelPurposeConsoleRequestFields, modelPurposeDigest, modelPurposeEqualMac, modelPurposeMac, modelPurposeRuntimeRequestFields, type ModelPurposeMacFields } from '@lares/agent-kit/model-purpose-protocol';
@@ -441,7 +442,7 @@ export async function serveModelPurposeBroker(pool:SourcePool,options:ModelPurpo
       // A turn that came through a chat door. The agent names the door, the claim it speaks under and
       // the turn; Keeper finds the payer itself (its configured owner, checked against the claim).
       if(req.outcomeDigest!==EMPTY_DIGEST||req.payloadDigest!==modelPurposeDigest(input)||
-        Object.keys(input).sort().join(',')!=='claimRevision,door,principal,sequence,sessionId,turnId'||
+        !['claimRevision,door,principal,sequence,sessionId,turnId','claimRevision,door,principal,room,sequence,sessionId,turnId'].includes(Object.keys(input).sort().join(','))||(Object.hasOwn(input,'room')&&(typeof input.room!=='string'||!/^[^\s,;\x00-\x1f\x7f]{1,256}$/.test(input.room)))||
         !isValidDoorClaim(input as never)||
         typeof input.sessionId!=='string'||!/^[A-Za-z0-9_-]{1,64}$/.test(input.sessionId)||
         typeof input.turnId!=='string'||!/^[A-Za-z0-9._:-]{1,128}$/.test(input.turnId)||
@@ -452,6 +453,8 @@ export async function serveModelPurposeBroker(pool:SourcePool,options:ModelPurpo
       let reference!:DoorBudgetAuthorityReference,definition!:{hash:string;alias:string};
       await consoleSourceTransaction(pool,async db=>{
         reference=await captureDoorBudgetAuthorityReference(db as SourceDatabase,door,options.designatedOwnerId,env);
+        // The claim is confirmed: the room the claimed person speaks in is recorded, for every role, so others may be admitted there.
+        if(typeof input.room==='string')await recordRoomSeen(db as never,agent,door.door,input.room);
         definition=await currentDefinition(db as SourceDatabase,agent,incarnation);
       },undefined,{deadlineAtMs});
       if(signal.aborted)throw deny();

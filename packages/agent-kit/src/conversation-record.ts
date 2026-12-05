@@ -18,11 +18,11 @@ import type { Pool } from "pg";
 import { isOrigin, type Origin } from "./origin.js";
 
 /** The `person_key` of an entry from someone other than the claimed person, who mentioned the agent in a shared room.
- *  It names the door and the person's platform id, so erasing that person finds these rows, and nothing that learns
+ *  It names the door, the platform's workspace (the same user id can exist in two Slack workspaces) and the person's platform id, so erasing that person finds these rows, and nothing that learns
  *  (the dream cycle's `since`) ever reads them: they are kept with the conversation and never learned from. */
 export const ROOM_OTHER_KEY_PREFIX = "room-other:";
-export function roomOtherPersonKey(door: string, platformId: string): string {
-  return `${ROOM_OTHER_KEY_PREFIX}${door}:${platformId}`;
+export function roomOtherPersonKey(door: string, workspace: string, platformId: string): string {
+  return `${ROOM_OTHER_KEY_PREFIX}${door}:${workspace}:${platformId}`;
 }
 
 export interface ConversationEntry {

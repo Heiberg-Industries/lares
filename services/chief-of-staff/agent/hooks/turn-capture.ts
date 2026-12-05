@@ -437,7 +437,7 @@ export function makeTurnCapture(deps: TurnCaptureDeps) {
     if (!door) return;
     const lane = laneOf(ctx);
     const other = roomOtherOf(ctx);
-    pending.set(key, { startedAt: now(), turnId, door, ...(lane ? { lane } : {}), ...audienceOf(ctx), ...(other ? { roomOtherKey: roomOtherPersonKey(other.door, other.speaker) } : {}), input, reply: "", proposals: [] });
+    pending.set(key, { startedAt: now(), turnId, door, ...(lane ? { lane } : {}), ...audienceOf(ctx), ...(other ? { roomOtherKey: roomOtherPersonKey(other.door, other.workspace, other.speaker) } : {}), input, reply: "", proposals: [] });
   }
 
   /**

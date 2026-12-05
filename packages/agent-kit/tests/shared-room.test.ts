@@ -92,7 +92,9 @@ describe('what someone else in a shared room may use', () => {
     expect(hiddenInSharedRoom(ctx(room('U0OTHER'), room('U0CLAIMED')), 'deadline_list')).toBe(true);
     expect(hiddenInSharedRoom(ctx(room('U0CLAIMED'), room('U0OTHER')), 'deadline_list')).toBe(false);
     expect(hiddenInSharedRoom(ctx(room('U0OTHER'), room('U0OTHER')), 'lares_read_public_doc')).toBe(false);
-    expect(roomOtherOf(ctx(room('U0OTHER'), room('U0OTHER')))).toEqual({ door: 'slack', speaker: 'U0OTHER' });
+    expect(roomOtherOf(ctx(room('U0OTHER'), room('U0OTHER')))).toEqual({ door: 'slack', speaker: 'U0OTHER', workspace: 'unknown' });
+    const inTeam = (team: string) => ({ authenticator: 'slack-webhook', attributes: { user_id: 'U0OTHER', channel_id: 'C0ROOM', team_id: team } });
+    expect(roomOtherOf(ctx(inTeam('T0ONE'), inTeam('T0ONE')))).toEqual({ door: 'slack', speaker: 'U0OTHER', workspace: 'T0ONE' });
     expect(roomOtherOf(ctx(room('U0CLAIMED'), room('U0CLAIMED')))).toBeUndefined();
     vi.unstubAllEnvs();
   });

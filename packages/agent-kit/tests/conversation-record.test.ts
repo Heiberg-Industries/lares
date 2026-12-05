@@ -12,6 +12,7 @@ import {
   writeRetentionMonths,
   cutoffFor,
   pruneForOwner,
+  roomOtherPersonKey,
 } from "../src/conversation-record.js";
 
 const sqlDir = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "services", "box", "sql");
@@ -67,6 +68,17 @@ describe("conversation_entries", () => {
     await r.append({ ...base, reply: "corrected" });
     const { rows } = await pool.query("SELECT reply FROM conversation_entries ORDER BY recorded_at");
     expect(rows.map((x) => x.reply)).toEqual(["hi", "corrected"]);
+  });
+
+  it("keeps the same Slack user id in two workspaces apart: export and erase touch one person only", async () => {
+    const r = makeConversationRecord(pool);
+    const one = roomOtherPersonKey("slack", "T0ONE", "U0SAME"), two = roomOtherPersonKey("slack", "T0TWO", "U0SAME");
+    expect(one).not.toBe(two);
+    await r.append({ ...base, personKey: one, origin: "third_party", input: "from one" });
+    await r.append({ ...base, personKey: two, origin: "third_party", input: "from two" });
+    expect((await r.forPerson(one)).map((e) => e.input)).toEqual(["from one"]);
+    expect(await r.erasePerson(one)).toBe(1);
+    expect((await r.forPerson(two)).map((e) => e.input)).toEqual(["from two"]);
   });
 
   it("refuses a class that is not one of the five", async () => {

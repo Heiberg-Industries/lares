@@ -8,7 +8,7 @@ import { type ConsoleAuthorityContext } from './console-turn-authority.js';
 import { PgGrantStore } from './grant-store.js';
 import { payloadFingerprint } from './approval-ledger.js';
 import { currentModelInvocation, MODEL_INVOCATION_REFUSED } from './model-invocation.js';
-import { captureBudgetAuthorityReference, captureOwnerJobAuthorityReference, validateBudgetAuthorityReference, type BudgetAuthorityReference, type ConversationBudgetAuthorityReference, type DoorBudgetAuthorityReference } from './budget-model-authority.js';
+import { captureBudgetAuthorityReference, captureOwnerJobAuthorityReference, validateBudgetAuthorityReference, type BudgetAuthorityReference, type ConversationBudgetAuthorityReference, type DoorBudgetAuthorityReference, type DoorOtherBudgetAuthorityReference } from './budget-model-authority.js';
 import {gatewayModelPath,GATEWAY_INSTALLATION_KEY} from './gateway-admission-protocol.js';
 
 const SCALE=10n**18n;
@@ -40,7 +40,7 @@ export interface GatewayModelRequestIdentity {method:'POST';path:string;requestH
 /** Internal source returned only by the constructor-bound Keeper claim resolver. The
  * object shape is not authority; callers must not accept or construct it from remote JSON. */
 export interface ModelPurposeClaimSource {
-  agent:string;incarnation:string;reference:ConversationBudgetAuthorityReference|DoorBudgetAuthorityReference;definitionHash:string;purposeAlias:string;
+  agent:string;incarnation:string;reference:ConversationBudgetAuthorityReference|DoorBudgetAuthorityReference|DoorOtherBudgetAuthorityReference;definitionHash:string;purposeAlias:string;
   event:{turnId:string;sequence:number;stepIndex:number};expiresAt:number;isActive:()=>boolean;
 }
 export type ModelPurposeClaimResolver=(handle:object)=>ModelPurposeClaimSource|undefined;

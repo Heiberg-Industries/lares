@@ -220,14 +220,14 @@ function validAnswer(result: Record<string, unknown>): { capability: string; exp
 }
 
 /** One `door.open` per open point; concurrent and later calls of the turn share it. */
-function openDoor(entry: Entry, door: { door: string; principal: string; revision: string } | { door: string; room: string; speaker: string }): Promise<string> {
+function openDoor(entry: Entry, door: { door: string; principal: string; revision: string } | { door: string; room: string; speaker: string }, room?: string): Promise<string> {
   if (entry.capability) return Promise.resolve(entry.capability);
   entry.openRequest ??= (async () => {
     const { point } = entry;
     try {
       const answer = validAnswer(await modelPurposeRequest<Record<string, unknown>>('door.open', {
         ...('speaker' in door ? { door: door.door, room: door.room, speaker: door.speaker }
-          : { door: door.door, principal: door.principal, claimRevision: door.revision }),
+          : { door: door.door, principal: door.principal, claimRevision: door.revision, ...(room ? { room } : {}) }),
         sessionId: point.sessionId, turnId: point.turnId, sequence: point.sequence,
       }));
       if (!active(entry)) {
@@ -259,10 +259,12 @@ export async function claimDoorModelAuthority(invocation: ModelInvocation): Prom
     const current = invocation.session.auth?.current;
     const door = route === 'door-other' ? otherInRoom(current) : claimedSender(current);
     if (!door) throw refused();
+    // The claimed person's room is told to Keeper so it records the sighting on every role's path.
+    const room = route === 'door' ? roomOf(current)?.room : undefined;
     const point = pointFrom(invocation.event, invocation.session);
     const entry = entries.get(key(point));
     if (!entry || !active(entry)) throw refused();
-    const capability = await openDoor(entry, door);
+    const capability = await openDoor(entry, door, room);
     if (!active(entry)) throw refused();
     await requestAndAttachModelPurposeClaim(invocation, capability, () => active(entry));
     return route;

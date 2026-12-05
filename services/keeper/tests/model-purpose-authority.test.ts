@@ -622,6 +622,19 @@ describe('door turns: someone else mentioning the agent in a shared room, paid f
     await expect(capture(otherInput({door:'unknown'}))).rejects.toThrow();
   });
 
+  it('a claimed person\'s door.open that names a room records the room, so others may be admitted there (any role)',async()=>{
+    const files=brokerFiles();let stopBroker:(()=>Promise<void>)|undefined;
+    try{
+      const running=await startBroker(db,files,db,{designatedOwnerId:'Owner-ID'});stopBroker=running.stopBroker;
+      expect((await socketRequest(running.runtimeSocket,runtimeEnvelope('door.open',otherInput({room:'C0NEW'}),files.runtimeKey))).ok).toBe(false);
+      const claimed=(room:string)=>({door:'slack',principal:'U0EXAMPLE',claimRevision:slackRevision,room,sessionId:'slack_session_3',turnId:'turn_0',sequence:0});
+      expect((await socketRequest(running.runtimeSocket,runtimeEnvelope('door.open',claimed('C0NEW'),files.runtimeKey))).ok).toBe(true);
+      expect((await db.query("SELECT others_may_ask FROM outside_rooms WHERE agent='helper' AND room_id='C0NEW'")).rows).toEqual([{others_may_ask:true}]);
+      expect((await socketRequest(running.runtimeSocket,runtimeEnvelope('door.open',otherInput({room:'C0NEW',sessionId:'slack_session_4'}),files.runtimeKey))).ok).toBe(true);
+      expect((await socketRequest(running.runtimeSocket,runtimeEnvelope('door.open',claimed('a b'),files.runtimeKey))).ok).toBe(false);
+    }finally{await stopBroker?.();}
+  });
+
   it('opens on the socket with exactly the other-speaker keys, and refuses extra or claim keys',async()=>{
     const files=brokerFiles();let stopBroker:(()=>Promise<void>)|undefined;
     try{

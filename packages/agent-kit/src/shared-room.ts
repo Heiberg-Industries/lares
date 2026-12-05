@@ -128,14 +128,15 @@ export function sharedRoomRefusal(offeredInDirectMessage: boolean): string {
 }
 
 /** The door and platform id of someone other than the claimed person speaking NOW in a shared room, or nothing. */
-export function roomOtherOf(ctx: unknown): { door: string; speaker: string } | undefined {
+export function roomOtherOf(ctx: unknown): { door: string; speaker: string; workspace: string } | undefined {
   const current = (ctx as { session?: { auth?: { current?: Identity } | null } } | undefined)?.session?.auth?.current;
   const authenticator = current?.authenticator;
   if (typeof authenticator !== 'string' || !Object.hasOwn(CLAIMED_PRINCIPAL_ENV, authenticator)) return undefined;
   if (chatKindOf(current) !== 'shared-room' || roomSpeakerOf(ctx) !== 'other') return undefined;
   const speaker = current?.attributes?.['user_id'];
   if (typeof speaker !== 'string' && typeof speaker !== 'number') return undefined;
-  return { door: authenticator === 'slack-webhook' ? 'slack' : 'telegram', speaker: String(speaker) };
+  const workspace = authenticator === 'slack-webhook' ? current?.attributes?.['team_id'] : undefined;
+  return { door: authenticator === 'slack-webhook' ? 'slack' : 'telegram', speaker: String(speaker), workspace: typeof workspace === 'string' && workspace !== '' ? workspace : 'unknown' };
 }
 
 /** What a conversation started in a shared room is told about where it is, appended to the
