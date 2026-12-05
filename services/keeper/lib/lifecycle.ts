@@ -4,7 +4,9 @@ import { join } from 'node:path';
 import { isIP } from 'node:net';
 import { isDeepStrictEqual } from 'node:util';
 import type { Pool } from 'pg';
+import { parse } from 'yaml';
 import { doorsOf, definitionSchema, hashOf, readDefinitionFiles, type AgentDefinition, type DefinitionFileContents } from '@lares/agent-kit/definition';
+import { publicConnectorHost } from '@lares/agent-kit/connector-address';
 import { outsideHttpsHosts, outsideToolsInEffect } from '@lares/agent-kit/outside-tools';
 import { connectorRouteHosts } from './outside-connectors.js';
 import { CAPABILITY_DOCS } from '@lares/agent-kit/persona';
@@ -24,7 +26,7 @@ import { verifyCurrentStateSchema, deleteAgentCurrentState } from './agent-curre
 import { runtimeSecret, verifySecretRoot } from './secret-permissions.js';
 import { personalReadSecretFiles, personalMicrosoftEnabled, verifyPersonalReadSecretSources } from './personal-microsoft.js';
 import { personalGoogleConfig, personalGoogleEnabled } from './personal-google.js';
-import { bindingsFor, verifyBindingSources, INTEGRATION_SECRET_FILES, isRetiredRole } from './runtime-bindings.js';
+import { bindingsFor, verifyBindingSources, INTEGRATION_SECRET_FILES, isRetiredRole, type RuntimeBindings } from './runtime-bindings.js';
 import { LiteLLMGatewayKeys, gatewayModels, type GatewayKeyProvisioner } from './gateway-keys.js';
 import { readSetting } from './settings.js';
 import { CONSOLE_ENVIRONMENT, CONSOLE_ENVIRONMENT_BY_KEY } from './agent-environment.js';
@@ -137,19 +139,113 @@ export class AgentLifecycle {
         const holds = (d: AgentDefinition | null | undefined) => d?.grants?.some(g => g.capability === capability && g.scope !== 'none') ?? false;
         return agents.map(a => a.name).filter(n => holds(defs.get(n)) || holds(applied.get(n)));
     }
-    /** Keeps each consumer's container log in the keeper's data folder before a connector change recreates it, so the
-     * evidence of a failed restart survives (ADR-0033). Rejects when any log could not be saved: the caller then
-     * recreates nothing. A consumer with no container has nothing to keep. */
-    async saveConnectorConsumerLogs(connector: ConnectorDeclaration): Promise<void> {
+    /** The consumers of a connector: agents holding its capability, or agents whose runtime binding mounts its key file. */
+    async consumersOf(connector: ConnectorDeclaration): Promise<string[]> {
+        if ('capability' in connector.consumers) return this.agentsHolding(connector.consumers.capability);
+        const key = connector.consumers.keyBinding;
+        const { agents } = await this.render();
+        const rows = await this.rows();
+        // A running agent keeps mounting its applied role's key file until the pending role change is applied.
+        const appliedHolds = new Set(rows.filter(r => this.appliedBindingHolds(r, key)).map(r => String(r.name)));
+        // The console adds and removes the mount for the connector's roles, so every agent of those roles is a consumer
+        // (a disconnect must still reach an agent that no longer mounts the key but still runs with it).
+        const roles = connector.consumers.roles;
+        const appliedRole = new Map(rows.map(r => { const p = r.applied_definition == null ? undefined : definitionSchema.safeParse(r.applied_definition); return [String(r.name), p?.success ? p.data.role : undefined] as const; }));
+        return agents.filter(a => a.bindings?.secrets[key] || appliedHolds.has(a.name) || roles.includes(a.role) || roles.includes(appliedRole.get(a.name) ?? '')).map(a => a.name);
+    }
+    /** A key-bound connector connected from the console (ADR-0033) mounts its key file in every agent of its roles,
+     * and Disconnect takes the mount away again. Installation config is never edited: the mount is added to what the
+     * keeper runs. A connector never saved from the console keeps whatever the installation's own binding says, and a
+     * role with no installation binding is left as it is (a binding is never invented). */
+    private withConsoleKeyMounts(role: string, binding: RuntimeBindings | undefined): RuntimeBindings | undefined {
+        if (!binding) return binding;
+        let secrets = binding.secrets;
+        for (const c of CONNECTORS) {
+            if (!('keyBinding' in c.consumers) || !c.consumers.roles.includes(role)) continue;
+            const entry = this.connectors?.saved(c.id);
+            if (!entry) continue;
+            const key = c.consumers.keyBinding;
+            if (!entry.address) { const { [key]: _gone, ...rest } = secrets; secrets = rest; }
+            else secrets = { ...secrets, [key]: join(this.paths.secretsDir, c.keyFile) };
+        }
+        return secrets === binding.secrets ? binding : { ...binding, secrets };
+    }
+    /** True when an agent that is not retired has the key in the compose file the keeper starts agents from: that
+     * file carries each agent's applied setup, so a role change still waiting to be applied does not count. */
+    async hasMountedConsumer(connector: ConnectorDeclaration): Promise<boolean> {
+        if (!('keyBinding' in connector.consumers)) return true;
+        const key = connector.consumers.keyBinding;
+        let file: { services?: Record<string, { environment?: Record<string, string> }> } | null;
+        try { file = parse(readFileSync(this.config.composeFile, 'utf8')); }
+        catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false; throw error; }
+        return (await this.rows()).some(row => row.state !== 'retired' && Boolean(file?.services?.[`lares-${row.name}`]?.environment?.[key]));
+    }
+    /** True when the role this agent runs on now (not one still waiting to be applied) mounts the key file. */
+    private appliedBindingHolds(row: { name: unknown; applied_definition?: unknown }, key: keyof NonNullable<ReturnType<typeof bindingsFor>>['secrets']): boolean {
+        const parsed = row.applied_definition == null ? undefined : definitionSchema.safeParse(row.applied_definition);
+        const role = parsed?.success ? parsed.data.role : undefined;
+        if (!role) return false;
+        const roleDefault = role === 'chief-of-staff' || role === 'creative' ? this.config.defaultBindings?.[role] : undefined;
+        const binding = this.config.bindings?.[String(row.name)] ?? roleDefault;
+        return Boolean(bindingsFor(role, binding)?.secrets[key]);
+    }
+    /** Public endpoints of the connectors this agent consumes through a key binding (no capability opens their host). */
+    keyBoundEndpoints(agent: AgentContainer): string[] {
+        const publicOnly = this.connectorEndpoints().publicOnly;
+        return CONNECTORS.flatMap(c => {
+            if (!('keyBinding' in c.consumers) || !agent.bindings?.secrets[c.consumers.keyBinding]) return [];
+            // Before the first console save the installation's own starting value is the address in use, so its host
+            // needs the same proxy rule; a saved entry (even a disconnected one) always replaces it.
+            const start = this.connectors?.saved(c.id) ? undefined : this.startingValue(c.addressEnv);
+            const address = publicOnly[c.addressEnv] ?? (start && publicConnectorHost(start) ? start : undefined);
+            return address ? [address] : [];
+        });
+    }
+    /** The firewall rule for a private starting address of a key-bound connector, before its first console save
+     * (a saved entry, even a disconnected one, replaces it). An address that cannot be classified opens nothing. */
+    async startingDirectEndpoints(): Promise<{ ip: string; port: number }[]> {
+        const out: { ip: string; port: number }[] = [];
+        for (const c of CONNECTORS) {
+            if (!('keyBinding' in c.consumers) || !this.connectors || this.connectors.saved(c.id)) continue;
+            const start = await this.connectors.effective(c.id).catch(() => null);
+            if (start?.kind === 'private' && start.ip) out.push({ ip: start.ip, port: start.port });
+        }
+        return out;
+    }
+    /** The value an installation's own files give a connector's address before the first console save. */
+    startingValue(env: ConnectorDeclaration['addressEnv']): string | undefined {
+        const c = this.config;
+        const fromEgress = (c.egress.endpoints as Record<string, string | undefined>)[env];
+        if (fromEgress) return fromEgress;
+        for (const b of [...Object.values(c.bindings ?? {}), ...Object.values(c.defaultBindings ?? {})]) {
+            const v = (b.environment as Record<string, string | undefined>)[env];
+            if (v) return v;
+        }
+        return undefined;
+    }
+    /** Keeps one container's log in the keeper's data folder before it is recreated, so the evidence of a failed
+     * restart survives. Rejects when the log could not be saved. No container: nothing to keep. */
+    private async keepContainerLog(name: string, reason: string): Promise<void> {
         if (!this.docker.logs) return;
         const dir = join(this.stateDir, 'consumer-logs');
         mkdirSync(dir, { recursive: true, mode: 0o700 });
         if (lstatSync(dir).isSymbolicLink()) throw new Error('the consumer log folder is a symbolic link');
         const stamp = new Date().toISOString().replace(/[:.]/g, '-');
-        for (const name of await this.agentsHolding(connector.capability)) {
-            const log = await this.docker.logs(name);
-            const fd = openSync(join(dir, `${name}-before-${connector.id}-change-${stamp}-${randomUUID()}.log`), fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_EXCL | fsConstants.O_NOFOLLOW, 0o600);
-            try { writeFileSync(fd, log); fsyncSync(fd); } finally { closeSync(fd); }
+        const log = await this.docker.logs(name);
+        const fd = openSync(join(dir, `${name}-before-${reason}-${stamp}-${randomUUID()}.log`), fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_EXCL | fsConstants.O_NOFOLLOW, 0o600);
+        try { writeFileSync(fd, log); fsyncSync(fd); } finally { closeSync(fd); }
+    }
+    /** Keeps each consumer's container log before a connector change recreates it (ADR-0033). Rejects when any log
+     * could not be saved: the caller then recreates nothing. A consumer with no container has nothing to keep. */
+    async saveConnectorConsumerLogs(connector: ConnectorDeclaration): Promise<void> {
+        for (const name of await this.consumersOf(connector)) await this.keepContainerLog(name, `${connector.id}-change`);
+    }
+    /** Gives a reply in progress time to finish, up to the limit. Past it the restart goes ahead and says so in the log. */
+    private async waitForReplyToFinish(name: string, deadline = Date.now() + this.replyDrain.limitMs): Promise<void> {
+        if (!this.docker.busy) return;
+        while (await this.docker.busy(name)) {
+            if (Date.now() >= deadline) { console.warn(`keeper: agent ${name} was still answering after ${Math.round(this.replyDrain.limitMs / 1000)} seconds; restarting it anyway`); return; }
+            await new Promise(resolve => setTimeout(resolve, this.replyDrain.pollMs).unref());
         }
     }
     /** Rebuilds the compose file and the firewall from the current settings, then restarts the connector's
@@ -157,14 +253,14 @@ export class AgentLifecycle {
      * change is unfinished, so each consumer is kept from starting by itself again right after its restart. */
     async restartConnectorConsumers(connector: ConnectorDeclaration): Promise<{ failed: string[] }> {
         const failed: string[] = [];
-        for (const name of await this.agentsHolding(connector.capability)) {
+        for (const name of await this.consumersOf(connector)) {
             try {
                 // An earlier restart in this connector change that stopped the agent and could not start it again marked
                 // it pending. That mark was this change's own, not a waiting definition: clear exactly it, so putting
                 // the previous settings back can start the agent again.
                 await this.pool.query('UPDATE agent_resources SET pending=false,pending_reason=NULL,updated_at=now() WHERE name=$1 AND pending AND pending_reason=$2', [name, SETTINGS_RESTART_FAILED]);
                 // 'waiting': the agent still runs on its old settings, so the change has not reached it.
-                if (await this.applyInstallationSettings(name) === 'waiting') failed.push(name);
+                if (await this.applyInstallationSettings(name, { logsSaved: true }) === 'waiting') failed.push(name);
             } catch { failed.push(name); }
             // Recreating the agent brought back the compose file's own restart policy, so a reboot now could start it
             // before startup recovery. Off again at once; if that fails, the change counts as failed for this agent.
@@ -175,7 +271,7 @@ export class AgentLifecycle {
     /** Stops the connector's consumers, each one tried. Returns the agents that could not be stopped. */
     async stopConnectorConsumers(connector: ConnectorDeclaration): Promise<{ failed: string[] }> {
         const failed: string[] = [];
-        for (const name of await this.agentsHolding(connector.capability)) {
+        for (const name of await this.consumersOf(connector)) {
             try { await this.docker.stop(name); } catch { failed.push(name); }
         }
         return { failed };
@@ -186,7 +282,7 @@ export class AgentLifecycle {
     async holdConnectorConsumers(connector: ConnectorDeclaration, hold: boolean): Promise<void> {
         if (!this.docker.setAutoRestart) return;
         let failure: unknown;
-        for (const name of await this.agentsHolding(connector.capability)) {
+        for (const name of await this.consumersOf(connector)) {
             try { await this.docker.setAutoRestart(name, !hold); } catch (error) { failure ??= error; }
         }
         if (failure) throw failure;
@@ -293,6 +389,8 @@ export class AgentLifecycle {
     private readonly lastNativeOutcome = new Map<string, 'active' | 'held'>();
     /** Startup tries a busy agent this many times, this far apart, outside the definition namespace between tries. */
     bootBusyRetry = { attempts: 3, delayMs: 30_000 };
+    /** How long a settings restart lets a reply in progress finish (ADR-0033 item 7), and how often it looks. */
+    replyDrain = { limitMs: 120_000, pollMs: 2_000 };
     private async currentNative(name: string, waitMs = 0): Promise<NativeRuntimeState> {
         const state = await this.readNative(name, waitMs);
         if (!keyStoreBusy(state)) this.lastNativeOutcome.set(name, state.state);
@@ -464,6 +562,7 @@ export class AgentLifecycle {
             if (notionRevision)
                 binding = { ...binding, secrets: { ...binding.secrets, NOTION_TOKEN_FILE: join(this.paths.secretsDir, INTEGRATION_SECRET_FILES.NOTION_TOKEN_FILE) } };
         }
+        binding = this.withConsoleKeyMounts(role, binding);
         const personalGoogle = personalGoogleEnabled(d) ? personalGoogleConfig(r.google) : undefined;
         const personalMicrosoft = personalMicrosoftEnabled(d) ? r.microsoft : undefined;
         const managedRevision = binding?.secrets.NOTION_TOKEN_FILE ? notionRevision : undefined;
@@ -536,8 +635,8 @@ export class AgentLifecycle {
         const e = generateEgress(agents.map(a => ({ name: a.name, address: a.address, grants: defs.get(a.name)!.grants, doors: a.doors.filter(d => d.kind === 'slack' || d.kind === 'telegram') as {
                 kind: 'slack' | 'telegram';
                 enabled: boolean;
-            }[], infrastructureHosts: c.egress.infrastructureHosts, outsideHosts: outsideHttpsHosts(outsideToolsInEffect(defs.get(a.name)!)) })),
-            { ...c.egress, endpoints: this.connectorEndpoints().publicOnly, directEndpoints: [...this.connectorEndpoints().direct, ...(this.checkRoute?.direct ?? [])], legacyConsumers: c.egress.legacyConsumers.map(x => outsideRoute && x.name === outsideRoute.name ? outsideRoute : x),
+            }[], infrastructureHosts: c.egress.infrastructureHosts, outsideHosts: outsideHttpsHosts(outsideToolsInEffect(defs.get(a.name)!)), connectorEndpoints: this.keyBoundEndpoints(a) })),
+            { ...c.egress, endpoints: this.connectorEndpoints().publicOnly, directEndpoints: [...this.connectorEndpoints().direct, ...await this.startingDirectEndpoints(), ...(this.checkRoute?.direct ?? [])], legacyConsumers: c.egress.legacyConsumers.map(x => outsideRoute && x.name === outsideRoute.name ? outsideRoute : x),
                 managedServices: await this.managedServices?.egress(), tolerateUnknownGrantsFor: new Set(agents.map(a => a.name).filter(n => n !== override?.name)),
                 // The keeper's own checks (the Notion key test, a connector Check) leave from the keeper
                 // container's pinned address: its own configured one, or the outside route's. Present in EVERY seal,
@@ -802,7 +901,7 @@ export class AgentLifecycle {
             // A connector startup recovery left "Not working" keeps its consumers off; every other agent starts.
             const heldBy = new Map<string, string>();
             for (const connector of this.connectors?.notWorkingAtStart() ?? [])
-                for (const name of await this.agentsHolding(connector.capability)) if (!heldBy.has(name)) heldBy.set(name, connector.label);
+                for (const name of await this.consumersOf(connector)) if (!heldBy.has(name)) heldBy.set(name, connector.label);
             for (const { name } of rows) {
                 const label = heldBy.get(name);
                 if (label) { console.error(`keeper: agent ${name} was not started at startup because the ${label} connection is not working; save it again in the console, then run: sudo lares agent start ${name}`); continue; }
@@ -891,7 +990,7 @@ export class AgentLifecycle {
     /** Restarts one ready, fully applied agent so that a changed installation-wide setting reaches it.
      * An agent with other changes waiting is left alone (restarting it would apply those too); a
      * stopped one just picks the setting up on its next start. */
-    async applyInstallationSettings(name: string): Promise<'restarted' | 'waiting' | 'stopped'> {
+    async applyInstallationSettings(name: string, opts: { logsSaved?: boolean } = {}): Promise<'restarted' | 'waiting' | 'stopped'> {
         const row = await this.storage.row(name);
         if (!runtimeControlled(row) || row.state !== 'ready' || row.pending || !row.applied_definition) return 'waiting';
         // Held or busy, nothing has been touched yet.
@@ -900,6 +999,18 @@ export class AgentLifecycle {
         const definitionFiles = await this.definitionFiles(name);
         await this.publishCompose();
         if ((await this.imageState(name)) === 'stopped') return 'stopped';
+        const drainDeadline = Date.now() + this.replyDrain.limitMs;
+        await this.waitForReplyToFinish(name, drainDeadline);
+        // Recreating the container discards its log, the evidence of what went wrong. A change that already saved
+        // it (a connector change) is not saved twice. If it cannot be saved nothing is touched: the agent keeps
+        // running on its old settings and the caller reports it as waiting.
+        if (!opts.logsSaved) {
+            try { await this.keepContainerLog(name, 'settings-change'); }
+            catch (error) { console.error(`keeper: the log of agent ${name} could not be saved (${(error as Error).name}); it was not restarted`); return 'waiting'; }
+        }
+        // Saving the log can take a while, and a delivery may have started a new reply meanwhile: look again right
+        // before the stop, within the same limit, so that reply is not cut off.
+        await this.waitForReplyToFinish(name, drainDeadline);
         await this.docker.stop(name);
         let result: { running: boolean; healthy: boolean | null; reason: string | null };
         try {

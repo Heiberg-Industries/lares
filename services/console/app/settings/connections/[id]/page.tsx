@@ -73,7 +73,13 @@ export default async function IntegrationPage({ params }: { params: Promise<{ id
   const member = await requirePage("admin");
   const { id } = await params;
   const [rows, credential, gateway] = await Promise.all([getConnectionRows(), getCredentialView(), getGatewayStatusView()]);
-  const input = { rows, credential, gateway };
+  // The shared connector form (ADR-0033). Its status also decides the card's badge, for anyone who may open the page;
+  // the form itself is the owner's.
+  const hasConnectorForm = id === "readability" || id === "karakeep";
+  const sessionToken = hasConnectorForm ? (await cookies()).get("lares_session")?.value : undefined;
+  const auditAddress = sessionToken ? await memberAuditAddress(member.id) : null;
+  const connectors = sessionToken && auditAddress ? await connectorStatusFor(sessionToken, auditAddress) : null;
+  const input = { rows, credential, gateway, connectors: connectors ?? undefined };
   const card = integrationCard(id, input);
   if (!card) notFound();
 
@@ -92,16 +98,13 @@ export default async function IntegrationPage({ params }: { params: Promise<{ id
     const ids = card.id === "gateway" && r.usedBy.length === 0 ? gatewayAgents(gateway) : r.usedBy;
     return { ...r, usedBy: agentNames(ids, agents) };
   });
-  // The shared connector form (ADR-0033). Readability is its first user; the owner alone sees it.
-  const sessionToken = (await cookies()).get("lares_session")?.value;
-  const auditAddress = card.id === "readability" && mayUse(member, "owner") ? await memberAuditAddress(member.id) : null;
-  const connectors = sessionToken && auditAddress ? await connectorStatusFor(sessionToken, auditAddress) : null;
+  const form = hasConnectorForm && mayUse(member, "owner");
   const connector = connectors?.kind === "status" ? connectors.connectors.find((c) => c.id === card.id) : undefined;
   return (
     <Page className="lares-stack">
       <IntegrationDetail card={card} rows={shown} board={board} owner={mayUse(member, "owner")} usage={!notion}>
-        {card.id === "readability" && connectors?.kind === "status" && connector && <ConnectorForm connector={connector} initial={connector} privateNote={connectors.privateNote} />}
-        {card.id === "readability" && connectors?.kind === "unavailable" && <Notice tone="needs-you">The connection settings could not be read. Reload the page to try again.</Notice>}
+        {form && connectors?.kind === "status" && connector && <ConnectorForm connector={connector} initial={connector} privateNote={connectors.privateNote} />}
+        {form && connectors?.kind === "unavailable" && <Notice tone="needs-you">The connection settings could not be read. Reload the page to try again.</Notice>}
         {notion && <NotionExtras credential={credential} notion={notion} owner={mayUse(member, "owner")}
           names={Object.fromEntries([...agents.map((a) => [a.name, a.displayName] as const), ...(notion.agents ?? []).map((a) => [a.name, a.displayName] as const)])} />}
       </IntegrationDetail>

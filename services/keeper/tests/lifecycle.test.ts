@@ -6,7 +6,8 @@ import { Pool } from 'pg';
 import { quiet } from './helpers/quiet-pool.js';
 import { beforeAll,afterAll,beforeEach,it,expect,vi } from 'vitest';
 import { AgentLifecycle, NATIVE_KEY_STORE_BUSY } from '../lib/lifecycle.js';
-import { CONNECTORS } from '../lib/connectors.js';
+import { CONNECTORS, connectorById } from '../lib/connectors.js';
+import { ConnectorSettings } from '../lib/connector-settings.js';
 import { withDefinitionNamespace } from '../lib/definition-namespace.js';
 import { WorkflowStorage } from '../lib/workflow-storage.js';
 import type { WorkflowDatabaseConnections, WorkflowPrivilegeContract } from '../lib/workflow-storage.js';
@@ -1798,4 +1799,135 @@ it('still reports the restart failure itself when the stopped agent cannot be ma
   expect(error.cause.errors.map((e:Error)=>e.message)).toEqual(['injected update failure']);
  }finally{marking.mockRestore();fail=undefined;}
  expect((await l.status('bookkeeper')).pending).toBe(false);
+});
+it('lets a reply in progress finish before a settings restart, and restarts anyway after the limit',async()=>{
+ const chief=await chiefFixture();
+ let busyFor=2,always=false;
+ const l=new AgentLifecycle(pool,adminPool,config,{mode:'overlay',agentsDir:join(root,'agents'),secretsDir:join(root,'secrets')},
+  {...docker,busy:async()=>always||busyFor-->0},()=>{},()=>{},undefined,testWorkflowConnections,testWorkflowPrivileges);
+ l.replyDrain={limitMs:60_000,pollMs:1};
+ await l.create('bookkeeper',chief);
+ events=[];
+ expect(await l.applyInstallationSettings('bookkeeper')).toBe('restarted');
+ expect(busyFor).toBe(-2); // polled again right before the stop
+ // Always busy: it gives up at the limit and restarts anyway, saying so.
+ const warn=vi.spyOn(console,'warn').mockImplementation(()=>{});
+ try{
+  always=true;l.replyDrain={limitMs:5,pollMs:1};events=[];
+  expect(await l.applyInstallationSettings('bookkeeper')).toBe('restarted');
+  expect(events).toEqual(expect.arrayContaining(['stop:bookkeeper']));
+  expect(warn.mock.calls.map(c=>String(c[0])).join('\n')).toContain('restarting it anyway');
+ }finally{warn.mockRestore();}
+});
+it('looks again right before the stop, so a reply that began while the log was being saved is not cut off',async()=>{
+ const chief=await chiefFixture();
+ let busy=false;
+ const order:string[]=[];
+ const l=new AgentLifecycle(pool,adminPool,config,{mode:'overlay',agentsDir:join(root,'agents'),secretsDir:join(root,'secrets')},
+  {...docker,
+   // A delivery arrives while the log is being saved; the reply ends a few polls later.
+   logs:async(name:string)=>{busy=true;order.push('logs');return `log of ${name}\n`;},
+   busy:async()=>{order.push('busy:'+busy);if(busy){busy=false;return true;}return false;},
+   stop:async(n:string)=>{order.push('stop');await docker.stop(n);}},()=>{},()=>{},undefined,testWorkflowConnections,testWorkflowPrivileges);
+ l.replyDrain={limitMs:60_000,pollMs:1};
+ await l.create('bookkeeper',chief);
+ order.length=0;
+ expect(await l.applyInstallationSettings('bookkeeper')).toBe('restarted');
+ expect(order).toEqual(['busy:false','logs','busy:true','busy:false','stop']);
+});
+it('keeps the agent\'s log before a settings restart, and leaves the agent running when it cannot be kept',async()=>{
+ const chief=await chiefFixture();
+ let broken=false;
+ const l=new AgentLifecycle(pool,adminPool,config,{mode:'overlay',agentsDir:join(root,'agents'),secretsDir:join(root,'secrets')},
+  {...docker,logs:async(name:string)=>{if(broken)throw new Error('docker down');return `log of ${name}\n`;}},()=>{},()=>{},undefined,testWorkflowConnections,testWorkflowPrivileges);
+ await l.create('bookkeeper',chief);
+ events=[];
+ expect(await l.applyInstallationSettings('bookkeeper')).toBe('restarted');
+ const dir=join(l.stateDir,'consumer-logs');
+ expect(readdirSync(dir).some(f=>f.startsWith('bookkeeper-before-settings-change-'))).toBe(true);
+ // A restart that a connector change already saved the log for does not save it twice.
+ const before=readdirSync(dir).length;
+ await l.applyInstallationSettings('bookkeeper',{logsSaved:true});
+ expect(readdirSync(dir)).toHaveLength(before);
+ const error=vi.spyOn(console,'error').mockImplementation(()=>{});
+ try{
+  broken=true;events=[];
+  expect(await l.applyInstallationSettings('bookkeeper')).toBe('waiting');
+  expect(events.filter(e=>/^(stop|start):/.test(e))).toEqual([]);
+ }finally{error.mockRestore();}
+});
+
+// A fresh install: the chief of staff's default binding mounts no bookmark key. Saving Karakeep from the console
+// gives it to the agent that files bookmarks (the digest), restarts it and opens its way out; Disconnect takes it back.
+async function bookmarkInstall(){
+ const chief:any={...JSON.parse(readFileSync(join(repo,'packages/agent-kit/templates/chief-of-staff/agent.json'),'utf8')),name:'bookkeeper',role:'chief-of-staff',doors:[]};
+ await pool.query('UPDATE agent_definitions SET definition=$1::jsonb WHERE name=$2',[JSON.stringify(chief),'bookkeeper']);
+ writeFileSync(config.runtime.passwordFile,'synthetic-db');writeFileSync(config.runtime.gatewayKeys.bookkeeper!,'synthetic-gateway');
+ config.defaultBindings={'chief-of-staff':{role:'chief-of-staff',environment:{},mounts:[],secrets:{}}};
+ const l=lifecycle();
+ const settings=new ConnectorSettings({stateDir:l.stateDir,secretsDir:join(root,'secrets'),startingAddress:()=>undefined,resolve:async()=>undefined,
+  newKeyFile:{uid:process.getuid!(),gid:process.getgid!(),mode:0o600},check:async()=>'ok',log:()=>{},
+  withCheckRoute:(_target,run)=>run(),reseal:()=>l.resealNow(),
+  restartConsumers:c=>l.restartConnectorConsumers(c),stopConsumers:c=>l.stopConnectorConsumers(c),
+  holdConsumers:(c,hold)=>l.holdConnectorConsumers(c,hold),saveConsumerLogs:c=>l.saveConnectorConsumerLogs(c),
+  hasMountedConsumer:c=>l.hasMountedConsumer(c)});
+ l.attachConnectors(settings);
+ await l.create('bookkeeper',chief);
+ events=[];
+ const service=()=>parse(readFileSync(config.composeFile,'utf8')).services['lares-bookkeeper'];
+ const proxy=()=>readFileSync(join(config.egressDir,'squid.conf'),'utf8');
+ const row=async()=>(await settings.statusChecked()).find(s=>s.id==='karakeep')!;
+ const save=async()=>{await settings.save('karakeep',{address:'https://bookmarks.example.com',key:'synthetic-bookmark-key'},'Ada');return settings.settled('karakeep');};
+ return {l,settings,chief,service,proxy,row,save};
+}
+it('gives the bookmark key to the agent that files bookmarks on a console save, and takes it back on disconnect',async()=>{
+ const {l,settings,service,proxy,row,save}=await bookmarkInstall();
+ expect(service().environment.KARAKEEP_API_KEY_FILE).toBeUndefined();
+ expect(await l.consumersOf(connectorById('karakeep')!)).toEqual(['bookkeeper']);
+ expect(await save()).toBe('ok');
+ expect(service().environment.KARAKEEP_API_KEY_FILE).toBe('/run/secrets/karakeep-api-key');
+ expect(service().environment.KARAKEEP_URL).toBe('https://bookmarks.example.com');
+ expect(events).toContain('stop:bookkeeper');expect(events).toContain('start:bookkeeper');
+ expect(proxy()).toContain('bookmarks.example.com');
+ expect(await row()).toMatchObject({state:'connected'});
+ events=[];
+ await settings.disconnect('karakeep','Ada');
+ expect(await settings.settled('karakeep')).toBe('ok');
+ expect(service().environment.KARAKEEP_API_KEY_FILE).toBeUndefined();
+ expect(service().environment.KARAKEEP_URL).toBeUndefined();
+ expect(events).toContain('stop:bookkeeper');expect(events).toContain('start:bookkeeper');
+ expect(proxy()).not.toContain('bookmarks.example.com');
+ expect(await row()).toMatchObject({state:'not-connected'});
+});
+it('puts the agent back without the bookmark key when its restart fails',async()=>{
+ const {service,proxy,row,save,settings}=await bookmarkInstall();
+ const start=vi.spyOn(docker,'start');start.mockRejectedValueOnce(new Error('injected start'));
+ try{
+  expect(await save()).toBe('put-back');
+  // Once with the key (failed), once without it (the previous settings).
+  expect(start).toHaveBeenCalledTimes(2);
+ }finally{start.mockRestore();}
+ expect(service().environment.KARAKEEP_API_KEY_FILE).toBeUndefined();
+ expect(proxy()).not.toContain('bookmarks.example.com');
+ expect(settings.saved('karakeep')).toBeUndefined();
+ expect(readFileSync(join(root,'secrets','karakeep-api-key'),'utf8')).toBe('');
+ expect(await row()).toMatchObject({state:'put-back'});
+});
+// The row reads what the agents are running with, so a change still waiting to be applied alters nothing.
+it('reads Connected from what is mounted, not from a role change still waiting to be applied',async()=>{
+ const {l,chief,row,save}=await bookmarkInstall();
+ expect(await save()).toBe('ok');
+ const pending={...definition,name:'bookkeeper'};
+ await pool.query('UPDATE agent_definitions SET definition=$1::jsonb WHERE name=$2',[JSON.stringify(pending),'bookkeeper']);
+ await pool.query("UPDATE agent_resources SET pending=true WHERE name='bookkeeper'");
+ expect((await l.storage.row('bookkeeper')).applied_definition.role).toBe(chief.role);
+ expect(await row()).toMatchObject({state:'connected'});
+});
+it('does not call Karakeep connected when no running agent mounts its key',async()=>{
+ const {row,save,service}=await bookmarkInstall();
+ expect(await save()).toBe('ok');
+ expect(service().environment.KARAKEEP_API_KEY_FILE).toBe('/run/secrets/karakeep-api-key');
+ // A retired agent keeps its entry in the compose file but does not run.
+ await pool.query("UPDATE agent_resources SET state='retired' WHERE name='bookkeeper'");
+ expect(await row()).toMatchObject({state:'not-connected',hasKey:true,note:expect.stringContaining('No agent')});
 });
