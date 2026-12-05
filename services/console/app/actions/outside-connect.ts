@@ -343,3 +343,25 @@ export async function connectSetDanger(input: unknown): Promise<ConnectStep<{ on
     return { on };
   });
 }
+
+/**
+ * A tool's level: the owner picks Public lookup, Private lookup or Changes something for ONE tool, from this signed-in console session.
+ * The keeper alone decides who may (the installation's designated owner), binds the level to the description fingerprint it has stored,
+ * refuses a tool the agent may not use and writes the audit record. This carries the request to it, then applies the saved change.
+ */
+export async function connectSetLevel(input: unknown): Promise<ConnectStep<{ level: "public-lookup" | "private-lookup" | "changes-something" }>> {
+  await requireAction("owner");
+  const parsed = z.strictObject({ agent: nameSchema, name: nameSchema, tool: z.string().min(1).max(200),
+    level: z.enum(["public-lookup", "private-lookup", "changes-something"]) }).safeParse(input);
+  if (!parsed.success) return fail("That request is not valid.");
+  const { agent, name, tool, level } = parsed.data;
+  return step("The level could not be changed.", async (who) => {
+    const state = await read(who, agent);
+    if (!state.connections.some(c => c.name === name)) throw new StepFailure("This connector is not on the agent any more.", false);
+    const saved = stateSchema.parse(await keeper<unknown>("outside.level.set",
+      { sessionToken: who.sessionToken, name: agent, expectedDefinitionHash: state.definitionHash, expectedAccessRevision: state.accessRevision, connection: name, tool, level }, who.actor, TIMEOUT));
+    if (saved.applicationStatus !== "applied")
+      await keeper<unknown>("outside.connections.apply", { sessionToken: who.sessionToken, name: agent, expectedDefinitionHash: saved.definitionHash, expectedAccessRevision: saved.accessRevision }, who.actor, TIMEOUT);
+    return { level };
+  });
+}

@@ -92,6 +92,7 @@ const OWNER_ACTIONS: Record<string, string> = {
   "members.setMemberRole": "members and roles: only the owner changes a role",
   "members.signOutMember": "members and roles",
   "outside-connect.connectSetDanger": "the danger zone",
+  "outside-connect.connectSetLevel": "a tool's level: only the owner confirms it",
   "outside-connectors.removeConnector": "takes a connector from every agent and erases its held tokens",
 };
 

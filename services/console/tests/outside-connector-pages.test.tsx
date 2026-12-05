@@ -53,7 +53,7 @@ describe("the connector page", () => {
     mocks.setTools.mockResolvedValue({ ok: true, value: { conflicts: [] } });
     render(<ConnectorAccess conn={conn} uses={uses} allAgents={agents} canWiden keyLines={{ ada: "Needs a key: yes. Key kept in Lares." }} />);
     expect(screen.getByText("Looks things up")).toBeTruthy();
-    expect(screen.getByText("Changes something")).toBeTruthy();
+    expect(screen.getAllByText("Changes something").length).toBeGreaterThan(0);
     expect(screen.getByText("Needs a key: yes. Key kept in Lares.")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Save tools" }));
     await vi.waitFor(() => expect(mocks.setTools).toHaveBeenCalled());

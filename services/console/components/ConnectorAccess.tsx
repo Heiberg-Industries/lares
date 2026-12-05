@@ -4,16 +4,17 @@ import { Button } from "@lares/ui/primitives/button";
 import { Checkbox } from "@lares/ui/primitives/checkbox";
 import { Input } from "@lares/ui/primitives/input";
 import { Switch } from "@lares/ui/primitives/switch";
+import { Select } from "@lares/ui/primitives/select";
 import { SECRET_AS_NAME_MESSAGE, looksLikeSecret } from "@lares/agent-kit/secret-shaped";
 import { useRouter } from "next/navigation";
 import { useRef, useState } from "react";
-import { connectActivateCredential, connectApplyAgent, connectDeclare, connectLookUpTools, connectReviewAndStage, connectSetTools,
+import { connectActivateCredential, connectApplyAgent, connectDeclare, connectLookUpTools, connectReviewAndStage, connectSetLevel, connectSetTools,
   type ConnectIdentity, type ConnectStep, type ConnectTool } from "../app/actions/outside-connect";
 import { removeFromAgent, switchConnectorToToken } from "../app/actions/outside-connectors";
 import type { OutsidePendingApplyDto } from "../lib/outside-discovery-dto";
 import { toolNamesOf } from "../lib/outside-connect-words";
-import { DANGER_BADGE, readOnlyChoiceWords, whereToolsWork } from "../lib/outside-tools-words";
-import type { AgentUse } from "../lib/outside-connector-view";
+import { DANGER_BADGE, LEVELS, levelChangedLine, readOnlyChoiceWords, whereToolsWork } from "../lib/outside-tools-words";
+import type { AgentUse, ToolLevel } from "../lib/outside-connector-view";
 
 type Agent = { name: string; displayName: string };
 type Conn = { id: string; slug: string; url: string; description: string; authKind: "none" | "token" | "signin" };
@@ -69,6 +70,14 @@ function AgentTools({ use, universe, slug, canWiden, read }: { use: AgentUse; un
     setNote({ tone: "success", text: "Saved." });
     router.refresh();
   }
+  async function chooseLevel(tool: string, level: ToolLevel) {
+    setBusy(true); setNote(null);
+    const r = await connectSetLevel({ agent: use.agent, name: slug, tool, level }).catch(() => ({ ok: false as const, message: "Lares could not confirm the change. Reload the page to see what is saved.", retryable: false }));
+    setBusy(false);
+    if (!r.ok) { setNote({ tone: "error", text: r.message }); return; }
+    setNote({ tone: "success", text: "Saved." });
+    router.refresh();
+  }
   async function takeOff() {
     setBusy(true); setNote({ tone: "info", text: "Taking it off. This can take a minute while the agent restarts." });
     const r = await removeFromAgent({ agent: use.agent, slug }).catch(() => ({ ok: false as const, message: "Lares could not confirm that. Reload the page." }));
@@ -84,8 +93,25 @@ function AgentTools({ use, universe, slug, canWiden, read }: { use: AgentUse; un
     <ToolList label={`Tools for ${use.displayName}`}>{rows.map((row, i) => <ToolRow key={row.name} name={row.name} kind={row.kind}
       control={<Switch aria-label={`${use.displayName} may use ${row.name}`} checked={row.allowed} disabled={!read.has(row.name)} onCheckedChange={on => set(i, { allowed: on })} />}>
       {!read.has(row.name) && <span className="lares-muted">{use.displayName} has not read this tool&apos;s description. Give access again to review and add it.</span>}
-      {row.allowed && (use.tools.find(t => t.name === row.name)?.danger === "on"
-        ? <StatusBadge tone="error">{DANGER_BADGE}</StatusBadge> : <span className="lares-muted">Asks you first.</span>)}
+      {row.allowed && use.tools.some(t => t.name === row.name) && (() => {
+        const mine = use.tools.find(t => t.name === row.name)!;
+        const current: ToolLevel = mine.level?.level ?? "changes-something";
+        const chosen = LEVELS.find(l => l.level === current)!;
+        const changed = levelChangedLine(mine.level);
+        return <>
+          {mine.danger === "on" && <StatusBadge tone="error">{DANGER_BADGE}</StatusBadge>}
+          {canWiden
+            ? <label className="lares-stack">
+                <span className="lares-muted">What this tool does</span>
+                <Select aria-label={`Level of ${row.name}`} value={current} disabled={busy} onChange={e => void chooseLevel(row.name, e.target.value as ToolLevel)}>
+                  {LEVELS.map(l => <option key={l.level} value={l.level}>{l.label}</option>)}
+                </Select>
+              </label>
+            : <span>{chosen.label}</span>}
+          <span className="lares-muted">{chosen.line}</span>
+          {changed && <span className="lares-muted">{changed}</span>}
+        </>;
+      })()}
     </ToolRow>)}</ToolList>
     {conflict && <div className="lares-stack">
       <Notice tone="needs-you">{readOnlyChoiceWords(use.displayName, conflict.tools)}</Notice>

@@ -3,16 +3,20 @@
 import { toolPinHash, type ListedTool } from "@lares/agent-kit/outside-pins";
 import { pool } from "./db";
 
+export type ToolLevel = "public-lookup" | "private-lookup" | "changes-something";
+
 export interface AgentUse {
   agent: string;
   displayName: string;
   needsKey: boolean;
   /** `danger`: the designated owner let this tool, which changes something, run without asking (`on`), or did and the tool's description changed since,
    *  so it is switched off again (`changed`). */
-  tools: { name: string; kind: "read" | "change"; danger?: "on" | "changed" | null }[];
+  tools: { name: string; kind: "read" | "change"; danger?: "on" | "changed" | null;
+    /** The level the owner confirmed (`levels` in the definition), with who and when. Absent: nothing confirmed, so the tool changes something. */
+    level?: { level: ToolLevel; by: string; at: string } | null }[];
 }
 
-type Declared = { name?: unknown; token?: unknown; tools?: { allow?: unknown; read?: unknown; trusted?: unknown; danger?: unknown } };
+type Declared = { name?: unknown; token?: unknown; tools?: { allow?: unknown; read?: unknown; trusted?: unknown; danger?: unknown; levels?: unknown } };
 const strings = (v: unknown): string[] => Array.isArray(v) ? v.filter((t): t is string => typeof t === "string") : [];
 
 /** connector name -> the agents that have it. `null` when the definitions could not be read. The placeholder tool is never shown. */
@@ -40,11 +44,14 @@ export async function agentUsesByConnector(): Promise<Record<string, AgentUse[]>
         if (typeof s?.name !== "string") continue;
         const read = new Set(strings(s.tools?.read));
         const dangerPins = new Map<string, string>(Array.isArray(s.tools?.danger) ? (s.tools.danger as { tool?: unknown; pin?: unknown }[]).flatMap(t => typeof t?.tool === "string" && typeof t?.pin === "string" ? [[t.tool, t.pin] as [string, string]] : []) : []);
+        const confirmed = new Map<string, { level: ToolLevel; by: string; at: string }>();
+        if (Array.isArray(s.tools?.levels)) for (const g of s.tools.levels as { tool?: unknown; level?: unknown; by?: unknown; at?: unknown }[])
+          if (typeof g?.tool === "string" && (g.level === "public-lookup" || g.level === "private-lookup") && typeof g.by === "string" && typeof g.at === "string") confirmed.set(g.tool, { level: g.level, by: g.by, at: g.at });
         const now = pins.get(`${r.name}\u0000${s.name}`);
         const tools = strings(s.tools?.allow).filter(t => t !== "connect-pending").map(name => {
           const kind = read.has(name) ? "read" as const : "change" as const, bound = dangerPins.get(name);
           const danger = kind === "change" && bound !== undefined ? (now?.get(name) === bound ? "on" as const : "changed" as const) : null;
-          return { name, kind, danger };
+          return { name, kind, danger, level: confirmed.get(name) ?? null };
         });
         (out[s.name] ??= []).push({ agent: r.name, displayName: typeof r.definition.display === "string" ? r.definition.display : r.name, needsKey: s.token === true, tools });
       }

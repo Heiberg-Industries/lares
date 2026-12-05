@@ -17,7 +17,7 @@ export function keyLine(needsKey: boolean, keys: OutsideToolEvidence["keys"] | u
 /** Where a connection's tools work, in plain words. `all`: tools the agent may use; `danger`: of those, the ones that change something and run without asking. */
 export function whereToolsWork(all: number, danger = 0): string {
   const changing = danger > 0 ? ` ${danger} of them change${danger === 1 ? "s" : ""} something and ${danger === 1 ? "runs" : "run"} without asking.` : "";
-  return `Where these tools work: web chat, all ${all}. Each one asks you first until it is confirmed as a lookup, which this page cannot do yet. Private chats on Slack and Telegram cannot show that question, so they get only tools that run without asking.${changing}`;
+  return `Where these tools work: web chat, all ${all}. A tool that changes something asks you first, in a private chat. Private lookups run without asking in private chats and web chat, never in a channel. Public lookups may also run in channels.${changing}`;
 }
 
 /** The choice put to the owner when a tool changes something and the agent's outside access is read-only. */
@@ -34,4 +34,23 @@ export const DANGER_CHANGED_WORDS = "Run without asking was switched off for thi
 /** The tools the owner let run without asking although they change something, as `{ on }` for a live permission. Shown red everywhere a tool is listed. */
 export function dangerCount(uses: readonly AgentUse[]): number {
   return uses.reduce((n, u) => n + u.tools.filter(t => t.danger === "on").length, 0);
+}
+
+/** The three levels, in the order the menu shows them, each with the one line the owner reads. */
+export const LEVELS = [
+  { level: "public-lookup", label: "Public lookup", line: "Anyone who can talk to the agent may see what this finds, in channels too." },
+  { level: "private-lookup", label: "Private lookup", line: "Only you, in private chats and web chat. Never in a channel." },
+  { level: "changes-something", label: "Changes something", line: "Asks you with a card first, in a private chat." },
+] as const;
+
+export function levelLabel(level: string | undefined | null): string {
+  return LEVELS.find(l => l.level === level)?.label ?? "Changes something";
+}
+
+/** "Changed 5 Dec 2026 by <person>" under a tool's level menu. Nothing when no level was ever confirmed. */
+export function levelChangedLine(level: { by: string; at: string } | null | undefined): string | null {
+  if (!level) return null;
+  const when = new Date(level.at);
+  const date = Number.isNaN(when.getTime()) ? level.at : when.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
+  return `Changed ${date} by ${level.by}`;
 }

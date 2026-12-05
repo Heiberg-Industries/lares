@@ -53,3 +53,19 @@ describe("Connected means the change reached the agent, not that an agent has it
     expect(stateWords("connected", "signin", 2, connectorReach("rates", uses, null))).toBe("Sign-in comes later");
   });
 });
+
+import { LEVELS, levelChangedLine, levelLabel } from "../lib/outside-tools-words";
+describe("tool levels", () => {
+  it("names the three levels with one line each", () => {
+    expect(LEVELS.map(l => l.label)).toEqual(["Public lookup", "Private lookup", "Changes something"]);
+    expect(LEVELS[1].line).toBe("Only you, in private chats and web chat. Never in a channel.");
+  });
+  it("treats a missing level as Changes something", () => {
+    expect(levelLabel(undefined)).toBe("Changes something");
+    expect(levelLabel("private-lookup")).toBe("Private lookup");
+  });
+  it("says who changed it and when, or nothing", () => {
+    expect(levelChangedLine(null)).toBeNull();
+    expect(levelChangedLine({ by: "the owner", at: "2026-12-05T09:00:00Z" })).toBe("Changed 5 Dec 2026 by the owner");
+  });
+});
