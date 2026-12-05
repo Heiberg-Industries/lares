@@ -349,12 +349,10 @@ const FORMATTERS: Record<string, Formatter> = {
       quoted(i["reason"]) && `— ${quoted(i["reason"])}`,
     ),
 
-  // — CRM. Prefixed so a Twenty write is never mistaken for a local one.
-  twenty_comm_state: (i) => line("CRM: set comm-state to", str(i["state"]), str(i["expectedPrevious"]) && `(only if currently ${str(i["expectedPrevious"])})`),
-  twenty_set_stage: (i) => line("CRM: set opportunity stage to", str(i["stage"])),
-  twenty_create_opportunity: (i) => line("CRM: create opportunity", quoted(i["name"]), str(i["stage"]) && `at ${str(i["stage"])}`),
-  twenty_note: (i) => line("CRM: add note", quoted(i["title"]) ?? quoted(i["body"])),
-  twenty_do_not_contact: (i) => line("CRM: mark DO-NOT-CONTACT", quoted(i["reason"]) && `— ${quoted(i["reason"])}`),
+  // — CRM. Prefixed so a CRM write is never mistaken for a local one.
+  crm_comm_state: (i) => line("CRM: set comm-state to", str(i["state"]), str(i["expectedPrevious"]) && `(only if currently ${str(i["expectedPrevious"])})`),
+  crm_note: (i) => line("CRM: add note", quoted(i["title"]) ?? quoted(i["body"])),
+  crm_do_not_contact: (i) => line("CRM: mark DO-NOT-CONTACT", quoted(i["reason"]) && `— ${quoted(i["reason"])}`),
 
   // — Calendar. `notify` decides whether real people receive mail; it is always stated.
   calendar_create_event: (i, tz) => line("Calendar: create", quoted(i["summary"]), when(i["start"], tz) && `at ${when(i["start"], tz)}`, allRecipients(i["attendees"]) && `with ${allRecipients(i["attendees"])}`, i["notify"] === true ? "(guests notified)" : null),
@@ -410,7 +408,7 @@ const FORMATTERS: Record<string, Formatter> = {
   // (agent/tools/*.ts), so they carry no `agent-kit__` prefix — that prefix belongs to tools
   // served BY this package's extension, which is exactly the distinction the Brain block
   // above records. This file is fleet-wide, so a formatter here for an agent's local tool is
-  // normal: `gmail_send`, `remind_set` and every `twenty_*` above are the chief-of-staff service's local tools.
+  // normal: `gmail_send`, `remind_set` and every `crm_*` above are the chief-of-staff service's local tools.
   //
   // In both cases the field named is the one that decides what the action does to the outside
   // world — the note that gets written, the spend that gets incurred — never the body or a
@@ -789,13 +787,10 @@ const DETAILS: Record<string, Details> = {
       fieldLine("Draft", i["draftId"]),
     ),
 
-  twenty_comm_state: (i) =>
+  crm_comm_state: (i) =>
     detailsOf(fieldLine("Record", i["recordId"]), fieldLine("New state", i["state"]), fieldLine("Only if currently", i["expectedPrevious"])),
-  twenty_set_stage: (i) => detailsOf(fieldLine("Opportunity", i["opportunityId"]), fieldLine("New stage", i["stage"])),
-  twenty_create_opportunity: (i) =>
-    detailsOf(fieldLine("Name", i["name"]), fieldLine("Stage", i["stage"]), fieldLine("Brand", i["brand"]), fieldLine("Point of contact", i["pointOfContactId"])),
-  twenty_note: (i) => detailsOf(fieldLine("Added to", i["target"]), fieldLine("Title", i["title"]), blockLine("Note", i["body"])),
-  twenty_do_not_contact: (i) => detailsOf(fieldLine("Record", i["recordId"]), blockLine("Reason", i["reason"])),
+  crm_note: (i) => detailsOf(fieldLine("Added to", i["target"]), fieldLine("Title", i["title"]), blockLine("Note", i["body"])),
+  crm_do_not_contact: (i) => detailsOf(fieldLine("Record", i["recordId"]), blockLine("Reason", i["reason"])),
 
   track_create: (i) =>
     detailsOf(

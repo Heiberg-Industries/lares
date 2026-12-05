@@ -4,7 +4,7 @@ import type { AuthorityDatabase } from '@lares/agent-kit/console-turn-authority'
 import { autonomyOf, canWriteVaultArea, grantFor, scopeAtLeast } from '@lares/agent-kit/manifest';
 import { approvalPolicyDefinition, parseDefinition } from '@lares/agent-kit/definition';
 import { tracksHome } from './tracks.js';
-import { connectedCrm } from '@lares/crm';
+import { connectedCrm, isCrmHome } from '@lares/crm';
 import { stampFor, turnKeyFrom } from '@lares/agent-kit/origin-taint';
 import { currentMember } from '@lares/agent-kit/member-store';
 
@@ -65,7 +65,7 @@ export const tracksApprovalAdapter: ExactApprovalAdapter = {
   },
 };
 
-/** A Twenty track writes to the company's CRM with the installation's own credentials, so only
+/** A CRM track writes to the company's CRM with the installation's own credentials, so only
  *  the installation's designated owner may approve one (ADR-0023 rule 7), checked as of now. */
 export async function canApproveCompanyTrack(db: AuthorityDatabase, memberId: string, env: NodeJS.ProcessEnv = process.env): Promise<boolean> {
   const owner = env.AGENT_OWNER_USER_ID?.trim();
@@ -74,55 +74,55 @@ export async function canApproveCompanyTrack(db: AuthorityDatabase, memberId: st
   return member?.role === 'owner';
 }
 
-/** Exact private-Console authorization for the neutral tools' Twenty home. Vault retains its
- *  existing adapter and Keeper writer; this adapter only fingerprints current Twenty metadata. */
-export const twentyTracksApprovalAdapter: ExactApprovalAdapter = {
+/** Exact private-Console authorization for the neutral tools' CRM home. Vault retains its
+ *  existing adapter and Keeper writer; this adapter only fingerprints current CRM metadata. */
+export const crmTracksApprovalAdapter: ExactApprovalAdapter = {
   toolNames: ['track_add_item','track_move_item'],
   async readPolicyHash(db: AuthorityDatabase, agent: string, incarnation: string) {
     const { rows } = await db.query(`SELECT r.applied_definition,a.hash,a.access_hash FROM agent_resources r JOIN agent_definitions a ON a.name=r.name
       WHERE r.name=$1 AND r.ownership_token=$2::uuid AND r.runtime_control_token=r.ownership_token AND r.state='ready'
       AND NOT r.pending AND a.status='valid' AND r.applied_definition IS NOT NULL FOR SHARE OF r,a`, [agent, incarnation]);
-    if (rows.length !== 1) throw new Error('Exact Twenty track policy is unavailable');
-    const definition = parseDefinition(rows[0].applied_definition), grant = grantFor(definition, 'twenty');
-    if (!scopeAtLeast(grant?.scope ?? 'none', 'write-with-confirm') || autonomyOf(definition, 'twenty') === 'never')
-      throw new Error('Exact Twenty track policy is unavailable');
-    const { rows: board } = await db.query("SELECT level,updated_at::text AS updated_at FROM ratchet WHERE agent=$1 AND capability='twenty' AND action='' FOR SHARE", [agent]);
-    const level = board[0]?.level ?? autonomyOf(definition, 'twenty');
-    if (level === 'never' || !['gated','autonomous'].includes(level)) throw new Error('Exact Twenty track policy is unavailable');
-    return payloadFingerprint('tracks-twenty-write-policy-v2', { ...approvalPolicyDefinition(definition, rows[0]), board: board[0] ?? null, level });
+    if (rows.length !== 1) throw new Error('Exact CRM track policy is unavailable');
+    const definition = parseDefinition(rows[0].applied_definition), grant = grantFor(definition, 'crm');
+    if (!scopeAtLeast(grant?.scope ?? 'none', 'write-with-confirm') || autonomyOf(definition, 'crm') === 'never')
+      throw new Error('Exact CRM track policy is unavailable');
+    const { rows: board } = await db.query("SELECT level,updated_at::text AS updated_at FROM ratchet WHERE agent=$1 AND capability='crm' AND action='' FOR SHARE", [agent]);
+    const level = board[0]?.level ?? autonomyOf(definition, 'crm');
+    if (level === 'never' || !['gated','autonomous'].includes(level)) throw new Error('Exact CRM track policy is unavailable');
+    return payloadFingerprint('tracks-crm-write-policy-v2', { ...approvalPolicyDefinition(definition, rows[0]), board: board[0] ?? null, level });
   },
   async readTarget(db, input, memberId, tool, ctx, reservedTarget) {
     if ((tool !== 'track_add_item' && tool !== 'track_move_item') || !input || typeof input !== 'object' || Array.isArray(input))
-      throw new Error('Exact Twenty track target is unavailable');
+      throw new Error('Exact CRM track target is unavailable');
     // Before any provider read: this runs at the card, the answer and the execution.
-    if (!await canApproveCompanyTrack(db, memberId)) throw new Error('Exact Twenty track target is unavailable');
+    if (!await canApproveCompanyTrack(db, memberId)) throw new Error('Exact CRM track target is unavailable');
     const raw = input as Record<string, unknown>;
-    if (raw.home !== 'twenty' || typeof raw.trackId !== 'string' || raw.trackId.length < 1 || raw.trackId.length > 128)
-      throw new Error('Exact Twenty track target is unavailable');
+    if (!isCrmHome(raw.home) || typeof raw.trackId !== 'string' || raw.trackId.length < 1 || raw.trackId.length > 128)
+      throw new Error('Exact CRM track target is unavailable');
     const home = connectedCrm().tracks(), track = (await home.listTracks()).find((candidate) => candidate.id === raw.trackId);
-    if (!track) throw new Error('Exact Twenty track target is unavailable');
+    if (!track) throw new Error('Exact CRM track target is unavailable');
     let id: string, targetData: unknown;
     if (tool === 'track_add_item') {
       const who = raw.who && typeof raw.who === 'object' && !Array.isArray(raw.who) ? raw.who as Record<string, unknown> : undefined;
       if (!who || (typeof who.personId !== 'string' && typeof who.organisationId !== 'string') ||
-          typeof raw.step !== 'string' || !track.steps.includes(raw.step)) throw new Error('Exact Twenty track target is unavailable');
-      id = `twenty:${raw.trackId}`;
+          typeof raw.step !== 'string' || !track.steps.includes(raw.step)) throw new Error('Exact CRM track target is unavailable');
+      id = `crm:${raw.trackId}`;
       targetData = { track, who, step: raw.step };
     } else {
       if (typeof raw.itemId !== 'string' || typeof raw.step !== 'string' || !track.steps.includes(raw.step))
-        throw new Error('Exact Twenty item target is unavailable');
+        throw new Error('Exact CRM item target is unavailable');
       const item = (await home.listItems(track.id)).find((candidate) => candidate.id === raw.itemId);
-      if (!item || item.trackId !== raw.trackId) throw new Error('Exact Twenty item target is unavailable');
-      id = `twenty:${raw.trackId}:${raw.itemId}`;
+      if (!item || item.trackId !== raw.trackId) throw new Error('Exact CRM item target is unavailable');
+      id = `crm:${raw.trackId}:${raw.itemId}`;
       targetData = { track, item, step: raw.step };
     }
     if (reservedTarget && (reservedTarget.id !== id || reservedTarget.ownerMemberId !== memberId))
-      throw new Error('Exact Twenty track target changed');
+      throw new Error('Exact CRM track target changed');
     const turnKey = turnKeyFrom(ctx), originalTurnOrigin = (turnKey ? stampFor('agent', turnKey) : 'third_party') as 'agent'|'synced'|'third_party';
     const target: ExactApprovalTarget = { kind: tool === 'track_move_item' ? 'track-item' : 'track', id, ownerMemberId: memberId,
-      fingerprint: payloadFingerprint('tracks-twenty-target-v1', { tool, input, targetData }), approvedOrigin: originalTurnOrigin };
+      fingerprint: payloadFingerprint('tracks-crm-target-v1', { tool, input, targetData }), approvedOrigin: originalTurnOrigin };
     if (reservedTarget && payloadFingerprint('authority', target) !== payloadFingerprint('authority', reservedTarget))
-      throw new Error('Exact Twenty track target changed');
+      throw new Error('Exact CRM track target changed');
     return target;
   },
 };

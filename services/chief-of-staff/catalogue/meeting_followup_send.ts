@@ -13,7 +13,7 @@
 // agent.json). That double listing, not this comment, is what makes the CRM write auditable:
 // someone reading the declaration sees `twenty` and knows this tool touches the CRM, without
 // having to read its source. The note is folded into this tool rather than calling the gated
-// `twenty_note` tool separately (which would demand a second approval per recipient for something
+// `crm_note` tool separately (which would demand a second approval per recipient for something
 // that isn't a separate decision; see the CRM-note block below).
 import { defineTool } from "eve/tools";
 // eve keeps the capability-specific helpers on dedicated `eve/tools/*` entrypoints rather than
@@ -245,7 +245,7 @@ export default defineTool({
         if (note === null) {
           console.log(
             `meeting_followup_send: no CRM note for ${input.notionPageId} — recipient ` +
-            `${recipient} does not resolve to a Twenty person`,
+            `${recipient} does not resolve to a CRM person`,
           );
         }
       } catch (err) {

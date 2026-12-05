@@ -13,7 +13,7 @@ vi.mock("@lares/crm", async (importOriginal) => ({
 }));
 
 import { gatewayComplete } from "../lib/llm-complete.js";
-const twentyLookup = searchMock;
+const crmLookup = searchMock;
 
 function message(overrides: Partial<MailMessage> = {}): MailMessage {
   return {
@@ -51,7 +51,7 @@ const noVoice: VoiceAccess = { getProfile: async () => null, retrieve: async () 
 
 beforeEach(() => {
   vi.mocked(gatewayComplete).mockReset();
-  vi.mocked(twentyLookup).mockClear();
+  vi.mocked(crmLookup).mockClear();
 });
 
 describe("triageOneMessage", () => {
@@ -218,7 +218,7 @@ describe("triageOneMessage", () => {
   });
 
   it("a CRM lookup failure never blocks the draft", async () => {
-    vi.mocked(twentyLookup).mockRejectedValueOnce(new Error("Twenty is down"));
+    vi.mocked(crmLookup).mockRejectedValueOnce(new Error("Twenty is down"));
     vi.mocked(gatewayComplete)
       .mockResolvedValueOnce("needs_reply")
       .mockResolvedValueOnce("Subject: Re: hi\n\nBody text.");
@@ -227,8 +227,8 @@ describe("triageOneMessage", () => {
     expect(result.outcome).toBe("drafted");
   });
 
-  // — twentyLookup(from) used to pass the raw "Name <email>" header straight through;
-  // twentyLookup's own exact-match-on-@ path never matches a real stored email against that
+  // — crmLookup(from) used to pass the raw "Name <email>" header straight through;
+  // crmLookup's own exact-match-on-@ path never matches a real stored email against that
   // whole string, so CRM grounding was silently empty in EVERY draft. Must be parsed first.
   it("looks up the CRM by the PARSED address, not the raw 'Name <email>' header", async () => {
     vi.mocked(gatewayComplete)
@@ -236,7 +236,7 @@ describe("triageOneMessage", () => {
       .mockResolvedValueOnce("Subject: Re: hi\n\nBody text.");
     const gmail = fakeGmail();
     await triageOneMessage({ gmail, voice: noVoice }, "owner@project.example", message({ from: "Prospect <p@example.com>" }));
-    expect(twentyLookup).toHaveBeenCalledWith("p@example.com");
+    expect(crmLookup).toHaveBeenCalledWith("p@example.com");
   });
 
   it("with a real signature, the draft prompt tells the model not to add its own sign-off", async () => {

@@ -331,7 +331,7 @@ async function proveTracksCards(app,sa,sb,vault){
  assert.equal((await ask(held)).use_count,0,'A changed target spent the approval');
 
  // A company CRM track is the designated owner's alone: a member gets a refusal, with no card or CRM read.
- const company=await send(app,a,sa,'TRACK_COMPANY '+JSON.stringify({home:'twenty',trackId:'sales',who:{personId:'person-1'},step:'Open',note:'n',sourceSignal:'s'}));
+ const company=await send(app,a,sa,'TRACK_COMPANY '+JSON.stringify({home:'crm',trackId:'sales',who:{personId:'person-1'},step:'Open',note:'n',sourceSignal:'s'}));
  assert.ok(company.includes('ANSWER'),company);assert.equal((await db.query("SELECT count(*)::int n FROM approval_asks WHERE tool='track_add_item'")).rows[0].n,0,'A member raised a company CRM card');
 
  // An expired card refuses an approval and can still be cancelled.

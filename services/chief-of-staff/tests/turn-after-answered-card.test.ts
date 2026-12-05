@@ -463,7 +463,7 @@ describe("nothing that reaches other people in the reply to an answered request 
 
   it("other tools that ask first (a CRM note, a reminder) are not this rule's and still raise their card", async () => {
     const session = await ownerAnswered("Slack", "approve", "sess_out_others");
-    for (const name of ["twenty_note", "remind_set", "notion_resolve_proposal"]) {
+    for (const name of ["crm_note", "remind_set", "notion_resolve_proposal"]) {
       expect(await m.approvals.catalogueApprovalRequest(name, { session, callId: `call_${name}`, toolName: name, toolInput: {} }, () => "user-approval"), name).toBe("user-approval");
     }
   });

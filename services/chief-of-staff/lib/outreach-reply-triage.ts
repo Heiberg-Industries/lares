@@ -121,7 +121,7 @@ export function buildSendActPrompt(
   thread: OutreachThread, reply: Pick<ThreadMessage, "from" | "messageId">, draft: DraftedReply,
 ): string {
   const commStateStep = thread.personId
-    ? `\n2. Call twenty_comm_state with recordId "${thread.personId}", state "replied_positive", ` +
+    ? `\n2. Call crm_comm_state with recordId "${thread.personId}", state "replied_positive", ` +
       `expectedPrevious "email_sent". Skip this step if it reports the person was not found — do not retry.`
     : "";
   return [
@@ -143,14 +143,14 @@ export function buildSendActPrompt(
   ].filter(Boolean).join("\n");
 }
 
-/** The ENTIRE act-session prompt for an unsubscribe reply — names only twenty_do_not_contact. */
+/** The ENTIRE act-session prompt for an unsubscribe reply — names only crm_do_not_contact. */
 export function buildDoNotContactActPrompt(thread: OutreachThread): string {
   return [
     "[scheduled action — outreach reply watch. A reply was already classified by a separate,",
     "tool-free step as an unsubscribe request. Call ONLY the tool below, exactly as given —",
     "do not call any other tool.]",
     "",
-    `Call twenty_do_not_contact with recordId "${thread.personId}" and reason "replied asking ` +
+    `Call crm_do_not_contact with recordId "${thread.personId}" and reason "replied asking ` +
       `to stop / unsubscribe (thread ${thread.threadId})".`,
   ].join("\n");
 }

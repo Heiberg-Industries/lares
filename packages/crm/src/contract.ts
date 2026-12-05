@@ -178,3 +178,8 @@ export interface Crm {
 export type CrmCheckResult = { ok: true } | { ok: false; reason: string };
 
 export type { FindWhoResult };
+
+/** The home name of the connected CRM. A home names the role, never the product, so a second CRM
+ *  keeps the same gate: approvals, owner-only checks and board keys all ask `isCrmHome`. */
+export const CRM_HOME = "crm";
+export const isCrmHome = (home: unknown): boolean => home === CRM_HOME;

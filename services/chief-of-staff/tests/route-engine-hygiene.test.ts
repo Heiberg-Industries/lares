@@ -43,7 +43,7 @@ function fakes(opts: {
   const classifier = {
     classify: async (input: unknown): Promise<RouteDecision> => {
       classifyCalls.push(input);
-      return opts.decision ?? { home: "twenty", trackId: "ACME", stage: "NEW", action: "create", confidence: 0.9, reasoning: "keyword overlap", question: null };
+      return opts.decision ?? { home: "crm", trackId: "ACME", stage: "NEW", action: "create", confidence: 0.9, reasoning: "keyword overlap", question: null };
     },
   };
   const store = {
@@ -55,7 +55,7 @@ function fakes(opts: {
       return opts.proposedSince ? opts.proposedSince(args) : false;
     },
   };
-  return { twenty, classifier, store, classifyCalls, proposedSinceCalls };
+  return { crm: twenty, classifier, store, classifyCalls, proposedSinceCalls };
 }
 
 const external: Participant = { personId: "p-ext", messageId: "m1", handle: "tor@ledgerly.example", role: "from", createdAt: AT };
@@ -67,7 +67,7 @@ describe("route engine — the org's own domains are never prospects", () => {
     const engine = makeRouteEngine({ ...f, clock: () => NOW, internalDomains: ["project.example"] });
     const out = await engine.scan();
     expect(out).toHaveLength(1);
-    expect(out[0]).toMatchObject({ personId: "p-ext", action: "create", stage: "NEW", home: "twenty", trackId: "ACME" });
+    expect(out[0]).toMatchObject({ personId: "p-ext", action: "create", stage: "NEW", home: "crm", trackId: "ACME" });
   });
 
   it("a participant on one of the org's domains is skipped before the classifier ever runs (case-insensitive)", async () => {
@@ -92,7 +92,7 @@ describe("route engine — one proposal per person and brand per cool-down", () 
     expect(f.proposedSinceCalls).toHaveLength(1);
     const call = f.proposedSinceCalls[0]!;
     expect(call.personId).toBe("p-ext");
-    expect(call.home).toBe("twenty");
+    expect(call.home).toBe("crm");
     expect(call.trackId).toBe("ACME");
     const expectedSince = new Date(NOW.getTime() - PROPOSAL_COOLDOWN_DAYS * 24 * 60 * 60 * 1000).toISOString();
     expect(call.sinceIso).toBe(expectedSince);
@@ -101,7 +101,7 @@ describe("route engine — one proposal per person and brand per cool-down", () 
   it("the cool-down is per brand — the same person may still be proposed for a different brand", async () => {
     const f = fakes({
       participants: [external],
-      decision: { home: "twenty", trackId: "PROJECT_A", stage: "NEW", action: "create", confidence: 0.9, reasoning: "project-a demo", question: null },
+      decision: { home: "crm", trackId: "PROJECT_A", stage: "NEW", action: "create", confidence: 0.9, reasoning: "project-a demo", question: null },
       proposedSince: (a) => a.trackId === "ACME",
     });
     const engine = makeRouteEngine({ ...f, clock: () => NOW, internalDomains: [] });
@@ -121,7 +121,7 @@ describe("route engine — a move is only ever forward in the pipeline", () => {
       const f = fakes({
         participants: [external],
         opps: [qualified],
-        decision: { home: "twenty", trackId: "ACME", stage, action: "move", confidence: 0.9, reasoning: "reply on the thread", question: null },
+        decision: { home: "crm", trackId: "ACME", stage, action: "move", confidence: 0.9, reasoning: "reply on the thread", question: null },
       });
       const engine = makeRouteEngine({ ...f, clock: () => NOW, internalDomains: [] });
       expect(await engine.scan(), stage).toEqual([]);
@@ -132,7 +132,7 @@ describe("route engine — a move is only ever forward in the pipeline", () => {
     const f = fakes({
       participants: [external],
       opps: [qualified],
-      decision: { home: "twenty", trackId: "ACME", stage: "PROPOSAL", action: "move", confidence: 0.9, reasoning: "they asked for terms", question: null },
+      decision: { home: "crm", trackId: "ACME", stage: "PROPOSAL", action: "move", confidence: 0.9, reasoning: "they asked for terms", question: null },
     });
     const engine = makeRouteEngine({ ...f, clock: () => NOW, internalDomains: [] });
     const out = await engine.scan();

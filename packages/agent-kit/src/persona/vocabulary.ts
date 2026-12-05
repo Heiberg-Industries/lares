@@ -95,11 +95,11 @@ export const LANGUAGE_NAMES: string[] = ["Norwegian", "norsk", "bokmål", "nynor
 // --- tool names ------------------------------------------------------------------------------
 // TOOL NAMES ARE AN EXEMPTION CLASS, matched as whole identifiers.
 //
-// This was first true by accident and is now true on purpose. A tool such as `twenty_lookup` passes the vendor
+// This was first true by accident and is now true on purpose. A tool such as `crm_lookup` passes the vendor
 // rule only because WORD_END below counts `_` as a word character, so `\bTwenty\b`-style matching
 // could never fire inside a snake_case identifier — an accident that would silently reverse the
 // day someone dropped `_` from that class. It is a decision, and it is the right one: a role
-// template that says "call `twenty_lookup`" is naming an INTERFACE the agent holds, not choosing
+// template that says "call `crm_lookup`" is naming an INTERFACE the agent holds, not choosing
 // a vendor. Renaming the tool is the only thing that can change it, and a portable role template
 // still has to call the tool by the name eve exposes.
 //

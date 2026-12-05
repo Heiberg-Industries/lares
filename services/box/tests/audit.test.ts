@@ -11,7 +11,7 @@ describe("audit", () => {
   it("appends an audit row with a redacted summary, no raw args", async () => {
     await appendAudit(db, {
       agent: "agent-a", action: "twenty.write",
-      credential: "twenty:write-with-confirm", argsSummary: "create company Acme",
+      credential: "crm:write-with-confirm", argsSummary: "create company Acme",
     });
     const { rows } = await db.query(
       `SELECT agent, action, credential, args_summary, principal FROM audit WHERE action = 'twenty.write'`,

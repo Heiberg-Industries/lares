@@ -482,7 +482,7 @@ describe("turn-capture hook — a scheduled push into the owner's session", () =
 
     // The owner taps an approval button: a turn starts, with no message.received at all.
     await hook.onTurnStarted(started("turn_4"), tap);
-    await requestCalls(hook, tap, "turn_4", [toolCall("twenty_create_opportunity")]);
+    await requestCalls(hook, tap, "turn_4", [toolCall("crm_note")]);
 
     // The 06:00 brief fires into the SAME session, on a new turn.
     await hook.onTurnStarted(started("turn_5"), brief);

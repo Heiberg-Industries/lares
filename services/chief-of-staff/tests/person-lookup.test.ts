@@ -44,11 +44,11 @@ const READ_CTX = {} as never;
 
 const baseWiring: PersonWiring = {
   myAddresses: async () => ["owner@owner.example"],
-  twentyLookup: async () => ({
+  crmLookup: async () => ({
     people: [{ id: "p1", name: "Per Hansen", email: "per@partner.example", companyId: null }],
     companies: [],
   }),
-  twentyCompanyForPerson: async () => null,
+  crmCompanyForPerson: async () => null,
   mailSearch: async () => [],
   mailRead: async () => null,
   listEvents: async () => [],
@@ -58,7 +58,7 @@ const baseWiring: PersonWiring = {
   crmCompanyByDomain: async () => null,
 };
 
-const per = { source: "twenty", sourceId: "p1", displayName: "Per Hansen", emails: ["per@partner.example"] };
+const per = { source: "crm", sourceId: "p1", displayName: "Per Hansen", emails: ["per@partner.example"] };
 
 async function render(w: PersonWiring, query: Parameters<typeof gatherPerson>[0]): Promise<string> {
   return renderDossier(await gatherPerson(query, makePersonSources(w)));
@@ -80,7 +80,7 @@ describe("the full chain (stub wiring): found / failed / not-applicable / ambigu
         ],
         vaultSearch: async () => ["people/transcripts/2026-07-10-per.md"],
         vaultRead: async () => "Per Hansen talked about the pilot going well.",
-        twentyCompanyForPerson: async (id) => (id === "p1" ? "Northwind Audio" : null),
+        crmCompanyForPerson: async (id) => (id === "p1" ? "Northwind Audio" : null),
       },
       { name: "Per Hansen" },
     );
@@ -101,7 +101,7 @@ describe("the full chain (stub wiring): found / failed / not-applicable / ambigu
     const text = await render(
       {
         ...baseWiring,
-        twentyLookup: async () => { throw new Error("Twenty GET /people → 503"); },
+        crmLookup: async () => { throw new Error("Twenty GET /people → 503"); },
       },
       { name: "Per Hansen" },
     );
@@ -114,7 +114,7 @@ describe("the full chain (stub wiring): found / failed / not-applicable / ambigu
     const text = await render(
       {
         ...baseWiring,
-        twentyLookup: async () => ({ people: [], companies: [] }),
+        crmLookup: async () => ({ people: [], companies: [] }),
       },
       { email: "stranger@example.com" },
     );
@@ -128,7 +128,7 @@ describe("the full chain (stub wiring): found / failed / not-applicable / ambigu
     const text = await render(
       {
         ...baseWiring,
-        twentyLookup: async () => ({
+        crmLookup: async () => ({
           people: [
             { id: "p1", name: "Per Hansen", email: "per@partner.example", companyId: null },
             { id: "p2", name: "Per Hansen", email: "per@othercompany.co", companyId: null },
@@ -201,7 +201,7 @@ describe("the organisation stage: a stranger at a company we know", () => {
       {
         ...baseWiring,
         // Nobody by this address, anywhere.
-        twentyLookup: async () => ({ people: [], companies: [] }),
+        crmLookup: async () => ({ people: [], companies: [] }),
               vaultSearch: async (q) => (q.toLowerCase().includes("atbridgeco") ? ["tools/bridgeco-tracker-bridge.md"] : []),
       },
       { email: "dana@atbridgeco.example" },
@@ -222,7 +222,7 @@ describe("the organisation stage: a stranger at a company we know", () => {
     const text = await render(
       {
         ...baseWiring,
-        twentyLookup: async () => ({ people: [], companies: [] }),
+        crmLookup: async () => ({ people: [], companies: [] }),
               vaultSearch: async (q) => (q === "Bridgeco" ? ["tools/bridgeco-tracker-bridge.md"] : []),
         crmCompanyByDomain: async () => ({ name: "Bridgeco", domain: "https://atbridgeco.example", orgNumber: null }),
       },
@@ -242,11 +242,11 @@ describe("the organisation stage: a stranger at a company we know", () => {
     const text = await render(
       {
         ...baseWiring,
-        twentyLookup: async () => ({
+        crmLookup: async () => ({
           people: [{ id: "p1", name: "Per Hansen", email: "per@gmail.com", companyId: "c1" }],
           companies: [],
         }),
-        twentyCompanyForPerson: async (id) => (id === "p1" ? "Northwind Audio" : null),
+        crmCompanyForPerson: async (id) => (id === "p1" ? "Northwind Audio" : null),
         vaultSearch: async (q) => (q === "Northwind Audio" ? ["companies/northwind-audio.md"] : []),
       },
       { email: "per@gmail.com" },
@@ -260,11 +260,11 @@ describe("the organisation stage: a stranger at a company we know", () => {
     const text = await render(
       {
         ...baseWiring,
-        twentyLookup: async () => ({
+        crmLookup: async () => ({
           people: [{ id: "p1", name: "Per Hansen", email: "per@partner.example", companyId: "c1" }],
           companies: [],
         }),
-        twentyCompanyForPerson: async (id) => (id === "p1" ? "Northwind Audio" : null),
+        crmCompanyForPerson: async (id) => (id === "p1" ? "Northwind Audio" : null),
         vaultSearch: async (q) => (q === "Northwind Audio" ? ["companies/northwind-audio.md"] : []),
         atlasSearch: async (q) => (q === "Northwind Audio" ? ["ventures/acme/northwind-audio.md"] : []),
       },
@@ -279,7 +279,7 @@ describe("the organisation stage: a stranger at a company we know", () => {
     const calls: unknown[] = [];
     const sources = makePersonSources({
       ...baseWiring,
-      twentyLookup: async () => ({ people: [], companies: [] }),
+      crmLookup: async () => ({ people: [], companies: [] }),
       vaultSearch: async () => { calls.push("brain"); return []; },
       atlasSearch: async () => { calls.push("atlas"); return []; },
       crmCompanyByDomain: async () => { calls.push("crm-domain"); return null; },
@@ -377,7 +377,7 @@ describe("the organisation stage: a stranger at a company we know", () => {
     const text = await render(
       {
         ...baseWiring,
-        twentyLookup: async () => ({
+        crmLookup: async () => ({
           people: [
             { id: "p1", name: "Per Hansen", email: "per@partner.example", companyId: null },
             { id: "p2", name: "Per Hansen", email: "per@other.co", companyId: null },
@@ -530,16 +530,16 @@ describe("eveSagaPersonWiring() against real client test doubles, and person_loo
     expect(await w.myAddresses()).toEqual(["owner@owner.example"]);
   });
 
-  it("twentyLookup() issues the real Twenty REST call for an email-shaped term", async () => {
+  it("crmLookup() issues the real Twenty REST call for an email-shaped term", async () => {
     const w = eveSagaPersonWiring();
-    const result = await w.twentyLookup({ query: "per@partner.example" });
+    const result = await w.crmLookup({ query: "per@partner.example" });
     expect(result.people).toEqual([{ id: "p1", name: "Per Hansen", email: "per@partner.example", companyId: "c1" }]);
     expect(twentyRequests.some((u) => u.includes("emails.primaryEmail"))).toBe(true);
   });
 
-  it("twentyCompanyForPerson() resolves the company NAME via the real two-step Twenty fetch", async () => {
+  it("crmCompanyForPerson() resolves the company NAME via the real two-step Twenty fetch", async () => {
     const w = eveSagaPersonWiring();
-    expect(await w.twentyCompanyForPerson("p1")).toBe("Northwind Audio");
+    expect(await w.crmCompanyForPerson("p1")).toBe("Northwind Audio");
     expect(twentyRequests).toEqual(expect.arrayContaining([expect.stringContaining("/people/p1"), expect.stringContaining("/companies/c1")]));
   });
 

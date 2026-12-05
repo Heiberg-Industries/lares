@@ -13,14 +13,14 @@ import { connectionsByCapability, connections, declaredConsumers } from "@lares/
 const agents = [
   { name: "chief-of-staff", displayName: "Chief of Staff", role: "Chief of Staff", autonomy: {}, skills: [], doors: [], tools: null, startedAt: "2026-08-01T00:00:00Z", grants: [
     { capability: "gmail", scope: "write-with-confirm" as const },
-    { capability: "twenty", scope: "write-with-confirm" as const },
+    { capability: "crm", scope: "write-with-confirm" as const },
   ] },
 ];
 
 describe("lastUsedByConnection", () => {
   it("maps an audit action's capability prefix onto that capability's connections", () => {
     const m = lastUsedByConnection(
-      [{ capability: "twenty", argsSummary: null, at: new Date("2026-08-06T10:00:00Z") }],
+      [{ capability: "crm", argsSummary: null, at: new Date("2026-08-06T10:00:00Z") }],
       connectionsByCapability,
     );
     expect(m.get("twenty")).toEqual(new Date("2026-08-06T10:00:00Z"));
@@ -29,7 +29,7 @@ describe("lastUsedByConnection", () => {
   it("keeps the most recent use when two capabilities share one connection", () => {
     const m = lastUsedByConnection(
       [
-        { capability: "twenty", argsSummary: null, at: new Date("2026-08-01T10:00:00Z") },
+        { capability: "crm", argsSummary: null, at: new Date("2026-08-01T10:00:00Z") },
         { capability: "commercial", argsSummary: null, at: new Date("2026-08-06T10:00:00Z") },
       ],
       connectionsByCapability,
@@ -51,9 +51,9 @@ describe("lastUsedByConnection", () => {
   it("does not let a run of DENIED/failed audit rows read as a healthy, freshly-used connection", () => {
     const m = lastUsedByConnection(
       [
-        { capability: "twenty", argsSummary: "DENIED by scope", at: new Date("2026-08-06T09:00:00Z") },
-        { capability: "twenty", argsSummary: "failed: 401 Unauthorized", at: new Date("2026-08-06T10:00:00Z") },
-        { capability: "twenty", argsSummary: "proposed: log a note", at: new Date("2026-08-06T11:00:00Z") },
+        { capability: "crm", argsSummary: "DENIED by scope", at: new Date("2026-08-06T09:00:00Z") },
+        { capability: "crm", argsSummary: "failed: 401 Unauthorized", at: new Date("2026-08-06T10:00:00Z") },
+        { capability: "crm", argsSummary: "proposed: log a note", at: new Date("2026-08-06T11:00:00Z") },
       ],
       connectionsByCapability,
     );
@@ -63,8 +63,8 @@ describe("lastUsedByConnection", () => {
   it("falls through a newer failure to an older genuine success still inside the window", () => {
     const m = lastUsedByConnection(
       [
-        { capability: "twenty", argsSummary: "Looked up a company", at: new Date("2026-08-01T10:00:00Z") },
-        { capability: "twenty", argsSummary: "failed: 401 Unauthorized", at: new Date("2026-08-06T10:00:00Z") },
+        { capability: "crm", argsSummary: "Looked up a company", at: new Date("2026-08-01T10:00:00Z") },
+        { capability: "crm", argsSummary: "failed: 401 Unauthorized", at: new Date("2026-08-06T10:00:00Z") },
       ],
       connectionsByCapability,
     );
@@ -85,7 +85,7 @@ describe("lastUsedByInstance", () => {
 
   it("contributes no evidence for an unqualified ref — it cannot say which instance served the call", () => {
     // twenty declares connections: ["twenty"] — no instance qualifier.
-    const m = lastUsedByInstance([{ capability: "twenty", argsSummary: null, at: new Date() }], connectionsByCapability);
+    const m = lastUsedByInstance([{ capability: "crm", argsSummary: null, at: new Date() }], connectionsByCapability);
     expect(m.size).toBe(0);
   });
 });
@@ -295,7 +295,7 @@ describe("connection read failures through the rendered page", () => {
   it("keeps client, grant and successful usage facts when account reads fail", async () => {
     vi.mocked(pool.query).mockImplementation(async (sql: unknown) => {
       if (String(sql).includes("FROM oauth_tokens")) throw new Error("private credential token SQL");
-      return { rows: [{ capability: "twenty", argsSummary: "looked up a contact", at: new Date("2026-10-08T10:00:00Z") }] } as never;
+      return { rows: [{ capability: "crm", argsSummary: "looked up a contact", at: new Date("2026-10-08T10:00:00Z") }] } as never;
     });
     const rows = await getConnectionRows();
     expect(googleRow(rows)).toMatchObject({
