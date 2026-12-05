@@ -47,7 +47,7 @@ export interface DefinitionCompose {
     /** Names below secretsDir that this lifecycle created and may remove with the agent. */
     ownedSecrets?(name:string):string[];
     /** Restarts one agent so an installation-wide setting reaches it (see settings.notion_meetings_set). */
-    applyInstallationSettings?(name: string): Promise<'restarted' | 'waiting' | 'stopped'>;
+    applyInstallationSettings?(name: string, opts?: { logsSaved?: boolean }): Promise<'restarted' | 'waiting' | 'stopped'>;
     /** What the installation file alone gives this agent for the Notion meetings source. */
     meetingsSourceFallback?(name: string): string | undefined;
     /** What the installation file alone gives this agent for one console-settable environment key. */

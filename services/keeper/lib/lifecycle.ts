@@ -223,19 +223,29 @@ export class AgentLifecycle {
         }
         return undefined;
     }
-    /** Keeps each consumer's container log in the keeper's data folder before a connector change recreates it, so the
-     * evidence of a failed restart survives (ADR-0033). Rejects when any log could not be saved: the caller then
-     * recreates nothing. A consumer with no container has nothing to keep. */
-    async saveConnectorConsumerLogs(connector: ConnectorDeclaration): Promise<void> {
+    /** Keeps one container's log in the keeper's data folder before it is recreated, so the evidence of a failed
+     * restart survives. Rejects when the log could not be saved. No container: nothing to keep. */
+    private async keepContainerLog(name: string, reason: string): Promise<void> {
         if (!this.docker.logs) return;
         const dir = join(this.stateDir, 'consumer-logs');
         mkdirSync(dir, { recursive: true, mode: 0o700 });
         if (lstatSync(dir).isSymbolicLink()) throw new Error('the consumer log folder is a symbolic link');
         const stamp = new Date().toISOString().replace(/[:.]/g, '-');
-        for (const name of await this.consumersOf(connector)) {
-            const log = await this.docker.logs(name);
-            const fd = openSync(join(dir, `${name}-before-${connector.id}-change-${stamp}-${randomUUID()}.log`), fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_EXCL | fsConstants.O_NOFOLLOW, 0o600);
-            try { writeFileSync(fd, log); fsyncSync(fd); } finally { closeSync(fd); }
+        const log = await this.docker.logs(name);
+        const fd = openSync(join(dir, `${name}-before-${reason}-${stamp}-${randomUUID()}.log`), fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_EXCL | fsConstants.O_NOFOLLOW, 0o600);
+        try { writeFileSync(fd, log); fsyncSync(fd); } finally { closeSync(fd); }
+    }
+    /** Keeps each consumer's container log before a connector change recreates it (ADR-0033). Rejects when any log
+     * could not be saved: the caller then recreates nothing. A consumer with no container has nothing to keep. */
+    async saveConnectorConsumerLogs(connector: ConnectorDeclaration): Promise<void> {
+        for (const name of await this.consumersOf(connector)) await this.keepContainerLog(name, `${connector.id}-change`);
+    }
+    /** Gives a reply in progress time to finish, up to the limit. Past it the restart goes ahead and says so in the log. */
+    private async waitForReplyToFinish(name: string, deadline = Date.now() + this.replyDrain.limitMs): Promise<void> {
+        if (!this.docker.busy) return;
+        while (await this.docker.busy(name)) {
+            if (Date.now() >= deadline) { console.warn(`keeper: agent ${name} was still answering after ${Math.round(this.replyDrain.limitMs / 1000)} seconds; restarting it anyway`); return; }
+            await new Promise(resolve => setTimeout(resolve, this.replyDrain.pollMs).unref());
         }
     }
     /** Rebuilds the compose file and the firewall from the current settings, then restarts the connector's
@@ -250,7 +260,7 @@ export class AgentLifecycle {
                 // the previous settings back can start the agent again.
                 await this.pool.query('UPDATE agent_resources SET pending=false,pending_reason=NULL,updated_at=now() WHERE name=$1 AND pending AND pending_reason=$2', [name, SETTINGS_RESTART_FAILED]);
                 // 'waiting': the agent still runs on its old settings, so the change has not reached it.
-                if (await this.applyInstallationSettings(name) === 'waiting') failed.push(name);
+                if (await this.applyInstallationSettings(name, { logsSaved: true }) === 'waiting') failed.push(name);
             } catch { failed.push(name); }
             // Recreating the agent brought back the compose file's own restart policy, so a reboot now could start it
             // before startup recovery. Off again at once; if that fails, the change counts as failed for this agent.
@@ -379,6 +389,8 @@ export class AgentLifecycle {
     private readonly lastNativeOutcome = new Map<string, 'active' | 'held'>();
     /** Startup tries a busy agent this many times, this far apart, outside the definition namespace between tries. */
     bootBusyRetry = { attempts: 3, delayMs: 30_000 };
+    /** How long a settings restart lets a reply in progress finish (ADR-0033 item 7), and how often it looks. */
+    replyDrain = { limitMs: 120_000, pollMs: 2_000 };
     private async currentNative(name: string, waitMs = 0): Promise<NativeRuntimeState> {
         const state = await this.readNative(name, waitMs);
         if (!keyStoreBusy(state)) this.lastNativeOutcome.set(name, state.state);
@@ -978,7 +990,7 @@ export class AgentLifecycle {
     /** Restarts one ready, fully applied agent so that a changed installation-wide setting reaches it.
      * An agent with other changes waiting is left alone (restarting it would apply those too); a
      * stopped one just picks the setting up on its next start. */
-    async applyInstallationSettings(name: string): Promise<'restarted' | 'waiting' | 'stopped'> {
+    async applyInstallationSettings(name: string, opts: { logsSaved?: boolean } = {}): Promise<'restarted' | 'waiting' | 'stopped'> {
         const row = await this.storage.row(name);
         if (!runtimeControlled(row) || row.state !== 'ready' || row.pending || !row.applied_definition) return 'waiting';
         // Held or busy, nothing has been touched yet.
@@ -987,6 +999,18 @@ export class AgentLifecycle {
         const definitionFiles = await this.definitionFiles(name);
         await this.publishCompose();
         if ((await this.imageState(name)) === 'stopped') return 'stopped';
+        const drainDeadline = Date.now() + this.replyDrain.limitMs;
+        await this.waitForReplyToFinish(name, drainDeadline);
+        // Recreating the container discards its log, the evidence of what went wrong. A change that already saved
+        // it (a connector change) is not saved twice. If it cannot be saved nothing is touched: the agent keeps
+        // running on its old settings and the caller reports it as waiting.
+        if (!opts.logsSaved) {
+            try { await this.keepContainerLog(name, 'settings-change'); }
+            catch (error) { console.error(`keeper: the log of agent ${name} could not be saved (${(error as Error).name}); it was not restarted`); return 'waiting'; }
+        }
+        // Saving the log can take a while, and a delivery may have started a new reply meanwhile: look again right
+        // before the stop, within the same limit, so that reply is not cut off.
+        await this.waitForReplyToFinish(name, drainDeadline);
         await this.docker.stop(name);
         let result: { running: boolean; healthy: boolean | null; reason: string | null };
         try {
