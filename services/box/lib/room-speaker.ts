@@ -43,6 +43,7 @@ export async function exportRoomSpeaker(db: Queryable, opts: { speaker: string; 
     "SELECT * FROM conversation_entries WHERE person_key = $1 AND person_key LIKE $2 ORDER BY at", [who.key, `${ROOM_OTHER_KEY_PREFIX}%`]);
   report.rows = rows.length;
   const outExisted = existsSync(outDir);
+  const made: string[] = [];
   try {
     if (!outExisted) mkdirSync(outDir, { recursive: true, mode: 0o700 });
     chmodSync(outDir, 0o700);
@@ -50,14 +51,17 @@ export async function exportRoomSpeaker(db: Queryable, opts: { speaker: string; 
     const put = (name: string, body: string, n: number) => {
       const abs = join(outDir, name);
       mkdirSync(join(abs, ".."), { recursive: true, mode: 0o700 });
+      made.push(abs);
       writeFileSync(abs, body, { mode: 0o600 });
       chmodSync(abs, 0o600);
       files.push({ name, rows: n, sha256: createHash("sha256").update(body).digest("hex") });
     };
     if (rows.length) put("data/conversation_entries.json", JSON.stringify(rows, null, 2) + "\n", rows.length);
+    made.push(join(outDir, "manifest.json"));
     writeFileSync(join(outDir, "manifest.json"), JSON.stringify({ person: who.label, date: new Date().toISOString().slice(0, 10), files, withheld: [], notIncluded: [] }, null, 2) + "\n", { mode: 0o600 });
   } catch (err) {
     if (!outExisted) rmSync(outDir, { recursive: true, force: true });
+    else { for (const f of made) rmSync(f, { force: true }); rmSync(join(outDir, "data"), { recursive: true, force: true }); }
     report.rows = 0;
     report.refusals.push(`This export was stopped, and what it had already written was removed: ${err instanceof Error ? err.message : String(err)}`);
   }
