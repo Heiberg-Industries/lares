@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { classifyAddress, AddressRefused, CONNECTORS, keyProblem } from '../lib/connectors.js';
 import { generateEgress } from '../lib/egress.js';
+import * as lifecycleModule from '../lib/lifecycle.js';
 
 const resolve = async (name: string) => (name === 'worker.lan' || name === 'worker' ? '192.168.1.20' : name === 'sneaky.lan' ? '8.8.8.8' : undefined);
 
@@ -41,7 +42,32 @@ describe('the Readability check', () => {
   });
 });
 
+describe('the Karakeep check', () => {
+  const karakeep = CONNECTORS.find(c => c.id === 'karakeep')!;
+  const run = (status: number, body: string) => karakeep.check({ address: 'https://k.example.com', key: 'k', kind: 'public', send: async () => ({ status, body }) });
+  it('maps answers', async () => {
+    expect(await run(200, '{"id":"u1","name":"A"}')).toBe('ok');
+    expect(await run(401, '{"message":"no"}')).toBe('refused');
+    expect(await run(200, '<html>')).toBe('unexpected');
+    expect(await run(500, '')).toBe('unexpected');
+    expect(await karakeep.check({ address: 'https://k.example.com', key: 'k', kind: 'public', send: async () => { throw new Error('down'); } })).toBe('unreachable');
+  });
+  it('makes one who-am-I call with the key in the header and reads no bookmark', async () => {
+    const seen: { url: string; method?: string; headers: Record<string, string> }[] = [];
+    await karakeep.check({ address: 'http://10.0.0.5:3000', key: 'secret-key', kind: 'private', send: async (url, init) => { seen.push({ url, method: init.method, headers: init.headers }); return { status: 200, body: '{"id":"u"}' }; } });
+    expect(seen).toEqual([{ url: 'http://10.0.0.5:3000/api/v1/users/me', method: 'GET', headers: { authorization: 'Bearer secret-key', accept: 'application/json' } }]);
+  });
+  it('is consumed through the key binding and keeps its key file on disconnect', () => {
+    expect(karakeep).toMatchObject({ addressEnv: 'KARAKEEP_URL', keyFile: 'karakeep-api-key', consumers: { keyBinding: 'KARAKEEP_API_KEY_FILE' }, disconnectable: true, keepKeyFile: true });
+  });
+});
+
 describe('egress for connector addresses', () => {
+  it('opens a key-bound connector host for the agent that consumes it', () => {
+    const e = generateEgress([{ name: 'chief', address: '10.9.0.2', grants: [], connectorEndpoints: ['https://k.example.com'] }]);
+    expect(e.perAgent.chief).toContain('k.example.com');
+    expect(() => generateEgress([{ name: 'chief', address: '10.9.0.2', grants: [], connectorEndpoints: ['http://k.example.com'] }])).toThrow();
+  });
   const agent = { name: 'chief', address: '10.9.0.2', grants: [{ capability: 'read_url', scope: 'read' }] };
   it('opens one private address and port in the firewall, and nothing else', () => {
     const e = generateEgress([agent], { directEndpoints: [{ ip: '192.168.1.20', port: 3000 }] });
@@ -56,5 +82,54 @@ describe('egress for connector addresses', () => {
   });
   it('refuses a bad port', () => {
     expect(() => generateEgress([agent], { directEndpoints: [{ ip: '192.168.1.20', port: 0 }] })).toThrow();
+  });
+});
+
+describe('key-bound egress before the first console save', () => {
+  const keyBound = (start: string | undefined, saved: unknown, endpoints: Record<string, string> = {}) => {
+    const lifecycle = Object.values(lifecycleModule).find(v => typeof v === 'function' && 'keyBoundEndpoints' in (v as { prototype: object }).prototype) as { prototype: Record<string, (a: unknown) => string[]> };
+    const self = { connectors: { saved: () => saved }, connectorEndpoints: () => ({ publicOnly: endpoints }), startingValue: () => start };
+    return lifecycle.prototype.keyBoundEndpoints!.call(self, { bindings: { secrets: { KARAKEEP_API_KEY_FILE: '/run/key' } } });
+  };
+  it('opens the starting host when nothing was saved', () => expect(keyBound('https://k.example.com', undefined)).toEqual(['https://k.example.com']));
+  it('leaves a private starting address off the proxy rule', () => expect(keyBound('https://bookmarks.lan', undefined)).toEqual([]));
+  it('lets a saved (even disconnected) entry replace the starting value', () => expect(keyBound('https://k.example.com', { address: null })).toEqual([]));
+});
+
+describe('direct egress for a private starting address', () => {
+  const direct = async (effective: unknown, saved?: unknown) => {
+    const lifecycle = Object.values(lifecycleModule).find(v => typeof v === 'function' && 'startingDirectEndpoints' in (v as { prototype: object }).prototype) as { prototype: Record<string, () => Promise<unknown>> };
+    const self = { connectors: { saved: () => saved, effective: async () => effective } };
+    return lifecycle.prototype.startingDirectEndpoints!.call(self);
+  };
+  it('opens the address and port of a private starting value', async () =>
+    expect(await direct({ kind: 'private', ip: '192.168.1.20', port: 8080 })).toEqual([{ ip: '192.168.1.20', port: 8080 }]));
+  it('opens nothing for a public starting value', async () => expect(await direct({ kind: 'public', port: 443 })).toEqual([]));
+  it('opens nothing once the console saved an entry', async () =>
+    expect(await direct({ kind: 'private', ip: '192.168.1.20', port: 80 }, { address: null })).toEqual([]));
+});
+
+describe('the Karakeep key mount for the default agent (ADR-0033)', () => {
+  type Fn = (...a: unknown[]) => unknown;
+  const proto = () => (Object.values(lifecycleModule).find(v => typeof v === 'function' && 'withConsoleKeyMounts' in (v as { prototype: object }).prototype) as { prototype: Record<string, Fn> }).prototype;
+  const base = { role: 'chief-of-staff', environment: {}, mounts: [], secrets: {} } as never;
+  const mount = (role: string, binding: unknown, saved: unknown) =>
+    proto().withConsoleKeyMounts!.call({ connectors: { saved: (id: string) => id === 'karakeep' ? saved : undefined }, paths: { secretsDir: '/srv/secrets' } }, role, binding) as { secrets: Record<string, string> } | undefined;
+  it('mounts the key in a fresh chief agent once Karakeep is saved from the console', () => {
+    expect(mount('chief-of-staff', base, { address: { address: 'https://k.example.com' } })?.secrets).toEqual({ KARAKEEP_API_KEY_FILE: '/srv/secrets/karakeep-api-key' });
+  });
+  it('mounts nothing before a console save, for another role, or with no installation binding', () => {
+    expect(mount('chief-of-staff', base, undefined)?.secrets).toEqual({});
+    expect(mount('creative', { ...(base as object), role: 'creative' }, { address: { address: 'https://k.example.com' } })?.secrets).toEqual({});
+    expect(mount('chief-of-staff', undefined, { address: { address: 'https://k.example.com' } })).toBeUndefined();
+  });
+  it('takes the mount away again on Disconnect, even one the installation file set', () => {
+    const bound = { ...(base as object), secrets: { KARAKEEP_API_KEY_FILE: '/x', NOTION_TOKEN_FILE: '/n' } } as never;
+    expect(mount('chief-of-staff', bound, { address: null })?.secrets).toEqual({ NOTION_TOKEN_FILE: '/n' });
+  });
+  it('counts every agent of the role as a consumer, so Save and Disconnect restart the chief agent', async () => {
+    const karakeep = CONNECTORS.find(c => c.id === 'karakeep')!;
+    const self = { render: async () => ({ agents: [{ name: 'chief', role: 'chief-of-staff', bindings: base }, { name: 'art', role: 'creative' }] }), rows: async () => [], appliedBindingHolds: () => false };
+    expect(await proto().consumersOf!.call(self, karakeep)).toEqual(['chief']);
   });
 });
