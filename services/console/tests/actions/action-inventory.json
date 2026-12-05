@@ -385,7 +385,8 @@
         "autonomy.setAutonomy",
         "definition.acceptOutsideDescriptions",
         "delivery.saveDelivery",
-        "outside-connect.connectApplicationStates"
+        "outside-connect.connectApplicationStates",
+        "outside-connect.connectSetLevel"
       ],
       "routes": [
         "GET /api/agent-mailbox",
@@ -1141,7 +1142,7 @@
       "act": "owner",
       "guards": ["requireAction"],
       "source": "derived",
-      "usedBy": ["/settings/connections/outside-tools/[id]"],
+      "usedBy": ["/settings/connections/outside-tools/[id]", "/settings/personality/[name]"],
       "see": "admin"
     },
     {

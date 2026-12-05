@@ -1299,6 +1299,15 @@ it('a tool level: on a read-only agent, a lookup cannot be set back to changes-s
     await expect(runAction('outside.level.set', { sessionToken: sessions.owner, name: 'bookkeeper', expectedDefinitionHash: first.definitionHash, expectedAccessRevision: first.accessRevision, connection: 'rates', tool: 'find_rate', level: 'changes-something' }, ctx())).rejects.toThrow(/read-only/);
     expect((await stateOf()).levels).toHaveLength(1);
 });
+it('a tool level: choosing Changes something takes the tool off the read-only list, so narrowing the grant later cannot keep it; a lookup puts it back', async () => {
+    const f = await dangerFixture();
+    expect((await stateOf()).read).toEqual(['find_rate']);
+    const first: any = await levelSet(f, f.sessions.owner);
+    const changed: any = await levelSet(f, f.sessions.owner, { level: 'changes-something', expectedDefinitionHash: first.definitionHash, expectedAccessRevision: first.accessRevision });
+    expect((await stateOf()).read).toEqual([]);
+    await levelSet(f, f.sessions.owner, { level: 'public-lookup', expectedDefinitionHash: changed.definitionHash, expectedAccessRevision: changed.accessRevision });
+    expect((await stateOf()).read).toEqual(['find_rate']);
+});
 it('a tool level: a changed description ends it on the next save', async () => {
     const f = await dangerFixture();
     const first: any = await levelSet(f, f.sessions.owner);

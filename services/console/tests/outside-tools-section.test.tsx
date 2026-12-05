@@ -3,8 +3,9 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 
-const mocks = vi.hoisted(() => ({ accept: vi.fn(), actor: vi.fn(), keeper: vi.fn(), query: vi.fn() }));
+const mocks = vi.hoisted(() => ({ setLevel: vi.fn(), accept: vi.fn(), actor: vi.fn(), keeper: vi.fn(), query: vi.fn() }));
 vi.mock("../app/actions/definition", () => ({ acceptOutsideDescriptions: mocks.accept }));
+vi.mock("../app/actions/outside-connect", () => ({ connectSetLevel: mocks.setLevel }));
 vi.mock("../lib/auth", () => ({ actingAddress: mocks.actor }));
 vi.mock("../lib/keeper-client", () => ({ keeper: mocks.keeper }));
 vi.mock("../lib/db", () => ({ pool: { query: mocks.query } }));
@@ -120,6 +121,26 @@ describe("OutsideToolsSection", () => {
     mocks.accept.mockResolvedValueOnce({ ok: true, result: { name: "agent-one", tool: "rates", pinHash: NEW } });
     fireEvent.click(screen.getByRole("button", { name: "Accept new tool descriptions" }));
     expect((await screen.findByRole("status")).textContent).toContain("Accepted. The agent uses this tool again from its next conversation.");
+  });
+});
+
+describe("the agent-page review confirms levels", () => {
+  it("offers a level for each tool, filled in from the server mark, and saves it through the owner-only level action after accepting", async () => {
+    const tool = { name: "find_rate", description: "Finds a rate.", inputSchema: { type: "object" } };
+    const changed = lock({ pinTools: [tool], seenTools: [{ ...tool, readOnly: true }, { name: "book_rate", description: "Books.", inputSchema: { type: "object" } }] });
+    mocks.accept.mockResolvedValue({ ok: true, result: { name: "agent-one", tool: "rates", pinHash: NEW } });
+    mocks.setLevel.mockResolvedValue({ ok: true, value: { level: "private-lookup" } });
+    render(<OutsideToolsSection agent="agent-one" inEffect tools={[rates]} canSetLevels evidence={evidence({ locks: { available: true, value: { rates: changed } } })} />);
+    expect((screen.getByLabelText("Level of find_rate") as HTMLSelectElement).value).toBe("private-lookup");
+    expect((screen.getByLabelText("Level of book_rate") as HTMLSelectElement).value).toBe("changes-something");
+    fireEvent.click(screen.getByRole("button", { name: "Accept new tool descriptions" }));
+    await screen.findByRole("status");
+    expect(mocks.setLevel).toHaveBeenCalledTimes(1);
+    expect(mocks.setLevel).toHaveBeenCalledWith({ agent: "agent-one", name: "rates", tool: "find_rate", level: "private-lookup" });
+  });
+  it("offers no level choice to anyone but the owner", () => {
+    render(<OutsideToolsSection agent="agent-one" inEffect tools={[rates]} evidence={evidence({ locks: { available: true, value: { rates: lock() } } })} />);
+    expect(screen.queryByLabelText("Level of find_rate")).toBeNull();
   });
 });
 

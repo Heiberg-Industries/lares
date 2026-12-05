@@ -423,7 +423,15 @@ export function registerDefinitionActions(o: DefinitionOptions): void {
             const levelList = await levelsAfter(name, entry, [...(before?.levels ?? []), ...carried], levelChange);
             for (const g of carried) if (levelList.some(k => k.tool === g.tool && k.pin === g.pin)) onCarried?.(entry.name, g.tool);
             const dangerList = await dangerAfter(name, entry, before?.danger ?? [], change, levelList);
-            out.push({ ...entry, tools: { ...tools, ...(levelList.length > 0 ? { levels: levelList } : {}), ...(dangerList.length > 0 ? { danger: dangerList } : {}) } });
+            // The read list is what a read-only outside grant may include. Choosing Changes something takes the tool out of it, so narrowing the
+            // grant to read-only later refuses or drops the tool, the same as the runtime (which treats a tool with no level as changing).
+            // Choosing a lookup puts it in, so a confirmed lookup stays usable on a read-only agent.
+            let read = tools.read;
+            if (levelChange && levelChange.connection === entry.name && entry.tools.allow.includes(levelChange.tool)) {
+                read = levelChange.level === 'changes-something' ? read.filter(t => t !== levelChange.tool)
+                    : read.includes(levelChange.tool) ? read : [...read, levelChange.tool];
+            }
+            out.push({ ...entry, tools: { ...tools, read, ...(levelList.length > 0 ? { levels: levelList } : {}), ...(dangerList.length > 0 ? { danger: dangerList } : {}) } });
         }
         return out;
     }

@@ -57,3 +57,4 @@ export function levelChangedLine(level: { by: string; at: string } | null | unde
 
 /** Shown before an owner makes a tool a lookup when its server did not say the tool is read-only. */
 export const UNMARKED_TOOL_WARNING = "The server did not say whether this tool changes anything. Check before you accept.";
+export const NO_TOKEN_LEVEL_LINE = "This server needs no login, so Lares cannot read its tools yet. Every tool starts as Changes something and asks you first. After the agent has talked to the server once, set lookups on this connector's page.";

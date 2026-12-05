@@ -239,6 +239,40 @@ describe("Replace token confirms levels", () => {
   });
 });
 
+describe("Replace token keeps confirmed levels", () => {
+  it("a Public lookup survives a routine token rotation, and a changed tool starts from the server mark", async () => {
+    mocks.lookUp.mockResolvedValue(looked); mocks.review.mockResolvedValue({ ok: true, value: { staged: true } });
+    mocks.setLevel.mockResolvedValue({ ok: true, value: { level: "public-lookup" } });
+    const actions = await import("../app/actions/outside-connect") as unknown as { connectActivateCredential: ReturnType<typeof vi.fn>; connectApplyAgent: ReturnType<typeof vi.fn> };
+    actions.connectActivateCredential.mockResolvedValue({ ok: true, value: null }); actions.connectApplyAgent.mockResolvedValue({ ok: true, value: null });
+    const confirmed = [{ name: "find_rate", kind: "read" as const, marked: true, level: { level: "public-lookup" as const, by: "o", at: "2026-12-01T00:00:00Z" },
+      accepted: { description: "Finds a rate.", inputSchema: { type: "object" }, readOnly: true as const } }];
+    render(<ConnectorAccess conn={conn} uses={[{ ...uses[0]!, tools: confirmed }]} allAgents={agents} canWiden keyLines={{}} />);
+    fireEvent.click(screen.getByRole("button", { name: "Replace token" }));
+    fireEvent.change(screen.getByLabelText(/^New token/), { target: { value: "tok2" } });
+    fireEvent.click(screen.getByRole("button", { name: "Read the tools" }));
+    await screen.findByText("Finds a rate.");
+    expect((screen.getAllByLabelText("Level of find_rate").at(-1) as HTMLSelectElement).value).toBe("public-lookup");
+    fireEvent.click(screen.getByRole("button", { name: "Accept these descriptions and replace the token" }));
+    await vi.waitFor(() => expect(mocks.setLevel).toHaveBeenCalledWith({ agent: "ada", name: "rates", tool: "find_rate", level: "public-lookup" }));
+  });
+});
+
+describe("a connector with no login", () => {
+  it("offers no lookup choice, saves the connector once, and never calls the level action", async () => {
+    mocks.declare.mockResolvedValue({ ok: true, value: { definitionHash: "h", accessRevision: 1, applied: true, previousTools: [], conflicts: [] } });
+    render(<ConnectorAccess conn={{ ...conn, authKind: "none" }} uses={[]} allAgents={[agents[0]!]} canWiden keyLines={{}} />);
+    fireEvent.change(screen.getByLabelText(/^Tools the agents may use/), { target: { value: "find_rate" } });
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+    await screen.findByText(/needs no login/);
+    expect(screen.queryByLabelText("Level of find_rate")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Give access" }));
+    await screen.findByText(/can now use 1 tool/);
+    expect(mocks.declare).toHaveBeenCalledTimes(1);
+    expect(mocks.setLevel).not.toHaveBeenCalled();
+  });
+});
+
 describe("rename, check and remove", () => {
   it("refreshes the page when Check it works finds the server no longer needs a token", async () => {
     mocks.check.mockResolvedValue({ ok: true, value: { authKind: "none", sentence: "Found the server. It needs no login." } });

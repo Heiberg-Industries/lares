@@ -14,7 +14,9 @@ export interface AgentUse {
   tools: { name: string; /** What the server claimed (its read-only mark); used when saving an agent's read subset. */ kind: "read" | "change";
     /** What the tool is now, from the owner's confirmed level (none, or a stale one, means it changes something); used by the danger zone. */ changes?: boolean; marked?: boolean; danger?: "on" | "changed" | null;
     /** The level the owner confirmed (`levels` in the definition), with who and when. Absent: nothing confirmed, so the tool changes something. */
-    level?: { level: ToolLevel; by: string; at: string } | null }[];
+    level?: { level: ToolLevel; by: string; at: string } | null;
+    /** The description the agent has accepted for this tool, so a token replacement can tell whether the server still says the same. */
+    accepted?: { description?: string; inputSchema?: unknown; readOnly?: boolean; openWorld?: boolean } }[];
 }
 
 type Declared = { name?: unknown; token?: unknown; tools?: { allow?: unknown; read?: unknown; trusted?: unknown; danger?: unknown; levels?: unknown } };
@@ -32,12 +34,14 @@ export async function agentUsesByConnector(): Promise<Record<string, AgentUse[]>
     const pins = new Map<string, Map<string, string>>();
     // The server's marks come from the description the agent has accepted (the pin), so they follow a reviewed change; the definition's `read` list is only the fallback.
     const pinMarks = new Map<string, Map<string, boolean>>();
+    const pinTools = new Map<string, Map<string, ListedTool>>();
     const wanted = rows.map(r => r.name);
     if (wanted.length > 0) {
       const found = await pool.query<{ agent: string; tool: string; pin_tools: unknown }>("SELECT agent, tool, pin_tools FROM outside_tool_pins WHERE agent = ANY($1::text[]) AND seen_hash IS NULL", [wanted]);
       for (const p of found.rows) {
-        const byName = new Map<string, string>(), marks = new Map<string, boolean>();
-        if (Array.isArray(p.pin_tools)) for (const t of p.pin_tools as ListedTool[]) if (typeof t?.name === "string") { byName.set(t.name, toolPinHash(t)); marks.set(t.name, t.readOnly === true); }
+        const byName = new Map<string, string>(), marks = new Map<string, boolean>(), listed = new Map<string, ListedTool>();
+        if (Array.isArray(p.pin_tools)) for (const t of p.pin_tools as ListedTool[]) if (typeof t?.name === "string") { byName.set(t.name, toolPinHash(t)); marks.set(t.name, t.readOnly === true); listed.set(t.name, t); }
+        pinTools.set(`${p.agent}\u0000${p.tool}`, listed);
         pins.set(`${p.agent}\u0000${p.tool}`, byName); pinMarks.set(`${p.agent}\u0000${p.tool}`, marks);
       }
     }
@@ -60,7 +64,10 @@ export async function agentUsesByConnector(): Promise<Record<string, AgentUse[]>
           // What the tool is now comes from the owner's confirmed level (none means it changes something), never from the server's own read-only mark.
           const changes = !level, bound = dangerPins.get(name);
           const danger = changes && bound !== undefined ? (now?.get(name) === bound ? "on" as const : "changed" as const) : null;
-          return { name, kind: isMarked ? "read" as const : "change" as const, changes, danger, level, marked: isMarked };
+          const acc = pinTools.get(`${r.name}\u0000${s.name}`)?.get(name);
+          const accepted = acc ? { ...(typeof acc.description === "string" ? { description: acc.description } : {}), inputSchema: acc.inputSchema,
+            ...(acc.readOnly === true ? { readOnly: true } : {}), ...(typeof acc.openWorld === "boolean" ? { openWorld: acc.openWorld } : {}) } : undefined;
+          return { name, kind: isMarked ? "read" as const : "change" as const, changes, danger, level, marked: isMarked, ...(accepted ? { accepted } : {}) };
         });
         (out[s.name] ??= []).push({ agent: r.name, displayName: typeof r.definition.display === "string" ? r.definition.display : r.name, needsKey: s.token === true, tools });
       }

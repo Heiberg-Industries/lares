@@ -2,11 +2,14 @@
 import { useRef, useState } from "react";
 import type { OutsideToolDeclaration } from "@lares/agent-kit/definition";
 import { Notice, RunStatus, StatusBadge, ToolList, ToolRow } from "@lares/ui/patterns";
+import { Select } from "@lares/ui/primitives/select";
+import { connectSetLevel } from "../app/actions/outside-connect";
 import { connectorReach, reachTone, reachWords, type ConnectionApplication } from "../lib/outside-connector-words";
 import { Button } from "@lares/ui/primitives/button";
 import { acceptOutsideDescriptions } from "../app/actions/definition";
 import type { DescribedTool, OutsideToolEvidence, OutsideToolLock } from "../lib/outside-tools";
-import { DANGER_BADGE, keyLine } from "../lib/outside-tools-words";
+import { DANGER_BADGE, LEVELS, UNMARKED_TOOL_WARNING, keyLine } from "../lib/outside-tools-words";
+import type { ToolLevel } from "../lib/outside-connector-view";
 
 /** A declaration plus its display host, worked out on the server (the address check uses node-only code). */
 export type OutsideToolView = OutsideToolDeclaration & { host?: string };
@@ -71,10 +74,20 @@ function DescriptionsReview({ lock }: { lock: OutsideToolLock }) {
   );
 }
 
-function AcceptDescriptions({ agent, tool, lock }: { agent: string; tool: string; lock: OutsideToolLock }) {
+function AcceptDescriptions({ agent, connection, tool, lock, allowed, confirmed, canSetLevels }: { agent: string; connection: string; tool: string; lock: OutsideToolLock;
+  allowed: string[]; confirmed: Record<string, ToolLevel>; canSetLevels: boolean }) {
   const [state, setState] = useState<"idle" | "busy" | "done">("idle");
   const [error, setError] = useState("");
   const inFlight = useRef(false);
+  // The tools this agent may use that the server describes now. Each gets a level, filled in as on the connect screen: a tool whose description
+  // is unchanged keeps the level already confirmed; a new or changed tool starts from the server's read-only mark. Accepting confirms what is shown.
+  const shown = canSetLevels && lock.seenTools ? lock.seenTools.filter(t => allowed.includes(t.name)) : [];
+  const initial = (t: DescribedTool): ToolLevel => {
+    const old = lock.pinTools?.find(o => o.name === t.name);
+    if (old && same(old, t) && confirmed[t.name]) return confirmed[t.name]!;
+    return t.readOnly === true ? "private-lookup" : "changes-something";
+  };
+  const [levels, setLevels] = useState<Record<string, ToolLevel>>(() => Object.fromEntries(shown.map(t => [t.name, initial(t)])));
   async function accept() {
     if (inFlight.current) return;
     inFlight.current = true;
@@ -82,13 +95,25 @@ function AcceptDescriptions({ agent, tool, lock }: { agent: string; tool: string
     setError("");
     try {
       const r = await acceptOutsideDescriptions({ name: agent, tool, expectedHash: lock.seenHash });
-      if (r.ok) setState("done");
-      else {
+      if (!r.ok) {
         setState("idle");
         setError(r.error.outcomeMayBeUnknown
           ? `${r.error.message} Reload to check whether it was accepted before trying again.`
           : r.error.message);
+        return;
       }
+      // Accepting is also the owner's confirmation of the levels shown. Only the owner's session can write them.
+      for (const t of shown) {
+        const level = levels[t.name] ?? "changes-something";
+        if (level === "changes-something" && !confirmed[t.name]) continue;
+        const done = await connectSetLevel({ agent, name: connection, tool: t.name, level });
+        if (!done.ok) {
+          setState("idle");
+          setError(`The descriptions are accepted, but the level of ${t.name} could not be saved: ${done.message} Set it on the connector page.`);
+          return;
+        }
+      }
+      setState("done");
     } catch {
       setState("idle");
       setError("Could not confirm the change. Reload to check whether it was accepted before trying again.");
@@ -101,6 +126,22 @@ function AcceptDescriptions({ agent, tool, lock }: { agent: string; tool: string
   }
   return (
     <div className="lares-stack">
+      {shown.length > 0 && <div className="lares-stack">
+        {shown.map(t => {
+          const level = levels[t.name] ?? "changes-something";
+          return <div key={t.name} className="lares-stack">
+            <label className="lares-stack">
+              <span className="lares-muted">What {t.name} does</span>
+              <Select aria-label={`Level of ${t.name}`} value={level} disabled={state === "busy"} onChange={e => { const next = e.target.value as ToolLevel; setLevels(l => ({ ...l, [t.name]: next })); }}>
+                {LEVELS.map(l => <option key={l.level} value={l.level}>{l.label}</option>)}
+              </Select>
+            </label>
+            <span className="lares-muted">{LEVELS.find(l => l.level === level)!.line}</span>
+            {level !== "changes-something" && t.readOnly !== true && <Notice tone="needs-you">{UNMARKED_TOOL_WARNING}</Notice>}
+          </div>;
+        })}
+        <p className="lares-muted">Accepting also confirms the levels shown above.</p>
+      </div>}
       <div className="lares-actions">
         <Button type="button" variant="outline" size="sm" disabled={state === "busy"} onClick={accept}>
           Accept new tool descriptions
@@ -121,6 +162,7 @@ export function OutsideToolsSection({
   evidence,
   dangerLive,
   applied,
+  canSetLevels = false,
 }: {
   agent: string;
   tools: OutsideToolView[];
@@ -133,6 +175,8 @@ export function OutsideToolsSection({
   /** Per connection, whether it reached this agent (the keeper's read). Absent: not read, so no badge is shown;
    *  null: it could not be read. */
   applied?: Record<string, ConnectionApplication> | null;
+  /** The owner's own session: only then does the review offer the level choice (the keeper still decides). */
+  canSetLevels?: boolean;
 }) {
   if (tools.length === 0) return null;
   const reachOf = (name: string) => connectorReach(name, [{ agent, displayName: "this agent" }], applied ? { [agent]: applied } : null);
@@ -190,7 +234,8 @@ export function OutsideToolsSection({
                     <time dateTime={lock.seenAt}>{lock.seenAt.replace("T", " ").slice(0, 16)} UTC</time>.
                   </p>
                   <DescriptionsReview lock={lock} />
-                  <AcceptDescriptions agent={agent} tool={t.name} lock={lock} />
+                  <AcceptDescriptions agent={agent} connection={t.name} tool={t.name} lock={lock} allowed={t.tools.allow} canSetLevels={canSetLevels}
+                    confirmed={Object.fromEntries((t.tools.levels ?? []).flatMap(g => g.level === "changes-something" ? [] : [[g.tool, g.level as ToolLevel]]))} />
                 </div>
               )}
             </li>

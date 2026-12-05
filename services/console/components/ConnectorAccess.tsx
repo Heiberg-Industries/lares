@@ -13,7 +13,7 @@ import { connectActivateCredential, connectApplyAgent, connectDeclare, connectLo
 import { removeFromAgent, switchConnectorToToken } from "../app/actions/outside-connectors";
 import type { OutsidePendingApplyDto } from "../lib/outside-discovery-dto";
 import { toolNamesOf } from "../lib/outside-connect-words";
-import { DANGER_BADGE, LEVELS, UNMARKED_TOOL_WARNING, levelChangedLine, readOnlyChoiceWords, whereToolsWork } from "../lib/outside-tools-words";
+import { DANGER_BADGE, LEVELS, NO_TOKEN_LEVEL_LINE, UNMARKED_TOOL_WARNING, levelChangedLine, readOnlyChoiceWords, whereToolsWork } from "../lib/outside-tools-words";
 import type { AgentUse, ToolLevel } from "../lib/outside-connector-view";
 
 type Agent = { name: string; displayName: string };
@@ -236,7 +236,7 @@ function GiveAccess({ conn, agents, canWiden, preTicked = [] }: { conn: Conn; ag
         }
         return { ok: true as const, value: null };
       } };
-      if (!needsToken) { steps.push({ label: nameOf(agent), run: () => declare(true) }, ...(canWiden && use.some(r => r.level !== "changes-something") ? [levelStep] : [])); continue; }
+      if (!needsToken) { steps.push({ label: nameOf(agent), run: () => declare(true) }); continue; }
       let identity: ConnectIdentity | undefined, staged: OutsidePendingApplyDto | undefined;
       steps.push(
         { label: `saving the tools on ${nameOf(agent)}`, run: () => declare(false) },
@@ -277,7 +277,8 @@ function GiveAccess({ conn, agents, canWiden, preTicked = [] }: { conn: Conn; ag
       <ToolList label="Tools to connect">{rows.map((row, i) => <ToolRow key={row.name} name={row.name} kind={row.kind} description={row.description}
         control={<Switch aria-label={`Use ${row.name}`} checked={row.use} onCheckedChange={on => setRows(l => l.map((r, k) => k === i ? { ...r, use: on } : r))} />}>
         {row.inputSchema && <details><summary>What it asks for</summary><pre>{JSON.stringify(row.inputSchema, null, 2)}</pre></details>}
-        {row.use && (canWiden
+        {row.use && !row.seen && <span className="lares-muted">{NO_TOKEN_LEVEL_LINE}</span>}
+        {row.use && row.seen && (canWiden
           ? <label className="lares-stack">
               <span className="lares-muted">What this tool does</span>
               <Select aria-label={`Level of ${row.name}`} value={row.level} onChange={e => { const level = e.target.value as ToolLevel; setRows(l => l.map((r, k) => k === i ? { ...r, level } : r)); }}>
@@ -285,7 +286,7 @@ function GiveAccess({ conn, agents, canWiden, preTicked = [] }: { conn: Conn; ag
               </Select>
             </label>
           : <span>{LEVELS.find(l => l.level === row.level)!.label}</span>)}
-        {row.use && <span className="lares-muted">{LEVELS.find(l => l.level === row.level)!.line}</span>}
+        {row.use && row.seen && <span className="lares-muted">{LEVELS.find(l => l.level === row.level)!.line}</span>}
         {row.use && row.level !== "changes-something" && row.kind !== "read" && <Notice tone="needs-you">{UNMARKED_TOOL_WARNING}</Notice>}
       </ToolRow>)}</ToolList>
       {error && <Notice tone="error">{error}</Notice>}
@@ -331,7 +332,8 @@ function ReplaceToken({ conn, agents, uses, canWiden }: { conn: Conn; agents: Ag
   // Each tool's level, filled in as on the connect screen: a tool the server marks read-only is a Private lookup, any other changes something.
   // A level the owner already confirmed for an unchanged description stays; the owner can change any of them before accepting.
   const [levels, setLevels] = useState<Record<string, ToolLevel>>({});
-  function close() { setPhase("closed"); setToken(""); setError(""); setTools([]); setLevels({}); chain.reset(); }
+  const [edited, setEdited] = useState<string[]>([]);
+  function close() { setPhase("closed"); setToken(""); setError(""); setTools([]); setLevels({}); setEdited([]); chain.reset(); }
   async function read() {
     setError(""); setDone(false);
     if (!token.trim()) { setError("Paste the new token first."); return; }
@@ -341,7 +343,16 @@ function ReplaceToken({ conn, agents, uses, canWiden }: { conn: Conn; agents: Ag
     setBusy(false);
     if (!r || !r.ok) { setError(r?.message ?? "Lares could not ask the server for its tools."); if (r && !r.retryable) setToken(""); return; }
     setTools(r.value.tools);
-    setLevels(Object.fromEntries(r.value.tools.map(t => [t.name, (t.readOnly ? "private-lookup" : "changes-something") as ToolLevel])));
+    // An unchanged tool keeps the level the owner already confirmed (a routine token rotation never downgrades it); a new or changed tool is filled from the server mark.
+    setEdited([]);
+    const confirmed = (agent: string, t: ConnectTool): ToolLevel | undefined => {
+      const mine = uses.find(u => u.agent === agent)?.tools.find(x => x.name === t.name);
+      const a = mine?.accepted;
+      if (!mine?.level || !a) return undefined;
+      return (a.description ?? "") === (t.description ?? "") && JSON.stringify(a.inputSchema ?? null) === JSON.stringify(t.inputSchema ?? null)
+        && (a.readOnly === true) === (t.readOnly === true) && a.openWorld === (t as { openWorld?: boolean }).openWorld ? mine.level.level : undefined;
+    };
+    setLevels(Object.fromEntries(r.value.tools.map(t => [t.name, confirmed(ticked[0]!, t) ?? ((t.readOnly ? "private-lookup" : "changes-something") as ToolLevel)])));
     setPhase("review");
   }
   function replace() {
@@ -356,10 +367,17 @@ function ReplaceToken({ conn, agents, uses, canWiden }: { conn: Conn; agents: Ag
       );
       // Accepting the descriptions is also the owner's confirmation of the levels shown. Only tools this agent uses, and only the owner's session, may write them.
       const mine = uses.find(u => u.agent === agent)?.tools ?? [];
-      const toWrite = mine.filter(t => (levels[t.name] ?? "changes-something") !== "changes-something" || t.level);
+      // A level the owner did not touch stays what this agent already had when its description is unchanged; the shown level fills in the rest.
+      const levelFor = (t: (typeof mine)[number]): ToolLevel => {
+        const seenTool = tools.find(x => x.name === t.name), a = t.accepted;
+        const same = !!(seenTool && a && t.level && (a.description ?? "") === (seenTool.description ?? "") && JSON.stringify(a.inputSchema ?? null) === JSON.stringify(seenTool.inputSchema ?? null)
+          && (a.readOnly === true) === (seenTool.readOnly === true) && a.openWorld === seenTool.openWorld);
+        return !edited.includes(t.name) && same ? t.level!.level : levels[t.name] ?? "changes-something";
+      };
+      const toWrite = mine.filter(t => levelFor(t) !== "changes-something" || t.level);
       if (canWiden && toWrite.length > 0) steps.push({ label: `confirming what each tool does for ${agent}`, run: async (): Promise<ConnectStep<unknown>> => {
         for (const t of toWrite) {
-          const done = await connectSetLevel({ agent, name: conn.slug, tool: t.name, level: levels[t.name] ?? "changes-something" });
+          const done = await connectSetLevel({ agent, name: conn.slug, tool: t.name, level: levelFor(t) });
           if (!done.ok) return done;
         }
         return { ok: true as const, value: null };
@@ -385,7 +403,7 @@ function ReplaceToken({ conn, agents, uses, canWiden }: { conn: Conn; agents: Ag
         {canWiden
           ? <label className="lares-stack">
               <span className="lares-muted">What this tool does</span>
-              <Select aria-label={`Level of ${t.name}`} value={levels[t.name] ?? "changes-something"} onChange={e => { const level = e.target.value as ToolLevel; setLevels(l => ({ ...l, [t.name]: level })); }}>
+              <Select aria-label={`Level of ${t.name}`} value={levels[t.name] ?? "changes-something"} onChange={e => { const level = e.target.value as ToolLevel; setLevels(l => ({ ...l, [t.name]: level })); setEdited(l => [...l, t.name]); }}>
                 {LEVELS.map(l => <option key={l.level} value={l.level}>{l.label}</option>)}
               </Select>
             </label>
