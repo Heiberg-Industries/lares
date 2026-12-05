@@ -19,7 +19,7 @@ import type { AgentUse, ToolLevel } from "../lib/outside-connector-view";
 type Agent = { name: string; displayName: string };
 type Conn = { id: string; slug: string; url: string; description: string; authKind: "none" | "token" | "signin" };
 type Plan = { label: string; run: () => Promise<ConnectStep<unknown>> }[];
-type Row = { name: string; description?: string; inputSchema?: Record<string, unknown>; use: boolean; kind: "read" | "change"; seen: boolean };
+type Row = { name: string; description?: string; inputSchema?: Record<string, unknown>; use: boolean; kind: "read" | "change"; seen: boolean; level: ToolLevel };
 type Conflict = { agent: string; tools: string[]; confirming: boolean };
 
 /** Runs a list of steps in order behind one working message. A failure stops there and names the reason; Try again continues at the step that failed. */
@@ -172,7 +172,7 @@ function GiveAccess({ conn, agents, canWiden, preTicked = [] }: { conn: Conn; ag
       const names = toolNamesOf(toolText);
       if (names.length === 0) { setError("This server needs no login, so Lares cannot ask it what it offers. Type the names of the tools you want the agents to use."); return; }
       if (names.some(looksLikeSecret)) { setError(SECRET_AS_NAME_MESSAGE); return; }
-      setServerName(""); setRows(names.map(n => ({ name: n, use: true, kind: "change", seen: false }))); setPhase("pick"); return;
+      setServerName(""); setRows(names.map(n => ({ name: n, use: true, kind: "change", seen: false, level: "changes-something" as ToolLevel }))); setPhase("pick"); return;
     }
     if (!token.trim()) { setError("Paste the token first."); return; }
     if (!consent) { setError("Tick the box to allow sending the token to this server."); return; }
@@ -192,7 +192,7 @@ function GiveAccess({ conn, agents, canWiden, preTicked = [] }: { conn: Conn; ag
     }
     setBusy(false);
     seen.current = looked.value.tools; setServerName(looked.value.serverName);
-    setRows(looked.value.tools.map(t => ({ name: t.name, description: t.description, inputSchema: t.inputSchema, use: true, kind: t.readOnly ? "read" : "change", seen: true })));
+    setRows(looked.value.tools.map(t => ({ name: t.name, description: t.description, inputSchema: t.inputSchema, use: true, kind: t.readOnly ? "read" : "change", seen: true, level: (t.readOnly ? "private-lookup" : "changes-something") as ToolLevel })));
     setPhase("pick");
   }
 
@@ -228,7 +228,15 @@ function GiveAccess({ conn, agents, canWiden, preTicked = [] }: { conn: Conn; ag
         }
         return r;
       };
-      if (!needsToken) { steps.push({ label: nameOf(agent), run: () => declare(true) }); continue; }
+      // Pressing Give access is the owner's confirmation of the levels shown. Only the owner's session may write them, one tool at a time.
+      const levelStep = { label: `confirming what each tool does for ${nameOf(agent)}`, run: async (): Promise<ConnectStep<unknown>> => {
+        for (const r of use.filter(x => x.level !== "changes-something")) {
+          const done = await connectSetLevel({ agent, name: conn.slug, tool: r.name, level: r.level });
+          if (!done.ok) return done;
+        }
+        return { ok: true as const, value: null };
+      } };
+      if (!needsToken) { steps.push({ label: nameOf(agent), run: () => declare(true) }, ...(canWiden && use.some(r => r.level !== "changes-something") ? [levelStep] : [])); continue; }
       let identity: ConnectIdentity | undefined, staged: OutsidePendingApplyDto | undefined;
       steps.push(
         { label: `saving the tools on ${nameOf(agent)}`, run: () => declare(false) },
@@ -240,6 +248,7 @@ function GiveAccess({ conn, agents, canWiden, preTicked = [] }: { conn: Conn; ag
           if (!staged) return { ok: false as const, message: "The previous step has no result. Start over.", retryable: false };
           return connectActivateCredential({ staged }); } },
         { label: `applying to ${nameOf(agent)}`, run: () => connectApplyAgent({ agent }) },
+        ...(canWiden && use.some(r => r.level !== "changes-something") ? [levelStep] : []),
       );
     }
     setPhase("connecting");
@@ -264,10 +273,20 @@ function GiveAccess({ conn, agents, canWiden, preTicked = [] }: { conn: Conn; ag
     </div>}
     {phase === "pick" && <div className="lares-stack">
       <h3 className="lares-section-title">{serverName ? `${serverName} offers ${rows.length} tool${rows.length === 1 ? "" : "s"}` : "Tools you chose"}</h3>
-      <p>&ldquo;Looks things up&rdquo; is the server&apos;s own claim about a tool. Every tool asks you first, also those, until it is confirmed as a lookup, and this page cannot confirm one yet. If the server later changes a tool&apos;s description, that tool stops until you review it again.</p>
+      <p>Each tool shows what it does. A tool the server says only looks things up starts as a Private lookup; any other tool changes something and asks you first. Pressing Give access confirms what you see here. If the server later changes a tool&apos;s description, that tool stops until you review it again.</p>
       <ToolList label="Tools to connect">{rows.map((row, i) => <ToolRow key={row.name} name={row.name} kind={row.kind} description={row.description}
         control={<Switch aria-label={`Use ${row.name}`} checked={row.use} onCheckedChange={on => setRows(l => l.map((r, k) => k === i ? { ...r, use: on } : r))} />}>
         {row.inputSchema && <details><summary>What it asks for</summary><pre>{JSON.stringify(row.inputSchema, null, 2)}</pre></details>}
+        {row.use && (canWiden
+          ? <label className="lares-stack">
+              <span className="lares-muted">What this tool does</span>
+              <Select aria-label={`Level of ${row.name}`} value={row.level} onChange={e => { const level = e.target.value as ToolLevel; setRows(l => l.map((r, k) => k === i ? { ...r, level } : r)); }}>
+                {LEVELS.map(l => <option key={l.level} value={l.level}>{l.label}</option>)}
+              </Select>
+            </label>
+          : <span>{LEVELS.find(l => l.level === row.level)!.label}</span>)}
+        {row.use && <span className="lares-muted">{LEVELS.find(l => l.level === row.level)!.line}</span>}
+        {row.use && row.level !== "changes-something" && row.kind !== "read" && <Notice tone="needs-you">{UNMARKED_TOOL_WARNING}</Notice>}
       </ToolRow>)}</ToolList>
       {error && <Notice tone="error">{error}</Notice>}
       <div className="lares-actions"><Button type="button" onClick={connect}>Give access</Button><Button type="button" variant="outline" disabled={busy} onClick={() => void cancel()}>Cancel</Button></div>
