@@ -37,7 +37,7 @@ it('rewrites the database-only rows from the old CRM names, keeps levels, expire
     expect(upgrade.refused).toEqual([]);
     expect(upgrade.applied).toContain(FILE);
 
-    const levels = (await pool.query(`SELECT agent,capability,action,level FROM ratchet ORDER BY agent,capability,action`)).rows;
+    const levels = (await pool.query(`SELECT agent,capability,action,level FROM ratchet WHERE capability<>'twenty' ORDER BY agent,capability,action`)).rows;
     expect(levels).toEqual([
       { agent: 'a', capability: 'crm', action: '', level: 'gated' },
       { agent: 'a', capability: 'crm', action: 'crm_lookup', level: 'autonomous' },
@@ -57,6 +57,7 @@ it('rewrites the database-only rows from the old CRM names, keeps levels, expire
     const snapshot = JSON.stringify((await pool.query(`SELECT agent,capability,action,level FROM ratchet ORDER BY 1,2,3`)).rows);
     await pool.query(readFileSync(join(sql, FILE), 'utf8'));
     expect(JSON.stringify((await pool.query(`SELECT agent,capability,action,level FROM ratchet ORDER BY 1,2,3`)).rows)).toBe(snapshot);
-    expect((await pool.query(`SELECT count(*)::int AS n FROM ratchet WHERE capability='twenty'`)).rows[0].n).toBe(0);
+    // The old rows stay next to the new ones; the keeper removes them once an agent has moved to the new definition.
+    expect((await pool.query(`SELECT count(*)::int AS n FROM ratchet WHERE capability='twenty'`)).rows[0].n).toBe(6);
   } finally { rmSync(before, { recursive: true, force: true }); }
 }, 120_000);

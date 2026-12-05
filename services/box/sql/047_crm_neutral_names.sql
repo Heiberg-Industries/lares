@@ -19,7 +19,7 @@ UPDATE route_proposal_approval_links SET home = 'crm' WHERE home = 'twenty';
 UPDATE standing_facts SET route_home = 'crm' WHERE route_home = 'twenty';
 
 -- Levels the owner set. The two folded tools keep their level on the board's tools; the rest follow the new names.
--- A row the owner already set under the new key wins; the old one is dropped.
+-- A row the owner already set under the new key wins.
 CREATE TEMP TABLE crm_ratchet_map ON COMMIT DROP AS
 SELECT agent, capability AS old_capability, action AS old_action, level, updated_by, updated_at,
        'crm' AS capability,
@@ -31,9 +31,9 @@ SELECT agent, capability AS old_capability, action AS old_action, level, updated
        END AS action
   FROM ratchet WHERE capability = 'twenty';
 
-DELETE FROM ratchet r USING crm_ratchet_map m
- WHERE r.agent = m.agent AND r.capability = m.old_capability AND r.action = m.old_action;
-
+-- The old rows stay: an agent whose definition change is still pending keeps running on the old runtime
+-- until it moves to the new definition, and it still reads them. The keeper removes an agent's old rows
+-- once that agent has moved.
 INSERT INTO ratchet(agent, capability, action, level, updated_by, updated_at)
 SELECT agent, capability, action, level, updated_by, updated_at FROM crm_ratchet_map
 ON CONFLICT (agent, capability, action) DO NOTHING;

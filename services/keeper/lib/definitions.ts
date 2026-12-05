@@ -1052,6 +1052,20 @@ export function registerDefinitionActions(o: DefinitionOptions): { renameCrmName
                 }
             }
         });
+        // The old `twenty` ratchet rows stay while an agent still runs on its old applied definition (a pending change keeps it
+        // there), so no permission the owner set is lost. Once an agent has moved, and its definition files and database copy
+        // are rewritten, its old rows go. Rows of an agent with no definition at all go too.
+        try {
+            const { rows: old } = await db().query("SELECT DISTINCT agent FROM ratchet WHERE capability='twenty'");
+            const stale = (value: unknown) => !!value && renameCrmInDefinition(value as never).changed;
+            for (const { agent } of old as { agent: string }[]) {
+                if (left.includes(agent)) continue;
+                const stored = (await db().query('SELECT definition FROM agent_definitions WHERE name=$1', [agent])).rows[0]?.definition;
+                const applied = (await db().query('SELECT applied_definition FROM agent_resources WHERE name=$1', [agent])).rows[0]?.applied_definition;
+                if (stale(stored) || stale(applied)) continue;
+                await db().query("DELETE FROM ratchet WHERE agent=$1 AND capability='twenty'", [agent]);
+            }
+        } catch (error) { log(`crm rename: old permission rows kept (${error instanceof Error ? error.message.split('\n')[0] : 'unreadable'})`); }
         return { rewritten, left };
     }
     return { renameCrmNames };

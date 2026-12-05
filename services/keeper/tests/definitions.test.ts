@@ -1357,6 +1357,23 @@ it('crm rename start-up step: an agent with no old name is not touched, and a de
     expect(again.rewritten).toEqual([]);
 });
 
+it('crm rename start-up step: old permission rows stay for an agent still on its old applied definition, and go for one that has moved', async () => {
+    const actions = register();
+    await create('bookkeeper');
+    const old = { ...GOOD, name: 'pending-one', grants: [...GOOD.grants, { capability: 'twenty', scope: 'read' }], autonomy: { ...GOOD.autonomy, twenty: 'gated' } };
+    await create('pending-one', { definition: old });
+    // The agent has an unrelated change waiting, so it still runs on its old applied definition.
+    await pool.query(`INSERT INTO agent_resources(name,address,workflow_database,ownership,ownership_token,state,applied_definition,pending)
+        VALUES ('pending-one','10.0.0.9','wf_pending','owned',gen_random_uuid(),'ready',$1::jsonb,true)
+        ON CONFLICT (name) DO UPDATE SET applied_definition=EXCLUDED.applied_definition, pending=true`, [JSON.stringify(old)]);
+    await pool.query(`DELETE FROM ratchet; INSERT INTO ratchet(agent,capability,action,level,updated_by) VALUES
+        ('pending-one','twenty','twenty_note','autonomous','o'),('bookkeeper','twenty','twenty_note','gated','o'),('bookkeeper','gmail','','gated','o')`);
+    await actions.renameCrmNames(() => { });
+    const rows = (await pool.query('SELECT agent,capability FROM ratchet ORDER BY agent,capability')).rows;
+    expect(rows).toEqual([{ agent: 'bookkeeper', capability: 'gmail' }, { agent: 'pending-one', capability: 'twenty' }]);
+    await pool.query('DELETE FROM ratchet');
+});
+
 // The retired `trusted` list is carried over into Private lookups, once, before anything drops it.
 const writeTrusted = async (f: Awaited<ReturnType<typeof dangerFixture>>, trusted: unknown[]) => {
     const dir = join(agentsDir, 'bookkeeper'), file = join(dir, 'agent.json');
