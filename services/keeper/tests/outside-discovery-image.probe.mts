@@ -602,7 +602,7 @@ async function proveSignedExecution(c:{main:Pool;outside:Pool;proof:Pool;store:O
   await approveExactResponse({request:{interactionId:requestId,callId:call.callId,toolName,toolInput:call.input},response:{decision:'approve',principal:{authenticator:'lares-console',attributes:{...auth('resolver').attributes,lares_resume_request_id:requestId,lares_resume_option:'approve'}}},
    session:{id:point.sessionId,initiator:auth('human'),turn:{id:'answer_'+randomUUID(),sequence:point.sequence+1}}},{db:main,adapter});
   const approved=await vaultBrokerRequest<{outsideCapability:string}>('outside.approve',{
-   sessionId:point.sessionId,memberId:point.memberId,admissionNonce:point.admissionNonce,call});
+   sessionId:point.sessionId,memberId:point.memberId,admissionNonce:point.admissionNonce,place:{kind:'web-chat'},call});
   capabilities.set(call.callId,approved.outsideCapability);
   // Negative fixtures alone corrupt stored selectors to retain custody mismatch coverage.
   if(revision!==undefined)await proof.query('UPDATE outside_execution_approvals SET credential_revision=$2 WHERE call_id=$1',[call.callId,revision]);
@@ -613,7 +613,7 @@ async function proveSignedExecution(c:{main:Pool;outside:Pool;proof:Pool;store:O
  const execute=(call:Call,p=point)=>{
   c.phase('signed outside execution execute');
   return executeApprovedOutsideCall<{content:unknown[]}>({outsideCapability:capabilities.get(call.callId)??'',
-   sessionId:p.sessionId,memberId:p.memberId,admissionNonce:p.admissionNonce},call);
+   place:{kind:'web-chat'},sessionId:p.sessionId,memberId:p.memberId,admissionNonce:p.admissionNonce},call);
  };
  const positive=async(call:Call)=>{const before=peer();const response=await execute(call),after=peer();
   assert(after.requestCount===before.requestCount+3&&after.toolsCallCount===before.toolsCallCount+1&&after.exactCallMatches,
@@ -629,7 +629,7 @@ async function proveSignedExecution(c:{main:Pool;outside:Pool;proof:Pool;store:O
  try{
   c.phase('signed outside execution');point=await open();
   const accepted=await vaultBrokerRequest<{tools:{name:string}[]}>('outside.tools',{sessionId:point.sessionId,memberId:point.memberId,
-   admissionNonce:point.admissionNonce,connectionName:'fixture'});
+   admissionNonce:point.admissionNonce,place:{kind:'web-chat'},connectionName:'fixture'});
   assert(accepted.tools.some(tool=>tool.name==='lookup_alpha'),'accepted runtime tool metadata unavailable');secretFree(accepted);
   const first=await approve();await positive(first);await refuse('replay',()=>execute(first));
   const pending=await approve();

@@ -108,7 +108,7 @@ beforeAll(async () => {
     pool = quiet(new Pool({ connectionString: container.getConnectionUri() }));
     await pool.query(readFileSync(join(repo, 'services/box/sql', '001_baseline.sql'), 'utf8'));
     await pool.query('ALTER TABLE agent_definitions ADD COLUMN IF NOT EXISTS access_hash text');
-    for (const migration of ['007_member_identity_sessions.sql', '013_console_turn_authority.sql', '014_agent_access_grants.sql', '003_outside_tool_seen.sql', '029_outside_custody.sql', '035_agent_provider_keys.sql'])
+    for (const migration of ['007_member_identity_sessions.sql', '013_console_turn_authority.sql', '014_agent_access_grants.sql', '003_outside_tool_seen.sql', '029_outside_custody.sql', '035_agent_provider_keys.sql', '046_outside_rooms.sql'])
         await pool.query(readFileSync(join(repo, 'services/box/sql', migration), 'utf8'));
     await pool.query(`INSERT INTO orgs(id,display_name) VALUES('connection-org','Connection test'),('connection-other-org','Other connection test');
         INSERT INTO users(id,display_name,primary_email,org_id,org_role) VALUES
@@ -1298,6 +1298,30 @@ it('a tool level: a changed description ends it on the next save', async () => {
     expect(next.connections[0].tools.levels).toBeUndefined();
     expect((await stateOf()).levels).toBeUndefined();
 });
+// Rooms: the owner's switch "Others may ask here". Only the designated owner's signed-in session reads or writes it.
+const roomSet = (sessionToken: string, over: Record<string, unknown> = {}, c = ctx()) => runAction('outside.room.set',
+    { sessionToken, name: 'bookkeeper', door: 'slack', room: 'C0ROOM', othersMayAsk: false, ...over }, c);
+it('a room: only the designated owner can read or switch "Others may ask", and each change is audited', async () => {
+    const f = await dangerFixture();
+    await pool.query("DELETE FROM outside_rooms");
+    await pool.query("INSERT INTO outside_rooms(agent,door,room_id,display_name) VALUES('bookkeeper','slack','C0ROOM','general')");
+    for (const who of [f.sessions.editor, f.sessions.user, f.sessions.stranger, f.owner2]) {
+        await expect(roomSet(who)).rejects.toThrow();
+        await expect(runAction('outside.room.list', { sessionToken: who, name: 'bookkeeper' }, ctx())).rejects.toThrow();
+    }
+    await expect(runAction('outside.room.set', { name: 'bookkeeper', door: 'slack', room: 'C0ROOM', othersMayAsk: false }, ctx())).rejects.toThrow();
+    expect((await pool.query('SELECT others_may_ask,others_set_by FROM outside_rooms')).rows).toEqual([{ others_may_ask: true, others_set_by: null }]);
+    const c = ctx();
+    await roomSet(f.sessions.owner, {}, c);
+    expect((await pool.query('SELECT others_may_ask,others_set_by FROM outside_rooms')).rows).toEqual([{ others_may_ask: false, others_set_by: 'connection-owner' }]);
+    const records = c.audit.mock.calls.map(([r]) => r as { action: string; input: any; outcome: string; detail?: string });
+    expect(records.at(-1)).toMatchObject({ action: 'outside.room.set', outcome: 'ok', input: { room: 'C0ROOM', sessionToken: '<redacted>' } });
+    expect(JSON.parse(records.at(-1)!.detail!)).toEqual({ door: 'slack', room: 'C0ROOM', before: true, othersMayAsk: false });
+    const listed: any = await runAction('outside.room.list', { sessionToken: f.sessions.owner, name: 'bookkeeper' }, ctx());
+    expect(listed.rooms).toMatchObject([{ door: 'slack', room_id: 'C0ROOM', display_name: 'general', others_may_ask: false }]);
+    await expect(roomSet(f.sessions.owner, { room: 'C0NOTSEEN' })).rejects.toThrow();
+    await pool.query("DELETE FROM outside_rooms");
+});
 it('a tool level: nothing a definition save, import or the console\'s ordinary save sends can set it, and `trusted` is dropped', async () => {
     const f = await dangerFixture();
     const forged = { tool: 'find_rate', pin: f.toolPinHash(f.stored[0]!), by: 'someone-else', at: '2001-01-01T00:00:00.000Z' };
@@ -1331,4 +1355,52 @@ it('crm rename start-up step: an agent with no old name is not touched, and a de
     else expect(readFileSync(ledger, 'utf8')).toContain('"crm"');
     const again = await actions.renameCrmNames(() => { });
     expect(again.rewritten).toEqual([]);
+});
+
+// The retired `trusted` list is carried over into Private lookups, once, before anything drops it.
+const writeTrusted = async (f: Awaited<ReturnType<typeof dangerFixture>>, trusted: unknown[]) => {
+    const dir = join(agentsDir, 'bookkeeper'), file = join(dir, 'agent.json');
+    const d = JSON.parse(readFileSync(file, 'utf8'));
+    d.outsideTools = [{ ...f.changing, tools: { ...f.changing.tools, trusted } }];
+    writeFileSync(file, JSON.stringify(d, null, 2) + '\n');
+};
+const oldEntry = (f: Awaited<ReturnType<typeof dangerFixture>>, over: Record<string, unknown> = {}) =>
+    ({ tool: 'find_rate', by: 'original-owner', at: '2026-01-02T03:04:05.000Z', pin: f.toolPinHash(f.stored[0]!), ...over });
+it('carry-over: a matching old entry becomes a Private lookup with its original by and at, audited, and a second run changes nothing', async () => {
+    const f = await dangerFixture();
+    await writeTrusted(f, [oldEntry(f)]);
+    const c = ctx();
+    await runAction('definition.carry-over-trusted', {}, c, { host: true });
+    const tools = await stateOf();
+    expect(tools.levels).toEqual([{ tool: 'find_rate', level: 'private-lookup', by: 'original-owner', at: '2026-01-02T03:04:05.000Z', pin: f.toolPinHash(f.stored[0]!) }]);
+    expect((tools as any).trusted).toBeUndefined();
+    const records = c.audit.mock.calls.map(([r]) => r as { action: string; detail?: string });
+    expect(records.some(r => r.action === 'definition.carry-over-trusted' && r.detail?.includes('rates/find_rate'))).toBe(true);
+    const after = readFileSync(join(agentsDir, 'bookkeeper', 'agent.json'), 'utf8');
+    await runAction('definition.carry-over-trusted', {}, ctx(), { host: true });
+    expect(readFileSync(join(agentsDir, 'bookkeeper', 'agent.json'), 'utf8')).toBe(after);
+});
+it('carry-over: an old entry whose pin no longer matches is not carried over, and a tool that changes something never becomes a lookup', async () => {
+    const f = await dangerFixture();
+    await writeTrusted(f, [oldEntry(f, { pin: 'e'.repeat(64) }), oldEntry(f, { tool: 'set_rate', pin: f.toolPinHash(f.stored[1]!) })]);
+    await runAction('definition.carry-over-trusted', {}, ctx(), { host: true });
+    const tools = await stateOf();
+    expect(tools.levels).toBeUndefined();
+    expect((tools as any).trusted).toBeUndefined();
+});
+it('carry-over: an ordinary save converts the saved list before dropping it', async () => {
+    const f = await dangerFixture();
+    await writeTrusted(f, [oldEntry(f)]);
+    await connectionCall(f.sessions.owner, 'bookkeeper', (await loadDefinition({ serviceDir: 'unused', env: { LARES_DEFINITION_DIR: join(agentsDir, 'bookkeeper') } })).hash, f.accessRevision, [f.changing]);
+    expect((await stateOf()).levels?.[0]).toMatchObject({ tool: 'find_rate', level: 'private-lookup', by: 'original-owner' });
+});
+it('carry-over: a definition that cannot be rewritten stays as it was', async () => {
+    const f = await dangerFixture();
+    await writeTrusted(f, [oldEntry(f)]);
+    const file = join(agentsDir, 'bookkeeper', 'agent.json');
+    const before = readFileSync(file, 'utf8');
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    (compose as any).prepare = vi.fn(async () => { throw new Error('boom'); });
+    try { await runAction('definition.carry-over-trusted', {}, ctx(), { host: true }); expect(spy).toHaveBeenCalled(); } finally { spy.mockRestore(); delete (compose as any).prepare; }
+    expect(readFileSync(file, 'utf8')).toBe(before);
 });

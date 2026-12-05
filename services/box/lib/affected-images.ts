@@ -119,7 +119,7 @@ export const DOCKERFILES_NO_WORKFLOW_BUILDS: readonly { readonly dockerfile: str
 
 /** Workflows that build no image. A workflow file that is neither here nor an image's workflow is an unknown path. */
 export const WORKFLOWS_THAT_BUILD_NO_IMAGE: readonly { readonly workflow: string; readonly why: string }[] = [
-  { workflow: ".github/workflows/tests.yml", why: "it runs the tests and the typecheck on pull requests; it has no image build step" },
+  { workflow: ".github/workflows/tests.yml", why: "it runs the tests and the typecheck on pull requests and calls the image workflow when a change touches a risky path; it has no image build step of its own. It decides what a pull request checks, so a change to it rebuilds every image (see SELECTOR_FILES)" },
   { workflow: ".github/workflows/publish-test-release.yml", why: "it builds no image itself: it plans, calls the image workflows and writes the release record. It decides what a release builds, so a change to it rebuilds every image (see SELECTOR_FILES)" },
 ];
 
@@ -198,7 +198,12 @@ export const SELECTOR_FILES: readonly string[] = [
   "services/box/bin/affected-images.ts",
   // The workflow that acts on the selector's answer for a release: it carries the same authority.
   ".github/workflows/publish-test-release.yml",
+  // It decides, from the changed paths, whether a pull request runs the image workflow at all.
+  ".github/workflows/tests.yml",
 ];
+
+/** The probes the image workflow runs against built images, and the real-install harness files the probe runs. */
+const IMAGE_PROBE_PATH = /^services\/(keeper|box)\/tests\/[^/]*\.probe\.(py|ts|mts)$|^services\/box\/tests\/real-install\//;
 
 /** What `pnpm install` reads from the build context besides the package.json files themselves. */
 const INSTALL_FILES: readonly string[] = ["pnpm-lock.yaml", "pnpm-workspace.yaml", "package.json", ".npmrc", ".pnpmfile.cjs"];
@@ -751,6 +756,12 @@ export function selectAffectedImages(
   const own = changed.filter((path) => SELECTOR_FILES.includes(path));
   if (own.length > 0) {
     return everyImage(`the selector itself changed (${own.join(", ")}), so its rules for keeping an image may have changed with it: every image is rebuilt`, changed, images);
+  }
+  // An image probe is run by several jobs of the image workflow, and the selector cannot tell which
+  // job runs which probe. A changed probe must run, so it rebuilds and probes every image.
+  const probes = changed.filter((path) => IMAGE_PROBE_PATH.test(path));
+  if (probes.length > 0) {
+    return everyImage(`an image probe changed (${probes.join(", ")}), and several jobs run each probe: every image is rebuilt and probed`, changed, images);
   }
   const model = describeImages(repo, images);
   const reasons = new Map<string, string[]>(model.images.map((image) => [image.id, []]));

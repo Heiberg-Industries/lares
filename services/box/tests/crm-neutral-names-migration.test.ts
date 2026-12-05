@@ -10,7 +10,7 @@ import { quiet } from './helpers/quiet-pool.js';
 let container: StartedPostgreSqlContainer, pool: Pool;
 beforeAll(async () => { container = await new PostgreSqlContainer('pgvector/pgvector:pg16').start(); pool = quiet(new Pool({ connectionString: container.getConnectionUri() })); }, 120_000);
 afterAll(async () => { await pool?.end(); await container?.stop(); });
-const FILE = '046_crm_neutral_names.sql';
+const FILE = '047_crm_neutral_names.sql';
 it('rewrites the database-only rows from the old CRM names, keeps levels, expires waiting cards, and is safe twice', async () => {
   const sql = join(__dirname, '../sql'), before = mkdtempSync(join(tmpdir(), 'crm-names-before-'));
   try {

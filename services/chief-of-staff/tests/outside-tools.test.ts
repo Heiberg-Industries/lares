@@ -50,7 +50,7 @@ it('builds ordinary tools that still execute after the original admitted turn cl
  // eve 1.0: the approved call runs as the requester (session.auth.current stays the human); the answerer is approval.responder.
  const answer={...context,callId:'call-1',toolName:'registry__lookup',approval:{responder}};
  await expect(tools['registry__lookup'].execute({company:'Example'},answer)).resolves.toEqual({content:[{type:'text',text:'Example'}]});
- expect(fake.execute).toHaveBeenCalledWith({outsideCapability:capability,sessionId:context.session.id,
+ expect(fake.execute).toHaveBeenCalledWith({place:{kind:'web-chat'},outsideCapability:capability,sessionId:context.session.id,
   memberId:'member-a',admissionNonce:nonce},{callId:'call-1',connectionName:'registry',toolName:'lookup',input:{company:'Example'}});
 });
 it('keeps the accepted catalogue and the private-conversation verdict for the whole conversation, and does not keep a failed read',async()=>{
@@ -124,16 +124,16 @@ describe('outside tools on a chat door',()=>{
  beforeEach(()=>{
   fake.privateSession.mockResolvedValue(false);
   vi.stubEnv('LARES_SLACK_PRINCIPAL',person);vi.stubEnv('LARES_SLACK_CLAIM_REVISION',revision);
-  fake.broker.mockImplementation(async op=>op==='outside.tools'?{tools:[lookup]}:op==='outside.run-trusted'?{result:{content:[{type:'text',text:'Example'}]}}:{});
+  fake.broker.mockImplementation(async op=>op==='outside.tools'?{tools:[lookup]}:op==='outside.run'?{result:{content:[{type:'text',text:'Example'}]}}:{});
  });
  it('offers a lookup to the claimed person, asks Keeper under the claim and never names a member',async()=>{
   await withTrust(true);
   const ctx=doorCtx(door(person,'D0DIRECT')),tools=await dyn(resolver,ctx);
   expect(Object.keys(tools)).toEqual(['registry__lookup']);
-  expect(fake.broker).toHaveBeenCalledWith('outside.tools',{door:'slack',principal:person,claimRevision:revision,chat:'private',sessionId:'door_session',connectionName:'registry'});
+  expect(fake.broker).toHaveBeenCalledWith('outside.tools',{place:{kind:'private-door-chat',door:'slack',principal:person,claimRevision:revision},sessionId:'door_session',connectionName:'registry'});
   const call={...ctx,callId:'call-9',toolName:'registry__lookup'};
   await expect(tools['registry__lookup'].execute({company:'Example'},call)).resolves.toEqual({content:[{type:'text',text:'Example'}]});
-  expect(fake.broker).toHaveBeenLastCalledWith('outside.run-trusted',{door:'slack',principal:person,claimRevision:revision,chat:'private',sessionId:'door_session',
+  expect(fake.broker).toHaveBeenLastCalledWith('outside.run',{place:{kind:'private-door-chat',door:'slack',principal:person,claimRevision:revision},sessionId:'door_session',
    call:{callId:'call-9',connectionName:'registry',toolName:'lookup',input:{company:'Example'}}},10_000);
   // No card, no reservation, no console admission on this path.
   expect(fake.reserveOrDeny).not.toHaveBeenCalled();expect(fake.execute).not.toHaveBeenCalled();
@@ -142,12 +142,36 @@ describe('outside tools on a chat door',()=>{
   await withTrust(false);
   expect(await dyn(resolver,doorCtx(door(person,'D0DIRECT')))).toBeNull();
  });
- it('offers nothing to another person, in a room, or to a conversation another person started',async()=>{
+ it('offers nothing to another person in a private chat, or to a conversation another person started',async()=>{
   await withTrust(true);
   expect(await dyn(resolver,doorCtx(door('U0STRANGER','D0DIRECT')))).toBeNull();
-  expect(await dyn(resolver,doorCtx(door(person,'C0ROOM')))).toBeNull();
   expect(await dyn(resolver,doorCtx(door(person,'D0DIRECT'),door('U0STRANGER','D0DIRECT')))).toBeNull();
   expect(fake.broker).not.toHaveBeenCalled();
+ });
+ it('in a room, offers a Public lookup to the claimed person and to someone else, each under its own place',async()=>{
+  await withTrust(true);
+  const mine=doorCtx(door(person,'C0ROOM')),tools=await dyn(resolver,mine);
+  expect(Object.keys(tools)).toEqual(['registry__lookup']);
+  expect(fake.broker).toHaveBeenCalledWith('outside.tools',{place:{kind:'room-claimed',door:'slack',room:'C0ROOM',principal:person,claimRevision:revision},sessionId:'door_session',connectionName:'registry'});
+  await tools['registry__lookup'].execute({company:'Example'},{...mine,callId:'call-r',toolName:'registry__lookup'});
+  expect(fake.broker).toHaveBeenLastCalledWith('outside.run',{place:{kind:'room-claimed',door:'slack',room:'C0ROOM',principal:person,claimRevision:revision},sessionId:'door_session',
+   call:{callId:'call-r',connectionName:'registry',toolName:'lookup',input:{company:'Example'}}},10_000);
+  const theirs=doorCtx(door('U0STRANGER','C0ROOM'),door(person,'C0ROOM'));
+  expect(Object.keys(await dyn(resolver,theirs))).toEqual(['registry__lookup']);
+  expect(fake.broker).toHaveBeenLastCalledWith('outside.tools',{place:{kind:'room-other',door:'slack',room:'C0ROOM',speaker:'U0STRANGER'},sessionId:'door_session',connectionName:'registry'});
+ });
+ it('in a room, offers neither a Private lookup nor a tool that changes something, but both still in a private chat',async()=>{
+  const entry={...definition.outsideTools[0]!,tools:{allow:['lookup'],read:['lookup'],levels:[{...confirmed[0]!,level:'private-lookup' as const}]}};
+  fake.definition.mockResolvedValue({loaded:{definition:{...definition,grants:[{capability:'outside',scope:'write-with-confirm'}],outsideTools:[entry]},dutiesMd:'',voiceMd:'',hash:'a'.repeat(64)}});
+  expect(await dyn(resolver,doorCtx(door(person,'C0ROOM')))).toBeNull();
+  expect(await dyn(resolver,doorCtx(door('U0STRANGER','C0ROOM')))).toBeNull();
+  expect(Object.keys(await dyn(resolver,doorCtx(door(person,'D0DIRECT'))))).toEqual(['registry__lookup']);
+  await withTrust(false);
+  expect(await dyn(resolver,doorCtx(door(person,'C0ROOM')))).toBeNull();
+ });
+ it('offers nothing in a room of a door that does not say which room it is (the memo of another place is never reused)',async()=>{
+  await withTrust(true);
+  expect(await dyn(resolver,doorCtx({authenticator:'telegram-webhook',principalType:'user',attributes:{user_id:person,chat_type:'group'}}))).toBeNull();
  });
  it('runs on a clean turn and, once the turn has read outside text, refuses in words instead of raising a card',async()=>{
   await withTrust(true);
@@ -222,9 +246,9 @@ describe('a lookup, which runs with no card',()=>{
   const tools=await trustedTools(),human={...context,callId:'call-t',toolName:'registry__lookup',toolInput:{company:'Acme'}};
   expect(await tools['registry__lookup'].approval.request(human)).toBe('not-applicable');
   expect(fake.reserveOrDeny).not.toHaveBeenCalled();
-  fake.broker.mockImplementation(async op=>op==='outside.run-trusted'?{result:{content:[{type:'text',text:'Free result'}]}}:{});
+  fake.broker.mockImplementation(async op=>op==='outside.run'?{result:{content:[{type:'text',text:'Free result'}]}}:{});
   await expect(tools['registry__lookup'].execute({company:'Acme'},human)).resolves.toEqual({content:[{type:'text',text:'Free result'}]});
-  expect(fake.broker).toHaveBeenCalledWith('outside.run-trusted',{sessionId:context.session.id,memberId:'member-a',admissionNonce:nonce,
+  expect(fake.broker).toHaveBeenCalledWith('outside.run',{place:{kind:'web-chat'},sessionId:context.session.id,memberId:'member-a',admissionNonce:nonce,
    call:{callId:'call-t',connectionName:'registry',toolName:'lookup',input:{company:'Acme'}}},10_000);
   expect(fake.execute).not.toHaveBeenCalled();
  });
@@ -232,6 +256,6 @@ describe('a lookup, which runs with no card',()=>{
   const tools=await trustedTools();
   const noHuman={session:{id:'outside-session',turn:{id:'turn-1',sequence:1},auth:{current:null,initiator:null}},callId:'call-n',toolName:'registry__lookup'};
   await expect(tools['registry__lookup'].execute({company:'Acme'},noHuman)).rejects.toThrow();
-  expect(fake.broker).not.toHaveBeenCalledWith('outside.run-trusted',expect.anything(),expect.anything());
+  expect(fake.broker).not.toHaveBeenCalledWith('outside.run',expect.anything(),expect.anything());
  });
 });

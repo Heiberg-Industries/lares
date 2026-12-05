@@ -53,6 +53,8 @@ export interface ConnectorDeps {
   withCheckRoute<T>(target: ClassifiedAddress, run: () => Promise<T>): Promise<T>;
   /** Rebuilds the egress rules and the agents' settings from the state file. */
   reseal(): Promise<void>;
+  /** True when at least one agent really has the key mounted. A key-bound connector with none is not "Connected". */
+  hasMountedConsumer?(connector: ConnectorDeclaration): Promise<boolean>;
   /** Restarts the consumers; names that could not be brought back. */
   restartConsumers(connector: ConnectorDeclaration): Promise<{ failed: string[] }>;
   /** Stops the consumers; names that could not be stopped. A repair that did not work leaves them off, as startup
@@ -144,6 +146,7 @@ export class ConnectorSettings {
   /** Replaces the key file in one rename; keeps the existing owner and mode. `null` removes it. */
   private writeKey(c: ConnectorDeclaration, key: string | null) {
     const path = this.keyPath(c);
+    if (key === null && c.keepKeyFile) key = '';
     if (key === null) { try { unlinkSync(path); } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; } return; }
     let owner = this.deps.newKeyFile ?? { uid: 0, gid: 10001, mode: 0o440 };
     try {
@@ -155,7 +158,7 @@ export class ConnectorSettings {
     try {
       try { fchownSync(fd, owner.uid, owner.gid); } catch (error) { if (owner.uid === 0 && process.getuid?.() !== 0) { /* a test run, not root */ } else throw error; }
       fchmodSync(fd, owner.mode);
-      writeFileSync(fd, key + '\n'); fsyncSync(fd);
+      writeFileSync(fd, key === '' ? '' : key + '\n'); fsyncSync(fd);
     } finally { closeSync(fd); }
     renameSync(temp, path);
   }
@@ -176,6 +179,16 @@ export class ConnectorSettings {
     });
   }
 
+  /** The rows as the console shows them: a key-bound connector says Connected only when an agent has its key mounted. */
+  async statusChecked(actorNames?: (id: string) => string | null): Promise<ConnectorStatus[]> {
+    const rows = this.status(actorNames);
+    return Promise.all(rows.map(async row => {
+      const c = connectorById(row.id);
+      if (row.state !== 'connected' || !c || !('keyBinding' in c.consumers) || !this.deps.hasMountedConsumer) return row;
+      const mounted = await this.deps.hasMountedConsumer(c).catch(() => false);
+      return mounted ? row : { ...row, state: 'not-connected' as const, note: 'No agent has this key yet, so nothing uses it.' };
+    }));
+  }
   private readKeySafe(c: ConnectorDeclaration): string | null { try { return this.readKey(c); } catch { return null; } }
   private connector(id: string): ConnectorDeclaration {
     const c = connectorById(id);
@@ -202,7 +215,7 @@ export class ConnectorSettings {
     // The worker loads its accepted key only when it starts, so while it still runs on the old key it must
     // refuse a genuine replacement. Reaching it and being refused is then all a Check can show; the keeper
     // restarts the consumers with the new key only after Save.
-    if (outcome === 'refused' && input.key !== undefined && this.readKeySafe(c) !== null && this.readKeySafe(c) !== input.key)
+    if (outcome === 'refused' && c.loadsKeyAtStart && input.key !== undefined && this.readKeySafe(c) !== null && this.readKeySafe(c) !== input.key)
       return { result: 'ok', ...(target.kind === 'private' ? { private: true } : {}), message: 'Reached the service. A new key is only confirmed once the service has restarted with it.' };
     return { result: outcome, ...(target.kind === 'private' ? { private: true } : {}), message: CHECK_TEXT[outcome] };
   }
