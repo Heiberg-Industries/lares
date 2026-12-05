@@ -183,6 +183,24 @@ describe("retention", () => {
   });
 });
 
+describe("pruneForOwner also prunes room-speaker turns", () => {
+  it("removes room-other rows past the cutoff and keeps recent ones", async () => {
+    const ins = (key: string, days: number) =>
+      pool.query(
+        `INSERT INTO conversation_entries (agent, session_id, turn_id, door, person_key, origin, input, reply, at)
+         VALUES ('a', 's', 't' || $1::text, 'slack', $2, 'third_party', 'in', 'out', now() - ($3 || ' days')::interval)`,
+        [Math.random().toString(36).slice(2), key, String(days)],
+      );
+    await ins("room-other:slack:T1:U9", 400);
+    await ins("room-other:slack:T1:U9", 1);
+    await ins("someone-else", 400);
+    const out = await pruneForOwner(pool, { owner: "fixture-owner", now: new Date() });
+    expect(out.deleted).toBe(1);
+    const { rows } = await pool.query<{ person_key: string }>("SELECT person_key FROM conversation_entries ORDER BY person_key");
+    expect(rows.map((r) => r.person_key)).toEqual(["room-other:slack:T1:U9", "someone-else"]);
+  });
+});
+
 describe("pruneForOwner prunes memory_reads with the conversation it belongs to", () => {
   it("prunes a person's read records on the same cutoff as their conversation", async () => {
     await pool.query(
