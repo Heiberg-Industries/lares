@@ -4,7 +4,7 @@
  *
  * This mirrors `services/chief-of-staff/lib/approvals.ts`'s `approverFrom`/`assertApprover`/
  * `UnauthorizedApproverError`, which every OTHER gated tool uses
- * (`gmail_send`, `twenty_*`, `calendar_*`, `remind_*`, `echo_note`, `*_resolve_proposal`).
+ * (`gmail_send`, `crm_*`, `calendar_*`, `remind_*`, `echo_note`, `*_resolve_proposal`).
  * This IS a second, parallel copy: `UnauthorizedApproverError`
  * here is a DIFFERENT class than the chief-of-staff service's (different module, different prototype), so an
  * `instanceof` check against one never matches an error thrown by the other. Nothing in the

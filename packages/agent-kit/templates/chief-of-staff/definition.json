@@ -26,7 +26,7 @@
       "scope": "read"
     },
     {
-      "capability": "twenty",
+      "capability": "crm",
       "scope": "write-with-confirm"
     },
     {
@@ -82,7 +82,7 @@
     "vault": "gated",
     "identity": "gated",
     "person": "gated",
-    "twenty": "gated",
+    "crm": "gated",
     "digest": "gated",
     "read_url": "gated",
     "remind": "gated",
@@ -101,7 +101,7 @@
       "name": "commercial",
       "requires": [
         {
-          "capability": "twenty",
+          "capability": "crm",
           "scope": "read"
         }
       ]

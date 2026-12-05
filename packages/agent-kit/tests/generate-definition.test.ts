@@ -55,7 +55,7 @@ describe("offline definition generator", () => {
   it("retains the source name and the nested commercial skill", () => {
     const f = fixture("chief-of-staff");
     const raw = { ...f.raw, name: "example-chief", skills: [
-      { name: "commercial", requires: [{ capability: "twenty", scope: "read" }, { capability: "read_url", scope: "read" }] },
+      { name: "commercial", requires: [{ capability: "crm", scope: "read" }, { capability: "read_url", scope: "read" }] },
     ] };
     writeFileSync(join(f.source, "agent.json"), JSON.stringify(raw));
     expect(run(f).status).toBe(0);

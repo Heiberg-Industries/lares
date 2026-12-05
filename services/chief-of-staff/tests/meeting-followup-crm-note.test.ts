@@ -7,8 +7,8 @@ import { AddressInfo } from "node:net";
 
 /**
  * follow-up-note wiring: `meeting_followup_send`'s `execute()` writes a Twenty CRM
- * note per recipient after a successful send, via `twenty_note.ts`'s extracted
- * `createTwentyNote` core — not the gated `twenty_note` tool itself (that would demand a
+ * note per recipient after a successful send, via `crm_note.ts`'s extracted
+ * `createTwentyNote` core — not the gated `crm_note` tool itself (that would demand a
  * second 👍 per recipient; see the tool's own header comment).
  *
  * Gmail is stubbed the same way tests/meeting-followup-approval.test.ts stubs it — these

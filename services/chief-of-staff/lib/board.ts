@@ -13,6 +13,7 @@ import { autonomyOf } from "@lares/agent-kit/manifest";
 import manifest from "../agent.json";
 import { isKnownRecipient } from "./contact-history.js";
 import { thisAgent } from "./definition.js";
+import { isCrmHome } from "@lares/crm";
 
 // The definition's own level for a capability, read per session. Every gated tool starts here.
 const definitionLevel = async (capability: string, sessionId?: string) => {
@@ -63,19 +64,19 @@ export const cardWhenNotifying = <C extends { toolInput?: unknown }>(decide: (ct
 export const draftApprovalFor = (tool: "gmail_draft" | "gmail_draft_recipients") =>
   boardApproval(manifest, tool, { action: tool, startingLevel: definitionLevel });
 
-/** Track operations keep their neutral tool names, but Twenty-backed writes use the same
- * capability/board action as the existing Twenty create or stage tool. */
+/** Track operations keep their neutral tool names. A CRM-backed write is judged on the CRM
+ * capability's board level (the one every CRM shares); a Vault write on the Vault's own. */
 export function trackItemApproval(tool: "track_add_item" | "track_move_item") {
+  const vaultCheck = approvalFor(tool);
+  const crmCheck = boardApproval(manifest, tool, { capability: "crm", contactHistory: isKnownRecipient, startingLevel: definitionLevel });
   return async (ctx?: { toolInput?: unknown }) => {
     const input = ctx?.toolInput;
     const home = input && typeof input === "object" && !Array.isArray(input)
       ? (input as Record<string, unknown>).home : undefined;
-    const policyTool = home === "twenty"
-      ? (tool === "track_add_item" ? "twenty_create_opportunity" : "twenty_set_stage")
-      : tool;
-    if (home !== "twenty" && (typeof home !== "string" || !/^vault:[A-Za-z0-9_-]{1,128}$/.test(home))) {
+    if (isCrmHome(home)) return await crmCheck(ctx as never);
+    if (typeof home !== "string" || !/^vault:[A-Za-z0-9_-]{1,128}$/.test(home)) {
       return { type: "denied", reason: "Choose an exact connected track home." } as never;
     }
-    return await approvalFor(policyTool)(ctx as never);
+    return await vaultCheck(ctx as never);
   };
 }

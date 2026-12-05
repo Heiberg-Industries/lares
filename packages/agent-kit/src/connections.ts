@@ -144,6 +144,7 @@ export const connections: Map<string, ConnectionDef> = new Map(defs.map((d) => [
 export const connectionsByCapability: Record<string, string[]> = {
   autonomy: [],
   calendar: ["google"],
+  crm: ["twenty"],
   deadline: [],
   digest: [],
   gmail: ["google"],
@@ -160,7 +161,6 @@ export const connectionsByCapability: Record<string, string[]> = {
   signals: [],
   studio: ["gateway:shared"],
   transit: [],
-  twenty: ["twenty"],
   echo: [],
   outreach: [],
   voice: [],

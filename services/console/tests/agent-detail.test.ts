@@ -5,7 +5,7 @@ vi.mock("../lib/db", () => ({ pool: { query: (...a: unknown[]) => queryMock(...a
 vi.mock("../lib/agents", () => ({
   listAgents: async () => [{
     name: "helper", displayName: "Helper", role: "assistant", skills: [], doors: [], startedAt: "2026-10-01T06:00:00Z",
-    grants: [{ capability: "gmail", scope: "write-with-confirm" }, { capability: "read_url", scope: "read" }, { capability: "twenty", scope: "none" }],
+    grants: [{ capability: "gmail", scope: "write-with-confirm" }, { capability: "read_url", scope: "read" }, { capability: "crm", scope: "none" }],
     autonomy: { gmail: "gated" },
     tools: null,
   }],

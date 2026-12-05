@@ -22,6 +22,7 @@ export const KNOWN_CAPABILITIES = [
   // filing terms, annual accounts, renewals — distinct from `obligation` (a person waiting) and
   // `remind` (a time the owner chose). Alphabetized into this block on position, not on origin,
   // exactly as `autonomy` is.
+  "crm",
   "deadline",
   "digest",
   "gmail",
@@ -50,7 +51,6 @@ export const KNOWN_CAPABILITIES = [
   // Alphabetized into this block on position, not on origin, exactly as `autonomy` and `facts`
   // above are.
   "transit",
-  "twenty",
   // Capabilities for chief of staff tools that would otherwise have no capability at all
   "echo",
   "outreach",
@@ -167,7 +167,7 @@ export const INSTRUCTION_SKILLS = {
       { capability: "identity", scope: "read" },
       { capability: "outreach", scope: "read" },
       { capability: "read_url", scope: "read" },
-      { capability: "twenty", scope: "write-with-confirm" },
+      { capability: "crm", scope: "write-with-confirm" },
       { capability: "voice", scope: "read" },
     ],
     privateConsole: false,

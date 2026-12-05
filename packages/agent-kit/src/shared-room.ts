@@ -74,9 +74,9 @@ export const SHARED_ROOM_ALLOWED: ReadonlySet<string> = new Set([
   'lares_read_public_doc', // the reviewed public Lares pages
   'lares-docs', // the skill that points at those pages
   'agent-kit__transit_plan', // public transport
-  'twenty_lookup', // contacts: read-only
-  'twenty_get_person', // contacts: read-only
-  'twenty_company_for_person', // contacts: read-only
+  'crm_lookup', // contacts: read-only
+  'crm_get_person', // contacts: read-only
+  'crm_company_for_person', // contacts: read-only
   'deadline_list', // deadlines: read-only
   'remind_list', // reminders: read-only
 ]);

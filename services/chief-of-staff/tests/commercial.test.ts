@@ -597,7 +597,7 @@ describe("commercial_who_to_contact (where it exists)", () => {
     vi.stubEnv("LARES_DEFINITION_DIR", dir);
   }
   const withoutCommercial = () => ({ ...neutral, skills: neutral.skills.filter((k) => k.name !== "commercial") });
-  const twentyNever = () => ({ ...neutral, autonomy: { ...neutral.autonomy, twenty: "never" } });
+  const twentyNever = () => ({ ...neutral, autonomy: { ...neutral.autonomy, crm: "never" } });
   const twentyRevoked = () => ({
     ...neutral,
     grants: neutral.grants.filter((g) => g.capability !== "twenty"),
@@ -698,7 +698,7 @@ describe("commercial_who_to_contact (where it exists)", () => {
     const broken = (): Record<string, unknown> => ({
       "is not JSON": "{ this is not json",
       "has a misspelled field": { ...neutral, skill: [] },
-      "has a skill that asks for more than its grant (never widen)": { ...neutral, skills: [{ name: "commercial", requires: [{ capability: "twenty", scope: "write" }] }] },
+      "has a skill that asks for more than its grant (never widen)": { ...neutral, skills: [{ name: "commercial", requires: [{ capability: "crm", scope: "write" }] }] },
       "declares a different agent": { ...neutral, name: "someone-else" },
     });
     const reasons = ["is not JSON", "has a misspelled field", "has a skill that asks for more than its grant (never widen)", "declares a different agent"];

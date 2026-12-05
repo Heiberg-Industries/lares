@@ -15,9 +15,9 @@ export default defineTool({
   // is no enum to constrain it to. `doNotContact` is a BOOLEAN and is set
   // by this tool, never taken from the model.
   inputSchema: z.object({ recordId: z.string(), reason: z.string() }),
-  approval: approvalFor("twenty_do_not_contact"),
+  approval: approvalFor("crm_do_not_contact"),
   async execute(input, ctx) {
-    await assertApproval(ctx, "twenty_do_not_contact", input);
+    await assertApproval(ctx, "crm_do_not_contact", input);
     const { recordId, reason } = input;
     const flag = connectedCrm().extras.doNotContact;
     if (!flag) return { ok: false, reason: "not_supported" } as const;

@@ -15,9 +15,9 @@ describe("adapter regions", () => {
     }
   });
 
-  it("transit (Entur) is Norway-only; the Google/Notion/Twenty adapters are global", () => {
+  it("transit (Entur) is Norway-only; the Google and Notion adapters are global", () => {
     expect(adapterRegion("transit")).toMatchObject({ countries: ["NOR"] });
-    for (const c of ["calendar", "gmail", "notion", "twenty"]) {
+    for (const c of ["calendar", "gmail", "notion"]) {
       expect(adapterRegion(c), c).toBe("global");
     }
   });

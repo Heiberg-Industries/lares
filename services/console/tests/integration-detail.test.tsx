@@ -50,7 +50,7 @@ beforeEach(() => {
   vi.clearAllMocks(); m.guard.mockResolvedValue({ id: "owner-1" });
   rows = catalogue.map(id => row(id));
   m.rows.mockImplementation(async () => rows);
-  m.board.mockResolvedValue([board("twenty"), board("vault", { action: "private", actionLabel: "Private notes" }), board("gmail"), board("deadline", { scope: "read", controllable: false })]);
+  m.board.mockResolvedValue([board("crm"), board("vault", { action: "private", actionLabel: "Private notes" }), board("gmail"), board("deadline", { scope: "read", controllable: false })]);
   m.gateway.mockResolvedValue({ kind: "keeper-unavailable" }); m.agents.mockResolvedValue([{ name: "assistant", displayName: "Assistant" }]);
   m.credential.mockResolvedValue({ kind: "unavailable" }); m.inUse.mockResolvedValue(false);
   m.clipping.mockResolvedValue({ kind: "unavailable" });
@@ -111,7 +111,7 @@ it("names what Lares is built in for only when there is something to name", asyn
 
 it("shows only the permission rows tied to this service", async () => {
   const html = await show("twenty");
-  expect(html).toContain("dial:twenty");
+  expect(html).toContain("dial:crm");
   expect(html).toContain("Assistant");
   expect(html).not.toContain("dial:vault");
   expect(html).not.toContain("dial:gmail");

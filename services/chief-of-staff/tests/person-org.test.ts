@@ -22,7 +22,7 @@ import type { Candidate, PersonQuery } from "../lib/person/types.js";
  */
 
 const candidate = (over: Partial<Candidate> = {}): Candidate => ({
-  source: "twenty",
+  source: "crm",
   sourceId: "p1",
   displayName: "Per Hansen",
   emails: ["per@partner.example"],
@@ -123,12 +123,12 @@ describe("deriveOrgQuery", () => {
    * company on file" — while the CRM had one on file, one call away.
    */
   it("carries the CRM record id so the adapter can resolve a name derivation cannot see", () => {
-    const person = candidate({ source: "twenty", sourceId: "p1", emails: ["per@gmail.com"] });
+    const person = candidate({ source: "crm", sourceId: "p1", emails: ["per@gmail.com"] });
     expect(deriveOrgQuery({ email: "per@gmail.com" }, person, [person])).toEqual({ crmRecordId: "p1" });
   });
 
   it("carries it alongside a work domain too — the name is still only in the CRM", () => {
-    const person = candidate({ source: "twenty", sourceId: "p1" });
+    const person = candidate({ source: "crm", sourceId: "p1" });
     expect(deriveOrgQuery({ name: "Per Hansen" }, person, [person])).toEqual({
       domain: "partner.example",
       crmRecordId: "p1",
@@ -136,7 +136,7 @@ describe("deriveOrgQuery", () => {
   });
 
   it("does NOT ask the CRM again when a source already vouched for a name", () => {
-    const person = candidate({ source: "twenty", sourceId: "p1", company: "Northwind Audio" });
+    const person = candidate({ source: "crm", sourceId: "p1", company: "Northwind Audio" });
     expect(deriveOrgQuery({ name: "Per Hansen" }, person, [person])).toEqual({
       name: "Northwind Audio",
       domain: "partner.example",

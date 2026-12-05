@@ -84,10 +84,10 @@ export const TOOL_CATEGORIES: Readonly<Record<string, readonly AlwaysAskCategory
   person_lookup: [], read_url: [],
   // reminders
   remind_set: [], remind_list: [], remind_cancel: ["delete"],
-  // studio, transit, twenty, outreach, voice
+  // studio, transit, crm, outreach, voice
   studio_ideate: [], "agent-kit__transit_plan": [],
-  twenty_lookup: [], twenty_get_person: [], twenty_company_for_person: [], twenty_note: [], twenty_create_opportunity: [],
-  twenty_set_stage: [], twenty_do_not_contact: [], twenty_comm_state: [],
+  crm_lookup: [], crm_get_person: [], crm_company_for_person: [], crm_note: [],
+  crm_do_not_contact: [], crm_comm_state: [],
   outreach_track: [], voice_guide: [],
   // memory
   // memory_resolve_proposal is `[]` on purpose, exactly as atlas_resolve_proposal and
