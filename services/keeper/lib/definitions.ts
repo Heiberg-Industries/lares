@@ -13,6 +13,7 @@ import { validateDefinition, doorSecretName, type ToolSources } from '@lares/age
 import { rememberValid } from '@lares/agent-kit/definition-cache';
 import { KeeperFailedError, KeeperRefusedError, registerAction, type ActionContext } from './actions.js';
 import { DOOR_FILES } from './compose-agents.js';
+import { renameCrmInDefinition } from './crm-rename.js';
 import { NOTION_SYNC_NAME } from './sync-service.js';
 import { appliedDefinitionGeneration, clearUnknownApplyBaseline, forgetDefinitionGeneration, hasFirstActivation, hasUnknownApplyBaseline, markFirstActivation, markUnknownApplyBaseline, preserveDefinitionGeneration, publishDefinition, plainDirectory, preservedDefinitionGeneration, restoreDefinitionGeneration, syncDefinitionDirectory } from './definition-files.js';
 import type { Backup } from './git-backup.js';
@@ -130,7 +131,7 @@ catch (e) {
         return false;
     throw e;
 } }
-export function registerDefinitionActions(o: DefinitionOptions): void {
+export function registerDefinitionActions(o: DefinitionOptions): { renameCrmNames(log?: (line: string) => void): Promise<{ rewritten: string[]; left: string[] }> } {
     const connection = new AsyncLocalStorage<PoolClient>();
     const db = () => connection.getStore() ?? o.pool;
     const nameInput = z.strictObject({ name: z.string() });
@@ -1011,4 +1012,62 @@ export function registerDefinitionActions(o: DefinitionOptions): void {
             throw new Error(published?'Credentials may be partially published; inspect pending state before retrying.':'Connection state update failed; inspect current state before retrying.');
         }
     }) });
+    /**
+     * One-time start-up step: rewrite each active agent's definition from the old CRM capability name to `crm`
+     * through the normal save path (validation, never-widen check, new hash, database copy). Safe to run twice:
+     * a definition without the old name is not touched. A definition that cannot be rewritten stays in its last
+     * valid form (fail closed) and gets a log line.
+     */
+    async function renameCrmNames(log: (line: string) => void = line => console.error(line)) {
+        const rewritten: string[] = [], left: string[] = [];
+        await locked(async () => {
+            const { rows } = await db().query("SELECT name FROM agent_definitions WHERE status <> 'retired' ORDER BY name");
+            for (const { name } of rows as { name: string }[]) {
+                try {
+                    const path = active(name);
+                    if (!hasPath(path)) continue;
+                    const files = await readDefinitionFiles(path);
+                    const { definition, changed } = renameCrmInDefinition(JSON.parse(files['agent.json']));
+                    if (!changed) {
+                        // The file may already say `crm` because an earlier run stopped after writing it. If the database copy
+                        // still has the old name, finish the job instead of leaving the two out of step.
+                        // The same goes for the applied definition of the running agent, if the lifecycle step failed.
+                        const stored = (await db().query('SELECT definition FROM agent_definitions WHERE name=$1', [name])).rows[0]?.definition;
+                        const applied = (await db().query('SELECT applied_definition FROM agent_resources WHERE name=$1', [name])).rows[0]?.applied_definition;
+                        const stale = (value: unknown) => !!value && renameCrmInDefinition(value as never).changed;
+                        if (!stale(stored) && !stale(applied)) continue;
+                    }
+                    const input = { name, definition, duties: files['duties.md'], voice: files['voice.md'] };
+                    const prepared = await prepareSave(input, false);
+                    await publishSave(input, false, prepared);
+                    await backup(name, { actor: 'keeper', audit: async () => { } }, 'Renamed CRM capability to crm');
+                    // The normal lifecycle step after a save: records the new definition as applied for the running agent,
+                    // so approval checks that read the applied definition see `crm` too.
+                    await o.compose.saved?.(name, prepared.d);
+                    rewritten.push(name);
+                    log(`crm rename: ${name} rewritten`);
+                } catch (error) {
+                    left.push(name);
+                    log(`crm rename: ${name} left as it was (${error instanceof Error ? error.message.split('\n')[0] : 'unreadable'})`);
+                }
+            }
+        });
+        // The old `twenty` ratchet rows stay while an agent still runs on its old applied definition (a pending change keeps it
+        // there), so no permission the owner set is lost. Once an agent has moved, and its definition files and database copy
+        // are rewritten, its old rows go. Rows of an agent with no definition at all go too.
+        try {
+            const { rows: old } = await db().query("SELECT DISTINCT agent FROM ratchet WHERE capability='twenty'");
+            const stale = (value: unknown) => !!value && renameCrmInDefinition(value as never).changed;
+            for (const { agent } of old as { agent: string }[]) {
+                if (left.includes(agent)) continue;
+                const stored = (await db().query('SELECT definition FROM agent_definitions WHERE name=$1', [agent])).rows[0]?.definition;
+                const applied = (await db().query('SELECT applied_definition FROM agent_resources WHERE name=$1', [agent])).rows[0]?.applied_definition;
+                if (stale(stored) || stale(applied)) continue;
+                await db().query("DELETE FROM ratchet WHERE agent=$1 AND capability='twenty'", [agent]);
+            }
+        } catch (error) { log(`crm rename: old permission rows kept (${error instanceof Error ? error.message.split('\n')[0] : 'unreadable'})`); }
+        return { rewritten, left };
+    }
+    return { renameCrmNames };
+
 }

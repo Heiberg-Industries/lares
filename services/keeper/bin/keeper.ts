@@ -212,7 +212,7 @@ async function main(): Promise<void> {
                 ()=>financialJournal?.prepared?new AgentSpendingKeyRetirer(financialPool!,financialJournal,nativeCustody!,{gatewayUrl:config.lifecycle?.runtime.gatewayUrl,masterKeyFile:config.lifecycle?.runtime.gatewayMasterKeyFile}):undefined));
         }
         if(financialPool)registerMemberRemovalAction({pool:financialPool,journal:financialJournal,designatedOwnerId:config.designatedOwnerId,nativeCustody});
-        registerDefinitionActions({
+        const definitionActions = registerDefinitionActions({
             namespaceGuard, administrator: config.credentials?.administrator, designatedOwnerId: config.designatedOwnerId,
             syncChanged: sync ? async actor => { await sync.apply(actor, { start: true }); } : undefined,
             pool, agentsDir: config.agentsDir, retiredDir: config.retiredDir, secretsDir: config.secretsDir,
@@ -276,6 +276,10 @@ async function main(): Promise<void> {
             lifecycle.attachConnectors(settings);
             registerConnectorActions({ pool, settings, designatedOwnerId: config.designatedOwnerId });
         }
+        // One-time, safe to repeat: definitions that still use the old CRM capability name are saved again under `crm`
+        // before any agent is started. A definition that cannot be rewritten keeps its last valid form.
+        try { await definitionActions.renameCrmNames(); }
+        catch (error) { console.error(`keeper: crm rename skipped (${error instanceof Error ? error.message : "unknown"})`); }
         stops.push(await serve({ socket: "/run/lares/keeper.sock", host: false, context }));
         stops.push(await serve({ socket: "/run/lares-host/keeper.sock", host: true, context }));
         if(financialPool&&financialJournal?.prepared)stops.push(scheduleNightlyLedgerCheck(financialJournal,financialPool));
