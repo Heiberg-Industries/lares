@@ -611,6 +611,8 @@ describe("commercial_who_to_contact (where it exists)", () => {
     neutral = structuredClone((await vi.importActual<{ default: Declaration }>("../agent.json")).default);
     vi.stubEnv("LARES_AGENT_NAME", AGENT);
     vi.stubEnv("LARES_AGENT_INCARNATION", "11111111-1111-4111-8111-111111111111");
+    vi.stubEnv("TWENTY_BASE_URL", "https://crm.example.test");
+    vi.stubEnv("TWENTY_KEY", "test-key");
     consoleBinding.mockResolvedValue({});
     definitionStore.remembered.clear();
     definitionStore.reads = 0;
@@ -628,6 +630,14 @@ describe("commercial_who_to_contact (where it exists)", () => {
   it("exists in an ordinary conversation under this service's own declaration", async () => {
     const tool = await (await commercialResolver())(ordinaryConversation());
     expect(typeof tool?.execute).toBe("function");
+  });
+
+  it("does not exist when no CRM is connected", async () => {
+    vi.stubEnv("TWENTY_BASE_URL", "");
+    vi.stubEnv("TWENTY_KEY", "");
+    vi.stubEnv("TWENTY_KEY_FILE", "/nonexistent/crm-key");
+    mount(neutral);
+    expect(await (await commercialResolver())(ordinaryConversation())).toBeNull();
   });
 
   it("exists under a mounted definition that declares the skill inside its grants", async () => {
