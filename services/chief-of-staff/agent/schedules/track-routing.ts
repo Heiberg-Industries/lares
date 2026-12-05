@@ -51,6 +51,7 @@ import { scheduleHours } from "../../lib/schedule-hours.js";
 import { configuredOwnerId, listAliases, listOrgDomains } from "../../lib/identity-client.js";
 import { ensureRouteTables, makeRouteStore, type RouteProposalInput } from "../../lib/route-store.js";
 import { makeRouteCrmClient, makeRouteVaultClient } from "../../lib/route-crm.js";
+import { connectedCrmId, NO_CRM_CONNECTED } from "@lares/crm";
 import { makeRouteClassifier } from "../../lib/route-classify.js";
 import { makeRouteEngine, type RouteProposal, type ScanResult } from "../../lib/route-engine.js";
 import { gatewayComplete } from "../../lib/llm-complete.js";
@@ -60,6 +61,7 @@ import { hasActiveRouteNeverFact, listActiveFacts } from "../../lib/standing-fac
 
 // Logged once per process: the schedule ticks every minute, and a missing principal does not change between ticks.
 let warnedNoPrincipal = false;
+let warnedNoCrm = false;
 let warnedLegacyDefinition = false;
 
 /** Stored installation definitions may still name the old schedule while the owner is migrating.
@@ -485,6 +487,15 @@ export default defineSchedule({
     });
 
     if (!due) return;
+
+    // With no CRM connected there is nothing to route: one plain line, once, and no error or signal.
+    if (connectedCrmId() === null) {
+      if (!warnedNoCrm) {
+        warnedNoCrm = true;
+        console.log(`track-routing: ${NO_CRM_CONNECTED}; skipping`);
+      }
+      return;
+    }
 
     // The owner's `delivery` choice; without one, the Slack DM it always went to.
     const routed = routeDelivery("track-routing", loaded);

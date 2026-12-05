@@ -62,10 +62,17 @@ export interface InstallationConsumer extends ConsumerDef {
  * cannot carry a connection's `label`, `custody` or `configEnv`, and no manifest carries them
  * either, so the committed file could not be reproduced from it.
  */
+export type CapabilityRefs = readonly string[] | { readonly oneOf: readonly string[] };
+const allOf = (refs: CapabilityRefs): readonly string[] => Array.isArray(refs) ? refs : [];
+const oneOf = (refs: CapabilityRefs | undefined): readonly string[] | undefined =>
+  refs !== undefined && !Array.isArray(refs) ? (refs as { oneOf: readonly string[] }).oneOf : undefined;
+
 export interface InstallationConnections {
   connections: readonly InstallationConnection[];
-  /** Capability id → connection refs. A capability absent here renders as `[]`. */
-  capabilities: Readonly<Record<string, readonly string[]>>;
+  /** Capability id → connection refs. A capability absent here renders as `[]`.
+   *  A plain list means ALL of them are needed. `{ oneOf: [...] }` means any ONE of them will do (a capability
+   *  that one of several adapters can serve, such as the CRM). */
+  capabilities: Readonly<Record<string, CapabilityRefs>>;
   capabilityNotes?: Readonly<Record<string, { above?: readonly string[]; inline?: string }>>;
   consumers: readonly InstallationConsumer[];
 }
@@ -301,7 +308,7 @@ function check(
 
   const refSources: Array<[string, readonly string[]]> = [
     ...Object.entries(installation.capabilities).map(
-      ([name, refs]) => [`capability ${name}`, refs] as [string, readonly string[]],
+      ([name, refs]) => [`capability ${name}`, oneOf(refs) ?? allOf(refs)] as [string, readonly string[]],
     ),
     ...installation.consumers.map(
       (c) => [`consumer ${c.name}`, c.connections] as [string, readonly string[]],
@@ -488,7 +495,7 @@ export function renderConnectionsModule(
   const line = (name: string): void => {
     for (const above of notes[name]?.above ?? []) capabilityLines.push(`  // ${above}`);
     const inline = notes[name]?.inline;
-    const refs = renderList([...(installation.capabilities[name] ?? [])]);
+    const refs = renderList([...allOf(installation.capabilities[name] ?? [])]);
     capabilityLines.push(`  ${key(name)}: ${refs},${inline ? `   // ${inline}` : ""}`);
   };
   for (const name of knownCapabilities) line(name);
@@ -505,6 +512,19 @@ export function renderConnectionsModule(
     out.push("};");
   }
   out.push("");
+
+  // Only written when some capability is "one of": a file without any is byte-for-byte what it was.
+  const choices = Object.entries(installation.capabilities).flatMap(([name, refs]) => {
+    const list = oneOf(refs);
+    return list === undefined ? [] : [`  ${key(name)}: ${renderList([...list])},`];
+  });
+  if (choices.length > 0) {
+    out.push("/** Capability id → connection refs of which any ONE serves it. Such a capability is `[]` in the map above. */");
+    out.push("export const connectionChoicesByCapability: Record<string, string[]> = {");
+    out.push(...choices);
+    out.push("};");
+    out.push("");
+  }
 
   out.push(CONSUMERS_DOC);
   if (installation.consumers.length === 0) {
