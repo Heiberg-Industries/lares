@@ -1289,6 +1289,25 @@ it('a tool level: taking it back is audited with the level and fingerprint it ha
     expect((await stateOf()).levels).toBeUndefined();
     expect(JSON.parse(c.audit.mock.calls.map(([r]) => r as { detail?: string }).at(-1)!.detail!)).toMatchObject({ level: 'changes-something', priorLevel: 'public-lookup', fingerprint: f.toolPinHash(f.stored[0]!) });
 });
+it('a tool level: on a read-only agent, a lookup cannot be set back to changes-something while it stays on the agent', async () => {
+    const stored = [{ name: 'find_rate', description: 'Finds a rate.', inputSchema: { type: 'object' } }];
+    const { loaded, access, sessions } = await connectionFixture('read');
+    await pool.query(`INSERT INTO outside_tool_pins(agent,tool,config_hash,pin_hash,pin_tools) VALUES('bookkeeper','rates',$1,$2,$3::jsonb)
+        ON CONFLICT (agent,tool) DO UPDATE SET pin_tools=EXCLUDED.pin_tools, seen_hash=NULL`, ['c'.repeat(64), 'd'.repeat(64), JSON.stringify(stored)]);
+    const saved: any = await connectionCall(sessions.owner, 'bookkeeper', loaded.hash, access.accessRevision, [declaration]);
+    const first: any = await runAction('outside.level.set', { sessionToken: sessions.owner, name: 'bookkeeper', expectedDefinitionHash: saved.definitionHash, expectedAccessRevision: saved.accessRevision, connection: 'rates', tool: 'find_rate', level: 'private-lookup' }, ctx());
+    await expect(runAction('outside.level.set', { sessionToken: sessions.owner, name: 'bookkeeper', expectedDefinitionHash: first.definitionHash, expectedAccessRevision: first.accessRevision, connection: 'rates', tool: 'find_rate', level: 'changes-something' }, ctx())).rejects.toThrow(/read-only/);
+    expect((await stateOf()).levels).toHaveLength(1);
+});
+it('a tool level: choosing Changes something takes the tool off the read-only list, so narrowing the grant later cannot keep it; a lookup puts it back', async () => {
+    const f = await dangerFixture();
+    expect((await stateOf()).read).toEqual(['find_rate']);
+    const first: any = await levelSet(f, f.sessions.owner);
+    const changed: any = await levelSet(f, f.sessions.owner, { level: 'changes-something', expectedDefinitionHash: first.definitionHash, expectedAccessRevision: first.accessRevision });
+    expect((await stateOf()).read).toEqual([]);
+    await levelSet(f, f.sessions.owner, { level: 'public-lookup', expectedDefinitionHash: changed.definitionHash, expectedAccessRevision: changed.accessRevision });
+    expect((await stateOf()).read).toEqual(['find_rate']);
+});
 it('a tool level: a changed description ends it on the next save', async () => {
     const f = await dangerFixture();
     const first: any = await levelSet(f, f.sessions.owner);

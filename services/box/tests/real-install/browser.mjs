@@ -30,8 +30,8 @@ const steps = {
     if (!(await context.cookies()).some((cookie) => cookie.name === "lares_session")) throw new Error("Signed in, but no session cookie was issued");
   },
   // The outside tools pages with a token server, pressed as a person would, to the end: Add, the connector page, one
-  // token typed once and sent to the chosen agent. The server marks its tool read-only; that is only a claim, so the page
-  // must say the tool asks first.
+  // token typed once and sent to the chosen agent. The server marks its tool read-only; the screen fills that in as a
+  // Private lookup, and pressing Give access is the owner's confirmation of it.
   async "connect-outside"(page) {
     const NAME = "Vendor lookups";
     const shot = (name, width = 1280) => page.setViewportSize({ width, height: 900 })
@@ -59,15 +59,21 @@ const steps = {
     await give.getByLabel(/I allow Lares to send this token/).check();
     await give.getByRole("button", { name: "Find tools" }).click();
     await page.getByText(/offers 1 tool/).waitFor({ timeout: 240_000 });
+    // The server marks the tool read-only, so the screen fills it in as a Private lookup; pressing Give access confirms it.
+    const preFilled = give.getByLabel("Level of lookup-company");
+    if ((await preFilled.inputValue()) !== "private-lookup") throw new Error("the connect screen did not fill in Private lookup for the read-only tool");
+    console.log("the connect screen fills in Private lookup for the read-only tool");
     await give.getByRole("button", { name: "Give access" }).click();
     await page.getByText(/^Done\./).waitFor({ timeout: 480_000 });
     console.log(`the page says: ${(await page.getByText(/^Done\./).first().innerText()).slice(0, 200)}`);
-    // Nobody has confirmed the tool as a lookup, so it is switched on for the agent and asks first.
+    // Pressing Give access confirmed the level shown, so the tool is on for the agent as a Private lookup.
     const used = page.getByRole("switch", { name: /may use lookup-company/ }).first();
     await used.waitFor({ timeout: 120_000 });
     if ((await used.getAttribute("aria-checked")) !== "true") throw new Error("lookup-company is not switched on for the agent on the connector page");
-    await page.locator(".lares-tool-row", { hasText: "lookup-company" }).getByText("Asks you first.", { exact: true }).first().waitFor({ timeout: 30_000 });
-    console.log("the page shows the connected tool asks first");
+    const confirmed = page.getByLabel("Level of lookup-company").first();
+    await confirmed.waitFor({ timeout: 60_000 });
+    if ((await confirmed.inputValue()) !== "private-lookup") throw new Error("the connector page does not show lookup-company as a Private lookup after Give access");
+    console.log("the page shows the connected tool as a Private lookup");
     await shot("connector"); await shot("connector", 390);
     await page.goto(`${origin}/settings/connections/outside-tools`);
     await page.getByRole("link", { name: NAME }).first().waitFor({ timeout: 30_000 });
@@ -81,11 +87,9 @@ const steps = {
     await page.getByText("The agent is still answering").waitFor({ state: "hidden", timeout: STEP_MS });
     await page.getByPlaceholder(/^Message /).fill(settings.outsidePrompt, { timeout: 60_000 });
     await page.getByRole("button", { name: "Send message" }).click();
-    // The connected tool is not a confirmed lookup, so the call must raise a card; no answer arrives before it is approved.
-    const approve = page.locator(".lares-actions button", { hasText: /approve/i }).first();
-    await approve.waitFor({ timeout: 240_000 });
-    await approve.click();
+    // The tool was confirmed as a Private lookup when it was connected, so web chat runs it without a card.
     await page.locator(".lares-message-agent", { hasText: settings.outsideReply }).first().waitFor({ timeout: 240_000 });
+    if (await page.locator(".lares-actions button", { hasText: /approve/i }).count()) throw new Error("a Private lookup asked for a card in web chat");
   },
   async "create-agent"(page) {
     await page.goto(`${origin}/settings/personality/new`);

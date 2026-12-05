@@ -423,7 +423,15 @@ export function registerDefinitionActions(o: DefinitionOptions): void {
             const levelList = await levelsAfter(name, entry, [...(before?.levels ?? []), ...carried], levelChange);
             for (const g of carried) if (levelList.some(k => k.tool === g.tool && k.pin === g.pin)) onCarried?.(entry.name, g.tool);
             const dangerList = await dangerAfter(name, entry, before?.danger ?? [], change, levelList);
-            out.push({ ...entry, tools: { ...tools, ...(levelList.length > 0 ? { levels: levelList } : {}), ...(dangerList.length > 0 ? { danger: dangerList } : {}) } });
+            // The read list is what a read-only outside grant may include. Choosing Changes something takes the tool out of it, so narrowing the
+            // grant to read-only later refuses or drops the tool, the same as the runtime (which treats a tool with no level as changing).
+            // Choosing a lookup puts it in, so a confirmed lookup stays usable on a read-only agent.
+            let read = tools.read;
+            if (levelChange && levelChange.connection === entry.name && entry.tools.allow.includes(levelChange.tool)) {
+                read = levelChange.level === 'changes-something' ? read.filter(t => t !== levelChange.tool)
+                    : read.includes(levelChange.tool) ? read : [...read, levelChange.tool];
+            }
+            out.push({ ...entry, tools: { ...tools, read, ...(levelList.length > 0 ? { levels: levelList } : {}), ...(dangerList.length > 0 ? { danger: dangerList } : {}) } });
         }
         return out;
     }
@@ -508,6 +516,10 @@ export function registerDefinitionActions(o: DefinitionOptions): void {
                 if (!who || who.status !== 'active' || who.org_role !== 'owner') refused("Only the installation's owner can set what level a tool has.");
                 const entry = (initial.loaded.definition.outsideTools ?? []).find(c => c.name === levelSet.connection);
                 if (!entry || !entry.tools.allow.includes(levelSet.tool)) refused('A level can only be set on a tool this agent may use.');
+                // On a read-only agent, a tool that changes something cannot run at all. Setting a server-marked read-only tool back to
+                // Changes something would leave it on the list behind an approval card, so it is refused until the owner widens the agent or takes the tool off.
+                if (levelSet.level === 'changes-something' && initial.loaded.definition.grants.find(g => g.capability === OUTSIDE_CAPABILITY)?.scope === 'read')
+                    refused("This agent's outside access is read-only, so a tool that changes something cannot run at all. Take this tool off the agent, or widen its outside access first.");
                 const before = (entry.tools.levels ?? []).find(g => g.tool === levelSet.tool);
                 priorLevel = before ? { level: before.level, pin: before.pin } : null;
             }

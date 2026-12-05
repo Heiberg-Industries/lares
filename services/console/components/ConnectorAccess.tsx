@@ -4,21 +4,22 @@ import { Button } from "@lares/ui/primitives/button";
 import { Checkbox } from "@lares/ui/primitives/checkbox";
 import { Input } from "@lares/ui/primitives/input";
 import { Switch } from "@lares/ui/primitives/switch";
+import { Select } from "@lares/ui/primitives/select";
 import { SECRET_AS_NAME_MESSAGE, looksLikeSecret } from "@lares/agent-kit/secret-shaped";
 import { useRouter } from "next/navigation";
 import { useRef, useState } from "react";
-import { connectActivateCredential, connectApplyAgent, connectDeclare, connectLookUpTools, connectReviewAndStage, connectSetTools,
+import { connectActivateCredential, connectApplyAgent, connectDeclare, connectLookUpTools, connectReviewAndStage, connectSetLevel, connectSetTools,
   type ConnectIdentity, type ConnectStep, type ConnectTool } from "../app/actions/outside-connect";
 import { removeFromAgent, switchConnectorToToken } from "../app/actions/outside-connectors";
 import type { OutsidePendingApplyDto } from "../lib/outside-discovery-dto";
 import { toolNamesOf } from "../lib/outside-connect-words";
-import { DANGER_BADGE, readOnlyChoiceWords, whereToolsWork } from "../lib/outside-tools-words";
-import type { AgentUse } from "../lib/outside-connector-view";
+import { DANGER_BADGE, LEVELS, canonicalText, NO_TOKEN_LEVEL_LINE, UNMARKED_TOOL_WARNING, levelChangedLine, readOnlyChoiceWords, whereToolsWork } from "../lib/outside-tools-words";
+import type { AgentUse, ToolLevel } from "../lib/outside-connector-view";
 
 type Agent = { name: string; displayName: string };
 type Conn = { id: string; slug: string; url: string; description: string; authKind: "none" | "token" | "signin" };
 type Plan = { label: string; run: () => Promise<ConnectStep<unknown>> }[];
-type Row = { name: string; description?: string; inputSchema?: Record<string, unknown>; use: boolean; kind: "read" | "change"; seen: boolean };
+type Row = { name: string; description?: string; inputSchema?: Record<string, unknown>; use: boolean; kind: "read" | "change"; seen: boolean; level: ToolLevel };
 type Conflict = { agent: string; tools: string[]; confirming: boolean };
 
 /** Runs a list of steps in order behind one working message. A failure stops there and names the reason; Try again continues at the step that failed. */
@@ -59,6 +60,7 @@ function AgentTools({ use, universe, slug, canWiden, read }: { use: AgentUse; un
   const [busy, setBusy] = useState(false), [note, setNote] = useState<{ tone: "success" | "needs-you" | "error" | "info"; text: string } | null>(null);
   const [conflict, setConflict] = useState<Conflict | null>(null);
   const [removing, setRemoving] = useState(false);
+  const [unmarked, setUnmarked] = useState<{ tool: string; level: ToolLevel } | null>(null);
 
   async function save(widen = false) {
     setBusy(true); setNote(null); setConflict(null);
@@ -66,6 +68,14 @@ function AgentTools({ use, universe, slug, canWiden, read }: { use: AgentUse; un
     setBusy(false);
     if (!r.ok) { setNote({ tone: "error", text: r.message }); return; }
     if (r.value.conflicts.length && !widen) setConflict({ agent: use.agent, tools: r.value.conflicts, confirming: false });
+    setNote({ tone: "success", text: "Saved." });
+    router.refresh();
+  }
+  async function chooseLevel(tool: string, level: ToolLevel) {
+    setBusy(true); setNote(null);
+    const r = await connectSetLevel({ agent: use.agent, name: slug, tool, level }).catch(() => ({ ok: false as const, message: "Lares could not confirm the change. Reload the page to see what is saved.", retryable: false }));
+    setBusy(false);
+    if (!r.ok) { setNote({ tone: "error", text: r.message }); return; }
     setNote({ tone: "success", text: "Saved." });
     router.refresh();
   }
@@ -84,8 +94,32 @@ function AgentTools({ use, universe, slug, canWiden, read }: { use: AgentUse; un
     <ToolList label={`Tools for ${use.displayName}`}>{rows.map((row, i) => <ToolRow key={row.name} name={row.name} kind={row.kind}
       control={<Switch aria-label={`${use.displayName} may use ${row.name}`} checked={row.allowed} disabled={!read.has(row.name)} onCheckedChange={on => set(i, { allowed: on })} />}>
       {!read.has(row.name) && <span className="lares-muted">{use.displayName} has not read this tool&apos;s description. Give access again to review and add it.</span>}
-      {row.allowed && (use.tools.find(t => t.name === row.name)?.danger === "on"
-        ? <StatusBadge tone="error">{DANGER_BADGE}</StatusBadge> : <span className="lares-muted">Asks you first.</span>)}
+      {row.allowed && use.tools.some(t => t.name === row.name) && (() => {
+        const mine = use.tools.find(t => t.name === row.name)!;
+        const current: ToolLevel = mine.level?.level ?? "changes-something";
+        const chosen = LEVELS.find(l => l.level === current)!;
+        const changed = levelChangedLine(mine.level);
+        return <>
+          {mine.danger === "on" && <StatusBadge tone="error">{DANGER_BADGE}</StatusBadge>}
+          {canWiden
+            ? <label className="lares-stack">
+                <span className="lares-muted">What this tool does</span>
+                <Select aria-label={`Level of ${row.name}`} value={current} disabled={busy} onChange={e => { const level = e.target.value as ToolLevel; if (level !== "changes-something" && !use.tools.find(t => t.name === row.name)?.marked) setUnmarked({ tool: row.name, level }); else { setUnmarked(null); void chooseLevel(row.name, level); } }}>
+                  {LEVELS.map(l => <option key={l.level} value={l.level}>{l.label}</option>)}
+                </Select>
+              </label>
+            : <span>{chosen.label}</span>}
+          <span className="lares-muted">{chosen.line}</span>
+          {unmarked?.tool === row.name && <div className="lares-stack">
+            <Notice tone="needs-you">{UNMARKED_TOOL_WARNING}</Notice>
+            <div className="lares-actions">
+              <Button type="button" disabled={busy} onClick={() => { const u = unmarked; setUnmarked(null); void chooseLevel(u.tool, u.level); }}>Accept as {LEVELS.find(l => l.level === unmarked.level)!.label.toLowerCase()}</Button>
+              <Button type="button" variant="outline" onClick={() => setUnmarked(null)}>Cancel</Button>
+            </div>
+          </div>}
+          {changed && <span className="lares-muted">{changed}</span>}
+        </>;
+      })()}
     </ToolRow>)}</ToolList>
     {conflict && <div className="lares-stack">
       <Notice tone="needs-you">{readOnlyChoiceWords(use.displayName, conflict.tools)}</Notice>
@@ -138,7 +172,7 @@ function GiveAccess({ conn, agents, canWiden, preTicked = [] }: { conn: Conn; ag
       const names = toolNamesOf(toolText);
       if (names.length === 0) { setError("This server needs no login, so Lares cannot ask it what it offers. Type the names of the tools you want the agents to use."); return; }
       if (names.some(looksLikeSecret)) { setError(SECRET_AS_NAME_MESSAGE); return; }
-      setServerName(""); setRows(names.map(n => ({ name: n, use: true, kind: "change", seen: false }))); setPhase("pick"); return;
+      setServerName(""); setRows(names.map(n => ({ name: n, use: true, kind: "change", seen: false, level: "changes-something" as ToolLevel }))); setPhase("pick"); return;
     }
     if (!token.trim()) { setError("Paste the token first."); return; }
     if (!consent) { setError("Tick the box to allow sending the token to this server."); return; }
@@ -158,7 +192,7 @@ function GiveAccess({ conn, agents, canWiden, preTicked = [] }: { conn: Conn; ag
     }
     setBusy(false);
     seen.current = looked.value.tools; setServerName(looked.value.serverName);
-    setRows(looked.value.tools.map(t => ({ name: t.name, description: t.description, inputSchema: t.inputSchema, use: true, kind: t.readOnly ? "read" : "change", seen: true })));
+    setRows(looked.value.tools.map(t => ({ name: t.name, description: t.description, inputSchema: t.inputSchema, use: true, kind: t.readOnly ? "read" : "change", seen: true, level: (t.readOnly ? "private-lookup" : "changes-something") as ToolLevel })));
     setPhase("pick");
   }
 
@@ -194,6 +228,14 @@ function GiveAccess({ conn, agents, canWiden, preTicked = [] }: { conn: Conn; ag
         }
         return r;
       };
+      // Pressing Give access is the owner's confirmation of the levels shown. Only the owner's session may write them, one tool at a time.
+      const levelStep = { label: `confirming what each tool does for ${nameOf(agent)}`, run: async (): Promise<ConnectStep<unknown>> => {
+        for (const r of use.filter(x => x.level !== "changes-something")) {
+          const done = await connectSetLevel({ agent, name: conn.slug, tool: r.name, level: r.level });
+          if (!done.ok) return done;
+        }
+        return { ok: true as const, value: null };
+      } };
       if (!needsToken) { steps.push({ label: nameOf(agent), run: () => declare(true) }); continue; }
       let identity: ConnectIdentity | undefined, staged: OutsidePendingApplyDto | undefined;
       steps.push(
@@ -206,6 +248,7 @@ function GiveAccess({ conn, agents, canWiden, preTicked = [] }: { conn: Conn; ag
           if (!staged) return { ok: false as const, message: "The previous step has no result. Start over.", retryable: false };
           return connectActivateCredential({ staged }); } },
         { label: `applying to ${nameOf(agent)}`, run: () => connectApplyAgent({ agent }) },
+        ...(canWiden && use.some(r => r.level !== "changes-something") ? [levelStep] : []),
       );
     }
     setPhase("connecting");
@@ -230,10 +273,21 @@ function GiveAccess({ conn, agents, canWiden, preTicked = [] }: { conn: Conn; ag
     </div>}
     {phase === "pick" && <div className="lares-stack">
       <h3 className="lares-section-title">{serverName ? `${serverName} offers ${rows.length} tool${rows.length === 1 ? "" : "s"}` : "Tools you chose"}</h3>
-      <p>&ldquo;Looks things up&rdquo; is the server&apos;s own claim about a tool. Every tool asks you first, also those, until it is confirmed as a lookup, and this page cannot confirm one yet. If the server later changes a tool&apos;s description, that tool stops until you review it again.</p>
+      <p>Each tool shows what it does. A tool the server says only looks things up starts as a Private lookup; any other tool changes something and asks you first. Pressing Give access confirms what you see here. If the server later changes a tool&apos;s description, that tool stops until you review it again.</p>
       <ToolList label="Tools to connect">{rows.map((row, i) => <ToolRow key={row.name} name={row.name} kind={row.kind} description={row.description}
         control={<Switch aria-label={`Use ${row.name}`} checked={row.use} onCheckedChange={on => setRows(l => l.map((r, k) => k === i ? { ...r, use: on } : r))} />}>
         {row.inputSchema && <details><summary>What it asks for</summary><pre>{JSON.stringify(row.inputSchema, null, 2)}</pre></details>}
+        {row.use && !row.seen && <span className="lares-muted">{NO_TOKEN_LEVEL_LINE}</span>}
+        {row.use && row.seen && (canWiden
+          ? <label className="lares-stack">
+              <span className="lares-muted">What this tool does</span>
+              <Select aria-label={`Level of ${row.name}`} value={row.level} onChange={e => { const level = e.target.value as ToolLevel; setRows(l => l.map((r, k) => k === i ? { ...r, level } : r)); }}>
+                {LEVELS.map(l => <option key={l.level} value={l.level}>{l.label}</option>)}
+              </Select>
+            </label>
+          : <span>{LEVELS.find(l => l.level === row.level)!.label}</span>)}
+        {row.use && row.seen && <span className="lares-muted">{LEVELS.find(l => l.level === row.level)!.line}</span>}
+        {row.use && row.level !== "changes-something" && row.kind !== "read" && <Notice tone="needs-you">{UNMARKED_TOOL_WARNING}</Notice>}
       </ToolRow>)}</ToolList>
       {error && <Notice tone="error">{error}</Notice>}
       <div className="lares-actions"><Button type="button" onClick={connect}>Give access</Button><Button type="button" variant="outline" disabled={busy} onClick={() => void cancel()}>Cancel</Button></div>
@@ -269,13 +323,17 @@ function GiveAccess({ conn, agents, canWiden, preTicked = [] }: { conn: Conn; ag
  * them in the same press that replaces the token, so a server that changed a description since it was last accepted is read, never waved through.
  * Each agent's step then checks the server still says what the owner was shown.
  */
-function ReplaceToken({ conn, agents }: { conn: Conn; agents: Agent[] }) {
+function ReplaceToken({ conn, agents, uses, canWiden }: { conn: Conn; agents: Agent[]; uses: AgentUse[]; canWiden: boolean }) {
   const router = useRouter();
   const chain = useChain();
   const [phase, setPhase] = useState<"closed" | "form" | "review">("closed");
   const [token, setToken] = useState(""), [error, setError] = useState(""), [done, setDone] = useState(false), [busy, setBusy] = useState(false);
   const [ticked, setTicked] = useState<string[]>(agents.map(a => a.name)), [tools, setTools] = useState<ConnectTool[]>([]);
-  function close() { setPhase("closed"); setToken(""); setError(""); setTools([]); chain.reset(); }
+  // Each tool's level, filled in as on the connect screen: a tool the server marks read-only is a Private lookup, any other changes something.
+  // A level the owner already confirmed for an unchanged description stays; the owner can change any of them before accepting.
+  const [levels, setLevels] = useState<Record<string, ToolLevel>>({});
+  const [edited, setEdited] = useState<string[]>([]);
+  function close() { setPhase("closed"); setToken(""); setError(""); setTools([]); setLevels({}); setEdited([]); chain.reset(); }
   async function read() {
     setError(""); setDone(false);
     if (!token.trim()) { setError("Paste the new token first."); return; }
@@ -284,7 +342,18 @@ function ReplaceToken({ conn, agents }: { conn: Conn; agents: Agent[] }) {
     const r = await connectLookUpTools({ agent: ticked[0]!, name: conn.slug, credential: token }).catch(() => undefined);
     setBusy(false);
     if (!r || !r.ok) { setError(r?.message ?? "Lares could not ask the server for its tools."); if (r && !r.retryable) setToken(""); return; }
-    setTools(r.value.tools); setPhase("review");
+    setTools(r.value.tools);
+    // An unchanged tool keeps the level the owner already confirmed (a routine token rotation never downgrades it); a new or changed tool is filled from the server mark.
+    setEdited([]);
+    const confirmed = (agent: string, t: ConnectTool): ToolLevel | undefined => {
+      const mine = uses.find(u => u.agent === agent)?.tools.find(x => x.name === t.name);
+      const a = mine?.accepted;
+      if (!mine?.level || !a) return undefined;
+      return (a.description ?? "") === (t.description ?? "") && canonicalText(a.inputSchema ?? null) === canonicalText(t.inputSchema ?? null)
+        && (a.readOnly === true) === (t.readOnly === true) && a.openWorld === (t as { openWorld?: boolean }).openWorld ? mine.level.level : undefined;
+    };
+    setLevels(Object.fromEntries(r.value.tools.map(t => [t.name, confirmed(ticked[0]!, t) ?? ((t.readOnly ? "private-lookup" : "changes-something") as ToolLevel)])));
+    setPhase("review");
   }
   function replace() {
     const steps: Plan = [];
@@ -296,6 +365,23 @@ function ReplaceToken({ conn, agents }: { conn: Conn; agents: Agent[] }) {
         { label: `recording the descriptions for ${agent}`, run: async () => { if (!identity) return { ok: false as const, message: "The previous step has no result. Start over.", retryable: false }; const r = await connectReviewAndStage({ identity, seen: tools }); if (r.ok) staged = r.value; return r; } },
         { label: `locking the new token away for ${agent}`, run: async () => { if (!staged) return { ok: false as const, message: "The previous step has no result. Start over.", retryable: false }; return connectActivateCredential({ staged }); } },
       );
+      // Accepting the descriptions is also the owner's confirmation of the levels shown. Only tools this agent uses, and only the owner's session, may write them.
+      const mine = uses.find(u => u.agent === agent)?.tools ?? [];
+      // A level the owner did not touch stays what this agent already had when its description is unchanged; the shown level fills in the rest.
+      const levelFor = (t: (typeof mine)[number]): ToolLevel => {
+        const seenTool = tools.find(x => x.name === t.name), a = t.accepted;
+        const same = !!(seenTool && a && t.level && (a.description ?? "") === (seenTool.description ?? "") && canonicalText(a.inputSchema ?? null) === canonicalText(seenTool.inputSchema ?? null)
+          && (a.readOnly === true) === (seenTool.readOnly === true) && a.openWorld === seenTool.openWorld);
+        return !edited.includes(t.name) && same ? t.level!.level : levels[t.name] ?? "changes-something";
+      };
+      const toWrite = mine.filter(t => levelFor(t) !== "changes-something" || t.level);
+      if (canWiden && toWrite.length > 0) steps.push({ label: `confirming what each tool does for ${agent}`, run: async (): Promise<ConnectStep<unknown>> => {
+        for (const t of toWrite) {
+          const done = await connectSetLevel({ agent, name: conn.slug, tool: t.name, level: levelFor(t) });
+          if (!done.ok) return done;
+        }
+        return { ok: true as const, value: null };
+      } });
     }
     chain.start(steps, () => { setToken(""); setDone(true); setPhase("closed"); setTools([]); router.refresh(); });
   }
@@ -313,7 +399,19 @@ function ReplaceToken({ conn, agents }: { conn: Conn; agents: Agent[] }) {
       <h3 className="lares-section-title">Read these descriptions before the token is replaced</h3>
       <p>If the server changed a description since you last accepted it, this is where you see it. Accepting records exactly this text.</p>
       <ToolList label="Descriptions the server gives now">{tools.map(t => <ToolRow key={t.name} name={t.name} kind={t.readOnly ? "read" : "change"} description={t.description}>
-        {t.inputSchema && <details><summary>What it asks for</summary><pre>{JSON.stringify(t.inputSchema, null, 2)}</pre></details>}</ToolRow>)}</ToolList>
+        {t.inputSchema && <details><summary>What it asks for</summary><pre>{JSON.stringify(t.inputSchema, null, 2)}</pre></details>}
+        {canWiden
+          ? <label className="lares-stack">
+              <span className="lares-muted">What this tool does</span>
+              <Select aria-label={`Level of ${t.name}`} value={levels[t.name] ?? "changes-something"} onChange={e => { const level = e.target.value as ToolLevel; setLevels(l => ({ ...l, [t.name]: level })); setEdited(l => [...l, t.name]); }}>
+                {LEVELS.map(l => <option key={l.level} value={l.level}>{l.label}</option>)}
+              </Select>
+            </label>
+          : <span>{LEVELS.find(l => l.level === (levels[t.name] ?? "changes-something"))!.label}</span>}
+        <span className="lares-muted">{LEVELS.find(l => l.level === (levels[t.name] ?? "changes-something"))!.line}</span>
+        {(levels[t.name] ?? "changes-something") !== "changes-something" && !t.readOnly && <Notice tone="needs-you">{UNMARKED_TOOL_WARNING}</Notice>}
+      </ToolRow>)}</ToolList>
+      <p>Accepting also confirms the levels shown above.</p>
       <WorkNotice chain={chain} onStartOver={close} />
       <div className="lares-actions"><Button type="button" disabled={chain.state === "working"} onClick={replace}>Accept these descriptions and replace the token</Button><Button type="button" variant="outline" onClick={close}>Cancel</Button></div>
     </div>}
@@ -362,7 +460,7 @@ export function ConnectorAccess({ conn, uses, allAgents, canWiden, keyLines, kno
       <AgentTools use={u} universe={universe} slug={conn.slug} canWiden={canWiden} read={new Set([...u.tools.map(t => t.name), ...(known[u.agent] ?? [])])} />
       {u.needsKey && keyLines[u.agent] && <p className="lares-muted">{keyLines[u.agent]}</p>}
     </div>)}
-    {conn.authKind === "token" && <ReplaceToken conn={conn} agents={allAgents.filter(a => uses.some(u => u.agent === a.name && u.needsKey))} />}
+    {conn.authKind === "token" && <ReplaceToken conn={conn} uses={uses} canWiden={canWiden} agents={allAgents.filter(a => uses.some(u => u.agent === a.name && u.needsKey))} />}
     <h2 className="lares-section-title">{needToken.length ? "Set up the token" : uses.length ? "Give another agent access" : "Give an agent access"}</h2>
     {needToken.length > 0 && <Notice tone="needs-you">This connector needs a token, and {needToken.map(a => allAgents.find(x => x.name === a)?.displayName ?? a).join(", ")} {needToken.length === 1 ? "uses" : "use"} it without one. Add the token below to finish.</Notice>}
     <GiveAccess key={needToken.join(",")} conn={conn} agents={without} canWiden={canWiden} preTicked={needToken} />
