@@ -21,7 +21,9 @@ export function observeTurnActivity(event: TurnEvent, ctx: TurnContext, env: Nod
   if (typeof id !== 'string' || id === '') return;
   try {
     const dir = folder(env);
-    if (event.type === 'turn.started') { mkdirSync(dir, { recursive: true, mode: 0o700 }); writeFileSync(marker(dir, id), String(Date.now()), { mode: 0o600 }); }
+    // An answered approval settles its interaction and eve resumes the paused turn with no turn.started, so the
+    // settled interaction reopens the marker before the approved action runs. Any later pause or settle closes it.
+    if (event.type === 'turn.started' || event.type === 'interaction.settled') { mkdirSync(dir, { recursive: true, mode: 0o700 }); writeFileSync(marker(dir, id), String(Date.now()), { mode: 0o600 }); }
     else if (event.type === 'turn.settled' || event.type === 'turn.paused' || event.type === 'session.ended') rmSync(marker(dir, id), { force: true });
   } catch { /* the keeper then simply does not wait */ }
 }

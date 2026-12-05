@@ -22,6 +22,16 @@ describe('turn activity', () => {
     observeTurnActivity({ type: 'turn.paused' }, ctx('a'), e);
     expect(isBusy(e)).toBe(false);
   });
+  it('an answered approval reopens the paused turn at once, before any model step', () => {
+    const e = env();
+    observeTurnActivity({ type: 'turn.started' }, ctx('a'), e);
+    observeTurnActivity({ type: 'turn.paused' }, ctx('a'), e);
+    expect(isBusy(e)).toBe(false);
+    observeTurnActivity({ type: 'interaction.settled' }, ctx('a'), e);
+    expect(isBusy(e)).toBe(true);
+    observeTurnActivity({ type: 'turn.settled' }, ctx('a'), e);
+    expect(isBusy(e)).toBe(false);
+  });
   it('stays busy while another session is still replying', () => {
     const e = env();
     observeTurnActivity({ type: 'turn.started' }, ctx('a'), e);
