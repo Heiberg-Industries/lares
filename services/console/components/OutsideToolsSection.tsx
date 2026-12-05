@@ -8,7 +8,7 @@ import { connectorReach, reachTone, reachWords, type ConnectionApplication } fro
 import { Button } from "@lares/ui/primitives/button";
 import { acceptOutsideDescriptions } from "../app/actions/definition";
 import type { DescribedTool, OutsideToolEvidence, OutsideToolLock } from "../lib/outside-tools";
-import { DANGER_BADGE, LEVELS, UNMARKED_TOOL_WARNING, keyLine } from "../lib/outside-tools-words";
+import { DANGER_BADGE, canonicalText, LEVELS, UNMARKED_TOOL_WARNING, keyLine } from "../lib/outside-tools-words";
 import type { ToolLevel } from "../lib/outside-connector-view";
 
 /** A declaration plus its display host, worked out on the server (the address check uses node-only code). */
@@ -17,7 +17,7 @@ export type OutsideToolView = OutsideToolDeclaration & { host?: string };
 const short = (hash: string) => hash.slice(0, 12);
 const schemaText = (schema: unknown) => JSON.stringify(schema ?? null, null, 2);
 const same = (a: DescribedTool, b: DescribedTool) =>
-  a.description === b.description && schemaText(a.inputSchema) === schemaText(b.inputSchema) && a.readOnly === b.readOnly && a.openWorld === b.openWorld;
+  a.description === b.description && canonicalText(a.inputSchema ?? null) === canonicalText(b.inputSchema ?? null) && a.readOnly === b.readOnly && a.openWorld === b.openWorld;
 
 /** The server's own claims about a tool, in plain words. A claim grants nothing; the owner's confirmed level decides. */
 export function marksWords(t: DescribedTool): string {
@@ -235,7 +235,7 @@ export function OutsideToolsSection({
                   </p>
                   <DescriptionsReview lock={lock} />
                   <AcceptDescriptions agent={agent} connection={t.name} tool={t.name} lock={lock} allowed={t.tools.allow} canSetLevels={canSetLevels}
-                    confirmed={Object.fromEntries((t.tools.levels ?? []).flatMap(g => g.level === "changes-something" ? [] : [[g.tool, g.level as ToolLevel]]))} />
+                    confirmed={Object.fromEntries((t.tools.levels ?? []).map(g => [g.tool, g.level as ToolLevel]))} />
                 </div>
               )}
             </li>

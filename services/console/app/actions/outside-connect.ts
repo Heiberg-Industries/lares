@@ -219,7 +219,7 @@ export async function connectReviewAndStage(input: { identity: ConnectIdentity; 
     if (!review) throw new StepFailure("The keeper's review was not understood. Press Try again.");
     if (input.seen) {
       const seen = new Map(input.seen.map(t => [t.name, t]));
-      const changed = review.descriptor.tools.filter(t => { const before = seen.get(t.name); return !before || before.description !== t.description || !sameBytes(before.inputSchema, t.inputSchema); });
+      const changed = review.descriptor.tools.filter(t => { const before = seen.get(t.name); return !before || before.description !== t.description || !sameBytes(before.inputSchema, t.inputSchema) || (before.readOnly === true) !== (t.readOnly === true) || before.openWorld !== t.openWorld; });
       if (changed.length) throw new StepFailure(`The server now describes ${changed.map(t => t.name).join(", ")} differently from what you were shown. Nothing was accepted. Start again to read the new descriptions.`, false);
     }
     const publication = parseOutsideDescriptorPublication(await keeper<unknown>("outside.discovery-review-publish", { ...base,

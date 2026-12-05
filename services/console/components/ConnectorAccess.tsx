@@ -13,7 +13,7 @@ import { connectActivateCredential, connectApplyAgent, connectDeclare, connectLo
 import { removeFromAgent, switchConnectorToToken } from "../app/actions/outside-connectors";
 import type { OutsidePendingApplyDto } from "../lib/outside-discovery-dto";
 import { toolNamesOf } from "../lib/outside-connect-words";
-import { DANGER_BADGE, LEVELS, NO_TOKEN_LEVEL_LINE, UNMARKED_TOOL_WARNING, levelChangedLine, readOnlyChoiceWords, whereToolsWork } from "../lib/outside-tools-words";
+import { DANGER_BADGE, LEVELS, canonicalText, NO_TOKEN_LEVEL_LINE, UNMARKED_TOOL_WARNING, levelChangedLine, readOnlyChoiceWords, whereToolsWork } from "../lib/outside-tools-words";
 import type { AgentUse, ToolLevel } from "../lib/outside-connector-view";
 
 type Agent = { name: string; displayName: string };
@@ -349,7 +349,7 @@ function ReplaceToken({ conn, agents, uses, canWiden }: { conn: Conn; agents: Ag
       const mine = uses.find(u => u.agent === agent)?.tools.find(x => x.name === t.name);
       const a = mine?.accepted;
       if (!mine?.level || !a) return undefined;
-      return (a.description ?? "") === (t.description ?? "") && JSON.stringify(a.inputSchema ?? null) === JSON.stringify(t.inputSchema ?? null)
+      return (a.description ?? "") === (t.description ?? "") && canonicalText(a.inputSchema ?? null) === canonicalText(t.inputSchema ?? null)
         && (a.readOnly === true) === (t.readOnly === true) && a.openWorld === (t as { openWorld?: boolean }).openWorld ? mine.level.level : undefined;
     };
     setLevels(Object.fromEntries(r.value.tools.map(t => [t.name, confirmed(ticked[0]!, t) ?? ((t.readOnly ? "private-lookup" : "changes-something") as ToolLevel)])));
@@ -370,7 +370,7 @@ function ReplaceToken({ conn, agents, uses, canWiden }: { conn: Conn; agents: Ag
       // A level the owner did not touch stays what this agent already had when its description is unchanged; the shown level fills in the rest.
       const levelFor = (t: (typeof mine)[number]): ToolLevel => {
         const seenTool = tools.find(x => x.name === t.name), a = t.accepted;
-        const same = !!(seenTool && a && t.level && (a.description ?? "") === (seenTool.description ?? "") && JSON.stringify(a.inputSchema ?? null) === JSON.stringify(seenTool.inputSchema ?? null)
+        const same = !!(seenTool && a && t.level && (a.description ?? "") === (seenTool.description ?? "") && canonicalText(a.inputSchema ?? null) === canonicalText(seenTool.inputSchema ?? null)
           && (a.readOnly === true) === (seenTool.readOnly === true) && a.openWorld === seenTool.openWorld);
         return !edited.includes(t.name) && same ? t.level!.level : levels[t.name] ?? "changes-something";
       };

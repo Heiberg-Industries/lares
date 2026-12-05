@@ -69,3 +69,11 @@ describe("tool levels", () => {
     expect(levelChangedLine({ by: "the owner", at: "2026-12-05T09:00:00Z" })).toBe("Changed 5 Dec 2026 by the owner");
   });
 });
+
+import { canonicalText } from "../lib/outside-tools-words";
+describe("canonicalText", () => {
+  it("treats two input shapes that differ only in key order as the same, and different shapes as different", () => {
+    expect(canonicalText({ type: "object", properties: { a: 1, b: 2 } })).toBe(canonicalText({ properties: { b: 2, a: 1 }, type: "object" }));
+    expect(canonicalText({ a: 1 })).not.toBe(canonicalText({ a: 2 }));
+  });
+});

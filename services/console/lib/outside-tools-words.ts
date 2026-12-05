@@ -37,6 +37,16 @@ export function dangerCount(uses: readonly AgentUse[]): number {
 }
 
 /** The three levels, in the order the menu shows them, each with the one line the owner reads. */
+/** Text of a JSON value with object keys sorted, so two descriptions that differ only in key order compare equal (as the fingerprint does). */
+export function canonicalText(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(canonicalText).join(",")}]`;
+  if (value !== null && typeof value === "object") {
+    const rec = value as Record<string, unknown>;
+    return `{${Object.keys(rec).sort().filter((k) => rec[k] !== undefined).map((k) => `${JSON.stringify(k)}:${canonicalText(rec[k])}`).join(",")}}`;
+  }
+  return JSON.stringify(value) ?? "null";
+}
+
 export const LEVELS = [
   { level: "public-lookup", label: "Public lookup", line: "Anyone who can talk to the agent may see what this finds, in channels too." },
   { level: "private-lookup", label: "Private lookup", line: "Only you, in private chats and web chat. Never in a channel." },

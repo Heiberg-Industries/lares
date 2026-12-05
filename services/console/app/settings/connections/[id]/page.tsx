@@ -105,7 +105,8 @@ export default async function IntegrationPage({ params }: { params: Promise<{ id
   let channels: ChannelRow[] | null | undefined;
   if (card.id === "slack" && mayUse(member, "owner")) {
     const token = (await cookies()).get("lares_session")?.value, address = await memberAuditAddress(member.id);
-    const slackAgents = [...new Set(rows.filter((r) => r.connectionId === "slack").flatMap((r) => r.usedBy))];
+    // Slack is a door, not a capability: the agents with an enabled Slack door are the ones that can be mentioned in a channel.
+    const slackAgents = agents.filter((a) => a.doors.some((d) => d.kind === "slack" && d.enabled)).map((a) => a.name);
     if (!token || !address) channels = null;
     else {
       const per = await Promise.all(slackAgents.map((a) => channelsFor(a, "slack", token, address)));
