@@ -36,6 +36,9 @@ export function markTurnOpen(sessionId: unknown, env: NodeJS.ProcessEnv = proces
 export function isBusy(env: NodeJS.ProcessEnv = process.env, now = Date.now()): boolean {
   try {
     const dir = folder(env);
-    return readdirSync(dir).some(name => now - statSync(join(dir, name)).mtimeMs < OPEN_TURN_MAX_AGE_MS);
+    return readdirSync(dir).some(name => {
+      // A marker another process just removed is a turn that ended; keep scanning the rest.
+      try { return now - statSync(join(dir, name)).mtimeMs < OPEN_TURN_MAX_AGE_MS; } catch { return false; }
+    });
   } catch { return false; }
 }

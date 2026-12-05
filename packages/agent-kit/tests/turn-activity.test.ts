@@ -1,4 +1,4 @@
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -38,6 +38,13 @@ describe('turn activity', () => {
     expect(isBusy(e)).toBe(true);
     observeTurnActivity({ type: 'turn.settled' }, ctx('a'), e);
     expect(isBusy(e)).toBe(false);
+  });
+  it('a marker that vanishes during the scan does not hide the other open turns', () => {
+    const e = env();
+    observeTurnActivity({ type: 'turn.started' }, ctx('a'), e);
+    // A dangling link stands in for a marker removed between the listing and the stat.
+    symlinkSync(join(e.LARES_OPEN_TURN_DIR, 'gone'), join(e.LARES_OPEN_TURN_DIR, '00-vanished'));
+    expect(isBusy(e)).toBe(true);
   });
   it('a turn that never reported its end stops counting', () => {
     const e = env();
