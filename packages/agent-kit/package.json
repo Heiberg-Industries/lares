@@ -12,6 +12,7 @@
   },
   "exports": {
     "./vault-files": "./src/vault-files.ts",
+    "./connector-address": "./src/connector-address.ts",
     "./secret-shaped": "./src/secret-shaped.ts",
     "./mailbox-policy": "./src/mailbox-policy.ts",
     "./confirm-markers": "./src/confirm-markers.ts",
@@ -93,6 +94,7 @@
     "./conversation-control": "./src/conversation-control.ts",
     "./conversation-record": "./src/conversation-record.ts",
     "./conversation-route": "./src/conversation-route.ts",
+    "./turn-activity": "./src/turn-activity.ts",
     "./skill-grants": "./src/skill-grants.ts",
     "./manifest": "./src/manifest.ts",
     "./integration-manifest": "./src/integration-manifest.ts",

@@ -2,6 +2,7 @@
 // are fixed here; whether it is "Enabled" always comes from the same data the detail pages read.
 import type { ConnectionRowDTO } from "./contracts";
 import type { CredentialView } from "./credentials";
+import type { ConnectorView } from "./connector-schema";
 import type { Logo } from "../components/LogoTile";
 import type { GatewayStatusView } from "./gateway-status";
 import { connectorReach, type ApplicationStates } from "./outside-connector-words";
@@ -32,7 +33,7 @@ export function isActiveRow(r: ConnectionRowDTO): boolean {
   return r.status !== "unknown" && r.status !== "unavailable" || r.usedBy.length > 0 || r.accounts.length > 0;
 }
 
-export interface CardInput { rows: ConnectionRowDTO[]; credential: CredentialView; gateway: GatewayStatusView }
+export interface CardInput { rows: ConnectionRowDTO[]; credential: CredentialView; gateway: GatewayStatusView; connectors?: ConnectorView }
 
 /** The model gateway is read from the gateway itself, not from connection rows: it is "Enabled" when it
  *  reports it is set up (any reachability but "not-configured") or an agent is set to use one of its models. */
@@ -47,6 +48,8 @@ function gatewayStatus(view: GatewayStatusView): CardStatus {
 function statusOf(id: string, input: CardInput): CardStatus {
   const rows = input.rows.filter(r => r.connectionId === id);
   if (id === "gateway") return gatewayStatus(input.gateway);
+  // No grant leads to Karakeep, so use cannot show it. The keeper says "connected" only when an agent has the key.
+  if (id === "karakeep" && input.connectors?.kind === "status" && input.connectors.connectors.some(c => c.id === id && c.state === "connected")) return "enabled";
   if (id === "notion" && input.credential.kind === "status" && input.credential.status.state === "applied") return "enabled";
   if (rows.some(isActiveRow)) return "enabled";
   if (rows.length > 0 && rows.every(r => r.status === "unavailable")) return "unavailable";

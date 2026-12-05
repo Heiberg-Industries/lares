@@ -122,6 +122,13 @@ describe('replacing a key', () => {
     writeFileSync(keyFile(), 'old\n');
     expect(await settings.check('readability', { address: 'https://r.example.com', key: 'bad' })).toMatchObject({ result: 'ok' });
   });
+  it('refuses a replacement key that a service which reads its key per call refuses', async () => {
+    const { settings } = make();
+    writeFileSync(join(secrets, 'karakeep-api-key'), 'old\n');
+    expect(await settings.check('karakeep', { address: 'https://k.example.com', key: 'bad' })).toMatchObject({ result: 'refused' });
+    await expect(settings.save('karakeep', { address: 'https://k.example.com', key: 'bad' }, 'Ada')).rejects.toThrow(/key was refused/);
+    expect(readFileSync(join(secrets, 'karakeep-api-key'), 'utf8')).toBe('old\n');
+  });
   it('still refuses a first key that the service refuses', async () => {
     const { settings } = make();
     expect(await settings.check('readability', { address: 'https://r.example.com', key: 'bad' })).toMatchObject({ result: 'refused' });
@@ -446,5 +453,40 @@ describe('the starting value', () => {
     const { settings } = make({ resolve: async () => undefined });
     expect(await settings.effective('readability')).toMatchObject({ address: 'https://start.example.com' });
     expect(settings.status()[0]).toMatchObject({ address: 'https://start.example.com' });
+  });
+});
+
+describe('disconnecting a connector whose key file an agent mounts', () => {
+  it('leaves the key file empty instead of removing it', async () => {
+    const { settings } = make();
+    const file = join(secrets, 'karakeep-api-key');
+    await settings.save('karakeep', { address: 'https://k.example.com', key: 'good' }, 'Ada');
+    await settings.settled('karakeep');
+    expect(readFileSync(file, 'utf8')).toBe('good\n');
+    await settings.disconnect('karakeep', 'Ada');
+    await settings.settled('karakeep');
+    expect(existsSync(file)).toBe(true);
+    expect(readFileSync(file, 'utf8')).toBe('');
+    expect(settings.status().find(c => c.id === 'karakeep')).toMatchObject({ hasKey: false, address: null });
+  });
+});
+
+describe('the row of a key-bound connector', () => {
+  it('says Connected only when an agent has the key mounted', async () => {
+    let mounted = false;
+    const { settings } = make({ hasMountedConsumer: async () => mounted });
+    writeFileSync(join(secrets, 'karakeep-api-key'), 'k\n');
+    await settings.save('karakeep', { address: 'https://k.example.com', key: 'good' }, 'Ada');
+    await settings.settled('karakeep');
+    expect((await settings.statusChecked()).find(s => s.id === 'karakeep')).toMatchObject({ state: 'not-connected' });
+    mounted = true;
+    expect((await settings.statusChecked()).find(s => s.id === 'karakeep')).toMatchObject({ state: 'connected' });
+  });
+  it('puts the previous state back when the chief agent cannot be restarted on Save', async () => {
+    let n = 0;
+    const { settings } = make({ restart: async () => (++n === 1 ? { failed: ['chief'] } : { failed: [] }) });
+    await settings.save('karakeep', { address: 'https://k.example.com', key: 'good' }, 'Ada');
+    expect(await settings.settled('karakeep')).toBe('put-back');
+    expect(settings.saved('karakeep')).toBeUndefined();
   });
 });

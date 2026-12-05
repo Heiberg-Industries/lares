@@ -19,6 +19,7 @@ import { storeRoot } from "@lares/agent-kit/notes-store";
 import { googleConnectionStatus } from "./google.js";
 import { allowedPrincipalIds, allowedSlackUserIds } from "@lares/agent-kit/principals";
 import { withTimeout } from "./timeout.js";
+import { connectedCrmId, NO_CRM_CONNECTED } from "@lares/crm";
 
 export type ConnectionKey = "google" | "crm" | "notion" | "vault" | "atlas" | "slack";
 
@@ -65,10 +66,10 @@ function storeConfigured(store: "brain" | "atlas", env: NodeJS.ProcessEnv): bool
   }
 }
 
-/** Whether the CRM is connected: its base URL is set and its key file exists. No network call and
- *  the key is never read. The one decision, used by the full list and by the shared-room line. */
+/** Whether a CRM is connected, asked of the one function that knows which. No network call and
+ *  no key is read. Used by the full list and by the shared-room line. */
 function crmConnected(env: NodeJS.ProcessEnv, fileExists: (path: string) => boolean): boolean {
-  return Boolean(env["TWENTY_BASE_URL"]?.trim()) && fileExists(env["TWENTY_KEY_FILE"] ?? "/run/secrets/twenty-key");
+  return connectedCrmId(env, fileExists) !== null;
 }
 
 export async function readConnections(probes: ConnectionProbes = liveProbes): Promise<ConnectionState> {
@@ -122,6 +123,9 @@ export function connectionsMarkdown(state: ConnectionState, doors: string[] = co
     `Not connected: ${off.length ? off.join("; ") : unknown.length ? "nothing I know of" : "nothing, all are connected"}.`,
     ...(unknown.length
       ? [`Not checked yet: ${unknown.join("; ")}. I could not confirm ${unknown.length === 1 ? "this one" : "these"} at the start of the conversation. I never say ${unknown.length === 1 ? "it is" : "they are"} not connected. When asked about ${unknown.length === 1 ? "it" : "them"}, I say I will check, and I use the matching tool to find out.`]
+      : []),
+    ...(state.crm === false
+      ? [`CRM: ${NO_CRM_CONNECTED}. I do not have the contact tools, and I say plainly that ${NO_CRM_CONNECTED} if asked about contacts or deals. I never say a key is unreadable.`]
       : []),
     "Only what is connected is something I can do today. When asked what I can do, I describe that, and I offer to help connect the rest (the owner does it in the console). A tool I carry for something that is not connected cannot work yet. I never call a missing connection a setup fault or an error on my side: it simply is not connected, and I say so plainly and offer to connect it.",
   ];

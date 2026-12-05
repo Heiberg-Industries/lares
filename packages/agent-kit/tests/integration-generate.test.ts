@@ -57,6 +57,18 @@ describe("the generated connections module", () => {
     expect(rendered).not.toContain("notion");
   });
 
+  it("lets a capability name 'one of' several connections, written to its own map, and leaves the file as it was when none does", () => {
+    const manifests = loadIntegrationManifests(join(ROOT, "integrations"));
+    expect(render()).not.toContain("connectionChoicesByCapability");
+    const choice = { ...installation, capabilities: { ...installation.capabilities, crm: { oneOf: ["twenty", "notion"] } } };
+    const rendered = renderConnectionsModule(manifests, choice, KNOWN_CAPABILITIES);
+    expect(rendered).toContain("export const connectionChoicesByCapability");
+    expect(rendered).toMatch(/crm: \["twenty", "notion"\],/);
+    expect(rendered).toMatch(/crm: \[\],/);
+    const bad = { ...installation, capabilities: { ...installation.capabilities, crm: { oneOf: ["twenty", "nonesuch"] } } };
+    expect(() => renderConnectionsModule(manifests, bad, KNOWN_CAPABILITIES)).toThrow(/nonesuch/);
+  });
+
   it("refuses to render when a manifest has no connection at all", () => {
     const manifests = loadIntegrationManifests(join(ROOT, "integrations"));
     const without = {
@@ -170,6 +182,6 @@ it("declares explicit personal capability connections without allowing definitio
  const row = installation.connections.find(c => c.id === "microsoft");
  expect(row?.custody).toBe("console");
  expect(row?.instances[0]?.secretEnv).toBeUndefined();
- expect(Object.entries(installation.capabilities).filter(([,refs])=>refs.includes("microsoft")).map(([cap])=>cap).sort()).toEqual(["personal_calendar","personal_mailbox"]);
+ expect(Object.entries(installation.capabilities).filter(([,refs])=>Array.isArray(refs)&&refs.includes("microsoft")).map(([cap])=>cap).sort()).toEqual(["personal_calendar","personal_mailbox"]);
  expect(Object.keys(INTEGRATION_SECRET_FILES).some(key => key.startsWith("MICROSOFT_"))).toBe(false);
 });

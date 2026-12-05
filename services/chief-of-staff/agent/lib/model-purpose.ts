@@ -1,4 +1,5 @@
 import { modelPurposeRequest } from '@lares/agent-kit/model-purpose-client';
+import { markTurnOpen } from "@lares/agent-kit/turn-activity";
 import { requestAndAttachModelPurposeClaim, type ModelInvocation } from '@lares/agent-kit/model-invocation';
 import { consoleAdmission, type ConsoleAuthorityContext } from '@lares/agent-kit/console-turn-authority';
 import { managedIdentity } from '@lares/agent-kit/door-authority';
@@ -210,6 +211,8 @@ export function prepareModelPurposeInvocation(event: unknown, session: Session |
   requester(session);
   const own = managedIdentity(process.env);
   if (!own) throw deny();
+  // An answered approval resumes the paused turn with no new turn.started; count it as busy until it settles.
+  markTurnOpen(session?.id);
   const point = pointFrom(event, session, own.incarnation, false);
   prune();
   if (entries.get(key(point))?.active) return; // The human turn is still open.

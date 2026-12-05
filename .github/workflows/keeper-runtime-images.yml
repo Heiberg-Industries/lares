@@ -55,6 +55,12 @@ env:
 # on, not a routine change. On ubuntu-26.04 (Docker 29.4) the configured outside discovery proof's
 # routed path to the MCP peer times out; move only after that is understood.
 #
+# Besides its own run after a merge to main and the manual run, this workflow is CALLED by tests.yml
+# on a pull request and in the merge queue when the change touches a risky path (see the `images`
+# job there, and docs/pr-ci.md), and its result is part of the required check "CI passed". In those
+# runs the caller's event is `pull_request` or `merge_group`: they ignore vars.BUILD_IMAGES, never
+# publish, and compare with the base of the pull request or of the queue entry.
+#
 # The `select` job runs first and asks the selector (services/box/lib/affected-images.ts, through
 # services/box/bin/images-to-build.ts) which of this workflow's five images the change can affect.
 # The three jobs after it build, probe and push only those. Doubt never skips a build: a job, a
@@ -65,7 +71,7 @@ env:
 # summary of the `select` job is the record of what this run built and what it left alone.
 jobs:
   select:
-    if: ${{ vars.BUILD_IMAGES == 'true' || github.event_name == 'workflow_dispatch' }}
+    if: ${{ vars.BUILD_IMAGES == 'true' || github.event_name != 'push' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     outputs:
@@ -92,9 +98,10 @@ jobs:
       - name: Select the images this change affects
         id: select
         env:
-          PUBLISHING: ${{ (github.event_name == 'workflow_dispatch' && inputs.publish) || (github.event_name != 'workflow_dispatch' && vars.PUBLISH_IMAGES == 'true') }}
-          BASE: ${{ github.event_name == 'workflow_dispatch' && inputs.base || github.event_name == 'push' && github.event.before || '' }}
+          PUBLISHING: ${{ (github.event_name == 'workflow_dispatch' && inputs.publish) || (github.event_name == 'push' && vars.PUBLISH_IMAGES == 'true') }}
+          BASE: ${{ github.event_name == 'workflow_dispatch' && inputs.base || github.event_name == 'push' && github.event.before || github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event_name == 'merge_group' && github.event.merge_group.base_sha || '' }}
           SELECTION: ${{ inputs.selection }}
+          EVENT: ${{ github.event_name }}
         run: |
           flags="chiefRuntime creativeRuntime keeper firewallHelper egressProxy anyKeeperFamily"
           outputs="$RUNNER_TEMP/images-to-build.outputs"
@@ -157,12 +164,19 @@ jobs:
               build_everything "the selection script failed or left no complete answer (exit status $status), so nothing is skipped"
             fi
           fi
+          # A pull request or queue entry reaches this workflow only because it touches a risky path
+          # (see tests.yml). If the selector still keeps all five images (for example a change to the
+          # base image recipe, whose images this workflow does not build), the called jobs would all
+          # be skipped and the required check would pass having proved nothing: build everything.
+          if { [ "$EVENT" = pull_request ] || [ "$EVENT" = merge_group ]; } && ! grep -qE '^(chiefRuntime|creativeRuntime|keeper|firewallHelper|egressProxy)=true$' "$outputs"; then
+            build_everything "this change touches a path the image check guards, but the selector keeps every image this workflow builds: nothing is skipped"
+          fi
           cat "$outputs" >> "$GITHUB_OUTPUT"
           { echo "### Images this run builds"; echo; cat "$summary"; } >> "$GITHUB_STEP_SUMMARY"
           cat "$outputs"
   real-install:
     needs: select
-    if: ${{ (vars.BUILD_IMAGES == 'true' || github.event_name == 'workflow_dispatch') && (needs.select.outputs.chiefRuntime != 'false' || needs.select.outputs.creativeRuntime != 'false' || needs.select.outputs.keeper != 'false' || needs.select.outputs.firewallHelper != 'false' || needs.select.outputs.egressProxy != 'false') }}
+    if: ${{ (vars.BUILD_IMAGES == 'true' || github.event_name != 'push') && (needs.select.outputs.chiefRuntime != 'false' || needs.select.outputs.creativeRuntime != 'false' || needs.select.outputs.keeper != 'false' || needs.select.outputs.firewallHelper != 'false' || needs.select.outputs.egressProxy != 'false') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     env:
@@ -230,7 +244,7 @@ jobs:
   runtime:
     needs: select
     permissions: {contents: read, packages: write}
-    if: ${{ (vars.BUILD_IMAGES == 'true' || github.event_name == 'workflow_dispatch') && !inputs.real_install_only && (needs.select.outputs.chiefRuntime != 'false' || needs.select.outputs.creativeRuntime != 'false') }}
+    if: ${{ (vars.BUILD_IMAGES == 'true' || github.event_name != 'push') && !inputs.real_install_only && (needs.select.outputs.chiefRuntime != 'false' || needs.select.outputs.creativeRuntime != 'false') }}
     runs-on: ubuntu-24.04
     env:
       PUBLIC_DOCS_RELEASE: ${{ github.event_name == 'workflow_dispatch' && inputs.docs_release || 'candidate' }}
@@ -245,6 +259,7 @@ jobs:
           - role: "${{ needs.select.outputs.creativeRuntime == 'false' && 'creative' || 'no role is left out' }}"
     steps:
       - uses: actions/checkout@v4
+        with: {persist-credentials: false}
       # The snapshot is exported from this exact checkout before either role image is built.
       # Numbered release identity is an explicit dispatch input; ordinary branch builds remain candidates.
       - name: Enable corepack and prepare pnpm 9.15.0
@@ -278,6 +293,7 @@ jobs:
           docker compose version
           sudo env "PATH=$PATH" "$GITHUB_WORKSPACE/node_modules/.bin/tsx" services/box/tests/gateway-authority-stage-image.probe.ts
       - uses: docker/login-action@v3
+        if: ${{ ((github.event_name == 'workflow_dispatch' && inputs.publish) || (github.event_name == 'push' && vars.PUBLISH_IMAGES == 'true')) }}
         with: {registry: ghcr.io, username: '${{ github.actor }}', password: '${{ secrets.GITHUB_TOKEN }}'}
       - uses: docker/build-push-action@v6
         with:
@@ -384,13 +400,13 @@ jobs:
           context: .
           file: services/${{ matrix.role }}/Dockerfile
           target: runtime
-          push: "${{ ((github.event_name == 'workflow_dispatch' && inputs.publish) || (github.event_name != 'workflow_dispatch' && vars.PUBLISH_IMAGES == 'true')) && !(matrix.role == 'chief-of-staff' && needs.select.outputs.chiefRuntime == 'false') && !(matrix.role == 'creative' && needs.select.outputs.creativeRuntime == 'false') }}"
+          push: "${{ ((github.event_name == 'workflow_dispatch' && inputs.publish) || (github.event_name == 'push' && vars.PUBLISH_IMAGES == 'true')) && !(matrix.role == 'chief-of-staff' && needs.select.outputs.chiefRuntime == 'false') && !(matrix.role == 'creative' && needs.select.outputs.creativeRuntime == 'false') }}"
           tags: ghcr.io/heiberg-industries/lares-engine-${{ matrix.role }}-runtime:sha-${{ github.sha }}
           labels: org.opencontainers.image.source=https://github.com/Heiberg-Industries/lares
       # The digest of the image this step pushed, from the step's own output (never read back from a
       # tag), written down for the caller. A publishing run that pushed nothing fails here.
       - name: Write down the pushed digest
-        if: ${{ (github.event_name == 'workflow_dispatch' && inputs.publish) || (github.event_name != 'workflow_dispatch' && vars.PUBLISH_IMAGES == 'true') }}
+        if: ${{ (github.event_name == 'workflow_dispatch' && inputs.publish) || (github.event_name == 'push' && vars.PUBLISH_IMAGES == 'true') }}
         env:
           DIGEST: ${{ steps.push-runtime.outputs.digest }}
           ROLE: ${{ matrix.role }}
@@ -400,7 +416,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/published"
           printf '{"key":"%s","reference":"%s","sourceCommit":"%s"}\n' "$ROLE" "ghcr.io/heiberg-industries/lares-engine-$ROLE-runtime@$DIGEST" "$GITHUB_SHA" > "$RUNNER_TEMP/published/$ROLE.json"
       - uses: actions/upload-artifact@v4
-        if: ${{ (github.event_name == 'workflow_dispatch' && inputs.publish) || (github.event_name != 'workflow_dispatch' && vars.PUBLISH_IMAGES == 'true') }}
+        if: ${{ (github.event_name == 'workflow_dispatch' && inputs.publish) || (github.event_name == 'push' && vars.PUBLISH_IMAGES == 'true') }}
         with:
           name: published-${{ matrix.role }}
           path: ${{ runner.temp }}/published
@@ -408,10 +424,11 @@ jobs:
   keeper:
     needs: select
     permissions: {contents: read, packages: write}
-    if: ${{ (vars.BUILD_IMAGES == 'true' || github.event_name == 'workflow_dispatch') && !inputs.real_install_only && needs.select.outputs.anyKeeperFamily != 'false' }}
+    if: ${{ (vars.BUILD_IMAGES == 'true' || github.event_name != 'push') && !inputs.real_install_only && needs.select.outputs.anyKeeperFamily != 'false' }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+        with: {persist-credentials: false}
       # This changes only the disposable GitHub-hosted job daemon, before buildx or proof resources exist.
       - name: Prepare disposable hosted Docker image store
         run: |
@@ -425,6 +442,7 @@ jobs:
             python3 -B services/keeper/tests/outside-discovery-image.probe.py --prepare-image-store
       - uses: docker/setup-buildx-action@v3
       - uses: docker/login-action@v3
+        if: ${{ ((github.event_name == 'workflow_dispatch' && inputs.publish) || (github.event_name == 'push' && vars.PUBLISH_IMAGES == 'true')) }}
         with: {registry: ghcr.io, username: '${{ github.actor }}', password: '${{ secrets.GITHUB_TOKEN }}'}
       - uses: docker/build-push-action@v6
         id: keeper-image
@@ -607,17 +625,17 @@ jobs:
           if-no-files-found: error
       - uses: docker/build-push-action@v6
         id: push-keeper
-        with: {context: ., file: services/keeper/Dockerfile, push: "${{ ((github.event_name == 'workflow_dispatch' && inputs.publish) || (github.event_name != 'workflow_dispatch' && vars.PUBLISH_IMAGES == 'true')) && needs.select.outputs.keeper != 'false' }}", tags: 'ghcr.io/heiberg-industries/lares-engine-keeper:sha-${{ github.sha }}', labels: 'org.opencontainers.image.source=https://github.com/Heiberg-Industries/lares'}
+        with: {context: ., file: services/keeper/Dockerfile, push: "${{ ((github.event_name == 'workflow_dispatch' && inputs.publish) || (github.event_name == 'push' && vars.PUBLISH_IMAGES == 'true')) && needs.select.outputs.keeper != 'false' }}", tags: 'ghcr.io/heiberg-industries/lares-engine-keeper:sha-${{ github.sha }}', labels: 'org.opencontainers.image.source=https://github.com/Heiberg-Industries/lares'}
       - uses: docker/build-push-action@v6
         id: push-firewall
-        with: {context: ., file: images/firewall-helper/Dockerfile, push: "${{ ((github.event_name == 'workflow_dispatch' && inputs.publish) || (github.event_name != 'workflow_dispatch' && vars.PUBLISH_IMAGES == 'true')) && needs.select.outputs.firewallHelper != 'false' }}", tags: 'ghcr.io/heiberg-industries/lares-engine-firewall-helper:sha-${{ github.sha }}', labels: 'org.opencontainers.image.source=https://github.com/Heiberg-Industries/lares'}
+        with: {context: ., file: images/firewall-helper/Dockerfile, push: "${{ ((github.event_name == 'workflow_dispatch' && inputs.publish) || (github.event_name == 'push' && vars.PUBLISH_IMAGES == 'true')) && needs.select.outputs.firewallHelper != 'false' }}", tags: 'ghcr.io/heiberg-industries/lares-engine-firewall-helper:sha-${{ github.sha }}', labels: 'org.opencontainers.image.source=https://github.com/Heiberg-Industries/lares'}
       - uses: docker/build-push-action@v6
         id: push-egress
-        with: {context: ., file: images/egress-proxy/Dockerfile, push: "${{ ((github.event_name == 'workflow_dispatch' && inputs.publish) || (github.event_name != 'workflow_dispatch' && vars.PUBLISH_IMAGES == 'true')) && needs.select.outputs.egressProxy != 'false' }}", tags: 'ghcr.io/heiberg-industries/lares-engine-egress-proxy:sha-${{ github.sha }}', labels: 'org.opencontainers.image.source=https://github.com/Heiberg-Industries/lares'}
+        with: {context: ., file: images/egress-proxy/Dockerfile, push: "${{ ((github.event_name == 'workflow_dispatch' && inputs.publish) || (github.event_name == 'push' && vars.PUBLISH_IMAGES == 'true')) && needs.select.outputs.egressProxy != 'false' }}", tags: 'ghcr.io/heiberg-industries/lares-engine-egress-proxy:sha-${{ github.sha }}', labels: 'org.opencontainers.image.source=https://github.com/Heiberg-Industries/lares'}
       # The digests of the images this job pushed, from the push steps' own outputs (never read back
       # from a tag). An image that was not pushed has an empty output and no file.
       - name: Write down the pushed digests
-        if: ${{ (github.event_name == 'workflow_dispatch' && inputs.publish) || (github.event_name != 'workflow_dispatch' && vars.PUBLISH_IMAGES == 'true') }}
+        if: ${{ (github.event_name == 'workflow_dispatch' && inputs.publish) || (github.event_name == 'push' && vars.PUBLISH_IMAGES == 'true') }}
         env:
           KEEPER: ${{ steps.push-keeper.outputs.digest }}
           FIREWALL: ${{ steps.push-firewall.outputs.digest }}
@@ -635,7 +653,7 @@ jobs:
           done
           [ "$written" -ge 1 ]
       - uses: actions/upload-artifact@v4
-        if: ${{ (github.event_name == 'workflow_dispatch' && inputs.publish) || (github.event_name != 'workflow_dispatch' && vars.PUBLISH_IMAGES == 'true') }}
+        if: ${{ (github.event_name == 'workflow_dispatch' && inputs.publish) || (github.event_name == 'push' && vars.PUBLISH_IMAGES == 'true') }}
         with:
           name: published-keeper-family
           path: ${{ runner.temp }}/published
