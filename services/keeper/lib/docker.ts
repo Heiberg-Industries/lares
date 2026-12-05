@@ -31,6 +31,9 @@ export interface DockerBoundary {
     /** The log of an agent's container, so it can be kept before the container is recreated. Empty with no container.
      * Written to keeper-owned storage only; never returned to the console. */
     logs?(name: string): Promise<string>;
+    /** Whether the agent is in the middle of a reply. False when it cannot be told (no container, an older agent
+     * without the route): the keeper then does not wait. */
+    busy?(name: string): Promise<boolean>;
     /** Turns Docker's own restart-at-boot policy on or off for an agent's container (no container: nothing to do). */
     setAutoRestart?(name: string, on: boolean): Promise<void>;
     remove(name: string): Promise<void>;
@@ -364,6 +367,16 @@ export function ownedDocker(c: OwnedDockerConfig, request: typeof fetch = global
             // Its own call: a log can be larger than the buffer the fixed operations use.
             try { return (await execute('docker', ['compose', '--project-name', c.project, '--project-directory', c.dir, '-f', c.composeFile, 'logs', '--no-color', `lares-${agentName(name)}`], { timeout: 120000, maxBuffer: 256 * 1024 * 1024 })).stdout; }
             catch { throw new Error('keeper: fixed Docker operation failed; reconciliation required'); }
+        },
+        busy: async (name) => {
+            try {
+                const ids = (await run(['ps', '--quiet', '--filter', `label=com.docker.compose.project=${c.project}`, '--filter', `label=com.docker.compose.service=lares-${agentName(name)}`])).trim().split(/\s+/).filter(Boolean);
+                if (ids.length !== 1 || !/^[a-f0-9]{12,64}$/.test(ids[0]!)) return false;
+                // The key is read inside the container and never reaches argv or the output.
+                const program = `import{readFileSync}from'node:fs';const p=readFileSync('/run/secrets/runtime-control','utf8').trim();const r=await fetch('http://127.0.0.1:3000/lares/runtime/busy',{headers:{authorization:'Basic '+Buffer.from('keeper:'+p).toString('base64')},signal:AbortSignal.timeout(3000)});if(!r.ok)process.exit(1);process.stdout.write(JSON.stringify({busy:(await r.json()).busy===true}));`;
+                const out = await run(['exec', ids[0]!, 'node', '--input-type=module', '-e', program]);
+                return (JSON.parse(out) as { busy?: unknown }).busy === true;
+            } catch { return false; }
         },
         setAutoRestart: async (name, on) => {
             const ids = (await run(['ps', '--all', '--quiet', '--filter', `label=com.docker.compose.project=${c.project}`, '--filter', `label=com.docker.compose.service=lares-${agentName(name)}`])).trim().split(/\s+/).filter(Boolean);
