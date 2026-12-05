@@ -129,6 +129,14 @@ async function challenge(input: Record<string, unknown>): Promise<{ challenge: s
 
 async function runtime(op: string, input: unknown): Promise<any> {
   const { vaultBrokerRequest } = await import('../../../packages/agent-kit/src/vault-broker-client.js');
+  // Every outside request names its place; a web chat request is the default here, a door request always says its own.
+  const body = op.startsWith('outside.') && input && typeof input === 'object' && !('place' in input) ? { place: { kind: 'web-chat' }, ...input } : input;
+  return vaultBrokerRequest(op, body);
+}
+
+/** The broker exactly as sent: no default place is added. */
+async function vaultRaw(op: string, input: unknown): Promise<any> {
+  const { vaultBrokerRequest } = await import('../../../packages/agent-kit/src/vault-broker-client.js');
   return vaultBrokerRequest(op, input);
 }
 
@@ -245,7 +253,7 @@ beforeEach(async () => {
   if(!auditFunction)throw new Error('Production ratchet audit trigger is unavailable');
   await pool.query(auditFunction);
   await pool.query('CREATE TRIGGER ratchet_audit_trg AFTER INSERT OR DELETE OR UPDATE ON ratchet FOR EACH ROW EXECUTE FUNCTION ratchet_audit_fn()');
-  for (const file of ['006_approval_session.sql','007_member_identity_sessions.sql','009_vault_areas.sql','013_console_turn_authority.sql','014_agent_access_grants.sql','015_exact_approval_execution.sql','016_console_agent_access_capture.sql','017_private_console_surface_capture.sql','018_private_account_history.sql','020_vault_resource_grants.sql','022_console_vault_source_history.sql','038_approval_card_record.sql','044_access_hash.sql'])
+  for (const file of ['006_approval_session.sql','007_member_identity_sessions.sql','009_vault_areas.sql','013_console_turn_authority.sql','014_agent_access_grants.sql','015_exact_approval_execution.sql','016_console_agent_access_capture.sql','017_private_console_surface_capture.sql','018_private_account_history.sql','020_vault_resource_grants.sql','022_console_vault_source_history.sql','038_approval_card_record.sql','044_access_hash.sql','046_outside_rooms.sql'])
     await pool.query(readFileSync(new URL(`../../../services/box/sql/${file}`, import.meta.url), 'utf8'));
   await new PgGrantStore(pool).adoptAgent(ids.member, { agentName: agent, expectedDefinitionHash: definitionHash }, { designatedOwnerMemberId: ids.member });
   await bindConsoleSession({ agent, incarnation, sessionId: session, memberId: ids.member, admissionNonce }, pool as never, env);
@@ -1605,12 +1613,12 @@ for (const kind of DOOR_KINDS) {
 describe('a lookup, which runs with no card',()=>{
  const lookupTool={name:'lookup',description:'Looks up a company.',inputSchema:{type:'object'}};
  const createTool={name:'create_note',description:'Writes a note.',inputSchema:{type:'object'}};
- async function trustedFixture(over:{trust?:'none'|'write'|'danger'|'danger-stale';pinRow?:'ok'|'missing'|'unaccepted'|'moved'}={}){
+ async function trustedFixture(over:{trust?:'none'|'write'|'danger'|'danger-stale';pinRow?:'ok'|'missing'|'unaccepted'|'moved';level?:'public-lookup'|'private-lookup'}={}){
   const {toolPinHash,entryConfigHash}=await import('../../../packages/agent-kit/src/outside-pins.js');
   const dangerGrant={tool:'create_note',by:ids.member,at:'2026-11-25T10:00:00.000Z',pin:toolPinHash(over.trust==='danger-stale'?{...createTool,description:'Older words.'}:createTool)};
   const isDanger=over.trust==='danger'||over.trust==='danger-stale';
   // 'none': the tool the call names has no level from the owner and is not in the danger zone, though `read` lists it.
-  const levels=over.trust==='none'?{}:{levels:[{tool:'lookup',level:'private-lookup',by:ids.member,at:'2026-11-25T10:00:00.000Z',pin:toolPinHash(lookupTool)}]};
+  const levels=over.trust==='none'?{}:{levels:[{tool:'lookup',level:over.level??'private-lookup',by:ids.member,at:'2026-11-25T10:00:00.000Z',pin:toolPinHash(lookupTool)}]};
   const tools={allow:['lookup','create_note'],read:['lookup'],...levels,...(isDanger?{danger:[dangerGrant]}:{})};
   roleDefinition=definitionSchema.parse({...defaultRoleDefinition,
    grants:[...defaultRoleDefinition.grants,{capability:'outside',scope:'write-with-confirm'}],autonomy:{...defaultRoleDefinition.autonomy,outside:'gated'},
@@ -1631,11 +1639,11 @@ describe('a lookup, which runs with no card',()=>{
   const call={callId:randomUUID(),connectionName:'registry',toolName:over.trust==='write'||over.trust==='danger'||over.trust==='danger-stale'?'create_note':'lookup',input:{company:'Example'}};
   return {call,binding:{sessionId:session,memberId:ids.member,admissionNonce}};
  }
- const audits=async()=>(await pool.query("SELECT actor,input,outcome,detail FROM keeper_audit WHERE action='outside.run-trusted'")).rows;
+ const audits=async()=>(await pool.query("SELECT actor,input,outcome,detail FROM keeper_audit WHERE action='outside.run'")).rows;
 
  it('runs a lookup with no card, and passes the call through the same custody path',async()=>{
   const f=await trustedFixture();
-  expect(await runtime('outside.run-trusted',{...f.binding,call:f.call})).toMatchObject({result:{content:[{type:'text',text:'Fixture result'}]}});
+  expect(await runtime('outside.run',{...f.binding,call:f.call})).toMatchObject({result:{content:[{type:'text',text:'Fixture result'}]}});
   expect(ids.outsideApprove).toHaveBeenCalledOnce();expect(ids.outsideDispatch).toHaveBeenCalledOnce();
   const rows=await audits();expect(rows).toHaveLength(1);
   expect(rows[0]!.input).toMatchObject({agent,connection:'registry',tool:'lookup',sessionId:session,callId:f.call.callId});
@@ -1644,7 +1652,7 @@ describe('a lookup, which runs with no card',()=>{
  });
  it('runs a tool from the danger zone with no card, and the audit says it was the danger zone',async()=>{
   const f=await trustedFixture({trust:'danger'});
-  expect(await runtime('outside.run-trusted',{...f.binding,call:f.call})).toMatchObject({result:{content:[{type:'text',text:'Fixture result'}]}});
+  expect(await runtime('outside.run',{...f.binding,call:f.call})).toMatchObject({result:{content:[{type:'text',text:'Fixture result'}]}});
   const rows=await audits();expect(rows).toHaveLength(1);
   expect(rows[0]!.input).toMatchObject({agent,connection:'registry',tool:'create_note',dangerZone:true,trustGrantedBy:ids.member,trustGrantedAt:'2026-11-25T10:00:00.000Z',trustPin:expect.stringMatching(/^[0-9a-f]{64}$/)});
   expect(rows[0]!.outcome).toBe('ok');
@@ -1652,20 +1660,20 @@ describe('a lookup, which runs with no card',()=>{
  it('refuses a danger-zone tool once its description moved, was never accepted, or its stored words are gone',async()=>{
   for(const over of [{trust:'danger-stale' as const},{trust:'danger' as const,pinRow:'moved' as const},{trust:'danger' as const,pinRow:'unaccepted' as const},{trust:'danger' as const,pinRow:'missing' as const}]){
    const f=await trustedFixture(over);
-   await expect(runtime('outside.run-trusted',{...f.binding,call:f.call})).rejects.toThrow();
+   await expect(runtime('outside.run',{...f.binding,call:f.call})).rejects.toThrow();
   }
   expect(ids.outsideDispatch).not.toHaveBeenCalled();
  });
  it('never writes the call\'s arguments into the audit, whatever strings they hold',async()=>{
   const f=await trustedFixture();
   f.call.input={company:'Example-secret-one',nested:{note:'Example-secret-two',list:['Example-secret-three']},n:42} as never;
-  await runtime('outside.run-trusted',{...f.binding,call:f.call});
+  await runtime('outside.run',{...f.binding,call:f.call});
   const text=JSON.stringify(await audits());
   for(const secret of ['Example-secret-one','Example-secret-two','Example-secret-three'])expect(text).not.toContain(secret);
  });
  it('records the real outcome: failed when the custody dispatch fails',async()=>{
   const f=await trustedFixture();ids.outsideDispatch.mockRejectedValue(new Error('provider down'));
-  await expect(runtime('outside.run-trusted',{...f.binding,call:f.call})).rejects.toThrow();
+  await expect(runtime('outside.run',{...f.binding,call:f.call})).rejects.toThrow();
   const rows=await audits();expect(rows).toHaveLength(1);expect(rows[0]!.outcome).toBe('failed');
  });
  it('says so loudly and opens a repair when the audit row cannot be closed, instead of leaving a run pending unnoticed',async()=>{
@@ -1677,7 +1685,7 @@ describe('a lookup, which runs with no card',()=>{
    return {content:[{type:'text',text:'Fixture result'}]};
   });
   try{
-   await runtime('outside.run-trusted',{...f.binding,call:f.call});
+   await runtime('outside.run',{...f.binding,call:f.call});
    await pool.query('ALTER TABLE keeper_audit_away RENAME TO keeper_audit');
    expect(logged.mock.calls.map(c=>String(c[0])).join('\n')).toMatch(/could not close the audit row/);
    const repairs=await pool.query("SELECT kind,severity,what FROM repairs WHERE kind='outside-audit-open'");
@@ -1688,7 +1696,7 @@ describe('a lookup, which runs with no card',()=>{
  it.each(['session','member','nonce'])('refuses a call under the wrong %s, before any custody call',async(kind)=>{
   const f=await trustedFixture();
   const binding={...f.binding,...(kind==='session'?{sessionId:'another-session'}:kind==='member'?{memberId:'member-backup'}:{admissionNonce:'x'.repeat(43)})};
-  await expect(runtime('outside.run-trusted',{...binding,call:f.call})).rejects.toThrow();
+  await expect(runtime('outside.run',{...binding,call:f.call})).rejects.toThrow();
   expect(ids.outsideApprove).not.toHaveBeenCalled();expect(ids.outsideDispatch).not.toHaveBeenCalled();
   expect(await audits()).toHaveLength(0);
  });
@@ -1699,17 +1707,17 @@ describe('a lookup, which runs with no card',()=>{
   ['no description has been pinned yet',{pinRow:'missing' as const}],
  ])('refuses when %s, before any custody call',async(_name,over)=>{
   const f=await trustedFixture(over);
-  await expect(runtime('outside.run-trusted',{...f.binding,call:f.call})).rejects.toThrow();
+  await expect(runtime('outside.run',{...f.binding,call:f.call})).rejects.toThrow();
   expect(ids.outsideApprove).not.toHaveBeenCalled();expect(ids.outsideDispatch).not.toHaveBeenCalled();
   expect(await audits()).toHaveLength(0);
  });
  it('refuses when the session is revoked or the outside level is never',async()=>{
   let f=await trustedFixture();
   await pool.query('UPDATE console_session_bindings SET revoked_at=clock_timestamp() WHERE session_id=$1',[session]);
-  await expect(runtime('outside.run-trusted',{...f.binding,call:f.call})).rejects.toThrow();
+  await expect(runtime('outside.run',{...f.binding,call:f.call})).rejects.toThrow();
   f=await trustedFixture();
   await pool.query("INSERT INTO ratchet(agent,capability,action,level) VALUES($1,'outside','','never') ON CONFLICT DO NOTHING",[agent]);
-  await expect(runtime('outside.run-trusted',{...f.binding,call:f.call})).rejects.toThrow();
+  await expect(runtime('outside.run',{...f.binding,call:f.call})).rejects.toThrow();
   expect(ids.outsideDispatch).not.toHaveBeenCalled();
  });
  it('records the accepted descriptions as the pin each time they are read, so a lookup can run and a danger-zone switch can be bound',async()=>{
@@ -1721,53 +1729,126 @@ describe('a lookup, which runs with no card',()=>{
   const pinned=await pool.query('SELECT pin_tools,seen_hash FROM outside_tool_pins WHERE agent=$1 AND tool=$2',[agent,'registry']);
   expect(pinned.rows).toHaveLength(1);expect(pinned.rows[0].seen_hash).toBeNull();expect(toolPinHash(pinned.rows[0].pin_tools[0])).toBe(toolPinHash(lookupTool));
   // A lookup runs on the words pinned now; a description change is held for the owner's review by the pin row (`unaccepted` above).
-  expect(await runtime('outside.run-trusted',{...f.binding,call:f.call})).toMatchObject({result:expect.anything()});
+  expect(await runtime('outside.run',{...f.binding,call:f.call})).toMatchObject({result:expect.anything()});
  });
  describe('on a chat door: the claimed person in a private chat, no console session',()=>{
-  const doorInput=(kind:string,f:{call:unknown},over:Record<string,unknown>={})=>({door:kind,principal:DOOR_PRINCIPAL,claimRevision:DOOR_REVISION,chat:'private',sessionId:'door_session_1',call:f.call,...over});
+  const doorInput=(kind:string,f:{call:unknown},over:Record<string,unknown>={},placeOver:Record<string,unknown>={})=>({place:{kind:'private-door-chat',door:kind,principal:DOOR_PRINCIPAL,claimRevision:DOOR_REVISION,...placeOver},sessionId:'door_session_1',call:f.call,...over});
   it.each(DOOR_KINDS)('%s: runs a lookup under the claim, asks custody as a door call for Keeper\'s own owner, and audits the door',async(kind)=>{
    const f=await trustedFixture();await doorFixture(kind);
-   expect(await runtime('outside.run-trusted',doorInput(kind,f))).toMatchObject({result:{content:[{type:'text',text:'Fixture result'}]}});
+   expect(await runtime('outside.run',doorInput(kind,f))).toMatchObject({result:{content:[{type:'text',text:'Fixture result'}]}});
    expect(ids.outsideApprove).toHaveBeenCalledOnce();expect(ids.outsideDispatch).toHaveBeenCalledOnce();
    expect(ids.outsideApprove.mock.calls[0]![0]).toMatchObject({agent,incarnation,sessionId:'door_session_1',memberId:ids.member,approverMemberId:ids.member,door:true,admissionNonce:''});
    expect(ids.outsideDispatch.mock.calls[0]![0]).toMatchObject({memberId:ids.member,door:true});
    const rows=await audits();expect(rows).toHaveLength(1);expect(rows[0]!.input).toMatchObject({door:kind,connection:'registry',tool:'lookup'});expect(rows[0]!.outcome).toBe('ok');
   });
   it.each([
-   ['the wrong person',{principal:'U0SOMEONEELSE'}],['a stale claim',{claimRevision:'6d1c0000-0000-4000-8000-000000000002'}],
-   ['a shared room',{chat:'shared-room'}],['no chat kind',{chat:undefined}],['an unknown door',{door:'carrier-pigeon'}],
-   ['a member named by the agent',{memberId:ids.member}],['an admission sent along',{admissionNonce:'x'.repeat(43)}],
-  ])('refuses %s, before any custody call',async(_name,over)=>{
+   ['the wrong person',{},{principal:'U0SOMEONEELSE'}],['a stale claim',{},{claimRevision:'6d1c0000-0000-4000-8000-000000000002'}],
+   ['a place with no kind',{},{kind:undefined}],['an unknown door',{},{door:'carrier-pigeon'}],['a room with no room id',{},{kind:'room-claimed'}],
+   ['no place at all',{place:undefined},{}],['a member named by the agent',{memberId:ids.member},{}],['an admission sent along',{admissionNonce:'x'.repeat(43)},{}],
+  ])('refuses %s, before any custody call',async(_name,over,placeOver)=>{
    const kind=DOOR_KINDS[0]!,f=await trustedFixture();await doorFixture(kind);
-   await expect(runtime('outside.run-trusted',doorInput(kind,f,over))).rejects.toThrow();
+   const input=doorInput(kind,f,over,placeOver);
+   await expect(vaultRaw('outside.run',input)).rejects.toThrow();
    expect(ids.outsideApprove).not.toHaveBeenCalled();expect(ids.outsideDispatch).not.toHaveBeenCalled();expect(await audits()).toHaveLength(0);
   });
   it('refuses a tool that is not a lookup, a demoted owner and a door that is no longer claimed, before any custody call',async()=>{
    const kind=DOOR_KINDS[0]!;
    let f=await trustedFixture({trust:'none'});await doorFixture(kind);
-   await expect(runtime('outside.run-trusted',doorInput(kind,f))).rejects.toThrow();
+   await expect(runtime('outside.run',doorInput(kind,f))).rejects.toThrow();
    f=await trustedFixture();await doorFixture(kind);
    await pool.query("UPDATE users SET org_role='member' WHERE id=$1",[ids.member]);
-   try{await expect(runtime('outside.run-trusted',doorInput(kind,f))).rejects.toThrow();}finally{await pool.query("UPDATE users SET org_role='owner' WHERE id=$1",[ids.member]);}
+   try{await expect(runtime('outside.run',doorInput(kind,f))).rejects.toThrow();}finally{await pool.query("UPDATE users SET org_role='owner' WHERE id=$1",[ids.member]);}
    f=await trustedFixture();await pool.query('DELETE FROM agent_door_connections WHERE agent=$1',[agent]);
-   await expect(runtime('outside.run-trusted',doorInput(kind,f))).rejects.toThrow();
+   await expect(runtime('outside.run',doorInput(kind,f))).rejects.toThrow();
    expect(ids.outsideApprove).not.toHaveBeenCalled();expect(ids.outsideDispatch).not.toHaveBeenCalled();expect(await audits()).toHaveLength(0);
   });
   it.each(DOOR_KINDS)('%s: lists the accepted descriptions for the claimed person, and only under a good claim',async(kind)=>{
    await trustedFixture();await doorFixture(kind);ids.outsideTools.mockResolvedValue([lookupTool]);
-   const ask=(over:Record<string,unknown>={})=>runtime('outside.tools',{door:kind,principal:DOOR_PRINCIPAL,claimRevision:DOOR_REVISION,chat:'private',sessionId:'door_session_1',connectionName:'registry',...over});
+   const ask=(over:Record<string,unknown>={},placeOver:Record<string,unknown>={})=>runtime('outside.tools',{place:{kind:'private-door-chat',door:kind,principal:DOOR_PRINCIPAL,claimRevision:DOOR_REVISION,...placeOver},sessionId:'door_session_1',connectionName:'registry',...over});
    expect(await ask()).toMatchObject({tools:[lookupTool]});
    expect(ids.outsideTools.mock.calls[0]![0]).toMatchObject({memberId:ids.member,door:true,sessionId:'door_session_1'});
    ids.outsideTools.mockClear();
-   for(const over of [{principal:'U0SOMEONEELSE'},{chat:'shared-room'},{memberId:ids.member}])await expect(ask(over)).rejects.toThrow();
+   for(const [over,placeOver] of [[{},{principal:'U0SOMEONEELSE'}],[{memberId:ids.member},{}],[{place:{kind:'room-claimed',door:kind,principal:DOOR_PRINCIPAL,claimRevision:DOOR_REVISION}},{}]] as const)await expect(ask(over,placeOver)).rejects.toThrow();
    expect(ids.outsideTools).not.toHaveBeenCalled();
+  });
+ });
+ describe('in a shared room',()=>{
+  const roomPlace=(kind:string,over:Record<string,unknown>={})=>({kind:'room-claimed',door:kind,room:'C0ROOM',principal:DOOR_PRINCIPAL,claimRevision:DOOR_REVISION,...over});
+  const otherPlace=(kind:string,over:Record<string,unknown>={})=>({kind:'room-other',door:kind,room:'C0ROOM',speaker:'U0STRANGER',...over});
+  const doorInput=(kind:string,f:{call:unknown})=>({place:{kind:'private-door-chat',door:kind,principal:DOOR_PRINCIPAL,claimRevision:DOOR_REVISION},sessionId:'door_session_1',call:f.call});
+  const rooms=async()=>(await pool.query('SELECT door,room_id,others_may_ask FROM outside_rooms')).rows;
+  const listIn=(kind:string,place:unknown)=>runtime('outside.tools',{place,sessionId:'door_session_1',connectionName:'registry'});
+  const runIn=(f:{call:unknown},place:unknown)=>runtime('outside.run',{place,sessionId:'door_session_1',call:f.call});
+  beforeEach(async()=>{await pool.query('DELETE FROM outside_rooms');});
+  it.each(DOOR_KINDS)('%s: the claimed person opens the room; a Public lookup runs there and the audit names the room',async(kind)=>{
+   const f=await trustedFixture({level:'public-lookup'});await doorFixture(kind);ids.outsideTools.mockResolvedValue([lookupTool]);
+   // No row yet: nothing runs until Keeper has seen the claimed person in the room.
+   await expect(runIn(f,roomPlace(kind))).rejects.toThrow();expect(ids.outsideDispatch).not.toHaveBeenCalled();
+   expect(await listIn(kind,roomPlace(kind))).toMatchObject({tools:[lookupTool]});
+   expect(await rooms()).toEqual([{door:kind,room_id:'C0ROOM',others_may_ask:true}]);
+   expect(await runIn(f,roomPlace(kind))).toMatchObject({result:expect.anything()});
+   const rows=await audits();expect(rows).toHaveLength(1);expect(rows[0]!.input).toMatchObject({place:'room-claimed',door:kind,room:'C0ROOM'});
+  });
+  it.each(DOOR_KINDS)('%s: a Private lookup is refused in a room, for the claimed person too, even when the runtime asks',async(kind)=>{
+   const f=await trustedFixture({level:'private-lookup'});await doorFixture(kind);ids.outsideTools.mockResolvedValue([lookupTool]);
+   await listIn(kind,roomPlace(kind));
+   await expect(runIn(f,roomPlace(kind))).rejects.toThrow();
+   await expect(runIn(f,otherPlace(kind))).rejects.toThrow();
+   // The same lookup still runs in the claimed person's private chat.
+   expect(await runtime('outside.run',doorInput(kind,f))).toMatchObject({result:expect.anything()});
+   expect(ids.outsideDispatch).toHaveBeenCalledTimes(1);expect(await audits()).toHaveLength(1);
+  });
+  it.each(DOOR_KINDS)('%s: a tool that changes something, even in the danger zone, never runs in a room',async(kind)=>{
+   const f=await trustedFixture({trust:'danger'});await doorFixture(kind);ids.outsideTools.mockResolvedValue([lookupTool,createTool]);
+   await listIn(kind,roomPlace(kind));
+   await expect(runIn(f,roomPlace(kind))).rejects.toThrow();await expect(runIn(f,otherPlace(kind))).rejects.toThrow();
+   expect(ids.outsideDispatch).not.toHaveBeenCalled();expect(await audits()).toHaveLength(0);
+  });
+  it.each(DOOR_KINDS)('%s: someone else runs a Public lookup only where the owner allows others, and while the payer is still an owner',async(kind)=>{
+   const f=await trustedFixture({level:'public-lookup'});await doorFixture(kind);ids.outsideTools.mockResolvedValue([lookupTool]);
+   // Someone else never opens a room: no row, no run, no row made.
+   await expect(listIn(kind,otherPlace(kind))).rejects.toThrow();await expect(runIn(f,otherPlace(kind))).rejects.toThrow();expect(await rooms()).toEqual([]);
+   await listIn(kind,roomPlace(kind));
+   expect(await runIn(f,otherPlace(kind))).toMatchObject({result:expect.anything()});
+   expect((await audits()).at(-1)!.input).toMatchObject({place:'room-other',room:'C0ROOM',speaker:'U0STRANGER'});
+   // The owner's switch is read on every call.
+   await pool.query("UPDATE outside_rooms SET others_may_ask=false");
+   await expect(runIn(f,otherPlace(kind))).rejects.toThrow();await expect(listIn(kind,otherPlace(kind))).rejects.toThrow();
+   expect(await runIn(f,roomPlace(kind))).toMatchObject({result:expect.anything()});
+   await pool.query("UPDATE outside_rooms SET others_may_ask=true");
+   await pool.query("UPDATE users SET org_role='member' WHERE id=$1",[ids.member]);
+   try{await expect(runIn(f,otherPlace(kind))).rejects.toThrow();}finally{await pool.query("UPDATE users SET org_role='owner' WHERE id=$1",[ids.member]);}
+   // Another room is not this room, and another agent's row is not this agent's.
+   await expect(runIn(f,otherPlace(kind,{room:'C0ELSEWHERE'}))).rejects.toThrow();
+   await pool.query("UPDATE outside_rooms SET agent='other-agent'");
+   await expect(runIn(f,otherPlace(kind))).rejects.toThrow();
+  });
+  it.each(DOOR_KINDS)('%s: a room request from the wrong person, a stale claim or a malformed place is refused before custody',async(kind)=>{
+   const f=await trustedFixture({level:'public-lookup'});await doorFixture(kind);ids.outsideTools.mockResolvedValue([lookupTool]);
+   await expect(listIn(kind,roomPlace(kind,{principal:'U0SOMEONEELSE'}))).rejects.toThrow();
+   await expect(listIn(kind,roomPlace(kind,{claimRevision:'6d1c0000-0000-4000-8000-000000000002'}))).rejects.toThrow();
+   expect(await rooms()).toEqual([]);
+   await listIn(kind,roomPlace(kind));ids.outsideTools.mockClear();
+   for(const bad of [roomPlace(kind,{room:undefined}),roomPlace(kind,{room:'a b'}),otherPlace(kind,{speaker:undefined}),otherPlace(kind,{principal:DOOR_PRINCIPAL}),roomPlace(kind,{door:'carrier-pigeon'})]){
+    await expect(runIn(f,bad)).rejects.toThrow();await expect(listIn(kind,bad)).rejects.toThrow();
+   }
+   expect(ids.outsideDispatch).not.toHaveBeenCalled();expect(ids.outsideTools).not.toHaveBeenCalled();expect(await audits()).toHaveLength(0);
+  });
+  it('a card is answered in web chat only: approve and execute refuse any other place',async()=>{
+   const f=await exactOutsideFixture();
+   for(const place of [{kind:'private-door-chat',door:DOOR_KINDS[0]!,principal:DOOR_PRINCIPAL,claimRevision:DOOR_REVISION},roomPlace(DOOR_KINDS[0]!),otherPlace(DOOR_KINDS[0]!)]){
+    await expect(runtime('outside.approve',{...f.binding,place,call:f.call})).rejects.toThrow();
+    await expect(runtime('outside.execute',{...f.binding,place,outsideCapability:'x'.repeat(43),call:f.call})).rejects.toThrow();
+   }
+   await expect(vaultRaw('outside.approve',{...f.binding,call:f.call})).rejects.toThrow();
+   expect(ids.outsideApprove).not.toHaveBeenCalled();
   });
  });
  it('refuses when the definition the agent runs under no longer lists the lookup',async()=>{
   const f=await trustedFixture();
   const without=definitionSchema.parse({...roleDefinition,outsideTools:[{...roleDefinition.outsideTools![0]!,tools:{allow:['create_note'],read:[]}}]});
   await pool.query('UPDATE agent_resources SET applied_definition=$1 WHERE name=$2',[without,agent]);
-  await expect(runtime('outside.run-trusted',{...f.binding,call:f.call})).rejects.toThrow();
+  await expect(runtime('outside.run',{...f.binding,call:f.call})).rejects.toThrow();
   expect(ids.outsideDispatch).not.toHaveBeenCalled();
  });
 });

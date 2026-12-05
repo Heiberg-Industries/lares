@@ -20,6 +20,9 @@ export interface EgressAgent {
   infrastructureHosts?: readonly string[];
   /** Public https hostnames of the agent's outside (MCP) tools, from its saved definition. */
   outsideHosts?: readonly string[];
+  /** https endpoint URLs of console-set connectors this agent consumes without holding a capability for them
+   * (the bookmarks service). Each must be a public https name on 443, like any endpoint. */
+  connectorEndpoints?: readonly string[];
 }
 export interface EgressOptions {
   /** Missing endpoint means the integration is not connected. Only granted
@@ -111,7 +114,7 @@ export function generateEgress(agents: readonly EgressAgent[], options: EgressOp
     return values;
   };
   for (const agent of [...agents].sort((a, b) => a.name.localeCompare(b.name))) {
-    const hosts: string[] = [...(agent.infrastructureHosts ?? []), ...(agent.outsideHosts ?? [])];
+    const hosts: string[] = [...(agent.infrastructureHosts ?? []), ...(agent.outsideHosts ?? []), ...(agent.connectorEndpoints ?? []).map(endpointHost)];
     const grants = new Set<string>();
     for (const grant of agent.grants) {
       if (!Object.hasOwn(CAPABILITY_DOCS, grant.capability)) {

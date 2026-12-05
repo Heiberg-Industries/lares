@@ -1223,7 +1223,7 @@ def outside_on_doors(work: pathlib.Path, fixture: pathlib.Path, door_values: dic
                          else (lambda method: method.startswith(("send", "edit")) and method != "sendChatAction"))
         since = len(fake_calls(fixture))
         vendor_before = len([call for call in fake_calls(fixture) if call["kind"] == "mcp" and call["method"] == "tools/call"])
-        audit_before = int(read_only_query("SELECT count(*) FROM keeper_audit WHERE action = 'outside.run-trusted'", release) or 0)
+        audit_before = int(read_only_query("SELECT count(*) FROM keeper_audit WHERE action = 'outside.run'", release) or 0)
         status = send_door_message(kind, f"{OUTSIDE_PROMPT} ({kind} door)", work, fixture, door_values)
         deadline = time.monotonic() + 180
         posts: list[dict] = []
@@ -1236,7 +1236,7 @@ def outside_on_doors(work: pathlib.Path, fixture: pathlib.Path, door_values: dic
         model_calls = [call for call in fake_calls(fixture)[since:] if call["kind"] == "model" and call.get("outsideTurn")]
         offered = sorted({name for call in model_calls for name in call["tools"] if "__lookup" in name})
         vendor_calls = len([call for call in fake_calls(fixture) if call["kind"] == "mcp" and call["method"] == "tools/call"]) - vendor_before
-        audit_after = int(read_only_query("SELECT count(*) FROM keeper_audit WHERE action = 'outside.run-trusted'", release) or 0)
+        audit_after = int(read_only_query("SELECT count(*) FROM keeper_audit WHERE action = 'outside.run'", release) or 0)
         proof.setdefault("outsideOnDoors", {})[kind] = {"eventStatus": status, "modelCalls": len(model_calls), "toolsOfferedNamedLookup": offered,
                                                          "vendorToolCalls": vendor_calls, "keeperRunTrusted": audit_after - audit_before, "replyPosted": bool(posts)}
         save_proof()

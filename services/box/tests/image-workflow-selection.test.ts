@@ -35,7 +35,7 @@ interface Step {
 const steps = (job: string): Step[] => workflow.jobs[job].steps as Step[];
 
 /** When a run publishes. The same words gate every push, and tell the `select` step to build everything. */
-const PUBLISHES = "(github.event_name == 'workflow_dispatch' && inputs.publish) || (github.event_name != 'workflow_dispatch' && vars.PUBLISH_IMAGES == 'true')";
+const PUBLISHES = "(github.event_name == 'workflow_dispatch' && inputs.publish) || (github.event_name == 'push' && vars.PUBLISH_IMAGES == 'true')";
 const OUTPUT_NAMES = ["all", ...FLAGS.map(({ flag }) => flag), "anyKeeperFamily"];
 const EVERY_OUTPUT_TRUE = OUTPUT_NAMES.map((name) => `${name}=true\n`).join("");
 const BUILDING_JOBS = ["real-install", "runtime", "keeper"];
@@ -51,7 +51,7 @@ describe("the image workflow asks which images a change affects before it builds
   });
 
   it("runs the select job whenever the other jobs could run", () => {
-    expect(select.if).toBe("${{ vars.BUILD_IMAGES == 'true' || github.event_name == 'workflow_dispatch' }}");
+    expect(select.if).toBe("${{ vars.BUILD_IMAGES == 'true' || github.event_name != 'push' }}");
     expect(select["runs-on"]).toBe("ubuntu-24.04");
   });
 
@@ -76,8 +76,8 @@ describe("the image workflow asks which images a change affects before it builds
     expect(selectStep.if).toBeUndefined();
   });
 
-  it("compares with the commit before a push, or with the base a manual run names", () => {
-    expect(selectStep.env!.BASE).toBe("${{ github.event_name == 'workflow_dispatch' && inputs.base || github.event_name == 'push' && github.event.before || '' }}");
+  it("compares with the commit before a push, the base of a pull request or queue entry, or the base a manual run names", () => {
+    expect(selectStep.env!.BASE).toBe("${{ github.event_name == 'workflow_dispatch' && inputs.base || github.event_name == 'push' && github.event.before || github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event_name == 'merge_group' && github.event.merge_group.base_sha || '' }}");
     const input = workflow.on.workflow_dispatch.inputs.base;
     expect(input.type).toBe("string");
     expect(input.default).toBe("");
@@ -100,13 +100,13 @@ describe("the image workflow asks which images a change affects before it builds
   it("makes each job wait for its own flags, with its earlier conditions kept as they were", () => {
     const any = (flags: string[]): string => flags.map((flag) => `needs.select.outputs.${flag} != 'false'`).join(" || ");
     expect(workflow.jobs["real-install"].if).toBe(
-      `\${{ (vars.BUILD_IMAGES == 'true' || github.event_name == 'workflow_dispatch') && (${any(FLAGS.map(({ flag }) => flag))}) }}`,
+      `\${{ (vars.BUILD_IMAGES == 'true' || github.event_name != 'push') && (${any(FLAGS.map(({ flag }) => flag))}) }}`,
     );
     expect(workflow.jobs.runtime.if).toBe(
-      `\${{ (vars.BUILD_IMAGES == 'true' || github.event_name == 'workflow_dispatch') && !inputs.real_install_only && (${any(["chiefRuntime", "creativeRuntime"])}) }}`,
+      `\${{ (vars.BUILD_IMAGES == 'true' || github.event_name != 'push') && !inputs.real_install_only && (${any(["chiefRuntime", "creativeRuntime"])}) }}`,
     );
     expect(workflow.jobs.keeper.if).toBe(
-      `\${{ (vars.BUILD_IMAGES == 'true' || github.event_name == 'workflow_dispatch') && !inputs.real_install_only && ${any(["anyKeeperFamily"])} }}`,
+      `\${{ (vars.BUILD_IMAGES == 'true' || github.event_name != 'push') && !inputs.real_install_only && ${any(["anyKeeperFamily"])} }}`,
     );
   });
 
@@ -407,7 +407,7 @@ describe("nothing else about the image workflow moved", () => {
       "Export and stage the verified public docs corpus",
       "docker/setup-buildx-action@v3",
       "Prove protected gateway authority staging and resolved Compose mount isolation [if: matrix.role == 'chief-of-staff']",
-      "docker/login-action@v3",
+      "docker/login-action@v3 [if: ${{ ((github.event_name == 'workflow_dispatch' && inputs.publish) || (github.event_name == 'push' && vars.PUBLISH_IMAGES == 'true')) }}]",
       "docker/build-push-action@v6 lares-runtime:test",
       "Scan final runtime image",
       "actions/upload-artifact@v4 runtime-${{ matrix.role }}-image-scan [if: always()]",
@@ -437,7 +437,7 @@ describe("nothing else about the image workflow moved", () => {
       "actions/checkout@v4",
       "Prepare disposable hosted Docker image store",
       "docker/setup-buildx-action@v3",
-      "docker/login-action@v3",
+      "docker/login-action@v3 [if: ${{ ((github.event_name == 'workflow_dispatch' && inputs.publish) || (github.event_name == 'push' && vars.PUBLISH_IMAGES == 'true')) }}]",
       "docker/build-push-action@v6 lares-keeper:test",
       "docker/build-push-action@v6 lares-squid:test",
       "docker/build-push-action@v6 lares-nft:test",

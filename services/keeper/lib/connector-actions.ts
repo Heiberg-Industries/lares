@@ -48,7 +48,7 @@ export function registerConnectorActions(options: { pool: Pool; settings: Connec
     name: 'connector.status', input: z.strictObject({ sessionToken }), secretFields: ['sessionToken'],
     run: async ({ sessionToken: token }) => {
       if (!(await member(token))) throw new KeeperRefusedError('Sign in again.');
-      return { connectors: settings.status(), privateNote: PRIVATE_NOTE };
+      return { connectors: await settings.statusChecked(), privateNote: PRIVATE_NOTE };
     },
     successDetail: () => 'connector status read',
   });

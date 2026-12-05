@@ -258,6 +258,8 @@ try:
  # The agent provider-key table came from the loop above on the empty database, holds no secret column, and reapplies as a no-op.
  sql((repo/'services/box/sql/035_agent_provider_keys.sql').read_text())
  sql("DO $$ BEGIN IF NOT EXISTS(SELECT 1 FROM pg_tables WHERE schemaname='public' AND tablename='agent_provider_keys') OR (SELECT count(*) FROM information_schema.columns WHERE table_schema='public' AND table_name='agent_provider_keys')<>7 OR EXISTS(SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='agent_provider_keys' AND column_name ~* '(secret|token|password|key)') THEN RAISE EXCEPTION 'Agent provider key table missing, changed on reapply, or holding a secret column'; END IF; END $$")
+ # The rooms table (box/sql/046_outside_rooms.sql) came from the loop above, on this empty pgvector database, with its switch on by default.
+ sql("DO $$ BEGIN IF NOT EXISTS(SELECT 1 FROM pg_tables WHERE schemaname='public' AND tablename='outside_rooms') THEN RAISE EXCEPTION 'Outside rooms table missing'; END IF; INSERT INTO outside_rooms(agent,door,room_id) VALUES('probe','slack','C0PROBE'); IF NOT (SELECT others_may_ask FROM outside_rooms WHERE agent='probe') THEN RAISE EXCEPTION 'Others may ask must default to on'; END IF; DELETE FROM outside_rooms WHERE agent='probe'; END $$")
  # The agent account-binding table came from the loop above, holds no credential column, and reapplies as a no-op.
  # SQL043 adds send_allowed to this table, so it has nine columns after the loop above.
  sql((repo/'services/box/sql/036_agent_account_bindings.sql').read_text())
