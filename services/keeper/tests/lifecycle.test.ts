@@ -1800,6 +1800,62 @@ it('still reports the restart failure itself when the stopped agent cannot be ma
  }finally{marking.mockRestore();fail=undefined;}
  expect((await l.status('bookkeeper')).pending).toBe(false);
 });
+it('lets a reply in progress finish before a settings restart, and restarts anyway after the limit',async()=>{
+ const chief=await chiefFixture();
+ let busyFor=2,always=false;
+ const l=new AgentLifecycle(pool,adminPool,config,{mode:'overlay',agentsDir:join(root,'agents'),secretsDir:join(root,'secrets')},
+  {...docker,busy:async()=>always||busyFor-->0},()=>{},()=>{},undefined,testWorkflowConnections,testWorkflowPrivileges);
+ l.replyDrain={limitMs:60_000,pollMs:1};
+ await l.create('bookkeeper',chief);
+ events=[];
+ expect(await l.applyInstallationSettings('bookkeeper')).toBe('restarted');
+ expect(busyFor).toBe(-2); // polled again right before the stop
+ // Always busy: it gives up at the limit and restarts anyway, saying so.
+ const warn=vi.spyOn(console,'warn').mockImplementation(()=>{});
+ try{
+  always=true;l.replyDrain={limitMs:5,pollMs:1};events=[];
+  expect(await l.applyInstallationSettings('bookkeeper')).toBe('restarted');
+  expect(events).toEqual(expect.arrayContaining(['stop:bookkeeper']));
+  expect(warn.mock.calls.map(c=>String(c[0])).join('\n')).toContain('restarting it anyway');
+ }finally{warn.mockRestore();}
+});
+it('looks again right before the stop, so a reply that began while the log was being saved is not cut off',async()=>{
+ const chief=await chiefFixture();
+ let busy=false;
+ const order:string[]=[];
+ const l=new AgentLifecycle(pool,adminPool,config,{mode:'overlay',agentsDir:join(root,'agents'),secretsDir:join(root,'secrets')},
+  {...docker,
+   // A delivery arrives while the log is being saved; the reply ends a few polls later.
+   logs:async(name:string)=>{busy=true;order.push('logs');return `log of ${name}\n`;},
+   busy:async()=>{order.push('busy:'+busy);if(busy){busy=false;return true;}return false;},
+   stop:async(n:string)=>{order.push('stop');await docker.stop(n);}},()=>{},()=>{},undefined,testWorkflowConnections,testWorkflowPrivileges);
+ l.replyDrain={limitMs:60_000,pollMs:1};
+ await l.create('bookkeeper',chief);
+ order.length=0;
+ expect(await l.applyInstallationSettings('bookkeeper')).toBe('restarted');
+ expect(order).toEqual(['busy:false','logs','busy:true','busy:false','stop']);
+});
+it('keeps the agent\'s log before a settings restart, and leaves the agent running when it cannot be kept',async()=>{
+ const chief=await chiefFixture();
+ let broken=false;
+ const l=new AgentLifecycle(pool,adminPool,config,{mode:'overlay',agentsDir:join(root,'agents'),secretsDir:join(root,'secrets')},
+  {...docker,logs:async(name:string)=>{if(broken)throw new Error('docker down');return `log of ${name}\n`;}},()=>{},()=>{},undefined,testWorkflowConnections,testWorkflowPrivileges);
+ await l.create('bookkeeper',chief);
+ events=[];
+ expect(await l.applyInstallationSettings('bookkeeper')).toBe('restarted');
+ const dir=join(l.stateDir,'consumer-logs');
+ expect(readdirSync(dir).some(f=>f.startsWith('bookkeeper-before-settings-change-'))).toBe(true);
+ // A restart that a connector change already saved the log for does not save it twice.
+ const before=readdirSync(dir).length;
+ await l.applyInstallationSettings('bookkeeper',{logsSaved:true});
+ expect(readdirSync(dir)).toHaveLength(before);
+ const error=vi.spyOn(console,'error').mockImplementation(()=>{});
+ try{
+  broken=true;events=[];
+  expect(await l.applyInstallationSettings('bookkeeper')).toBe('waiting');
+  expect(events.filter(e=>/^(stop|start):/.test(e))).toEqual([]);
+ }finally{error.mockRestore();}
+});
 
 // A fresh install: the chief of staff's default binding mounts no bookmark key. Saving Karakeep from the console
 // gives it to the agent that files bookmarks (the digest), restarts it and opens its way out; Disconnect takes it back.

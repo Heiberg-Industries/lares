@@ -224,6 +224,18 @@ export const SETTINGS: readonly SettingDef[] = [
     readAt: ["images/agent-runtime/start.sh:7", "images/agent-runtime/start.sh:10", "packages/agent-kit/src/gateway-provider.ts:86", "services/keeper/lib/compose-agents.ts:69"],
   },
   {
+    // Where the agent keeps its one small marker file per open turn, so the keeper-only busy route can tell a reply
+    // is in progress. Unset, it uses a folder under the system temp folder. Never set on an installation.
+    name: "LARES_OPEN_TURN_DIR",
+    readers: ["agent-kit"],
+    source: "installer",
+    requiredFor: [],
+    fallback: null,
+    secret: false,
+    breaksWithout: NOT_AN_INSTALLATION_SETTING,
+    readAt: ["packages/agent-kit/src/turn-activity.ts:14"],
+  },
+  {
     name: "LARES_AGENT_NAME",
     readers: ["agent-kit", "chief-of-staff", "creative"],
     source: "installer",
