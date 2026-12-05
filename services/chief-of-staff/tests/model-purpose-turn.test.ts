@@ -138,7 +138,7 @@ describe('model-purpose Eve turn hooks', () => {
     expect(isBusy({ LARES_OPEN_TURN_DIR: dir })).toBe(false);
     prepareModelPurposeInvocation({ type: 'step.started' as const, data: { turnId: 'turn_1', sequence: 1, stepIndex: 0 } }, session as never);
     expect(isBusy({ LARES_OPEN_TURN_DIR: dir })).toBe(true);
-    observeTurnActivity({ type: 'turn.settled' }, session as never, { LARES_OPEN_TURN_DIR: dir });
+    observeTurnActivity({ type: 'turn.settled' }, { session } as never, { LARES_OPEN_TURN_DIR: dir });
     expect(isBusy({ LARES_OPEN_TURN_DIR: dir })).toBe(false);
   });
 
