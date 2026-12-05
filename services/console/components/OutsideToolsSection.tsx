@@ -14,12 +14,20 @@ export type OutsideToolView = OutsideToolDeclaration & { host?: string };
 const short = (hash: string) => hash.slice(0, 12);
 const schemaText = (schema: unknown) => JSON.stringify(schema ?? null, null, 2);
 const same = (a: DescribedTool, b: DescribedTool) =>
-  a.description === b.description && schemaText(a.inputSchema) === schemaText(b.inputSchema);
+  a.description === b.description && schemaText(a.inputSchema) === schemaText(b.inputSchema) && a.readOnly === b.readOnly && a.openWorld === b.openWorld;
+
+/** The server's own claims about a tool, in plain words. A claim grants nothing; the owner's confirmed level decides. */
+export function marksWords(t: DescribedTool): string {
+  const looks = t.readOnly === true ? "The server says it only looks things up." : "The server does not say it only looks things up.";
+  const reach = t.openWorld === true ? " It says the tool reaches things outside its own data." : t.openWorld === false ? " It says the tool stays within its own data." : "";
+  return looks + reach;
+}
 
 function Described({ label, tool }: { label: string; tool: DescribedTool }) {
   return (
     <div>
       <p>{label}: {tool.description || "(no description)"}</p>
+      <p className="lares-muted">{marksWords(tool)}</p>
       <details>
         <summary>Input schema</summary>
         <pre className="mono">{schemaText(tool.inputSchema)}</pre>

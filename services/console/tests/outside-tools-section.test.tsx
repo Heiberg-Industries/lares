@@ -87,6 +87,16 @@ describe("OutsideToolsSection", () => {
     expect(out).toContain("Accept new tool descriptions");
   });
 
+  it("shows a change of the server's read-only or open-world mark, never calling it unchanged", () => {
+    const tool = { name: "find_rate", description: "Finds a rate.", inputSchema: { type: "object" } };
+    const marked = lock({ pinTools: [{ ...tool, readOnly: true, openWorld: false }], seenTools: [{ ...tool, openWorld: true }] });
+    const out = text(<OutsideToolsSection agent="agent-one" inEffect tools={[rates]} evidence={evidence({ locks: { available: true, value: { rates: marked } } })} />);
+    expect(out).toContain("find_rate · changed");
+    expect(out).not.toContain("find_rate · unchanged");
+    expect(out).toContain("The server says it only looks things up.");
+    expect(out).toContain("The server does not say it only looks things up. It says the tool reaches things outside its own data.");
+  });
+
   it("shows only the new descriptions when the old ones were not kept, and says when the new ones were too long", () => {
     const onlyNew = text(<OutsideToolsSection agent="agent-one" inEffect tools={[rates]} evidence={evidence({ locks: { available: true, value: { rates: lock({ pinTools: null }) } } })} />);
     expect(onlyNew).toContain("The earlier descriptions were not kept, so only the new ones are shown.");

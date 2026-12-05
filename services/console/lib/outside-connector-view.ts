@@ -30,14 +30,15 @@ export async function agentUsesByConnector(): Promise<Record<string, AgentUse[]>
     // A danger-zone permission is bound to the description the owner typed the name against. If the stored description now hashes
     // differently (or is gone), the runtime has already stopped it, and the page says so instead of showing a live red badge.
     const pins = new Map<string, Map<string, string>>();
-    const has = (s: Declared, key: "danger" | "levels") => { const v = s?.tools?.[key]; return Array.isArray(v) && v.length > 0; };
-    const wanted = rows.filter(r => Array.isArray(r.definition.outsideTools) && (r.definition.outsideTools as Declared[]).some(s => has(s, "danger") || has(s, "levels"))).map(r => r.name);
+    // The server's marks come from the description the agent has accepted (the pin), so they follow a reviewed change; the definition's `read` list is only the fallback.
+    const pinMarks = new Map<string, Map<string, boolean>>();
+    const wanted = rows.map(r => r.name);
     if (wanted.length > 0) {
       const found = await pool.query<{ agent: string; tool: string; pin_tools: unknown }>("SELECT agent, tool, pin_tools FROM outside_tool_pins WHERE agent = ANY($1::text[]) AND seen_hash IS NULL", [wanted]);
       for (const p of found.rows) {
-        const byName = new Map<string, string>();
-        if (Array.isArray(p.pin_tools)) for (const t of p.pin_tools as ListedTool[]) if (typeof t?.name === "string") byName.set(t.name, toolPinHash(t));
-        pins.set(`${p.agent}\u0000${p.tool}`, byName);
+        const byName = new Map<string, string>(), marks = new Map<string, boolean>();
+        if (Array.isArray(p.pin_tools)) for (const t of p.pin_tools as ListedTool[]) if (typeof t?.name === "string") { byName.set(t.name, toolPinHash(t)); marks.set(t.name, t.readOnly === true); }
+        pins.set(`${p.agent}\u0000${p.tool}`, byName); pinMarks.set(`${p.agent}\u0000${p.tool}`, marks);
       }
     }
     for (const r of rows) {
@@ -52,12 +53,14 @@ export async function agentUsesByConnector(): Promise<Record<string, AgentUse[]>
         if (Array.isArray(s.tools?.levels)) for (const g of s.tools.levels as { tool?: unknown; level?: unknown; by?: unknown; at?: unknown; pin?: unknown }[])
           if (typeof g?.tool === "string" && (g.level === "public-lookup" || g.level === "private-lookup") && typeof g.by === "string" && typeof g.at === "string"
             && typeof g.pin === "string" && now?.get(g.tool) === g.pin) confirmed.set(g.tool, { level: g.level, by: g.by, at: g.at });
+        const fresh = pinMarks.get(`${r.name}\u0000${s.name}`);
         const tools = strings(s.tools?.allow).filter(t => t !== "connect-pending").map(name => {
+          const isMarked = fresh?.has(name) ? fresh.get(name) === true : marked.has(name);
           const level = confirmed.get(name) ?? null;
           // What the tool is now comes from the owner's confirmed level (none means it changes something), never from the server's own read-only mark.
           const changes = !level, bound = dangerPins.get(name);
           const danger = changes && bound !== undefined ? (now?.get(name) === bound ? "on" as const : "changed" as const) : null;
-          return { name, kind: marked.has(name) ? "read" as const : "change" as const, changes, danger, level, marked: marked.has(name) };
+          return { name, kind: isMarked ? "read" as const : "change" as const, changes, danger, level, marked: isMarked };
         });
         (out[s.name] ??= []).push({ agent: r.name, displayName: typeof r.definition.display === "string" ? r.definition.display : r.name, needsKey: s.token === true, tools });
       }

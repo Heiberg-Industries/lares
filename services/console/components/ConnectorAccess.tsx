@@ -322,13 +322,16 @@ function GiveAccess({ conn, agents, canWiden, preTicked = [] }: { conn: Conn; ag
  * them in the same press that replaces the token, so a server that changed a description since it was last accepted is read, never waved through.
  * Each agent's step then checks the server still says what the owner was shown.
  */
-function ReplaceToken({ conn, agents }: { conn: Conn; agents: Agent[] }) {
+function ReplaceToken({ conn, agents, uses, canWiden }: { conn: Conn; agents: Agent[]; uses: AgentUse[]; canWiden: boolean }) {
   const router = useRouter();
   const chain = useChain();
   const [phase, setPhase] = useState<"closed" | "form" | "review">("closed");
   const [token, setToken] = useState(""), [error, setError] = useState(""), [done, setDone] = useState(false), [busy, setBusy] = useState(false);
   const [ticked, setTicked] = useState<string[]>(agents.map(a => a.name)), [tools, setTools] = useState<ConnectTool[]>([]);
-  function close() { setPhase("closed"); setToken(""); setError(""); setTools([]); chain.reset(); }
+  // Each tool's level, filled in as on the connect screen: a tool the server marks read-only is a Private lookup, any other changes something.
+  // A level the owner already confirmed for an unchanged description stays; the owner can change any of them before accepting.
+  const [levels, setLevels] = useState<Record<string, ToolLevel>>({});
+  function close() { setPhase("closed"); setToken(""); setError(""); setTools([]); setLevels({}); chain.reset(); }
   async function read() {
     setError(""); setDone(false);
     if (!token.trim()) { setError("Paste the new token first."); return; }
@@ -337,7 +340,9 @@ function ReplaceToken({ conn, agents }: { conn: Conn; agents: Agent[] }) {
     const r = await connectLookUpTools({ agent: ticked[0]!, name: conn.slug, credential: token }).catch(() => undefined);
     setBusy(false);
     if (!r || !r.ok) { setError(r?.message ?? "Lares could not ask the server for its tools."); if (r && !r.retryable) setToken(""); return; }
-    setTools(r.value.tools); setPhase("review");
+    setTools(r.value.tools);
+    setLevels(Object.fromEntries(r.value.tools.map(t => [t.name, (t.readOnly ? "private-lookup" : "changes-something") as ToolLevel])));
+    setPhase("review");
   }
   function replace() {
     const steps: Plan = [];
@@ -349,6 +354,16 @@ function ReplaceToken({ conn, agents }: { conn: Conn; agents: Agent[] }) {
         { label: `recording the descriptions for ${agent}`, run: async () => { if (!identity) return { ok: false as const, message: "The previous step has no result. Start over.", retryable: false }; const r = await connectReviewAndStage({ identity, seen: tools }); if (r.ok) staged = r.value; return r; } },
         { label: `locking the new token away for ${agent}`, run: async () => { if (!staged) return { ok: false as const, message: "The previous step has no result. Start over.", retryable: false }; return connectActivateCredential({ staged }); } },
       );
+      // Accepting the descriptions is also the owner's confirmation of the levels shown. Only tools this agent uses, and only the owner's session, may write them.
+      const mine = uses.find(u => u.agent === agent)?.tools ?? [];
+      const toWrite = mine.filter(t => (levels[t.name] ?? "changes-something") !== "changes-something" || t.level);
+      if (canWiden && toWrite.length > 0) steps.push({ label: `confirming what each tool does for ${agent}`, run: async (): Promise<ConnectStep<unknown>> => {
+        for (const t of toWrite) {
+          const done = await connectSetLevel({ agent, name: conn.slug, tool: t.name, level: levels[t.name] ?? "changes-something" });
+          if (!done.ok) return done;
+        }
+        return { ok: true as const, value: null };
+      } });
     }
     chain.start(steps, () => { setToken(""); setDone(true); setPhase("closed"); setTools([]); router.refresh(); });
   }
@@ -366,7 +381,19 @@ function ReplaceToken({ conn, agents }: { conn: Conn; agents: Agent[] }) {
       <h3 className="lares-section-title">Read these descriptions before the token is replaced</h3>
       <p>If the server changed a description since you last accepted it, this is where you see it. Accepting records exactly this text.</p>
       <ToolList label="Descriptions the server gives now">{tools.map(t => <ToolRow key={t.name} name={t.name} kind={t.readOnly ? "read" : "change"} description={t.description}>
-        {t.inputSchema && <details><summary>What it asks for</summary><pre>{JSON.stringify(t.inputSchema, null, 2)}</pre></details>}</ToolRow>)}</ToolList>
+        {t.inputSchema && <details><summary>What it asks for</summary><pre>{JSON.stringify(t.inputSchema, null, 2)}</pre></details>}
+        {canWiden
+          ? <label className="lares-stack">
+              <span className="lares-muted">What this tool does</span>
+              <Select aria-label={`Level of ${t.name}`} value={levels[t.name] ?? "changes-something"} onChange={e => { const level = e.target.value as ToolLevel; setLevels(l => ({ ...l, [t.name]: level })); }}>
+                {LEVELS.map(l => <option key={l.level} value={l.level}>{l.label}</option>)}
+              </Select>
+            </label>
+          : <span>{LEVELS.find(l => l.level === (levels[t.name] ?? "changes-something"))!.label}</span>}
+        <span className="lares-muted">{LEVELS.find(l => l.level === (levels[t.name] ?? "changes-something"))!.line}</span>
+        {(levels[t.name] ?? "changes-something") !== "changes-something" && !t.readOnly && <Notice tone="needs-you">{UNMARKED_TOOL_WARNING}</Notice>}
+      </ToolRow>)}</ToolList>
+      <p>Accepting also confirms the levels shown above.</p>
       <WorkNotice chain={chain} onStartOver={close} />
       <div className="lares-actions"><Button type="button" disabled={chain.state === "working"} onClick={replace}>Accept these descriptions and replace the token</Button><Button type="button" variant="outline" onClick={close}>Cancel</Button></div>
     </div>}
@@ -415,7 +442,7 @@ export function ConnectorAccess({ conn, uses, allAgents, canWiden, keyLines, kno
       <AgentTools use={u} universe={universe} slug={conn.slug} canWiden={canWiden} read={new Set([...u.tools.map(t => t.name), ...(known[u.agent] ?? [])])} />
       {u.needsKey && keyLines[u.agent] && <p className="lares-muted">{keyLines[u.agent]}</p>}
     </div>)}
-    {conn.authKind === "token" && <ReplaceToken conn={conn} agents={allAgents.filter(a => uses.some(u => u.agent === a.name && u.needsKey))} />}
+    {conn.authKind === "token" && <ReplaceToken conn={conn} uses={uses} canWiden={canWiden} agents={allAgents.filter(a => uses.some(u => u.agent === a.name && u.needsKey))} />}
     <h2 className="lares-section-title">{needToken.length ? "Set up the token" : uses.length ? "Give another agent access" : "Give an agent access"}</h2>
     {needToken.length > 0 && <Notice tone="needs-you">This connector needs a token, and {needToken.map(a => allAgents.find(x => x.name === a)?.displayName ?? a).join(", ")} {needToken.length === 1 ? "uses" : "use"} it without one. Add the token below to finish.</Notice>}
     <GiveAccess key={needToken.join(",")} conn={conn} agents={without} canWiden={canWiden} preTicked={needToken} />
