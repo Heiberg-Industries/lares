@@ -2,7 +2,7 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { isBusy, observeTurnActivity, OPEN_TURN_MAX_AGE_MS } from '../src/turn-activity.js';
+import { isBusy, markTurnOpen, observeTurnActivity, OPEN_TURN_MAX_AGE_MS } from '../src/turn-activity.js';
 
 const env = () => ({ LARES_OPEN_TURN_DIR: join(mkdtempSync(join(tmpdir(), 'turns-')), 'open') });
 const ctx = (id: string) => ({ session: { id } });
@@ -28,6 +28,16 @@ describe('turn activity', () => {
     observeTurnActivity({ type: 'turn.started' }, ctx('b'), e);
     observeTurnActivity({ type: 'turn.settled' }, ctx('a'), e);
     expect(isBusy(e)).toBe(true);
+  });
+  it('a turn resumed after an answered approval counts as busy until it settles', () => {
+    const e = env();
+    observeTurnActivity({ type: 'turn.started' }, ctx('a'), e);
+    observeTurnActivity({ type: 'turn.paused' }, ctx('a'), e);
+    expect(isBusy(e)).toBe(false);
+    markTurnOpen('a', e); // no turn.started follows the answer
+    expect(isBusy(e)).toBe(true);
+    observeTurnActivity({ type: 'turn.settled' }, ctx('a'), e);
+    expect(isBusy(e)).toBe(false);
   });
   it('a turn that never reported its end stops counting', () => {
     const e = env();

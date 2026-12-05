@@ -26,6 +26,12 @@ export function observeTurnActivity(event: TurnEvent, ctx: TurnContext, env: Nod
   } catch { /* the keeper then simply does not wait */ }
 }
 
+/** Marks a session's turn open again without a `turn.started`: eve resumes a turn that a person's answer to an
+ * approval unpaused without emitting one. Ends like any turn, at `turn.settled`, `turn.paused` or `session.ended`. */
+export function markTurnOpen(sessionId: unknown, env: NodeJS.ProcessEnv = process.env): void {
+  observeTurnActivity({ type: 'turn.started' }, { session: { id: sessionId } }, env);
+}
+
 /** True while any turn that started recently has not yet settled or paused. */
 export function isBusy(env: NodeJS.ProcessEnv = process.env, now = Date.now()): boolean {
   try {

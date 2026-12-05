@@ -1809,7 +1809,7 @@ it('lets a reply in progress finish before a settings restart, and restarts anyw
  await l.create('bookkeeper',chief);
  events=[];
  expect(await l.applyInstallationSettings('bookkeeper')).toBe('restarted');
- expect(busyFor).toBe(-1);
+ expect(busyFor).toBe(-2); // polled again right before the stop
  // Always busy: it gives up at the limit and restarts anyway, saying so.
  const warn=vi.spyOn(console,'warn').mockImplementation(()=>{});
  try{
@@ -1818,6 +1818,22 @@ it('lets a reply in progress finish before a settings restart, and restarts anyw
   expect(events).toEqual(expect.arrayContaining(['stop:bookkeeper']));
   expect(warn.mock.calls.map(c=>String(c[0])).join('\n')).toContain('restarting it anyway');
  }finally{warn.mockRestore();}
+});
+it('looks again right before the stop, so a reply that began while the log was being saved is not cut off',async()=>{
+ const chief=await chiefFixture();
+ let busy=false;
+ const order:string[]=[];
+ const l=new AgentLifecycle(pool,adminPool,config,{mode:'overlay',agentsDir:join(root,'agents'),secretsDir:join(root,'secrets')},
+  {...docker,
+   // A delivery arrives while the log is being saved; the reply ends a few polls later.
+   logs:async(name:string)=>{busy=true;order.push('logs');return `log of ${name}\n`;},
+   busy:async()=>{order.push('busy:'+busy);if(busy){busy=false;return true;}return false;},
+   stop:async(n:string)=>{order.push('stop');await docker.stop(n);}},()=>{},()=>{},undefined,testWorkflowConnections,testWorkflowPrivileges);
+ l.replyDrain={limitMs:60_000,pollMs:1};
+ await l.create('bookkeeper',chief);
+ order.length=0;
+ expect(await l.applyInstallationSettings('bookkeeper')).toBe('restarted');
+ expect(order).toEqual(['busy:false','logs','busy:true','busy:false','stop']);
 });
 it('keeps the agent\'s log before a settings restart, and leaves the agent running when it cannot be kept',async()=>{
  const chief=await chiefFixture();

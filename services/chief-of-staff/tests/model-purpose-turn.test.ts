@@ -14,6 +14,10 @@ vi.mock('eve/context', () => ({ defineState: (key: string, initial: () => unknow
 vi.mock('eve/events', async (actual) => ({ ...(await actual<typeof import('eve/events')>()), position: (view: { line: number }) => view.line }));
 vi.mock('@lares/agent-kit/private-console-surface', () => ({ verifyPrivateConsoleModel: async () => undefined, verifyPrivateConsoleSession: async () => true }));
 
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { isBusy, observeTurnActivity } from '@lares/agent-kit/turn-activity';
 import { claimModelPurposeForInvocation, closeModelPurposeTurn, openContinuationAfterSettle, openModelPurposeTurn, prepareModelPurposeInvocation } from '../agent/lib/model-purpose.js';
 import { clearAcceptedAnswersForTests, rememberAcceptedAnswer, settleAcceptedAnswer } from '@lares/agent-kit/private-console-resume';
 import { captureModelInvocation } from '@lares/agent-kit/model-invocation';
@@ -118,6 +122,24 @@ describe('model-purpose Eve turn hooks', () => {
     expect(() => prepareModelPurposeInvocation(step, session as never)).not.toThrow();
     await expect(claimModelPurposeForInvocation(captureModelInvocation(step, session as never, 'lares-brain'))).resolves.toBeUndefined();
     expect(requestMock).not.toHaveBeenCalled();
+  });
+
+  it('counts the turn resumed after an answered card as busy until it settles', async () => {
+    vi.stubEnv('LARES_AGENT_NAME', 'helper');
+    vi.stubEnv('LARES_AGENT_INCARNATION', incarnation);
+    const dir = mkdtempSync(join(tmpdir(), 'resume-busy-'));
+    vi.stubEnv('LARES_OPEN_TURN_DIR', dir);
+    requestMock.mockImplementation(async (op: string) => op === 'turn.open'
+      ? { capability: 'c'.repeat(43), expiresAt: Date.now() + 30_000 }
+      : { claim: 'k'.repeat(43), expiresAt: Date.now() + 30_000 });
+    const session = resumeSession('session-resume-busy');
+    answered(session, 'approval-busy');
+    await openContinuationAfterSettle('turn_1', session as never);
+    expect(isBusy({ LARES_OPEN_TURN_DIR: dir })).toBe(false);
+    prepareModelPurposeInvocation({ type: 'step.started' as const, data: { turnId: 'turn_1', sequence: 1, stepIndex: 0 } }, session as never);
+    expect(isBusy({ LARES_OPEN_TURN_DIR: dir })).toBe(true);
+    observeTurnActivity({ type: 'turn.settled' }, session as never, { LARES_OPEN_TURN_DIR: dir });
+    expect(isBusy({ LARES_OPEN_TURN_DIR: dir })).toBe(false);
   });
 
   it('opens the continuation once, at the settle, with the ANSWER receipt, and claims each automatic step', async () => {

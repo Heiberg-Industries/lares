@@ -241,9 +241,8 @@ export class AgentLifecycle {
         for (const name of await this.consumersOf(connector)) await this.keepContainerLog(name, `${connector.id}-change`);
     }
     /** Gives a reply in progress time to finish, up to the limit. Past it the restart goes ahead and says so in the log. */
-    private async waitForReplyToFinish(name: string): Promise<void> {
+    private async waitForReplyToFinish(name: string, deadline = Date.now() + this.replyDrain.limitMs): Promise<void> {
         if (!this.docker.busy) return;
-        const deadline = Date.now() + this.replyDrain.limitMs;
         while (await this.docker.busy(name)) {
             if (Date.now() >= deadline) { console.warn(`keeper: agent ${name} was still answering after ${Math.round(this.replyDrain.limitMs / 1000)} seconds; restarting it anyway`); return; }
             await new Promise(resolve => setTimeout(resolve, this.replyDrain.pollMs).unref());
@@ -1000,7 +999,8 @@ export class AgentLifecycle {
         const definitionFiles = await this.definitionFiles(name);
         await this.publishCompose();
         if ((await this.imageState(name)) === 'stopped') return 'stopped';
-        await this.waitForReplyToFinish(name);
+        const drainDeadline = Date.now() + this.replyDrain.limitMs;
+        await this.waitForReplyToFinish(name, drainDeadline);
         // Recreating the container discards its log, the evidence of what went wrong. A change that already saved
         // it (a connector change) is not saved twice. If it cannot be saved nothing is touched: the agent keeps
         // running on its old settings and the caller reports it as waiting.
@@ -1008,6 +1008,9 @@ export class AgentLifecycle {
             try { await this.keepContainerLog(name, 'settings-change'); }
             catch (error) { console.error(`keeper: the log of agent ${name} could not be saved (${(error as Error).name}); it was not restarted`); return 'waiting'; }
         }
+        // Saving the log can take a while, and a delivery may have started a new reply meanwhile: look again right
+        // before the stop, within the same limit, so that reply is not cut off.
+        await this.waitForReplyToFinish(name, drainDeadline);
         await this.docker.stop(name);
         let result: { running: boolean; healthy: boolean | null; reason: string | null };
         try {
