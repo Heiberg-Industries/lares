@@ -194,10 +194,32 @@ describe("pruneForOwner also prunes room-speaker turns", () => {
     await ins("room-other:slack:T1:U9", 400);
     await ins("room-other:slack:T1:U9", 1);
     await ins("someone-else", 400);
+    await ins("fixture-owner", 1);
     const out = await pruneForOwner(pool, { owner: "fixture-owner", now: new Date() });
     expect(out.deleted).toBe(1);
     const { rows } = await pool.query<{ person_key: string }>("SELECT person_key FROM conversation_entries ORDER BY person_key");
-    expect(rows.map((r) => r.person_key)).toEqual(["room-other:slack:T1:U9", "someone-else"]);
+    expect(rows.map((r) => r.person_key)).toEqual(["fixture-owner", "room-other:slack:T1:U9", "someone-else"]);
+  });
+});
+
+describe("pruneForOwner room-speaker turns stay with their owner's agents", () => {
+  it("two owners with different retention: each prune touches only its own agents' rooms", async () => {
+    const ins = (agent: string, key: string, days: number) =>
+      pool.query(
+        `INSERT INTO conversation_entries (agent, session_id, turn_id, door, person_key, origin, input, reply, at)
+         VALUES ($1, 's', 't' || $2::text, 'slack', $3, 'third_party', 'in', 'out', now() - ($4 || ' days')::interval)`,
+        [agent, Math.random().toString(36).slice(2), key, String(days)],
+      );
+    await writeRetentionMonths(pool, "owner-short", 1, "t");
+    await writeRetentionMonths(pool, "owner-long", 36, "t");
+    await ins("agent-short", "owner-short", 1);
+    await ins("agent-long", "owner-long", 1);
+    await ins("agent-short", "room-other:slack:T1:U1", 400);
+    await ins("agent-long", "room-other:slack:T1:U2", 400);
+    const out = await pruneForOwner(pool, { owner: "owner-short", now: new Date() });
+    expect(out.deleted).toBe(1);
+    const { rows } = await pool.query<{ agent: string }>("SELECT agent FROM conversation_entries WHERE person_key LIKE 'room-other:%'");
+    expect(rows.map((r) => r.agent)).toEqual(["agent-long"]);
   });
 });
 

@@ -204,6 +204,9 @@ export interface SlackDoorSettings {
   readonly postsApprovalReplyRefusal: boolean;
   /** How a direct message is admitted (default: `admitSlackMessage`). */
   readonly admitDirectMessage?: (ctx: Parameters<typeof defaultSlackAuth>[1], message: SlackMessage) => SlackAdmission | Promise<SlackAdmission>;
+  /** Whether a person off the allow-list who mentions the agent in a shared room is answered
+   *  (default true). A role that stays private sets false: it refuses such a speaker as it did before. */
+  readonly admitsRoomSpeakers?: boolean;
   /** Renderer handlers the role adds before the door's own failure handlers. */
   readonly events?: Readonly<Record<string, unknown>>;
 }
@@ -384,7 +387,7 @@ export function slackDoor(settings: SlackDoorSettings): SlackDoor {
     credentials: slackCredentials as { botToken: SlackBotToken; signingSecret: string },
     // Both enabled inbound handlers are overridden. Overriding only one would leave eve's
     // permissive default in place for the other — the documented footgun.
-    onAppMention: async (ctx, message) => await interceptSlackClaim(message, undefined, process.env, claimReply(message)) ? null : admitSlackMessage(ctx, message, { mention: true }),
+    onAppMention: async (ctx, message) => await interceptSlackClaim(message, undefined, process.env, claimReply(message)) ? null : admitSlackMessage(ctx, message, { mention: settings.admitsRoomSpeakers !== false }),
     onDirectMessage: async (ctx, message) => await interceptSlackClaim(message, undefined, process.env, claimReply(message)) ? null : admitDirect(ctx, message),
     onMessageEdited: ignoreSlackMessageEdit,
     // The third way in: a tap on a card. The card layer decides whether it counts.

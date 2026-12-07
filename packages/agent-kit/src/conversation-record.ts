@@ -278,14 +278,19 @@ export async function pruneForOwner(
     // `person_key`, NOT `agent`: retention is a promise to a PERSON, and an installation running
     // three agents must not keep a copy of what was said because a different agent wrote the row.
     // Room speakers' turns (`room-other:*`) belong to no owner key, but they are kept under the
-    // same retention promise: the owner pays for and hosts them, so the same cutoff takes them.
+    // retention promise of the owner who hosts and pays for them. They are taken only when the
+    // agent that wrote them also holds this owner's own conversation, so one owner's shorter
+    // retention never reaches another owner's agents' rooms.
     // The sub-select bounds the run; `ORDER BY at` makes it the OLDEST rows that go first, so a
     // limited run is a prefix of the same work and not an arbitrary sample of it.
     const result = await db.query(
       `DELETE FROM conversation_entries
         WHERE ctid IN (
           SELECT ctid FROM conversation_entries
-           WHERE (person_key = $1 OR person_key LIKE '${ROOM_OTHER_KEY_PREFIX}%') AND at < $2
+           WHERE (person_key = $1
+                  OR (person_key LIKE '${ROOM_OTHER_KEY_PREFIX}%'
+                      AND agent IN (SELECT DISTINCT agent FROM conversation_entries WHERE person_key = $1)))
+             AND at < $2
            ORDER BY at ASC
            LIMIT $3
         )`,

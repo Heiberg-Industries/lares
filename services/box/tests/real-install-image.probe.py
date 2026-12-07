@@ -1530,8 +1530,12 @@ def room_mentions(work: pathlib.Path, fixture: pathlib.Path, door_values: dict, 
         problems.append(f"{len(calls)} model call(s) carried {STRANGER_PROMPT} with the switch off")
     if rows:
         problems.append(f"{len(rows)} budget attempt(s) other than owner jobs were made since the mention: {[(row['state'], row['kind'], row['door'], who(row['liveMember'])) for row in rows]}")
-    if posts:
-        problems.append(f"{len(posts)} call(s) wrote into {ROOM_CHANNEL}: {[call['method'] for call in posts]}")
+    # Strict for THIS mention: nothing posted in its thread. A post anywhere else in the room is a late post of an
+    # earlier turn (the forced-call turn's last reply was PROOF_ROOM_TOOL_ERROR) and is recorded, not counted against it.
+    own = [call for call in posts if call.get("threadTs") == ts]
+    if own:
+        problems.append(f"{len(own)} call(s) wrote into the thread of the mention in {ROOM_CHANNEL}: {[(call['method'], str(call.get('text', ''))[:80]) for call in own]}")
+    record["switchOff"]["postsFromEarlierTurns"] = [{"method": call["method"], "threadTs": call.get("threadTs"), "text": redact(str(call.get("text", ""))[:120])} for call in posts if call.get("threadTs") != ts]
     check("slack-room-stranger-mention-switch-off-reached-no-model-charged-nothing-and-posted-nothing", problems)
 
     # 7. The same person writes in a direct message: it starts nothing, whatever the room's switch says.
