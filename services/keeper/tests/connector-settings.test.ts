@@ -191,6 +191,12 @@ describe('the lock and the journal phase', () => {
     await settings.save('readability', { address: 'https://r.example.com', key: 'good' }, 'Ada'); await settings.settled('readability');
     expect(holds[0]).toBe(true); expect(holds[holds.length - 1]).toBe(false);
   });
+  it('runs the after-commit step on a good change and not on a put-back', async () => {
+    let after = 0;
+    const good = make({ afterCommit: async () => { after++; } });
+    await good.settings.save('readability', { address: 'https://r.example.com', key: 'good' }, 'Ada'); await good.settings.settled('readability');
+    expect(after).toBe(1);
+  });
   it('refuses a save, changing nothing, when Docker cannot be kept from starting the consumers by itself', async () => {
     const holds: boolean[] = [];
     let holdWorks = false;

@@ -408,7 +408,7 @@ export function ownedDocker(c: OwnedDockerConfig, request: typeof fetch = global
         serviceLogs: async service => {
             const ids = await serviceIds(service);
             if (ids.length !== 1) return '';
-            try { return (await execute('docker', ['logs', ids[0]!], { timeout: 120000, maxBuffer: 256 * 1024 * 1024 })).stdout; }
+            try { const out = await execute('docker', ['logs', ids[0]!], { timeout: 120000, maxBuffer: 256 * 1024 * 1024 }); return `${out.stdout}${out.stderr ?? ''}`; }
             catch { throw new Error('keeper: fixed Docker operation failed; reconciliation required'); }
         },
         serviceInspect: async service => {

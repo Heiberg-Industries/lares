@@ -172,6 +172,12 @@ describe('NotionSyncService', () => {
     expect(await make().apply('owner', { start: true, keepAcceptance: true })).toBe('off');
     expect(state.rows.get('sync.notion.preview_ack')).toBe('e'.repeat(64));
   });
+  it('forgets a kept acceptance once the change is committed, even when the same settings return', async () => {
+    set('sync.notion.enabled', true); set('sync.notion.preview_ack', await currentHash());
+    await make().forgetAcceptanceAfterChange('owner');
+    expect(state.rows.get('sync.notion.preview_ack')).toBe('');
+    expect(calls).not.toContain('up:lares-notion-sync');
+  });
   it('starts nothing without an applied Notion key', async () => {
     set('sync.notion.enabled', true); set('sync.notion.preview_ack', await currentHash()); revision = null;
     expect(await make().apply('owner', { start: true })).toBe('off');

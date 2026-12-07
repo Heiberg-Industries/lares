@@ -73,6 +73,8 @@ export interface ConnectorDeps {
    * starts on a half-applied setting while a change is unfinished. Rejects when any consumer could not be changed:
    * a change is refused before anything is written if the hold fails; letting them start again is best effort. */
   holdConsumers?(connector: ConnectorDeclaration, hold: boolean): Promise<void>;
+  /** Runs once the change is durably marked as applied (never on a put-back). */
+  afterCommit?(connector: ConnectorDeclaration): Promise<void>;
   now?(): Date;
   /** Test seam for a Check. */
   check?: ConnectorDeclaration['check'];
@@ -363,6 +365,7 @@ export class ConnectorSettings {
       const c = this.connector(j.id);
       if (j.phase === 'committed') {
         // The change had fully applied; only the journal was left. Nothing is put back.
+        try { await this.deps.afterCommit?.(c); } catch { /* the acceptance stays; the owner sees the sync off or asks for a fresh preview */ }
         this.clearJournal(); await this.releaseConsumers(c);
         this.log(`keeper: connector ${j.id}: a finished change left its journal; removed, nothing put back`);
         this.locked = false;
@@ -456,6 +459,8 @@ export class ConnectorSettings {
       // restartConsumers kept each consumer from starting by itself again right after its restart.
       // Durable "fully applied" mark first: a stop before the journal is removed must not roll this back.
       this.writeJournal(c.id, previousKey, before, 'committed');
+      try { await this.deps.afterCommit?.(c); }
+      catch (error) { this.log(`keeper: connector ${c.id}: the after-change step did not finish (${(error as Error).name})`); }
       this.clearJournal(); await this.releaseConsumers(c);
       this.heldAtStart.delete(c.id);
       // The change worked, so a "Not working" left by startup recovery no longer applies. If the mark cannot be

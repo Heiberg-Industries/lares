@@ -340,6 +340,14 @@ export class NotionSyncService implements ManagedServices {
         await this.o.docker.serviceUp(this.servicesFile, NOTION_SYNC_SERVICE);
         return 'running';
     }
+    /** A CRM change has been committed: the acceptance kept for a possible put-back is forgotten, so even the same
+     * settings coming back later need a fresh preview. A sync that was running on it is stopped. */
+    async forgetAcceptanceAfterChange(actor: string): Promise<void> {
+        const { settings } = await this.current();
+        if (settings.ack === null) return;
+        await writeSetting(this.o.pool, 'sync.notion.preview_ack', '', actor);
+        await this.apply(actor, { start: true });
+    }
     /** Credential activation: stop before the key file moves. */
     async quiesce(): Promise<void> { await this.stopService(); }
     /** Credential activation: start again against the key revision the activation moved to (or leave it off). */

@@ -288,6 +288,7 @@ async function main(): Promise<void> {
                     await lifecycle.saveConnectorConsumerLogs(connector);
                     if (connector.restartsSync && sync && await sync.consumesCrm()) await lifecycle.saveManagedServiceLog(NOTION_SYNC_SERVICE, `${connector.id}-change`);
                 },
+                afterCommit: async connector => { if (connector.restartsSync && sync) await sync.forgetAcceptanceAfterChange('console'); },
                 holdConsumers: async (connector, hold) => {
                     await lifecycle.holdConnectorConsumers(connector, hold);
                     // The People sync is a consumer too: Docker must not start it by itself on half-applied settings after a reboot.
