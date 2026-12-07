@@ -575,3 +575,84 @@ describe("runPeopleSync — alias and reassignment guards", () => {
     expect(res.meetingsSkipped[0]?.reason).toContain("at Notion's inline cap (25)");
   });
 });
+
+describe("runPeopleSync — the CRM changes", () => {
+  const OLD = "OldCRM";
+  const oldRow = (over: Partial<PeopleRow> = {}): PeopleRow =>
+    row({ pageId: "old-1", source: OLD, sourceId: "old-id-1", ...over });
+
+  it("matches a new-CRM person to the old page by email and takes it over, with no double", async () => {
+    const w = world([person()], [oldRow()], [meeting()]);
+    const res = await runPeopleSync(OPTS, w.deps);
+    expect(w.created).toEqual([]);
+    expect(w.updated).toEqual([
+      { pageId: "old-1", props: { source: "TestCRM", sourceId: "crm-1" } },
+    ]);
+    expect(res.takenOver).toBe(1);
+    expect(res.markedPrevious).toBe(0);
+    expect(w.relations[0]?.people).toEqual(["old-1"]);
+  });
+
+  it("matches on an additional email too", async () => {
+    const w = world(
+      [person({ email: "new@partner.example", otherEmails: ["alex@partner.example"] })],
+      [oldRow()],
+      [],
+    );
+    await runPeopleSync(OPTS, w.deps);
+    expect(w.created).toEqual([]);
+    expect(w.updated.map((u) => u.pageId)).toEqual(["old-1"]);
+  });
+
+  it("marks an old page nobody took over, once, and writes nothing else to it", async () => {
+    const stray = oldRow({ pageId: "old-2", email: "gone@x.example", sourceId: "old-id-2" });
+    const w = world([person()], [oldRow(), stray], [meeting()]);
+    const res = await runPeopleSync(OPTS, w.deps);
+    expect(w.updated.filter((u) => u.pageId === "old-2")).toEqual([
+      { pageId: "old-2", props: { source: `${OLD} (previous CRM)` } },
+    ]);
+    expect(res.markedPrevious).toBe(1);
+
+    const marked = { ...stray, source: `${OLD} (previous CRM)` };
+    const again = world([person()], [marked], []);
+    const res2 = await runPeopleSync(OPTS, again.deps);
+    expect(again.updated.filter((u) => u.pageId === "old-2")).toEqual([]);
+    expect(res2.markedPrevious).toBe(0);
+  });
+
+  it("does not take over a marked page on a Source ID collision, only on email", async () => {
+    const w = world([person({ sourceId: "old-id-1", email: "other@x.example" })], [oldRow()], [
+      meeting({ attendees: "Other <other@x.example>" }),
+    ]);
+    await runPeopleSync(OPTS, w.deps);
+    expect(w.created).toHaveLength(1);
+  });
+
+  it("two new people with one email: no merge, both reported", async () => {
+    const w = world(
+      [person({ sourceId: "a" }), person({ sourceId: "b", name: "Alex Two" })],
+      [oldRow()],
+      [],
+    );
+    const res = await runPeopleSync(OPTS, w.deps);
+    expect(w.updated.filter((u) => u.pageId === "old-1" && u.props.sourceId)).toEqual([]);
+    expect(res.skipped).toHaveLength(2);
+    expect(res.takenOver).toBe(0);
+  });
+
+  it("one email on two old pages: no merge, reported", async () => {
+    const w = world([person()], [oldRow(), oldRow({ pageId: "old-2", sourceId: "old-id-2" })], []);
+    const res = await runPeopleSync(OPTS, w.deps);
+    expect(res.skipped).toHaveLength(1);
+    expect(res.takenOver).toBe(0);
+    expect(w.created).toEqual([]);
+  });
+
+  it("dry-run writes nothing", async () => {
+    const w = world([person()], [oldRow(), oldRow({ pageId: "old-2", email: "z@x.example", sourceId: "o2" })], []);
+    const res = await runPeopleSync({ ...OPTS, dryRun: true }, w.deps);
+    expect(w.updated).toEqual([]);
+    expect(res.takenOver).toBe(1);
+    expect(res.markedPrevious).toBe(1);
+  });
+});
