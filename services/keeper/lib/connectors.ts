@@ -123,10 +123,13 @@ async function checkTwenty(input: CheckInput): Promise<CheckOutcome> {
       ...(dispatcher ? { dispatcher } : {}), timeoutMs: CHECK_TIMEOUT_MS });
     if (answer.status === 401 || answer.status === 403) return 'refused';
     if (answer.status === 200) {
-      try { const parsed = JSON.parse(answer.body) as unknown; return parsed !== null && typeof parsed === 'object' ? 'ok' : 'unexpected'; }
-      // The answer is cut at a size limit, so a long page of one row may not parse: a JSON object that starts
-      // as one still shows this is Twenty answering, never a web page.
-      catch { return answer.body.trimStart().startsWith('{') ? 'ok' : 'unexpected'; }
+      // Twenty answers `{"data":{"people":[...]}}`: any other JSON (a proxy's error page, `{}`) is not Twenty.
+      try {
+        const people = ((JSON.parse(answer.body) as { data?: { people?: unknown } } | null)?.data)?.people;
+        return Array.isArray(people) ? 'ok' : 'unexpected';
+      }
+      // The answer is cut at a size limit, so a long page of one row may not parse: its start still shows the shape.
+      catch { return /^\s*\{\s*"data"\s*:\s*\{\s*"people"\s*:\s*\[/.test(answer.body) ? 'ok' : 'unexpected'; }
     }
     return 'unexpected';
   } catch { return 'unreachable'; }

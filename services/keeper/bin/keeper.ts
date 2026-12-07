@@ -273,11 +273,12 @@ async function main(): Promise<void> {
                     const result = await lifecycle.restartConnectorConsumers(connector);
                     // The People sync reads the CRM too: it is brought in line with what was just saved (it stops when the
                     // settings it was accepted for have changed, and stays off until the owner accepts a fresh preview).
-                    if (connector.restartsSync && sync) { try { await sync.apply('console', { start: true }); } catch { result.failed.push('notion-sync'); } }
+                    // A failed agent restart leaves the sync untouched: applying the candidate would drop its accepted preview, which the put-back could not restore.
+                    if (connector.restartsSync && sync && result.failed.length === 0) { try { await sync.apply('console', { start: true }); } catch { result.failed.push('notion-sync'); } }
                     return result;
                 },
                 stopConsumers: connector => lifecycle.stopConnectorConsumers(connector),
-                hasMountedConsumer: connector => lifecycle.hasMountedConsumer(connector),
+                hasMountedConsumer: async connector => (await lifecycle.hasMountedConsumer(connector)) || (Boolean(connector.restartsSync) && sync !== undefined && await sync.consumesCrm()),
                 saveConsumerLogs: connector => lifecycle.saveConnectorConsumerLogs(connector),
                 holdConsumers: (connector, hold) => lifecycle.holdConnectorConsumers(connector, hold) });
             lifecycle.attachConnectors(settings);

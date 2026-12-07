@@ -223,6 +223,10 @@ export class NotionSyncService implements ManagedServices {
     constructor(private o: NotionSyncServiceOptions) {}
     /** The CRM saved from the console, for the credential inventory (same view the plan uses). */
     crmConnection = (): CrmConnection | null | undefined => this.o.crm?.();
+    /** True while the People sync is switched on with a complete configuration: it then reads the CRM with its key. */
+    async consumesCrm(): Promise<boolean> {
+        try { const { settings, plan } = await this.current(); return settings.enabled && plan.hash !== null; } catch { return false; }
+    }
     private get lifecycle() { return this.o.config.lifecycle; }
     private get servicesFile(): string | undefined { return this.lifecycle?.services?.composeFile; }
     private async current() {

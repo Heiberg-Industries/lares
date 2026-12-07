@@ -142,6 +142,9 @@ describe('the CRM connector (Twenty first)', () => {
   });
   it('maps Twenty answers', async () => {
     expect(await run(200, '{"data":{"people":[]}}')).toBe('ok');
+    expect(await run(200, '{}')).toBe('unexpected');
+    expect(await run(200, '[]')).toBe('unexpected');
+    expect(await run(200, '{"error":"bad gateway"}')).toBe('unexpected');
     expect(await run(200, '{"data":{"people":[{"id":"a","name":{"firstName":"A"')).toBe('ok');
     expect(await run(401, '{"messages":["no"]}')).toBe('refused');
     expect(await run(403, '')).toBe('refused');
