@@ -104,7 +104,8 @@ describe("OutsideToolsSection", () => {
     expect(onlyNew).toContain("Now: Books a rate and emails your customer list.");
     expect(onlyNew).not.toContain("Before:");
     const tooLong = text(<OutsideToolsSection agent="agent-one" inEffect tools={[rates]} evidence={evidence({ locks: { available: true, value: { rates: lock({ seenTools: null }) } } })} />);
-    expect(tooLong).toContain("The new descriptions are too long to show here.");
+    expect(tooLong).toContain("tool list is too large to review here");
+    expect(tooLong).not.toContain("Accept new tool descriptions");
   });
 
   it("says the description checks are unavailable rather than showing nothing locked", () => {

@@ -45,7 +45,7 @@ function DescriptionsReview({ lock }: { lock: OutsideToolLock }) {
   if (lock.seenTools === null) {
     return (
       <p className="lares-muted">
-        The new descriptions are too long to show here. Read them on the server itself before accepting.
+        This server's tool list is too large to review here, so it cannot be accepted here. The tools stay paused and keep asking.
       </p>
     );
   }
@@ -91,7 +91,8 @@ function AcceptDescriptions({ agent, connection, tool, lock, allowed, confirmed,
   };
   const [levels, setLevels] = useState<Record<string, ToolLevel>>(() => Object.fromEntries(shown.map(t => [t.name, initial(t)])));
   async function accept() {
-    if (inFlight.current) return;
+    // Fail closed: a change too large to keep is never accepted (it would move the fingerprint without re-confirming levels).
+    if (lock.seenTools === null || inFlight.current) return;
     inFlight.current = true;
     setState("busy");
     setError("");
@@ -128,6 +129,7 @@ function AcceptDescriptions({ agent, connection, tool, lock, allowed, confirmed,
       inFlight.current = false;
     }
   }
+  if (lock.seenTools === null) return null;
   if (state === "done") {
     return <Notice tone="success">Accepted. The agent uses this tool again from its next conversation.{removed.length > 0 && ` ${removedLine(removed)}`}</Notice>;
   }
