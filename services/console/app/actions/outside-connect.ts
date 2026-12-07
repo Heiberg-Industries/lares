@@ -358,9 +358,10 @@ export async function connectSetDanger(input: unknown): Promise<ConnectStep<{ on
 export async function connectSetLevels(input: unknown): Promise<ConnectStep<{ removed: string[] }>> {
   await requireAction("owner");
   const parsed = z.strictObject({ agent: nameSchema, name: nameSchema,
-    levels: z.array(z.strictObject({ tool: z.string().min(1).max(200), level: z.enum(["public-lookup", "private-lookup", "changes-something"]) })).min(1).max(200),
-    /** The fingerprint of the new descriptions the owner was shown: accepting them and saving every level is then ONE keeper action, all or nothing. */
-    acceptDescriptions: z.string().regex(/^[a-f0-9]{64}$/).optional() }).safeParse(input);
+    levels: z.array(z.strictObject({ tool: z.string().min(1).max(200), level: z.enum(["public-lookup", "private-lookup", "changes-something"]) })).max(200),
+    /** The fingerprint of the new descriptions the owner was shown: accepting them and saving every level is then ONE keeper action, all or nothing.
+     *  With no levels it is a removal: the server offers none of the agent's tools any more. */
+    acceptDescriptions: z.string().regex(/^[a-f0-9]{64}$/).optional() }).refine(v => v.levels.length > 0 || v.acceptDescriptions !== undefined).safeParse(input);
   if (!parsed.success) return fail("That request is not valid.");
   const { agent, name, levels, acceptDescriptions } = parsed.data;
   return step("The levels could not be changed.", async (who) => {

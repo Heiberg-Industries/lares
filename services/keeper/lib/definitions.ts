@@ -511,7 +511,7 @@ export function registerDefinitionActions(o: DefinitionOptions): { renameCrmName
                 } catch (error) { await client.query('ROLLBACK').catch(() => {}); throw error; }
             }
             const initial = await connectionSnapshot(client, input, true);
-            if (!input.connections && !danger && !levelSet?.length) refused('Connection changes are required.');
+            if (!input.connections && !danger && !levelSet?.length && !acceptDescriptions) refused('Connection changes are required.');
             if (danger) {
                 // The danger zone belongs to the installation's designated owner alone, from this signed-in console session. Another owner of the
                 // organisation, a member, an editor, a card answer and a definition save or import all stop here or never reach this code.
@@ -525,30 +525,36 @@ export function registerDefinitionActions(o: DefinitionOptions): { renameCrmName
                 if (initial.loaded.definition.grants.find(g => g.capability === OUTSIDE_CAPABILITY)?.scope === 'read')
                     refused("This agent's outside access is read-only, so a tool that changes something cannot run at all. Widen it first.");
             }
-            if (levelSet?.length) {
+            if (levelSet?.length || acceptDescriptions) {
                 // A tool's level belongs to the installation's designated owner alone, from this signed-in console session, like the danger zone.
                 // A definition save or import, a card answer and the agent's own output never reach this code.
                 const who = o.designatedOwnerId === initial.member.id
                     ? (await client.query<{ status: string; org_role: string }>('SELECT status,org_role FROM users WHERE id=$1', [initial.member.id])).rows[0] : undefined;
                 if (!who || who.status !== 'active' || who.org_role !== 'owner') refused("Only the installation's owner can set what level a tool has.");
-                for (const one of levelSet) {
+                for (const one of levelSet ?? []) {
                     const entry = (input.connections ?? initial.loaded.definition.outsideTools ?? []).find(c => c.name === one.connection);
                     if (!entry || !entry.tools.allow.includes(one.tool)) refused('A level can only be set on a tool this agent may use.');
                 }
                 // On a read-only agent, a tool that changes something cannot run at all: choosing Changes something takes the tool off that agent in this
                 // same action (see `removed` below).
-                const first = levelSet[0]!;
-                const before = ((initial.loaded.definition.outsideTools ?? []).find(c => c.name === first.connection)?.tools.levels ?? []).find(g => g.tool === first.tool);
+                const first = levelSet?.[0];
+                const before = first ? ((initial.loaded.definition.outsideTools ?? []).find(c => c.name === first.connection)?.tools.levels ?? []).find(g => g.tool === first.tool) : undefined;
                 priorLevel = before ? { level: before.level, pin: before.pin } : null;
             }
             if (acceptDescriptions) {
-                if (!levelSet?.length) refused('Accepting new descriptions needs the levels that were shown with them.');
                 const pin = await o.pool.query<{ pin_hash: string | null; pin_tools: unknown; seen_hash: string | null; seen_tools: unknown; seen_at: Date | null; pinned_at: Date | null }>(
                     'SELECT pin_hash, pin_tools, seen_hash, seen_tools, seen_at, pinned_at FROM outside_tool_pins WHERE agent = $1 AND tool = $2', [input.name, acceptDescriptions.connection]);
                 const row = pin.rows[0];
                 if (!row) refused('This outside tool has no recorded descriptions yet');
                 if (row!.seen_hash === null) refused('This outside tool is not locked; there is nothing to accept');
                 if (row!.seen_hash !== acceptDescriptions.expectedHash) refused('The tool descriptions changed again since this page was loaded. Reload and review them before accepting');
+                // Accepting records the levels shown with the descriptions. With no levels it is only a removal: the server must no longer offer ANY
+                // tool this agent may use, so there is nothing left whose level could have been reviewed.
+                if (!levelSet?.length) {
+                    const entry = (initial.loaded.definition.outsideTools ?? []).find(c => c.name === acceptDescriptions.connection);
+                    const offered = new Set(Array.isArray(row!.seen_tools) ? (row!.seen_tools as Array<{ name?: unknown }>).map(t => t.name) : []);
+                    if (!entry || entry.tools.allow.some(t => offered.has(t))) refused('Accepting new descriptions needs the levels that were shown with them.');
+                }
                 await o.pool.query(`UPDATE outside_tool_pins SET pin_hash = seen_hash, pin_tools = seen_tools, seen_hash = NULL, seen_tools = NULL, seen_at = NULL, pinned_at = now()
                     WHERE agent = $1 AND tool = $2 AND seen_hash = $3`, [input.name, acceptDescriptions.connection, acceptDescriptions.expectedHash]);
                 const prior = row!;
@@ -786,10 +792,11 @@ export function registerDefinitionActions(o: DefinitionOptions): { renameCrmName
     const outsideLevelsInput = outsideConnectionsReadInput.extend({
         expectedDefinitionHash: z.string().regex(/^[a-f0-9]{64}$/), expectedAccessRevision: z.number().int().positive(),
         connection: z.string().regex(OUTSIDE_TOOL_NAME_RE),
-        levels: z.array(z.strictObject({ tool: z.string().min(1).max(200), level: z.enum(['public-lookup', 'private-lookup', 'changes-something']) })).min(1).max(200),
+        // Empty only for a removal: the server no longer offers any tool the agent may use (checked against the stored descriptions).
+        levels: z.array(z.strictObject({ tool: z.string().min(1).max(200), level: z.enum(['public-lookup', 'private-lookup', 'changes-something']) })).max(200),
         // The fingerprint of the new descriptions the owner was shown. When set, accepting them and saving every shown level is ONE action.
         acceptDescriptions: z.string().regex(/^[a-f0-9]{64}$/).optional(),
-    });
+    }).refine(v => v.levels.length > 0 || v.acceptDescriptions !== undefined, { message: 'Levels are required.' });
     registerAction({ name: 'outside.levels.set', input: outsideLevelsInput, secretFields: ['sessionToken'],
         successDetail: (result: { definitionHash: string; accessRevision: number; levelsSet: LevelChange[] }) =>
             JSON.stringify({ definitionHash: result.definitionHash, accessRevision: result.accessRevision, connection: result.levelsSet[0]?.connection,

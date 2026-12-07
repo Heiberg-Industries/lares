@@ -101,7 +101,9 @@ function AcceptDescriptions({ agent, connection, tool, lock, allowed, confirmed,
       // failed level save never leaves a changed tool accepted. Every shown tool is sent, Changes something included: the keeper rebuilds the
       // agent's read list from the levels, and a read-only agent loses a tool that no longer has a lookup level.
       const gone: string[] = [];
-      if (shown.length > 0) {
+      // An owner who sees no tool to review (the server stopped offering every tool the agent may use) accepts the removal through the same
+      // one save, with no levels. The keeper checks that nothing the agent may use is still offered.
+      if (shown.length > 0 || canSetLevels) {
         const done = await connectSetLevels({ agent, name: connection, acceptDescriptions: lock.seenHash,
           levels: shown.map(t => ({ tool: t.name, level: levels[t.name] ?? "changes-something" })) });
         if (!done.ok) {

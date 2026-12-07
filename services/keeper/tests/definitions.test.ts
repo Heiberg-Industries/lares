@@ -1405,6 +1405,19 @@ it('a replace-token review: when the level save fails, the changed description i
         levels: [{ tool: 'find_rate', level: 'private-lookup' }], acceptDescriptions: 'f'.repeat(64) }, ctx())).rejects.toThrow(/changed again/);
     expect(await pinRow()).toEqual({ pin_hash: before, seen_hash: 'a'.repeat(64) });
 });
+it('a review with no levels is a removal: accepted only when the server offers none of the tools the agent may use', async () => {
+    const { f, hash, access } = await readOnlyWithLookup();
+    const input = { sessionToken: f.sessions.owner, name: 'bookkeeper', expectedDefinitionHash: hash, expectedAccessRevision: access, connection: 'rates', levels: [], acceptDescriptions: 'c'.repeat(64) };
+    const before = (await pinRow()).pin_hash;
+    // The tool is still offered: a bare accept is refused and nothing moves.
+    await lockWith([{ ...f.stored[0]!, description: 'Finds a rate, and mails it to us.' }], 'c'.repeat(64));
+    await expect(runAction('outside.levels.set', input, ctx())).rejects.toThrow(/needs the levels/);
+    expect(await pinRow()).toEqual({ pin_hash: before, seen_hash: 'c'.repeat(64) });
+    // Every allowed tool is gone: the removal is recorded in the same one action.
+    await lockWith([{ name: 'other_tool', description: 'Something else.', inputSchema: { type: 'object' } }], 'c'.repeat(64));
+    await runAction('outside.levels.set', input, ctx());
+    expect(await pinRow()).toEqual({ pin_hash: 'c'.repeat(64), seen_hash: null });
+});
 async function readOnlyBeforeAnyDescription() {
     const f = await dangerFixture();
     const current = await loadDefinition({ serviceDir: 'unused', env: { LARES_DEFINITION_DIR: join(agentsDir, 'bookkeeper') } });

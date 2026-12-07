@@ -163,6 +163,18 @@ describe("the agent-page review confirms levels", () => {
     fireEvent.click(screen.getByRole("button", { name: "Accept new tool descriptions" }));
     expect((await screen.findByRole("status")).textContent).toContain("find_rate changes something, so this read-only agent can no longer use it.");
   });
+  it("lets the owner accept the removal when the server stops offering every tool the agent may use", async () => {
+    const changed = lock({ seenTools: [{ name: "other_tool", description: "Something else.", inputSchema: { type: "object" } }] });
+    mocks.setLevel.mockResolvedValue({ ok: true, value: { removed: [] } });
+    render(<OutsideToolsSection agent="agent-one" inEffect tools={[rates]} canSetLevels evidence={evidence({ locks: { available: true, value: { rates: changed } } })} />);
+    expect(screen.queryByLabelText("Level of find_rate")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Accept new tool descriptions" }));
+    await screen.findByRole("status");
+    // The same one save as every other accept, with no levels; the refused bare-fingerprint action is never called.
+    expect(mocks.setLevel).toHaveBeenCalledTimes(1);
+    expect(mocks.setLevel).toHaveBeenCalledWith({ agent: "agent-one", name: "rates", acceptDescriptions: NEW, levels: [] });
+    expect(mocks.accept).not.toHaveBeenCalled();
+  });
   it("offers no level choice to anyone but the owner", () => {
     render(<OutsideToolsSection agent="agent-one" inEffect tools={[rates]} evidence={evidence({ locks: { available: true, value: { rates: lock() } } })} />);
     expect(screen.queryByLabelText("Level of find_rate")).toBeNull();
