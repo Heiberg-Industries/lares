@@ -273,12 +273,12 @@ describe("grantFor / autonomyOf / isGranted", () => {
 
   it("finds a declared grant and returns undefined for an undeclared one", () => {
     expect(grantFor(m, "read_url")).toEqual({ capability: "read_url", scope: "read" });
-    expect(grantFor(m, "twenty")).toBeUndefined();
+    expect(grantFor(m, "crm")).toBeUndefined();
   });
 
   it("defaults an undeclared capability's autonomy to ratchet.ts's safe baseline 'gated'", () => {
     expect(autonomyOf(m, "read_url")).toBe("gated");
-    expect(autonomyOf(m, "twenty")).toBe("gated");
+    expect(autonomyOf(m, "crm")).toBe("gated");
     expect(autonomyOf(parseManifest(manifestWith({ autonomy: { read_url: "autonomous" } })), "read_url")).toBe(
       "autonomous",
     );
@@ -286,7 +286,7 @@ describe("grantFor / autonomyOf / isGranted", () => {
 
   it("treats a scope of 'none' as ungranted", () => {
     expect(isGranted(m, "read_url")).toBe(true);
-    expect(isGranted(m, "twenty")).toBe(false);
+    expect(isGranted(m, "crm")).toBe(false);
     const none = parseManifest(manifestWith({ grants: [{ capability: "read_url", scope: "none" }], autonomy: {} }));
     expect(isGranted(none, "read_url")).toBe(false);
   });
@@ -480,7 +480,7 @@ describe("KNOWN_CAPABILITIES", () => {
     for (const name of [
       "calendar", "digest", "gmail", "identity",
       "notion", "obligation", "person", "read_url", "remind",
-      "studio", "twenty",
+      "studio", "crm",
     ]) {
       expect(KNOWN_CAPABILITIES).toContain(name);
     }
@@ -570,8 +570,8 @@ describe("assertDeclarationIntegrity", () => {
   });
 
   it("rejects an autonomy key with no matching grant", () => {
-    expect(() => assertDeclarationIntegrity(manifestWith({ autonomy: { read_url: "gated", twenty: "gated" } }))).toThrow(
-      /twenty/,
+    expect(() => assertDeclarationIntegrity(manifestWith({ autonomy: { read_url: "gated", crm: "gated" } }))).toThrow(
+      /crm/,
     );
   });
 

@@ -11,7 +11,7 @@
     { "capability": "vault", "scope": "write-with-confirm", "areas": ["private", "shared", "facts"] },
     { "capability": "identity", "scope": "read" },
     { "capability": "person", "scope": "read" },
-    { "capability": "twenty", "scope": "write-with-confirm" },
+    { "capability": "crm", "scope": "write-with-confirm" },
     { "capability": "digest", "scope": "write" },
     { "capability": "read_url", "scope": "read" },
     { "capability": "remind", "scope": "write-with-confirm" },
@@ -30,7 +30,7 @@
     "vault": "gated",
     "identity": "gated",
     "person": "gated",
-    "twenty": "gated",
+    "crm": "gated",
     "digest": "gated",
     "read_url": "gated",
     "remind": "gated",
@@ -49,7 +49,7 @@
     {
       "name": "commercial",
       "requires": [
-        { "capability": "twenty", "scope": "read" }
+        { "capability": "crm", "scope": "read" }
       ]
     },
     {

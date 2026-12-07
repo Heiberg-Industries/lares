@@ -3,7 +3,7 @@
   "name": "Twenty",
   "provenance": "core",
   "concept": ["tracks"],
-  "capability": ["twenty"],
+  "capability": ["crm"],
   "region": "global",
   "data_path": "owner_chosen",
   "outbound_hosts": [],

@@ -161,6 +161,9 @@ export function boardApproval(
   opts?: {
     contactHistory?: ContactHistory;
     action?: string;
+    /** Judge this tool on another capability's board row than the one its name belongs to
+     *  (a CRM-home track write is the CRM's, though `track_*` tools belong to the Vault). */
+    capability?: string;
     defaultLevel?: AutonomyLevel;
     /** The DEFINITION's level for this capability, read per call. Without it the
      *  fallback is whatever the image was built with, which is exactly the frozen autonomy that
@@ -182,7 +185,7 @@ export function boardApproval(
   },
 ): (ctx?: ApprovalCallContext) => Promise<ApprovalStatus> {
   const m = parseManifest(manifest);
-  const capability = capabilityOfTool(tool);
+  const capability = opts?.capability ?? capabilityOfTool(tool);
   // ── THE AREA IS THE ACTION ──────────────────────────────
   // One `vault` capability replaced `brain`, `atlas` and `memory`, and the capability WAS the
   // ratchet key: `atlas_resolve_proposal` read `(agent, "atlas", "")` and `forget` read

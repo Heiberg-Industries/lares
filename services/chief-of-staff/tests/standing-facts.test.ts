@@ -239,17 +239,17 @@ describe("standing facts", () => {
     it("finds an older scoped never fact even when it falls outside the bounded prompt list", async () => {
       await rememberFact(getPool(), { fact: "Never", category: "preference", sourceTurn: "old-route",
         userId: configuredOwnerId(), statedAt: new Date("2020-01-01T00:00:00Z"),
-        routeScope: { personId: "person-old", home: "twenty", trackId: "ALPHA", choice: "never" } });
+        routeScope: { personId: "person-old", home: "crm", trackId: "ALPHA", choice: "never" } });
       for (let i = 0; i < MAX_STANDING_FACTS + 1; i++) {
         await rememberFact(getPool(), { fact: `unrelated ${i}`, category: "preference", sourceTurn: `new-${i}`,
           userId: configuredOwnerId() });
       }
       expect((await listActiveFacts(getPool(), configuredOwnerId())).some((fact) => fact.routeTrackId === "ALPHA")).toBe(false);
       expect(await hasActiveRouteNeverFact(getPool(), configuredOwnerId(), {
-        personId: "person-old", home: "twenty", trackId: "ALPHA",
+        personId: "person-old", home: "crm", trackId: "ALPHA",
       })).toBe(true);
       expect(await hasActiveRouteNeverFact(getPool(), configuredOwnerId(), {
-        personId: "person-old", home: "twenty", trackId: "BETA",
+        personId: "person-old", home: "crm", trackId: "BETA",
       })).toBe(false);
     });
 
@@ -475,7 +475,7 @@ describe("standing facts", () => {
   // ── the tools ────────────────────────────────────────────────────────────────
 
   describe("remember", () => {
-    async function seedRouteQuestion(requestId: string, scope = { personId: "person-1", home: "twenty", trackId: "ALPHA" }): Promise<void> {
+    async function seedRouteQuestion(requestId: string, scope = { personId: "person-1", home: "crm", trackId: "ALPHA" }): Promise<void> {
       await getPool().query(`INSERT INTO approval_asks(request_id,call_id,agent,tool,payload_hash)
         VALUES($1,$2,'chief-of-staff','track_add_item',$3)`, [requestId, `call-${requestId}`, "a".repeat(64)]);
       await getPool().query(`INSERT INTO route_proposal_approval_links
@@ -509,7 +509,7 @@ describe("standing facts", () => {
         const result = await remember.execute({ fact: "Never", category: "preference" }, routeReplyContext(id));
         expect(result.remembered).toBe(true);
         expect((await listActiveFacts(getPool(), configuredOwnerId()))[0]).toMatchObject({
-          fact: "Never", routePersonId: "person-1", routeHome: "twenty", routeTrackId: "ALPHA", routeChoice: "never",
+          fact: "Never", routePersonId: "person-1", routeHome: "crm", routeTrackId: "ALPHA", routeChoice: "never",
         });
         const repeated = await remember.execute({ fact: "Never", category: "preference" }, routeReplyContext());
         expect(repeated.remembered).toBe(false);
@@ -518,13 +518,13 @@ describe("standing facts", () => {
         const activeA = (await listActiveFacts(getPool(), configuredOwnerId())).find((f) => f.routeTrackId === "ALPHA")!;
         expect((await forget.execute({ id: activeA.id }, ctx)).forgotten).toBe(true);
         expect((await listActiveFacts(getPool(), configuredOwnerId())).some((f) => f.routeTrackId === "ALPHA")).toBe(false);
-        const scopeA = { personId: "person-1", home: "twenty", trackId: "ALPHA", choice: "never" as const };
-        const scopeB = { personId: "person-2", home: "twenty", trackId: "BETA", choice: "never" as const };
+        const scopeA = { personId: "person-1", home: "crm", trackId: "ALPHA", choice: "never" as const };
+        const scopeB = { personId: "person-2", home: "crm", trackId: "BETA", choice: "never" as const };
         expect(await wasForgotten(getPool(), { owner: configuredOwnerId(), kind: "fact", words: routeScopedForgetWords("Never", scopeA) })).not.toBeNull();
         expect(await wasForgotten(getPool(), { owner: configuredOwnerId(), kind: "fact", words: routeScopedForgetWords("Never", scopeB) })).toBeNull();
 
         const retryB = "route-never-B-after-forget-A";
-        await seedRouteQuestion(retryB, { personId: "person-2", home: "twenty", trackId: "BETA" });
+        await seedRouteQuestion(retryB, { personId: "person-2", home: "crm", trackId: "BETA" });
         expect((await remember.execute({ fact: "Never", category: "preference" }, routeReplyContext(retryB))).remembered).toBe(true);
         expect((await listActiveFacts(getPool(), configuredOwnerId())).map((f) => f.routeTrackId)).toContain("BETA");
 
@@ -552,12 +552,12 @@ describe("standing facts", () => {
     });
 
     it("refuses an ambiguous or pre-question answer and leaves an unrelated fact unconsumed", async () => {
-      await seedRouteQuestion("route-stale", { personId: "person-stale", home: "twenty", trackId: "STALE" });
+      await seedRouteQuestion("route-stale", { personId: "person-stale", home: "crm", trackId: "STALE" });
       expect((await remember.execute({ fact: "Never", category: "preference" }, routeReplyContext(undefined, 1))).remembered).toBe(false);
       expect((await remember.execute({ fact: "I like tea", category: "preference" }, routeReplyContext())).remembered).toBe(true);
       expect((await getPool().query("SELECT answered_at FROM route_proposal_approval_links WHERE request_id='route-stale'")).rows[0]?.answered_at).toBeNull();
 
-      await seedRouteQuestion("route-ambiguous", { personId: "person-other", home: "twenty", trackId: "OTHER" });
+      await seedRouteQuestion("route-ambiguous", { personId: "person-other", home: "crm", trackId: "OTHER" });
       expect((await remember.execute({ fact: "Never", category: "preference" }, routeReplyContext())).remembered).toBe(false);
       expect(await listActiveFacts(getPool(), configuredOwnerId())).toHaveLength(1);
     });

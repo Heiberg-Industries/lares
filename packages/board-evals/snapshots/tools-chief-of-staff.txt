@@ -17,6 +17,12 @@ calendar_list_calendars
 calendar_list_events
 calendar_update_event
 commercial_who_to_contact
+crm_comm_state
+crm_company_for_person
+crm_do_not_contact
+crm_get_person
+crm_lookup
+crm_note
 deadline_add
 deadline_dismiss
 deadline_done
@@ -55,12 +61,4 @@ remind_set
 save_note
 set_language
 todo
-twenty_comm_state
-twenty_company_for_person
-twenty_create_opportunity
-twenty_do_not_contact
-twenty_get_person
-twenty_lookup
-twenty_note
-twenty_set_stage
 voice_guide

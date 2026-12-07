@@ -19,7 +19,7 @@ const UNGATED = new Set([
   "memory_proposals", "memory_used", "notion_proposals", "obligation_dismiss", "outreach_track", "person_lookup",
   "personal_calendar_accounts", "personal_calendar_events", "personal_mailbox_accounts", "personal_mailbox_list",
   "personal_mailbox_read", "remember", "remind_list", "save_note", "track_items", "tracks_list",
-  "twenty_company_for_person", "twenty_get_person", "twenty_lookup", "voice_guide", "calendar_conflicts", "set_language",
+  "crm_company_for_person", "crm_get_person", "crm_lookup", "voice_guide", "calendar_conflicts", "set_language",
 ]);
 
 const gated = [...new Set(folders.flatMap((dir) =>

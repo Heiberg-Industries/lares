@@ -1,7 +1,7 @@
 /**
  * lib/route-engine.ts — routing engine: scan → group → classify → dedup → proposals.
  *
- * `makeRouteEngine({ twenty, classifier, store, clock?, selfHandles? }).scan()` →
+ * `makeRouteEngine({ crm, classifier, store, clock?, selfHandles? }).scan()` →
  * `Promise<RouteProposal[]>`
  *
  * This is the orchestration core for track routing. It:
@@ -26,7 +26,7 @@
 
 import type { RouteStage, RouteDecision, RouteActivity, OpenOpportunity, RoutedTrack } from "./route-classify.js";
 import type { Track } from "@lares/agent-kit/tracks";
-import { CrmRateLimitedError } from "@lares/crm";
+import { CRM_HOME, CrmRateLimitedError, isCrmHome } from "@lares/crm";
 
 // ─── Policy constants ─────────────────────────────────────────────────────────
 
@@ -75,7 +75,7 @@ export interface RouteProposal {
 
 // ─── Structural dep types (only the methods used — keeps the engine testable) ─
 
-interface TwentyDep {
+interface CrmDep {
   listTracks(): Promise<Track[]>;
   listRecentMessageParticipants(sinceIso: string): Promise<Array<{
     personId: string | null;
@@ -159,7 +159,7 @@ export interface ScanResult {
 }
 
 export function makeRouteEngine(deps: {
-  twenty: TwentyDep;
+  crm: CrmDep;
   vault?: VaultTracksDep;
   classifier: ClassifierDep;
   store: StoreDep;
@@ -169,7 +169,7 @@ export function makeRouteEngine(deps: {
    *  senders are never prospects. Per-install data; empty = no exclusion, as before. */
   internalDomains?: string[];
 }) {
-  const { twenty, classifier, store } = deps;
+  const { crm, classifier, store } = deps;
   const clock = deps.clock ?? (() => new Date());
   const selfHandlesLower = new Set((deps.selfHandles ?? []).map((h) => h.toLowerCase()));
   const internalDomains = new Set((deps.internalDomains ?? []).map((d) => d.trim().toLowerCase()).filter((d) => d !== ""));
@@ -189,17 +189,17 @@ export function makeRouteEngine(deps: {
 
       // Track definitions and step order come from Twenty metadata on every scan (briefly cached
       // by the adapter). Missing/stale owner closure annotations fail closed in listTracks().
-      const [twentyTracks, vaultTracks] = await Promise.all([twenty.listTracks(), deps.vault?.listTracks() ?? Promise.resolve([])]);
-      const tracks: RoutedTrack[] = [...twentyTracks.map((track) => ({ ...track, home: "twenty" })), ...vaultTracks];
+      const [twentyTracks, vaultTracks] = await Promise.all([crm.listTracks(), deps.vault?.listTracks() ?? Promise.resolve([])]);
+      const tracks: RoutedTrack[] = [...twentyTracks.map((track) => ({ ...track, home: CRM_HOME })), ...vaultTracks];
       if (tracks.length === 0) return { proposals: [], deferredReason: null };
 
       // 2. Pull recent participants from both channels
-      let rawMsg: Awaited<ReturnType<TwentyDep["listRecentMessageParticipants"]>>;
-      let rawCal: Awaited<ReturnType<TwentyDep["listRecentCalendarParticipants"]>>;
+      let rawMsg: Awaited<ReturnType<CrmDep["listRecentMessageParticipants"]>>;
+      let rawCal: Awaited<ReturnType<CrmDep["listRecentCalendarParticipants"]>>;
       try {
         [rawMsg, rawCal] = await Promise.all([
-          twenty.listRecentMessageParticipants(since),
-          twenty.listRecentCalendarParticipants(since),
+          crm.listRecentMessageParticipants(since),
+          crm.listRecentCalendarParticipants(since),
         ]);
       } catch (err) {
         // Nothing read yet, nothing processed: leave the cursor where it is.
@@ -281,7 +281,7 @@ export function makeRouteEngine(deps: {
 
           for (const p of group) {
             if (p.kind === "email") {
-              const msg = await twenty.getMessage(p.messageId);
+              const msg = await crm.getMessage(p.messageId);
               activity.push({
                 personHandle: p.handle,
                 kind: "email",
@@ -290,7 +290,7 @@ export function makeRouteEngine(deps: {
                 at: msg.receivedAt,
               });
             } else {
-              const evt = await twenty.getCalendarEvent(p.calendarEventId);
+              const evt = await crm.getCalendarEvent(p.calendarEventId);
               activity.push({
                 personHandle: p.handle,
                 kind: "meeting",
@@ -303,11 +303,11 @@ export function makeRouteEngine(deps: {
 
           // b. Fetch open opportunities
           const [twentyItems, vaultItems] = await Promise.all([
-            twenty.listOpportunitiesForPerson(personId),
+            crm.listOpportunitiesForPerson(personId),
             deps.vault?.listOpenItemsForPerson(personId) ?? Promise.resolve([]),
           ]);
           const openOpportunities: OpenOpportunity[] = [
-            ...twentyItems.map((item) => ({ id: item.id, name: item.name, stage: item.stage, home: "twenty", trackId: item.brand })),
+            ...twentyItems.map((item) => ({ id: item.id, name: item.name, stage: item.stage, home: CRM_HOME, trackId: item.brand })),
             ...vaultItems,
           ];
 
@@ -341,7 +341,7 @@ export function makeRouteEngine(deps: {
             askedForClarification = true;
             proposals.push({personId, opportunityId:null,itemId:null,home:null,trackId:null,stage:"",availableTracks:tracks.map(({home,id,name})=>({home,id,name})),
               action:"ask",question:decision.question,confidence:decision.confidence,reasoning:decision.reasoning,signalRef,mode:"confirm",personHandle:newestParticipant.handle,
-              personName:(await twenty.getPersonName(personId))??newestParticipant.handle});
+              personName:(await crm.getPersonName(personId))??newestParticipant.handle});
             continue;
           }
           if (!decision.home || !decision.trackId || !decision.stage) continue;
@@ -352,7 +352,7 @@ export function makeRouteEngine(deps: {
           if (!selectedTrack || !selectedTrack.steps.includes(decision.stage)) continue;
           const matchingOpp = openOpportunities.find((o) => o.home === decision.home && o.trackId === decision.trackId);
           const action: "move" | "create" | "console-only" = decision.home.startsWith("vault:") ? "console-only" : matchingOpp ? "move" : "create";
-          const opportunityId: string | null = matchingOpp?.home === "twenty" ? matchingOpp.id : null;
+          const opportunityId: string | null = matchingOpp && isCrmHome(matchingOpp.home) ? matchingOpp.id : null;
           const itemId: string | null = matchingOpp?.id ?? null;
 
           // A move is only ever forward. The classifier sees the open opportunity but reasons
@@ -372,7 +372,7 @@ export function makeRouteEngine(deps: {
 
           // h. Resolve the person's display name — only for proposals that actually emit,
           // so held/deduped signals never cost the extra Twenty read.
-          const personName = (await twenty.getPersonName(personId)) ?? newestParticipant.handle;
+          const personName = (await crm.getPersonName(personId)) ?? newestParticipant.handle;
 
           proposals.push({
             personId,
