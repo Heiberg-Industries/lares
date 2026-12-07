@@ -3,7 +3,7 @@ import { useRef, useState } from "react";
 import type { OutsideToolDeclaration } from "@lares/agent-kit/definition";
 import { Notice, RunStatus, StatusBadge, ToolList, ToolRow } from "@lares/ui/patterns";
 import { Select } from "@lares/ui/primitives/select";
-import { connectSetLevel } from "../app/actions/outside-connect";
+import { connectSetLevels } from "../app/actions/outside-connect";
 import { connectorReach, reachTone, reachWords, type ConnectionApplication } from "../lib/outside-connector-words";
 import { removedLine } from "../lib/outside-connect-words";
 import { Button } from "@lares/ui/primitives/button";
@@ -107,13 +107,13 @@ function AcceptDescriptions({ agent, connection, tool, lock, allowed, confirmed,
       // Accepting is also the owner's confirmation of the levels shown. Only the owner's session can write them.
       // Every shown tool is sent, Changes something included: the keeper rebuilds the agent's read list from the levels on each save, and a
       // read-only agent loses a tool that no longer has a lookup level.
+      // One keeper save for every level shown: the read list is rebuilt and a read-only agent pruned once, after all of them are known.
       const gone: string[] = [];
-      for (const t of shown) {
-        const level = levels[t.name] ?? "changes-something";
-        const done = await connectSetLevel({ agent, name: connection, tool: t.name, level });
+      if (shown.length > 0) {
+        const done = await connectSetLevels({ agent, name: connection, levels: shown.map(t => ({ tool: t.name, level: levels[t.name] ?? "changes-something" })) });
         if (!done.ok) {
           setState("idle");
-          setError(`The descriptions are accepted, but the level of ${t.name} could not be saved: ${done.message} Set it on the connector page.`);
+          setError(`The descriptions are accepted, but the levels could not be saved: ${done.message} Set them on the connector page.`);
           return;
         }
         gone.push(...done.value.removed);

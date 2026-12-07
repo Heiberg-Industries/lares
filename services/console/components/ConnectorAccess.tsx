@@ -8,7 +8,7 @@ import { Select } from "@lares/ui/primitives/select";
 import { SECRET_AS_NAME_MESSAGE, looksLikeSecret } from "@lares/agent-kit/secret-shaped";
 import { useRouter } from "next/navigation";
 import { useRef, useState } from "react";
-import { connectActivateCredential, connectApplyAgent, connectDeclare, connectLookUpTools, connectReviewAndStage, connectSetLevel, connectSetTools,
+import { connectActivateCredential, connectApplyAgent, connectDeclare, connectLookUpTools, connectReviewAndStage, connectSetLevel, connectSetLevels, connectSetTools,
   type ConnectIdentity, type ConnectStep, type ConnectTool } from "../app/actions/outside-connect";
 import { removeFromAgent, switchConnectorToToken } from "../app/actions/outside-connectors";
 import type { OutsidePendingApplyDto } from "../lib/outside-discovery-dto";
@@ -224,17 +224,17 @@ function GiveAccess({ conn, agents, canWiden, preTicked = [] }: { conn: Conn; ag
         if (r.ok && r.value.conflicts.length) {
           const tools = r.value.conflicts;
           if (await ask(agent, tools) === "ask") { r = await connectDeclare({ agent, provisional: false, connection, widen: true, ...(applyNow ? {} : { applyNow: false }) }); if (r.ok) setNotes(n => [...n, `${tools.length} tool${tools.length === 1 ? " may" : "s may"} be used by ${nameOf(agent)}, always after asking you first.`]); }
-          else setNotes(n => [...n, `${tools.length} tool${tools.length === 1 ? "" : "s"} left out for ${nameOf(agent)}, whose outside access is read-only.`]);
+          else setNotes(n => [...n, `${tools.length} tool${tools.length === 1 ? "" : "s"} left out for ${nameOf(agent)}, whose outside access is read-only. A new tool stays off until you widen that agent and confirm its level.`]);
         }
         return r;
       };
       // Pressing Give access is the owner's confirmation of the levels shown. Only the owner's session may write them, one tool at a time.
       const levelStep = { label: `confirming what each tool does for ${nameOf(agent)}`, run: async (): Promise<ConnectStep<unknown>> => {
-        for (const r of use.filter(x => x.level !== "changes-something")) {
-          const done = await connectSetLevel({ agent, name: conn.slug, tool: r.name, level: r.level });
-          if (!done.ok) return done;
-          if (done.value.removed.length) setNotes(n => [...n, removedLine(done.value.removed)]);
-        }
+        const chosen = use.filter(x => x.level !== "changes-something");
+        if (chosen.length === 0) return { ok: true as const, value: null };
+        const done = await connectSetLevels({ agent, name: conn.slug, levels: chosen.map(r => ({ tool: r.name, level: r.level })) });
+        if (!done.ok) return done;
+        if (done.value.removed.length) setNotes(n => [...n, removedLine(done.value.removed)]);
         return { ok: true as const, value: null };
       } };
       if (!needsToken) { steps.push({ label: nameOf(agent), run: () => declare(true) }); continue; }
@@ -377,11 +377,8 @@ function ReplaceToken({ conn, agents, uses, canWiden }: { conn: Conn; agents: Ag
       };
       const toWrite = mine.filter(t => levelFor(t) !== "changes-something" || t.level);
       if (canWiden && toWrite.length > 0) steps.push({ label: `confirming what each tool does for ${agent}`, run: async (): Promise<ConnectStep<unknown>> => {
-        for (const t of toWrite) {
-          const done = await connectSetLevel({ agent, name: conn.slug, tool: t.name, level: levelFor(t) });
-          if (!done.ok) return done;
-        }
-        return { ok: true as const, value: null };
+        const done = await connectSetLevels({ agent, name: conn.slug, levels: toWrite.map(t => ({ tool: t.name, level: levelFor(t) })) });
+        return done.ok ? { ok: true as const, value: null } : done;
       } });
     }
     chain.start(steps, () => { setToken(""); setDone(true); setPhase("closed"); setTools([]); router.refresh(); });

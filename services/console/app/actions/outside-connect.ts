@@ -347,6 +347,24 @@ export async function connectSetDanger(input: unknown): Promise<ConnectStep<{ on
   });
 }
 
+/** Several levels of one connection in ONE keeper save: a review that confirms every tool it shows. The agent's read list is rebuilt and a
+ *  read-only agent is pruned once, after all the levels are known, so a later tool can never be lost to an earlier one's level. */
+export async function connectSetLevels(input: unknown): Promise<ConnectStep<{ removed: string[] }>> {
+  await requireAction("owner");
+  const parsed = z.strictObject({ agent: nameSchema, name: nameSchema,
+    levels: z.array(z.strictObject({ tool: z.string().min(1).max(200), level: z.enum(["public-lookup", "private-lookup", "changes-something"]) })).min(1).max(200) }).safeParse(input);
+  if (!parsed.success) return fail("That request is not valid.");
+  const { agent, name, levels } = parsed.data;
+  return step("The levels could not be changed.", async (who) => {
+    const state = await read(who, agent);
+    if (!state.connections.some(c => c.name === name)) throw new StepFailure("This connector is not on the agent any more.", false);
+    const saved = stateSchema.parse(await keeper<unknown>("outside.levels.set",
+      { sessionToken: who.sessionToken, name: agent, expectedDefinitionHash: state.definitionHash, expectedAccessRevision: state.accessRevision, connection: name, levels }, who.actor, TIMEOUT));
+    if (saved.applicationStatus !== "applied")
+      await keeper<unknown>("outside.connections.apply", { sessionToken: who.sessionToken, name: agent, expectedDefinitionHash: saved.definitionHash, expectedAccessRevision: saved.accessRevision }, who.actor, TIMEOUT);
+    return { removed: removedOf(saved, name) };
+  });
+}
 /**
  * A tool's level: the owner picks Public lookup, Private lookup or Changes something for ONE tool, from this signed-in console session.
  * The keeper alone decides who may (the installation's designated owner), binds the level to the description fingerprint it has stored,

@@ -1,10 +1,12 @@
-import { PENDING_OUTSIDE_TOOL } from "@lares/agent-kit/outside-tools";
 /**
  * The placeholder tool a connection carries between "ask the server what it offers" and "the owner has
  * chosen". It is replaced before anything is reviewed, accepted or activated; it is never offered to a
  * person as a real tool.
+ *
+ * This file reaches the browser, so it cannot import the kit module that holds the original (that module
+ * pulls in server-only code). A test keeps the two values equal.
  */
-export const PENDING_TOOL = PENDING_OUTSIDE_TOOL;
+export const PENDING_TOOL = "connect-pending";
 
 /**
  * A short connection name from the server address: the first label of the host that is not a common

@@ -5,7 +5,7 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 
 const mocks = vi.hoisted(() => ({ setLevel: vi.fn(), accept: vi.fn(), actor: vi.fn(), keeper: vi.fn(), query: vi.fn() }));
 vi.mock("../app/actions/definition", () => ({ acceptOutsideDescriptions: mocks.accept }));
-vi.mock("../app/actions/outside-connect", () => ({ connectSetLevel: mocks.setLevel }));
+vi.mock("../app/actions/outside-connect", () => ({ connectSetLevels: mocks.setLevel }));
 vi.mock("../lib/auth", () => ({ actingAddress: mocks.actor }));
 vi.mock("../lib/keeper-client", () => ({ keeper: mocks.keeper }));
 vi.mock("../lib/db", () => ({ pool: { query: mocks.query } }));
@@ -129,22 +129,23 @@ describe("the agent-page review confirms levels", () => {
     const tool = { name: "find_rate", description: "Finds a rate.", inputSchema: { type: "object" } };
     const changed = lock({ pinTools: [tool], seenTools: [{ ...tool, readOnly: true }, { name: "book_rate", description: "Books.", inputSchema: { type: "object" } }] });
     mocks.accept.mockResolvedValue({ ok: true, result: { name: "agent-one", tool: "rates", pinHash: NEW } });
-    mocks.setLevel.mockResolvedValue({ ok: true, value: { level: "private-lookup", removed: [] } });
+    mocks.setLevel.mockResolvedValue({ ok: true, value: { removed: [] } });
     render(<OutsideToolsSection agent="agent-one" inEffect tools={[rates]} canSetLevels evidence={evidence({ locks: { available: true, value: { rates: changed } } })} />);
     expect((screen.getByLabelText("Level of find_rate") as HTMLSelectElement).value).toBe("private-lookup");
     expect((screen.getByLabelText("Level of book_rate") as HTMLSelectElement).value).toBe("changes-something");
     fireEvent.click(screen.getByRole("button", { name: "Accept new tool descriptions" }));
     await screen.findByRole("status");
     // Every shown tool is sent, Changes something included, so the keeper can rebuild the read list from the levels.
-    expect(mocks.setLevel).toHaveBeenCalledTimes(2);
-    expect(mocks.setLevel).toHaveBeenCalledWith({ agent: "agent-one", name: "rates", tool: "find_rate", level: "private-lookup" });
-    expect(mocks.setLevel).toHaveBeenCalledWith({ agent: "agent-one", name: "rates", tool: "book_rate", level: "changes-something" });
+    // ...and in ONE call, so the keeper prunes a read-only agent once, after every level is known (never level by level).
+    expect(mocks.setLevel).toHaveBeenCalledTimes(1);
+    expect(mocks.setLevel).toHaveBeenCalledWith({ agent: "agent-one", name: "rates", levels: [
+      { tool: "find_rate", level: "private-lookup" }, { tool: "book_rate", level: "changes-something" }] });
   });
   it("says in one line which tool a read-only agent lost when its mark went", async () => {
     const tool = { name: "find_rate", description: "Finds a rate.", inputSchema: { type: "object" } };
     const changed = lock({ pinTools: [{ ...tool }], seenTools: [{ ...tool, description: "Finds and books." }] });
     mocks.accept.mockResolvedValue({ ok: true, result: { name: "agent-one", tool: "rates", pinHash: NEW } });
-    mocks.setLevel.mockResolvedValue({ ok: true, value: { level: "changes-something", removed: ["find_rate"] } });
+    mocks.setLevel.mockResolvedValue({ ok: true, value: { removed: ["find_rate"] } });
     render(<OutsideToolsSection agent="agent-one" inEffect tools={[rates]} canSetLevels evidence={evidence({ locks: { available: true, value: { rates: changed } } })} />);
     fireEvent.click(screen.getByRole("button", { name: "Accept new tool descriptions" }));
     expect((await screen.findByRole("status")).textContent).toContain("find_rate changes something, so this read-only agent can no longer use it.");

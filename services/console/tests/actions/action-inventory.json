@@ -247,6 +247,7 @@
         "outside-connect.connectReviewAndStage",
         "outside-connect.connectSetDanger",
         "outside-connect.connectSetLevel",
+        "outside-connect.connectSetLevels",
         "outside-connect.connectSetTools",
         "outside-connectors.checkConnector",
         "outside-connectors.listConnectors",
@@ -386,7 +387,7 @@
         "definition.acceptOutsideDescriptions",
         "delivery.saveDelivery",
         "outside-connect.connectApplicationStates",
-        "outside-connect.connectSetLevel"
+        "outside-connect.connectSetLevels"
       ],
       "routes": [
         "GET /api/agent-mailbox",
@@ -1137,6 +1138,16 @@
     },
     {
       "id": "outside-connect.connectSetLevel",
+      "kind": "action",
+      "file": "app/actions/outside-connect.ts",
+      "act": "owner",
+      "guards": ["requireAction"],
+      "source": "derived",
+      "usedBy": ["/settings/connections/outside-tools/[id]"],
+      "see": "admin"
+    },
+    {
+      "id": "outside-connect.connectSetLevels",
       "kind": "action",
       "file": "app/actions/outside-connect.ts",
       "act": "owner",

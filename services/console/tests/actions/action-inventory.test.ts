@@ -93,6 +93,7 @@ const OWNER_ACTIONS: Record<string, string> = {
   "members.signOutMember": "members and roles",
   "outside-connect.connectSetDanger": "the danger zone",
   "outside-connect.connectSetLevel": "a tool's level: only the owner confirms it",
+  "outside-connect.connectSetLevels": "several tool levels of one connector in one save: only the owner confirms them",
   "outside-rooms.setOthersMayAsk": "who may ask the agent to use outside tools in a Slack channel: only the owner decides",
   "outside-connectors.removeConnector": "takes a connector from every agent and erases its held tokens",
 };

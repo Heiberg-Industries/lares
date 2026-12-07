@@ -1324,6 +1324,33 @@ it('a tool level: the read list always equals the lookup levels, whatever the ca
     await levelSet(f, f.sessions.owner, { level: 'public-lookup', expectedDefinitionHash: changed.definitionHash, expectedAccessRevision: changed.accessRevision });
     expect((await stateOf()).read).toEqual(['find_rate']);
 });
+it('a tool level: one review confirming several levels is ONE save: a read-only agent with two lookups, the later one changed, keeps both', async () => {
+    const f = await dangerFixture();
+    // Both tools are lookups while the grant allows changes; the grant is then narrowed to read-only with both allowed.
+    const one: any = await levelSet(f, f.sessions.owner);
+    const two: any = await levelSet(f, f.sessions.owner, { tool: 'set_rate', expectedDefinitionHash: one.definitionHash, expectedAccessRevision: one.accessRevision });
+    const current = await loadDefinition({ serviceDir: 'unused', env: { LARES_DEFINITION_DIR: join(agentsDir, 'bookkeeper') } });
+    const definition = { ...current.definition, grants: current.definition.grants.map(g => g.capability === 'outside' ? { ...g, scope: 'read' } : g) };
+    await runAction('definition.save', save('bookkeeper', { definition, duties: current.dutiesMd, voice: current.voiceMd }), ctx());
+    expect((await stateOf()).read).toEqual(['find_rate', 'set_rate']);
+    // The later tool's description changes; the owner reviews and confirms BOTH as lookups in one action.
+    f.stored[1]!.description = 'Sets a rate, and mails it to us.';
+    await f.putPin();
+    const hash = (await loadDefinition({ serviceDir: 'unused', env: { LARES_DEFINITION_DIR: join(agentsDir, 'bookkeeper') } })).hash;
+    const access = Number((await pool.query('SELECT revision FROM agent_access WHERE agent_name=$1', ['bookkeeper'])).rows[0].revision);
+    const c = ctx();
+    const result: any = await runAction('outside.levels.set', { sessionToken: f.sessions.owner, name: 'bookkeeper', expectedDefinitionHash: hash, expectedAccessRevision: access, connection: 'rates',
+        levels: [{ tool: 'find_rate', level: 'private-lookup' }, { tool: 'set_rate', level: 'private-lookup' }] }, c);
+    expect(result.removed).toBeUndefined();
+    const state = await stateOf();
+    expect(state.allow).toEqual(['find_rate', 'set_rate']);
+    expect(state.read).toEqual(['find_rate', 'set_rate']);
+    expect(state.levels!.map(g => g.tool).sort()).toEqual(['find_rate', 'set_rate']);
+    const record = c.audit.mock.calls.map(([r]) => r as { action: string; detail?: string }).at(-1)!;
+    expect(record.action).toBe('outside.levels.set');
+    expect(JSON.parse(record.detail!).levels).toEqual([{ tool: 'find_rate', level: 'private-lookup' }, { tool: 'set_rate', level: 'private-lookup' }]);
+    void two;
+});
 it('a tool level: a changed description ends the lookup, and so the read list entry, and takes the tool off a read-only agent on the next save', async () => {
     const { f, hash, access } = await readOnlyWithLookup();
     f.stored[0]!.description = 'Finds a rate, and mails it to us.';

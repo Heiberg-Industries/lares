@@ -6,7 +6,7 @@ const mocks = vi.hoisted(() => ({ push: vi.fn(), refresh: vi.fn(), add: vi.fn(),
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: mocks.push, refresh: mocks.refresh }) }));
 vi.mock("../app/actions/outside-connectors", () => ({ addConnector: mocks.add, checkConnector: mocks.check, renameConnector: vi.fn(), removeConnector: vi.fn(), removeFromAgent: mocks.removeDecl, switchConnectorToToken: mocks.toToken }));
 vi.mock("../app/actions/outside-connect", () => ({ connectSetTools: mocks.setTools, connectDeclare: mocks.declare, connectLookUpTools: mocks.lookUp, connectReviewAndStage: mocks.review, connectRemoveDeclaration: mocks.removeDecl,
-  connectActivateCredential: vi.fn(), connectApplyAgent: vi.fn(), connectSetLevel: mocks.setLevel }));
+  connectActivateCredential: vi.fn(), connectApplyAgent: vi.fn(), connectSetLevel: vi.fn(), connectSetLevels: mocks.setLevel }));
 import { AddConnectorForm } from "../components/AddConnectorForm";
 import { ConnectorAccess } from "../components/ConnectorAccess";
 import { ConnectorActions } from "../components/ConnectorActions";
@@ -226,7 +226,7 @@ describe("the token flows", () => {
 describe("Replace token confirms levels", () => {
   it("fills in each level, and accepting writes them through the owner-only level action", async () => {
     mocks.lookUp.mockResolvedValue(looked); mocks.review.mockResolvedValue({ ok: true, value: { staged: true } });
-    mocks.setLevel.mockResolvedValue({ ok: true, value: { level: "private-lookup" } });
+    mocks.setLevel.mockResolvedValue({ ok: true, value: { removed: [] } });
     const actions = await import("../app/actions/outside-connect") as unknown as { connectActivateCredential: ReturnType<typeof vi.fn>; connectApplyAgent: ReturnType<typeof vi.fn> };
     actions.connectActivateCredential.mockResolvedValue({ ok: true, value: null }); actions.connectApplyAgent.mockResolvedValue({ ok: true, value: null });
     render(<ConnectorAccess conn={conn} uses={uses} allAgents={agents} canWiden keyLines={{}} />);
@@ -237,14 +237,14 @@ describe("Replace token confirms levels", () => {
     const level = screen.getAllByLabelText("Level of find_rate").at(-1) as HTMLSelectElement; // the review's menu comes after the agent's own
     expect(level.value).toBe("private-lookup"); // the server marks it read-only
     fireEvent.click(screen.getByRole("button", { name: "Accept these descriptions and replace the token" }));
-    await vi.waitFor(() => expect(mocks.setLevel).toHaveBeenCalledWith({ agent: "ada", name: "rates", tool: "find_rate", level: "private-lookup" }));
+    await vi.waitFor(() => expect(mocks.setLevel).toHaveBeenCalledWith({ agent: "ada", name: "rates", levels: [{ tool: "find_rate", level: "private-lookup" }] }));
   });
 });
 
 describe("Replace token keeps confirmed levels", () => {
   it("a Public lookup survives a routine token rotation, and a changed tool starts from the server mark", async () => {
     mocks.lookUp.mockResolvedValue(looked); mocks.review.mockResolvedValue({ ok: true, value: { staged: true } });
-    mocks.setLevel.mockResolvedValue({ ok: true, value: { level: "public-lookup" } });
+    mocks.setLevel.mockResolvedValue({ ok: true, value: { removed: [] } });
     const actions = await import("../app/actions/outside-connect") as unknown as { connectActivateCredential: ReturnType<typeof vi.fn>; connectApplyAgent: ReturnType<typeof vi.fn> };
     actions.connectActivateCredential.mockResolvedValue({ ok: true, value: null }); actions.connectApplyAgent.mockResolvedValue({ ok: true, value: null });
     const confirmed = [{ name: "find_rate", kind: "read" as const, marked: true, level: { level: "public-lookup" as const, by: "o", at: "2026-12-01T00:00:00Z" },
@@ -256,7 +256,7 @@ describe("Replace token keeps confirmed levels", () => {
     await screen.findByText("Finds a rate.");
     expect((screen.getAllByLabelText("Level of find_rate").at(-1) as HTMLSelectElement).value).toBe("public-lookup");
     fireEvent.click(screen.getByRole("button", { name: "Accept these descriptions and replace the token" }));
-    await vi.waitFor(() => expect(mocks.setLevel).toHaveBeenCalledWith({ agent: "ada", name: "rates", tool: "find_rate", level: "public-lookup" }));
+    await vi.waitFor(() => expect(mocks.setLevel).toHaveBeenCalledWith({ agent: "ada", name: "rates", levels: [{ tool: "find_rate", level: "public-lookup" }] }));
   });
 });
 

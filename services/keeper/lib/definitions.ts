@@ -349,15 +349,16 @@ export function registerDefinitionActions(o: DefinitionOptions): void {
     type LevelGrants = NonNullable<NonNullable<AgentDefinition['outsideTools']>[number]['tools']['levels']>;
     type LevelChange = { connection: string; tool: string; level: 'public-lookup' | 'private-lookup' | 'changes-something' };
     async function levelsAfter(name: string, entry: NonNullable<AgentDefinition['outsideTools']>[number], applied: LevelGrants,
-        change: (LevelChange & { by: string; now: string }) | undefined): Promise<LevelGrants> {
+        changes: ReadonlyArray<LevelChange & { by: string; now: string }>): Promise<LevelGrants> {
         const kept: LevelGrants = [];
         for (const grant of applied) {
             if (!entry.tools.allow.includes(grant.tool)) continue;
-            if (change && change.connection === entry.name && change.tool === grant.tool) continue;
+            if (changes.some(c => c.connection === entry.name && c.tool === grant.tool)) continue;
             const tool = await storedTool(name, entry.name, grant.tool);
             if (tool && toolPinHash(tool) === grant.pin) kept.push(grant);
         }
-        if (change && change.level !== 'changes-something' && change.connection === entry.name) {
+        for (const change of changes) {
+            if (change.level === 'changes-something' || change.connection !== entry.name) continue;
             if (!entry.tools.allow.includes(change.tool)) refused('A lookup must be a tool the agent may use.');
             const found = await storedTool(name, entry.name, change.tool);
             if (!found) refused('This tool cannot be set yet: the agent has not read its description from the server. Start a conversation with the agent first.');
@@ -403,7 +404,7 @@ export function registerDefinitionActions(o: DefinitionOptions): void {
         return carried;
     }
     async function restampTrust(name: string, declared: AgentDefinition['outsideTools'], actor: string,
-        danger?: { connection: string; tool: string; on: boolean }, levelSet?: LevelChange,
+        danger?: { connection: string; tool: string; on: boolean }, levelSet?: readonly LevelChange[],
         onCarried?: (connection: string, tool: string) => void): Promise<NonNullable<AgentDefinition['outsideTools']>> {
         const entries = declared ?? [];
         // Both lists are edited against what is SAVED now, not against what is applied. The edits do not change the definition's identity
@@ -412,7 +413,7 @@ export function registerDefinitionActions(o: DefinitionOptions): void {
         const saved = await loadDefinition({ serviceDir: 'unused', env: { LARES_DEFINITION_DIR: active(name) } }).then(l => l.definition.outsideTools ?? [], () => []);
         const now = new Date().toISOString();
         const change = danger ? { ...danger, by: actor, now } : undefined;
-        const levelChange = levelSet ? { ...levelSet, by: actor, now } : undefined;
+        const levelChange = (levelSet ?? []).map(l => ({ ...l, by: actor, now }));
         const out: NonNullable<AgentDefinition['outsideTools']> = [];
         for (const entry of entries) {
             // `trusted` is retired: it is dropped here, on every save, and only after the saved list has been carried over into `levels`.
@@ -472,7 +473,7 @@ export function registerDefinitionActions(o: DefinitionOptions): void {
         return { member, loaded, revision };
     }
     async function admittedConnectionEdit(input: z.infer<typeof outsideConnectionsReadInput> & Partial<z.infer<typeof outsideConnectionsWriteInput>>, ctx: ActionContext, write: boolean,
-        danger?: { connection: string; tool: string; on: boolean }, levelSet?: LevelChange) {
+        danger?: { connection: string; tool: string; on: boolean }, levelSet?: readonly LevelChange[]) {
         nameOf(input.name);
         let dangerPriorPin: string | null = null;
         let priorLevel: { level: string; pin: string } | null = null;
@@ -489,7 +490,7 @@ export function registerDefinitionActions(o: DefinitionOptions): void {
                 } catch (error) { await client.query('ROLLBACK').catch(() => {}); throw error; }
             }
             const initial = await connectionSnapshot(client, input, true);
-            if (!input.connections && !danger && !levelSet) refused('Connection changes are required.');
+            if (!input.connections && !danger && !levelSet?.length) refused('Connection changes are required.');
             if (danger) {
                 // The danger zone belongs to the installation's designated owner alone, from this signed-in console session. Another owner of the
                 // organisation, a member, an editor, a card answer and a definition save or import all stop here or never reach this code.
@@ -503,17 +504,20 @@ export function registerDefinitionActions(o: DefinitionOptions): void {
                 if (initial.loaded.definition.grants.find(g => g.capability === OUTSIDE_CAPABILITY)?.scope === 'read')
                     refused("This agent's outside access is read-only, so a tool that changes something cannot run at all. Widen it first.");
             }
-            if (levelSet) {
+            if (levelSet?.length) {
                 // A tool's level belongs to the installation's designated owner alone, from this signed-in console session, like the danger zone.
                 // A definition save or import, a card answer and the agent's own output never reach this code.
                 const who = o.designatedOwnerId === initial.member.id
                     ? (await client.query<{ status: string; org_role: string }>('SELECT status,org_role FROM users WHERE id=$1', [initial.member.id])).rows[0] : undefined;
                 if (!who || who.status !== 'active' || who.org_role !== 'owner') refused("Only the installation's owner can set what level a tool has.");
-                const entry = (initial.loaded.definition.outsideTools ?? []).find(c => c.name === levelSet.connection);
-                if (!entry || !entry.tools.allow.includes(levelSet.tool)) refused('A level can only be set on a tool this agent may use.');
+                for (const one of levelSet) {
+                    const entry = (initial.loaded.definition.outsideTools ?? []).find(c => c.name === one.connection);
+                    if (!entry || !entry.tools.allow.includes(one.tool)) refused('A level can only be set on a tool this agent may use.');
+                }
                 // On a read-only agent, a tool that changes something cannot run at all: choosing Changes something takes the tool off that agent in this
                 // same action (see `removed` below).
-                const before = (entry.tools.levels ?? []).find(g => g.tool === levelSet.tool);
+                const first = levelSet[0]!;
+                const before = ((initial.loaded.definition.outsideTools ?? []).find(c => c.name === first.connection)?.tools.levels ?? []).find(g => g.tool === first.tool);
                 priorLevel = before ? { level: before.level, pin: before.pin } : null;
             }
             // Who switched a tool on, and when, is written here by the keeper, never from the browser.
@@ -727,8 +731,25 @@ export function registerDefinitionActions(o: DefinitionOptions): void {
                 fingerprint: result.connections.find(c => c.name === result.levelSet.connection)?.tools.levels?.find(g => g.tool === result.levelSet.tool)?.pin ?? result.priorLevel?.pin ?? null }),
         run: async (input, ctx) => {
             const levelSet: LevelChange = { connection: input.connection, tool: input.tool, level: input.level };
-            const result = await admittedConnectionEdit({ sessionToken: input.sessionToken, name: input.name, expectedDefinitionHash: input.expectedDefinitionHash, expectedAccessRevision: input.expectedAccessRevision }, ctx, true, undefined, levelSet);
+            const result = await admittedConnectionEdit({ sessionToken: input.sessionToken, name: input.name, expectedDefinitionHash: input.expectedDefinitionHash, expectedAccessRevision: input.expectedAccessRevision }, ctx, true, undefined, [levelSet]);
             return { ...result, levelSet };
+        } });
+    // Several tools of one connection at once: one review accepts every level shown in ONE save, so the read list is rebuilt and a read-only
+    // agent is pruned once, after all levels are known (never level by level, which could drop a tool a later level would have kept).
+    const outsideLevelsInput = outsideConnectionsReadInput.extend({
+        expectedDefinitionHash: z.string().regex(/^[a-f0-9]{64}$/), expectedAccessRevision: z.number().int().positive(),
+        connection: z.string().regex(OUTSIDE_TOOL_NAME_RE),
+        levels: z.array(z.strictObject({ tool: z.string().min(1).max(200), level: z.enum(['public-lookup', 'private-lookup', 'changes-something']) })).min(1).max(200),
+    });
+    registerAction({ name: 'outside.levels.set', input: outsideLevelsInput, secretFields: ['sessionToken'],
+        successDetail: (result: { definitionHash: string; accessRevision: number; levelsSet: LevelChange[] }) =>
+            JSON.stringify({ definitionHash: result.definitionHash, accessRevision: result.accessRevision, connection: result.levelsSet[0]?.connection,
+                levels: result.levelsSet.map(l => ({ tool: l.tool, level: l.level })) }),
+        run: async (input, ctx) => {
+            if (new Set(input.levels.map(l => l.tool)).size !== input.levels.length) refused('A tool can only be listed once.');
+            const levelsSet: LevelChange[] = input.levels.map(l => ({ connection: input.connection, tool: l.tool, level: l.level }));
+            const result = await admittedConnectionEdit({ sessionToken: input.sessionToken, name: input.name, expectedDefinitionHash: input.expectedDefinitionHash, expectedAccessRevision: input.expectedAccessRevision }, ctx, true, undefined, levelsSet);
+            return { ...result, levelsSet };
         } });
     const successDetail = (result: {
         hash: string;
