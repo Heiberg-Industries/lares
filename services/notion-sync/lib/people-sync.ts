@@ -135,6 +135,12 @@ export interface PeopleSyncOptions {
 export interface PeopleSyncDeps {
   /** Every person the source system holds (adapters/twenty-people.ts). */
   listSourcePeople: () => Promise<SourcePerson[]>;
+  /**
+   * The `Source` label of the connected CRM, known without listing its people. Lets
+   * an empty new CRM be told apart from an outage of the old one. When absent, the
+   * connected source is inferred from the people returned.
+   */
+  connectedSource?: string;
   queryPeople: () => Promise<PeopleRow[]>;
   queryMeetings: () => Promise<PeopleMeetingRow[]>;
   createPerson: (props: PersonProps) => Promise<{ pageId: string }>;
@@ -509,7 +515,10 @@ export async function runPeopleSync(
   // signal for that. So: loud when the source has visibly stopped answering, and
   // quiet for the two legitimate empty cases — a first run, and a deployment whose
   // People rows are all hand-made.
-  const projected = peopleRows.filter((row) => row.sourceId !== "").length;
+  const knownSource = deps.connectedSource;
+  const projected = peopleRows.filter((row) =>
+    row.sourceId !== "" &&
+    (knownSource === undefined || baseSource(row.source) === knownSource)).length;
   if (source.length === 0 && projected > 0) {
     throw new Error(
       `notion-sync: the people source returned 0 people while ${projected} People row(s) ` +
@@ -535,6 +544,7 @@ export async function runPeopleSync(
   // matched separately, by email only (see `previousCandidates`), and still seeds
   // the address bindings below, so history keeps resolving to it.
   const currentSources = new Set(source.map((p) => p.source));
+  if (knownSource !== undefined) currentSources.add(knownSource);
   const isPrevious = (row: PeopleRow): boolean =>
     row.sourceId !== "" && row.source !== "" && !currentSources.has(baseSource(row.source));
   const bySourceId = new Map<string, PeopleRow>();
@@ -759,7 +769,6 @@ export async function runPeopleSync(
       continue;
     }
     claimed.add(row.pageId);
-    if (takingOver) takenOver += 1;
 
     const change = changedProps(row, person);
     // Adoption of a hand-made row that RENAMES it. Adoption itself is the designed
@@ -777,10 +786,12 @@ export async function runPeopleSync(
       unchanged += 1;
     } else if (opts.dryRun) {
       updated += 1;
+      if (takingOver) takenOver += 1;
     } else {
       try {
         await deps.updatePerson(row.pageId, change);
         updated += 1;
+        if (takingOver) takenOver += 1;
       } catch (err) {
         errored += 1;
         console.error(

@@ -593,6 +593,27 @@ describe("runPeopleSync — the CRM changes", () => {
     expect(w.relations[0]?.people).toEqual(["old-1"]);
   });
 
+  it("marks old pages when the newly connected CRM is still empty", async () => {
+    const w = world([], [oldRow()], [meeting()]);
+    w.deps.connectedSource = "TestCRM";
+    const res = await runPeopleSync(OPTS, w.deps);
+    expect(w.updated).toEqual([{ pageId: "old-1", props: { source: `${OLD} (previous CRM)` } }]);
+    expect(res.markedPrevious).toBe(1);
+  });
+
+  it("still refuses an empty source when the connected CRM wrote the rows", async () => {
+    const w = world([], [oldRow({ source: "TestCRM" })], [meeting()]);
+    w.deps.connectedSource = "TestCRM";
+    await expect(runPeopleSync(OPTS, w.deps)).rejects.toThrow(/returned 0 people/);
+  });
+
+  it("does not count a takeover whose update failed", async () => {
+    const w = world([person()], [oldRow()], [meeting()], { update: "old-1" });
+    const res = await runPeopleSync(OPTS, w.deps);
+    expect(res.takenOver).toBe(0);
+    expect(res.errored).toBeGreaterThan(0);
+  });
+
   it("matches on an additional email too", async () => {
     const w = world(
       [person({ email: "new@partner.example", otherEmails: ["alex@partner.example"] })],
