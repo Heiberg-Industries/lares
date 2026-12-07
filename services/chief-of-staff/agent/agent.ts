@@ -26,8 +26,10 @@ export default defineAgent({
     // and the approval fallback through `thisAgent`'s per-session pin (lib/definition.ts).
     // `sessionId` is passed through as-is: `thisAgent` treats a missing id as "read fresh, pin
     // nothing" rather than sharing one entry between every conversation in the process.
-    resolveAlias: async (sessionId, session) => {
-      const { loaded } = await resolveDefinitionForModel(() => thisAgent(sessionId));
+    resolveAlias: async (sessionId, session, reread) => {
+      // A later turn of a running Slack or Telegram conversation reads the saved definition afresh
+      // (no session id, so no pin): only the model name is taken from it, the persona stays as begun.
+      const { loaded } = await resolveDefinitionForModel(() => thisAgent(reread ? undefined : sessionId));
       const attributes = (session?.auth?.current as { attributes?: Record<string, unknown> } | undefined)?.attributes;
       const purposeBound = attributes?.lares_model_purpose_required === '1' ||
         typeof attributes?.lares_model_pending_receipt === 'string' ||
@@ -43,6 +45,9 @@ export default defineAgent({
     // Slack, Telegram and schedule-started conversations on a managed runtime (the kit's
     // door-neutral authority; no door file takes part).
     managedAuthority: doorModelAuthority,
+    // A Slack or Telegram conversation, and a schedule-started one, picks up a model change at its
+    // next turn. Web chat keeps the model it started with (a save ends it instead).
+    followsDefinitionPerTurn: (session) => modelAuthorityRoute(session) !== 'none',
     provider: gatewayModel,
   }),
   // No framework default tool reaches this agent. eve 1.0 hands every agent bash, read_file,
