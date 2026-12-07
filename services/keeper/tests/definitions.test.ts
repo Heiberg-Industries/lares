@@ -1337,6 +1337,16 @@ it('a tool level: nothing a definition save, import or the console\'s ordinary s
     await expect(runAction('outside.level.set', { name: 'bookkeeper', connection: 'rates', tool: 'find_rate', level: 'private-lookup' }, ctx())).rejects.toThrow();
 });
 
+// An agent as an older release saved it: the validator no longer knows the old CRM name, so the files and the database copy are written directly.
+async function seedOldCrm(name: string) {
+    await create(name);
+    const old = { ...GOOD, name, grants: [...GOOD.grants, { capability: 'twenty', scope: 'read' }], autonomy: { ...GOOD.autonomy, twenty: 'gated' } };
+    const file = join(agentsDir, name, 'agent.json');
+    writeFileSync(file, JSON.stringify(old, null, 2) + '\n');
+    await pool.query('UPDATE agent_definitions SET definition=$2::jsonb WHERE name=$1', [name, JSON.stringify(old)]);
+    return old;
+}
+
 it('crm rename start-up step: an agent with no old name is not touched, and a definition it cannot rewrite keeps its last valid form', async () => {
     const actions = register();
     await create('bookkeeper');
@@ -1345,14 +1355,24 @@ it('crm rename start-up step: an agent with no old name is not touched, and a de
     const lines: string[] = [];
     expect(await actions.renameCrmNames(l => lines.push(l))).toEqual({ rewritten: [], left: [] });
     expect(readFileSync(path, 'utf8')).toBe(before);
-    // Carries the old name; the new name is not yet known to the validator here, so the save is refused and the agent stays as it was.
-    const old = { ...GOOD, name: 'ledger', grants: [...GOOD.grants, { capability: 'twenty', scope: 'read' }], autonomy: { ...GOOD.autonomy, twenty: 'gated' } };
-    await create('ledger', { definition: old });
-    const ledger = join(agentsDir, 'ledger', 'agent.json'), stored = readFileSync(ledger, 'utf8');
+    // Carries the old name; the step rewrites it through the normal save path.
+    await seedOldCrm('ledger');
+    const ledger = join(agentsDir, 'ledger', 'agent.json');
+    expect(await actions.renameCrmNames(l => lines.push(l))).toEqual({ rewritten: ['ledger'], left: [] });
+    expect(readFileSync(ledger, 'utf8')).toContain('"crm"');
+    expect(readFileSync(ledger, 'utf8')).not.toContain('twenty');
+    // A definition it cannot rewrite keeps its last valid form.
+    const stuckOld = JSON.parse(readFileSync(ledger, 'utf8'));
+    stuckOld.grants = stuckOld.grants.map((g: { capability: string }) => g.capability === 'crm' ? { ...g, capability: 'twenty' } : g);
+    stuckOld.autonomy = { ...stuckOld.autonomy, twenty: stuckOld.autonomy.crm, crm: undefined };
+    writeFileSync(ledger, JSON.stringify(stuckOld, null, 2) + '\n');
+    const stuck = ledger;
+    const kept = readFileSync(stuck, 'utf8').replace('"read"', '"nonsense"');
+    writeFileSync(stuck, kept);
     const outcome = await actions.renameCrmNames(l => lines.push(l));
-    expect(outcome.rewritten.concat(outcome.left)).toEqual(['ledger']);
-    if (outcome.left.length) { expect(readFileSync(ledger, 'utf8')).toBe(stored); expect(lines.join('\n')).toContain('crm rename: ledger left as it was'); }
-    else expect(readFileSync(ledger, 'utf8')).toContain('"crm"');
+    expect(outcome.left).toEqual(['ledger']);
+    expect(readFileSync(stuck, 'utf8')).toBe(kept);
+    expect(lines.join('\n')).toContain('crm rename: ledger left as it was');
     const again = await actions.renameCrmNames(() => { });
     expect(again.rewritten).toEqual([]);
 });
@@ -1360,8 +1380,7 @@ it('crm rename start-up step: an agent with no old name is not touched, and a de
 it('crm rename start-up step: old permission rows stay for an agent still on its old applied definition, and go for one that has moved', async () => {
     const actions = register();
     await create('bookkeeper');
-    const old = { ...GOOD, name: 'pending-one', grants: [...GOOD.grants, { capability: 'twenty', scope: 'read' }], autonomy: { ...GOOD.autonomy, twenty: 'gated' } };
-    await create('pending-one', { definition: old });
+    const old = await seedOldCrm('pending-one');
     // The agent has an unrelated change waiting, so it still runs on its old applied definition.
     await pool.query(`INSERT INTO agent_resources(name,address,workflow_database,ownership,ownership_token,state,applied_definition,pending)
         VALUES ('pending-one','10.0.0.9','wf_pending','owned',gen_random_uuid(),'ready',$1::jsonb,true)
