@@ -67,35 +67,15 @@ export function registerOutsideToolActions(o: {
     },
   });
 
-  // Accepts exactly the descriptions the owner was shown: the caller passes the fingerprint it
-  // displayed, and the row must still hold that one as what the agent last saw. The pin moves to it
-  // and the kept copy is cleared; the agent's next check then matches and closes the repair.
+  // A bare fingerprint is refused. Accepting new descriptions confirms the levels shown with them, so it is ONE action that takes the
+  // fingerprint together with every level (`outside.levels.set`, owner only). Accepting the fingerprint alone would move the pin with no
+  // level reviewed. The page no longer offers this path; Keeper refuses it too, so the guard is not only in the page.
   registerAction({
     name: 'outside.accept_fingerprint',
     input: z.strictObject({ name: z.string().regex(NAME_RE), tool: z.string().regex(OUTSIDE_TOOL_NAME_RE), expectedHash: z.string().regex(HASH_RE) }),
     successDetail: (r: { tool: string; pinHash: string }) => JSON.stringify({ tool: r.tool, pinHash: r.pinHash }),
-    run: async ({ name, tool, expectedHash }) => {
-      const client = await o.pool.connect();
-      try {
-        await client.query('BEGIN');
-        const { rows } = await client.query<{ seen_hash: string | null }>(
-          'SELECT seen_hash FROM outside_tool_pins WHERE agent = $1 AND tool = $2 FOR UPDATE', [name, tool]);
-        const row = rows[0];
-        if (!row) throw new KeeperRefusedError('This outside tool has no recorded descriptions yet');
-        if (row.seen_hash === null) throw new KeeperRefusedError('This outside tool is not locked; there is nothing to accept');
-        if (row.seen_hash !== expectedHash)
-          throw new KeeperRefusedError('The tool descriptions changed again since this page was loaded. Reload and review them before accepting');
-        await client.query(
-          `UPDATE outside_tool_pins SET pin_hash = seen_hash, pin_tools = seen_tools, seen_hash = NULL, seen_tools = NULL, seen_at = NULL, pinned_at = now()
-           WHERE agent = $1 AND tool = $2`, [name, tool]);
-        await client.query('COMMIT');
-        return { name, tool, pinHash: expectedHash };
-      } catch (e) {
-        await client.query('ROLLBACK').catch(() => {});
-        throw e;
-      } finally {
-        client.release();
-      }
+    run: async (): Promise<{ name: string; tool: string; pinHash: string }> => {
+      throw new KeeperRefusedError('Accepting new descriptions needs the levels that were shown with them. Review the tool and save its levels instead.');
     },
   });
 }
