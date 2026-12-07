@@ -241,6 +241,38 @@ describe("Replace token confirms levels", () => {
   });
 });
 
+describe("Replace token goes live last", () => {
+  it("saves the shown levels before the token is activated, so a failed level save never leaves the new token and description in use", async () => {
+    mocks.lookUp.mockResolvedValue(looked); mocks.review.mockResolvedValue({ ok: true, value: { staged: true } });
+    mocks.setLevel.mockResolvedValue({ ok: false, message: "The levels could not be changed.", retryable: false });
+    const actions = await import("../app/actions/outside-connect") as unknown as { connectActivateCredential: ReturnType<typeof vi.fn>; connectApplyAgent: ReturnType<typeof vi.fn> };
+    actions.connectActivateCredential.mockClear(); actions.connectActivateCredential.mockResolvedValue({ ok: true, value: null }); actions.connectApplyAgent.mockResolvedValue({ ok: true, value: null });
+    render(<ConnectorAccess conn={conn} uses={uses} allAgents={agents} canWiden keyLines={{}} />);
+    fireEvent.click(screen.getByRole("button", { name: "Replace token" }));
+    fireEvent.change(screen.getByLabelText(/^New token/), { target: { value: "tok2" } });
+    fireEvent.click(screen.getByRole("button", { name: "Read the tools" }));
+    await screen.findByText("Finds a rate.");
+    fireEvent.click(screen.getByRole("button", { name: "Accept these descriptions and replace the token" }));
+    await screen.findByText(/levels could not be changed/);
+    expect(mocks.setLevel).toHaveBeenCalled();
+    expect(actions.connectActivateCredential).not.toHaveBeenCalled();
+  });
+  it("on success the levels are saved first and the token is activated after", async () => {
+    mocks.lookUp.mockResolvedValue(looked); mocks.review.mockResolvedValue({ ok: true, value: { staged: true } });
+    const order: string[] = [];
+    mocks.setLevel.mockImplementation(async () => { order.push("levels"); return { ok: true, value: { removed: [] } }; });
+    const actions = await import("../app/actions/outside-connect") as unknown as { connectActivateCredential: ReturnType<typeof vi.fn>; connectApplyAgent: ReturnType<typeof vi.fn> };
+    actions.connectActivateCredential.mockImplementation(async () => { order.push("token"); return { ok: true, value: null }; }); actions.connectApplyAgent.mockResolvedValue({ ok: true, value: null });
+    render(<ConnectorAccess conn={conn} uses={uses} allAgents={agents} canWiden keyLines={{}} />);
+    fireEvent.click(screen.getByRole("button", { name: "Replace token" }));
+    fireEvent.change(screen.getByLabelText(/^New token/), { target: { value: "tok2" } });
+    fireEvent.click(screen.getByRole("button", { name: "Read the tools" }));
+    await screen.findByText("Finds a rate.");
+    fireEvent.click(screen.getByRole("button", { name: "Accept these descriptions and replace the token" }));
+    await vi.waitFor(() => expect(order).toEqual(["levels", "token"]));
+  });
+});
+
 describe("Replace token keeps confirmed levels", () => {
   it("a Public lookup survives a routine token rotation, and a changed tool starts from the server mark", async () => {
     mocks.lookUp.mockResolvedValue(looked); mocks.review.mockResolvedValue({ ok: true, value: { staged: true } });

@@ -366,7 +366,6 @@ function ReplaceToken({ conn, agents, uses, canWiden }: { conn: Conn; agents: Ag
         { label: `reading the tools for ${agent}`, run: async () => { const r = await connectLookUpTools({ agent, name: conn.slug, credential: token }); if (r.ok) identity = r.value.identity; return r; } },
         // `seen`: the descriptions the owner read. If the server now says something else, nothing is accepted.
         { label: `recording the descriptions for ${agent}`, run: async () => { if (!identity) return { ok: false as const, message: "The previous step has no result. Start over.", retryable: false }; const r = await connectReviewAndStage({ identity, seen: tools }); if (r.ok) staged = r.value; return r; } },
-        { label: `locking the new token away for ${agent}`, run: async () => { if (!staged) return { ok: false as const, message: "The previous step has no result. Start over.", retryable: false }; return connectActivateCredential({ staged }); } },
       );
       // Accepting the descriptions is also the owner's confirmation of the levels shown. Only tools this agent uses, and only the owner's session, may write them.
       const mine = uses.find(u => u.agent === agent)?.tools ?? [];
@@ -382,6 +381,11 @@ function ReplaceToken({ conn, agents, uses, canWiden }: { conn: Conn; agents: Ag
         const done = await connectSetLevels({ agent, name: conn.slug, levels: toWrite.map(t => ({ tool: t.name, level: levelFor(t) })) });
         return done.ok ? { ok: true as const, value: null } : done;
       } });
+      // The token goes live LAST. If the levels above could not be saved, nothing was activated: no accepted description is in use and the
+      // token is not replaced, so a read-only agent's read list can never admit a tool whose level was not confirmed.
+      steps.push(
+        { label: `locking the new token away for ${agent}`, run: async () => { if (!staged) return { ok: false as const, message: "The previous step has no result. Start over.", retryable: false }; return connectActivateCredential({ staged }); } }
+      );
     }
     chain.start(steps, () => { setToken(""); setDone(true); setPhase("closed"); setTools([]); router.refresh(); });
   }
