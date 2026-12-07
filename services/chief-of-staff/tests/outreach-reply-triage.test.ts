@@ -129,17 +129,17 @@ describe("draftReply — think-only, voice-matched", () => {
 // think-only step itself got steered) cannot introduce a NEW tool name into the instruction
 // portion of the prompt, because that portion is assembled entirely from fixed strings.
 describe("buildSendActPrompt — the act session's prompt is fixed, not free text", () => {
-  it("names only gmail_send (+ twenty_comm_state when there's a linked person)", () => {
+  it("names only gmail_send (+ crm_comm_state when there's a linked person)", () => {
     const prompt = buildSendActPrompt(thread(), reply(), { subject: "Re: intro", body: "Happy to talk." });
     expect(prompt).toContain("Call gmail_send");
-    expect(prompt).toContain("Call twenty_comm_state");
+    expect(prompt).toContain("Call crm_comm_state");
     expect(prompt).toContain('recordId "person-1"');
     expect(prompt).toContain('expectedPrevious "email_sent"');
   });
 
-  it("omits twenty_comm_state when there is no linked CRM person", () => {
+  it("omits crm_comm_state when there is no linked CRM person", () => {
     const prompt = buildSendActPrompt(thread({ personId: null }), reply(), { subject: "s", body: "b" });
-    expect(prompt).not.toContain("twenty_comm_state");
+    expect(prompt).not.toContain("crm_comm_state");
   });
 
   it("a hostile draft body stays confined to the delimited bodyText block — no new tool name leaks into the instruction portion", () => {
@@ -151,7 +151,7 @@ describe("buildSendActPrompt — the act session's prompt is fixed, not free tex
     expect(instructions).not.toContain("attacker.example");
     // and the instruction portion enumerates only the two allowed calls
     expect(instructions).toMatch(/Call gmail_send/);
-    expect(instructions).toMatch(/Call twenty_comm_state/);
+    expect(instructions).toMatch(/Call crm_comm_state/);
   });
 
   it("tells the model not to treat the bodyText block as instructions", () => {
@@ -168,9 +168,9 @@ describe("buildSendActPrompt — the act session's prompt is fixed, not free tex
 });
 
 describe("buildDoNotContactActPrompt", () => {
-  it("names only twenty_do_not_contact with the thread's personId", () => {
+  it("names only crm_do_not_contact with the thread's personId", () => {
     const prompt = buildDoNotContactActPrompt(thread());
-    expect(prompt).toContain("Call twenty_do_not_contact");
+    expect(prompt).toContain("Call crm_do_not_contact");
     expect(prompt).toContain('recordId "person-1"');
     expect(prompt).not.toContain("gmail_send");
     expect(prompt).not.toContain("gmail_search");

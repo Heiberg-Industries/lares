@@ -79,9 +79,9 @@ export const SHARED_ROOM_ANYONE: ReadonlySet<string> = new Set([
 /** What only the CLAIMED person may use in a shared room, besides everything in {@link SHARED_ROOM_ANYONE}:
  *  read-only looks at contacts, deadlines and reminders. Nothing here writes outside the conversation or raises a card. */
 export const SHARED_ROOM_CLAIMED_ONLY: ReadonlySet<string> = new Set([
-  'twenty_lookup', // contacts: read-only
-  'twenty_get_person', // contacts: read-only
-  'twenty_company_for_person', // contacts: read-only
+  'crm_lookup', // contacts: read-only
+  'crm_get_person', // contacts: read-only
+  'crm_company_for_person', // contacts: read-only
   'deadline_list', // deadlines: read-only
   'remind_list', // reminders: read-only
 ]);

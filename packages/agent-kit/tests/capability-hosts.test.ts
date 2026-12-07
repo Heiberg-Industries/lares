@@ -5,7 +5,7 @@ it('every adapter declares fixed hosts or its actual configured endpoint', () =>
     if (doc.kind === 'adapter') expect((doc.hosts?.length ?? 0) + (doc.endpoint ? 1 : 0), doc.capability).toBeGreaterThan(0);
   }
   expect(CAPABILITY_DOCS.read_url.endpoint).toBe('READABILITY_URL');
-  expect(CAPABILITY_DOCS.twenty.endpoint).toBe('TWENTY_BASE_URL');
+  expect(CAPABILITY_DOCS.crm.endpoint).toBe('TWENTY_BASE_URL');
 });
 it('keeps Google breadth and real vendor hosts without granting local stores internet', () => {
   expect(hostsFor('gmail')).toEqual(['.googleapis.com']);

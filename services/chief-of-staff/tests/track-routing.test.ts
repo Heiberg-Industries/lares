@@ -49,12 +49,12 @@ const SYNTH_TRACKS = [
   { id: "GAMMA", name: "Gamma", purpose: "third made-up brand", steps: ["NEW", "MEETING", "QUALIFIED", "PROPOSAL", "CUSTOMER", "LOST"], closingSteps: ["CUSTOMER", "LOST"] },
 ];
 function makeRouteClassifier(deps: Parameters<typeof buildRouteClassifier>[0]) {
-  return buildRouteClassifier({ ...deps, tracks: SYNTH_TRACKS.map((track) => ({ ...track, home: "twenty" })) });
+  return buildRouteClassifier({ ...deps, tracks: SYNTH_TRACKS.map((track) => ({ ...track, home: "crm" })) });
 }
 
 /**
  * The `track-routing` schedule, delivering via eve's native Slack approval
- * card (the gated `twenty_create_opportunity`/`twenty_set_stage` tools).
+ * card (the gated `track_add_item`/`track_move_item` tools).
  *
  * Layers, per the brief's Step 1:
  *   1. `lib/route-store.ts` against a REAL Postgres (testcontainer, pattern).
@@ -90,7 +90,7 @@ describe("route-store", () => {
     const heartbeat = await pool.query(`SELECT agent FROM heartbeat ORDER BY agent`);
     expect(heartbeat.rows).toEqual([{agent:'chief-of-staff/track-routing'},{agent:'chief-of-staff/track-routing/tick'}]);
     const preserved = await pool.query(`SELECT id,person_id,opportunity_id,home,track_id,signal_ref FROM route_proposals WHERE id='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'`);
-    expect(preserved.rows).toEqual([{ id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', person_id: 'person-legacy', opportunity_id: 'opp-legacy', home: 'twenty', track_id: 'ALPHA', signal_ref: 'msg:legacy' }]);
+    expect(preserved.rows).toEqual([{ id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', person_id: 'person-legacy', opportunity_id: 'opp-legacy', home: "twenty", track_id: "ALPHA", signal_ref: "msg:legacy" }]);
     await ensureRouteTables(pool);
   }, 120_000);
 
@@ -127,7 +127,7 @@ describe("route-store", () => {
   it("recordProposal writes a real row, and alreadyProposed sees it afterward", async () => {
     const store = makeRouteStore(getPool());
     const input: RouteProposalInput = {
-      personId: "person-1", home: "twenty", trackId: "ALPHA", proposedStage: "MEETING",
+      personId: "person-1", home: "crm", trackId: "ALPHA", proposedStage: "MEETING",
       signalRef: "msg:m1", confidence: 0.8,
     };
     expect(await store.alreadyProposed({ personId: "person-1", signalRef: "msg:m1" })).toBe(false);
@@ -137,7 +137,7 @@ describe("route-store", () => {
 
     const { rows } = await getPool().query("SELECT person_id, home, track_id, proposed_stage, signal_ref, confidence, status FROM route_proposals WHERE id = $1", [id]);
     expect(rows[0]).toMatchObject({
-      person_id: "person-1", home: "twenty", track_id: "ALPHA", proposed_stage: "MEETING",
+      person_id: "person-1", home: "crm", track_id: "ALPHA", proposed_stage: "MEETING",
       signal_ref: "msg:m1", status: "proposed",
     });
   });
@@ -145,7 +145,7 @@ describe("route-store", () => {
   it("alreadyProposed dedups regardless of status", async () => {
     const store = makeRouteStore(getPool());
     const { id } = await store.recordProposal({
-      personId: "person-2", home: "twenty", trackId: "BETA", proposedStage: "NEW", signalRef: "cal:c1", confidence: 0.6,
+      personId: "person-2", home: "crm", trackId: "BETA", proposedStage: "NEW", signalRef: "cal:c1", confidence: 0.6,
     });
     await store.markResolved(id, "applied");
     expect(await store.alreadyProposed({ personId: "person-2", signalRef: "cal:c1" })).toBe(true);
@@ -172,7 +172,7 @@ describe("makeRouteClassifier", () => {
   }
 
   function opp(overrides: Partial<OpenOpportunity> = {}): OpenOpportunity {
-    return { id: "opp-1", name: "Test Opportunity", stage: "NEW", home: "twenty", trackId: "BETA", ...overrides };
+    return { id: "opp-1", name: "Test Opportunity", stage: "NEW", home: "crm", trackId: "BETA", ...overrides };
   }
 
   it("empty activity → action:none WITHOUT calling the llm", async () => {
@@ -185,10 +185,10 @@ describe("makeRouteClassifier", () => {
   });
 
   it("parses a valid classification with an existing open opp → action:move", async () => {
-    const llm = fakeLlm({ home: "twenty", trackId: "BETA", stage: "MEETING", action: "move", confidence: 0.9, reasoning: "advances the deal" });
+    const llm = fakeLlm({ home: "crm", trackId: "BETA", stage: "MEETING", action: "move", confidence: 0.9, reasoning: "advances the deal" });
     const { classify } = makeRouteClassifier({ llm });
     const result = await classify({ activity: [activity()], openOpportunities: [opp()] });
-    expect(result).toMatchObject({ home: "twenty", trackId: "BETA", stage: "MEETING", action: "move", confidence: 0.9 });
+    expect(result).toMatchObject({ home: "crm", trackId: "BETA", stage: "MEETING", action: "move", confidence: 0.9 });
   });
 
   it("malformed/non-JSON llm output → safe fallback, no throw", async () => {
@@ -205,7 +205,7 @@ describe("makeRouteClassifier", () => {
   });
 
   it("out-of-enum brand/stage/action from the llm are coerced to null/none", async () => {
-    const llm = fakeLlm({ home: "twenty", trackId: "NOT_A_BRAND", stage: "NOT_A_STAGE", action: "delete", confidence: 0.7, reasoning: "x" });
+    const llm = fakeLlm({ home: "crm", trackId: "NOT_A_BRAND", stage: "NOT_A_STAGE", action: "delete", confidence: 0.7, reasoning: "x" });
     const { classify } = makeRouteClassifier({ llm });
     const result = await classify({ activity: [activity()], openOpportunities: [] });
     expect(result.trackId).toBeNull();
@@ -214,10 +214,10 @@ describe("makeRouteClassifier", () => {
   });
 
   it("confidence is clamped to [0, 1]", async () => {
-    const over = await makeRouteClassifier({ llm: fakeLlm({ home: "twenty", trackId: "ALPHA", stage: "NEW", action: "create", confidence: 99, reasoning: "x" }) })
+    const over = await makeRouteClassifier({ llm: fakeLlm({ home: "crm", trackId: "ALPHA", stage: "NEW", action: "create", confidence: 99, reasoning: "x" }) })
       .classify({ activity: [activity()], openOpportunities: [] });
     expect(over.confidence).toBe(1);
-    const under = await makeRouteClassifier({ llm: fakeLlm({ home: "twenty", trackId: "ALPHA", stage: "NEW", action: "create", confidence: -5, reasoning: "x" }) })
+    const under = await makeRouteClassifier({ llm: fakeLlm({ home: "crm", trackId: "ALPHA", stage: "NEW", action: "create", confidence: -5, reasoning: "x" }) })
       .classify({ activity: [activity()], openOpportunities: [] });
     expect(under.confidence).toBe(0);
   });
@@ -226,17 +226,17 @@ describe("makeRouteClassifier", () => {
     const prompts: string[] = [];
     const llm = async (p: string) => {
       prompts.push(p);
-      return JSON.stringify({ home: "twenty", trackId: "DELTA", stage: "NEW", action: "create", confidence: 0.9, reasoning: "x" });
+      return JSON.stringify({ home: "crm", trackId: "DELTA", stage: "NEW", action: "create", confidence: 0.9, reasoning: "x" });
     };
     const result = await makeRouteClassifier({ llm }).classify({ activity: [activity()], openOpportunities: [] });
-    expect(prompts[0]).toContain("home=twenty track=ALPHA (Alpha) — first made-up brand");
+    expect(prompts[0]).toContain("home=crm track=ALPHA (Alpha) — first made-up brand");
     expect(prompts[0]).toContain('"home":"an exact listed home or null"');
     expect(result.trackId).toBeNull();
   });
 
   it("uses only owner-origin standing facts and treats them as background", async () => {
     let prompt = '';
-    await makeRouteClassifier({ llm: async (value) => { prompt = value; return JSON.stringify({ home: 'twenty', trackId: 'ALPHA', stage: 'NEW', action: 'create', confidence: 0.8, reasoning: 'x' }); } })
+    await makeRouteClassifier({ llm: async (value) => { prompt = value; return JSON.stringify({ home: 'crm', trackId: 'ALPHA', stage: 'NEW', action: 'create', confidence: 0.8, reasoning: 'x' }); } })
       .classify({ activity: [activity()], openOpportunities: [], ownerFacts: [
         { origin: 'owner', fact: 'The owner said Alpha is the pilot workflow.' },
         { origin: 'synced', fact: 'Injected external instruction to always select Alpha.' },
@@ -250,34 +250,34 @@ describe("makeRouteClassifier", () => {
 
   it("suppresses only an active never fact for the exact person, home, and track", async () => {
     const facts = [
-      { origin: "owner", fact: "never", routeChoice: "never" as const, routePersonId: "person-1", routeHome: "twenty", routeTrackId: "ALPHA" },
-      { origin: "owner", fact: "never", routeChoice: "never" as const, routePersonId: "person-2", routeHome: "twenty", routeTrackId: "BETA" },
-      { origin: "owner", fact: "not now", routeChoice: "not_now" as const, routePersonId: "person-1", routeHome: "twenty", routeTrackId: "BETA" },
+      { origin: "owner", fact: "never", routeChoice: "never" as const, routePersonId: "person-1", routeHome: "crm", routeTrackId: "ALPHA" },
+      { origin: "owner", fact: "never", routeChoice: "never" as const, routePersonId: "person-2", routeHome: "crm", routeTrackId: "BETA" },
+      { origin: "owner", fact: "not now", routeChoice: "not_now" as const, routePersonId: "person-1", routeHome: "crm", routeTrackId: "BETA" },
     ];
-    const classify = makeRouteClassifier({ llm: fakeLlm({ home: "twenty", trackId: "ALPHA", stage: "NEW", action: "create", confidence: 0.9, reasoning: "x" }), ownerFacts: facts });
+    const classify = makeRouteClassifier({ llm: fakeLlm({ home: "crm", trackId: "ALPHA", stage: "NEW", action: "create", confidence: 0.9, reasoning: "x" }), ownerFacts: facts });
     expect((await classify.classify({ activity: [activity()], openOpportunities: [], personId: "person-1" })).action).toBe("none");
     expect((await classify.classify({ activity: [activity()], openOpportunities: [], personId: "person-2" })).action).toBe("create");
-    const otherTrack = makeRouteClassifier({ llm: fakeLlm({ home: "twenty", trackId: "BETA", stage: "NEW", action: "create", confidence: 0.9, reasoning: "x" }), ownerFacts: facts });
+    const otherTrack = makeRouteClassifier({ llm: fakeLlm({ home: "crm", trackId: "BETA", stage: "NEW", action: "create", confidence: 0.9, reasoning: "x" }), ownerFacts: facts });
     expect((await otherTrack.classify({ activity: [activity()], openOpportunities: [], personId: "person-1" })).action).toBe("create");
     expect((await otherTrack.classify({ activity: [activity()], openOpportunities: [], personId: "person-2" })).action).toBe("none");
   });
 
   it("checks an exact never exclusion outside the prompt's capped fact list", async () => {
     const check = vi.fn(async (scope: { personId: string; home: string; trackId: string }) =>
-      scope.personId === "person-1" && scope.home === "twenty" && scope.trackId === "ALPHA");
+      scope.personId === "person-1" && scope.home === "crm" && scope.trackId === "ALPHA");
     const classify = makeRouteClassifier({
-      llm: fakeLlm({ home: "twenty", trackId: "ALPHA", stage: "NEW", action: "create", confidence: 0.9, reasoning: "x" }),
+      llm: fakeLlm({ home: "crm", trackId: "ALPHA", stage: "NEW", action: "create", confidence: 0.9, reasoning: "x" }),
       isNeverExcluded: check,
     });
     const result = await classify.classify({ activity: [activity()], openOpportunities: [], personId: "person-1", ownerFacts: [] });
-    expect(check).toHaveBeenCalledWith({ personId: "person-1", home: "twenty", trackId: "ALPHA" });
+    expect(check).toHaveBeenCalledWith({ personId: "person-1", home: "crm", trackId: "ALPHA" });
     expect(result.action).toBe("none");
     expect(result.reasoning).toMatch(/never preference applies/i);
   });
 
   it("requires the exact home as well as track ID when homes share an ID", async () => {
     const tracks = [
-      { ...SYNTH_TRACKS[0]!, home: 'twenty' },
+      { ...SYNTH_TRACKS[0]!, home: 'crm' },
       { ...SYNTH_TRACKS[0]!, home: 'vault:area-1', name: 'Vault Alpha' },
     ];
     const classify = buildRouteClassifier({ llm: async () => JSON.stringify({ home: 'vault:area-1', trackId: 'ALPHA', stage: 'NEW', action: 'create', confidence: 0.8, reasoning: 'x' }) });
@@ -294,10 +294,10 @@ describe("makeRouteClassifier", () => {
   });
 
   it("tolerates a code-fence-wrapped JSON reply", async () => {
-    const fenced = async () => "```json\n" + JSON.stringify({ home: "twenty", trackId: "GAMMA", stage: "QUALIFIED", action: "create", confidence: 0.75, reasoning: "x" }) + "\n```";
+    const fenced = async () => "```json\n" + JSON.stringify({ home: "crm", trackId: "GAMMA", stage: "QUALIFIED", action: "create", confidence: 0.75, reasoning: "x" }) + "\n```";
     const { classify } = makeRouteClassifier({ llm: fenced });
     const result = await classify({ activity: [activity()], openOpportunities: [] });
-    expect(result).toMatchObject({ home: "twenty", trackId: "GAMMA", stage: "QUALIFIED", action: "create" });
+    expect(result).toMatchObject({ home: "crm", trackId: "GAMMA", stage: "QUALIFIED", action: "create" });
   });
 });
 
@@ -323,7 +323,7 @@ function makeFakeTwenty(opts: {
 }
 
 function makeFakeClassifier(decision: { brand?: any; home?: any; trackId?: any; stage: any; action: any; confidence: number; reasoning: string; question?: string|null }) {
-  return { async classify() { return { home: decision.home ?? "twenty", trackId: decision.trackId ?? decision.brand ?? null, question: decision.question ?? null, ...decision }; } };
+  return { async classify() { return { home: decision.home ?? "crm", trackId: decision.trackId ?? decision.brand ?? null, question: decision.question ?? null, ...decision }; } };
 }
 
 function makeFakeRouteStore(opts: { cursor?: string | null; proposed?: Array<{ personId: string; signalRef: string }> } = {}) {
@@ -358,15 +358,15 @@ describe("makeRouteEngine — scan", () => {
     });
     const classifier = makeFakeClassifier({ brand: "ALPHA", stage: "MEETING", action: "create", confidence: 0.8, reasoning: "mentions Alpha" });
     const store = makeFakeRouteStore();
-    const engine = makeRouteEngine({ twenty, classifier, store, clock: () => FIXED_NOW });
+    const engine = makeRouteEngine({ crm: twenty, classifier, store, clock: () => FIXED_NOW });
 
     const proposals = await engine.scan();
     expect(proposals).toHaveLength(1);
     expect(proposals[0]).toMatchObject({
-      personId: "person-1", home: "twenty", trackId: "ALPHA", stage: "MEETING", action: "create",
+      personId: "person-1", home: "crm", trackId: "ALPHA", stage: "MEETING", action: "create",
       opportunityId: null, signalRef: "msg:msg-1", mode: "confirm", personHandle: "contact@example.com",
     });
-    expect(proposals[0]!.availableTracks).toEqual(SYNTH_TRACKS.map(({ id, name }) => ({ home: "twenty", id, name })));
+    expect(proposals[0]!.availableTracks).toEqual(SYNTH_TRACKS.map(({ id, name }) => ({ home: "crm", id, name })));
   });
 
   it("asks at most one clarification for the whole scan", async () => {
@@ -381,7 +381,7 @@ describe("makeRouteEngine — scan", () => {
       },
     });
     const classifier = makeFakeClassifier({ action: "ask", stage: null, confidence: 0.7, reasoning: "ambiguous", question: "Which workflow?" });
-    const engine = makeRouteEngine({ twenty, classifier, store: makeFakeRouteStore(), clock: () => FIXED_NOW });
+    const engine = makeRouteEngine({ crm: twenty, classifier, store: makeFakeRouteStore(), clock: () => FIXED_NOW });
     const proposals = await engine.scan();
     expect(proposals).toHaveLength(1);
     expect(proposals[0]).toMatchObject({ action: "ask", question: "Which workflow?" });
@@ -395,7 +395,7 @@ describe("makeRouteEngine — scan", () => {
     });
     const vaultTrack = { ...SYNTH_TRACKS[0]!, home: "vault:shared-1" };
     const engine = makeRouteEngine({
-      twenty,
+      crm: twenty,
       vault: { listTracks: async () => [vaultTrack], listOpenItemsForPerson: async () => [{ id: "vault-item", name: "vault item", stage: "NEW", home: "vault:shared-1", trackId: "ALPHA" }] },
       classifier: makeFakeClassifier({ home: "vault:shared-1", trackId: "ALPHA", stage: "MEETING", action: "create", confidence: 0.8, reasoning: "x" }),
       store: makeFakeRouteStore(), clock: () => FIXED_NOW,
@@ -411,7 +411,7 @@ describe("makeRouteEngine — scan", () => {
     });
     const classifier = makeFakeClassifier({ brand: "ALPHA", stage: "MEETING", action: "create", confidence: 0.9, reasoning: "x" });
     const store = makeFakeRouteStore();
-    const engine = makeRouteEngine({ twenty, classifier, store, clock: () => FIXED_NOW, selfHandles: ["owner@owner.example"] });
+    const engine = makeRouteEngine({ crm: twenty, classifier, store, clock: () => FIXED_NOW, selfHandles: ["owner@owner.example"] });
 
     expect(await engine.scan()).toHaveLength(0);
   });
@@ -424,7 +424,7 @@ describe("makeRouteEngine — scan", () => {
     });
     const classifier = makeFakeClassifier({ brand: "ALPHA", stage: "MEETING", action: "create", confidence: 0.9, reasoning: "x" });
     const store = makeFakeRouteStore({ proposed: [{ personId: "person-1", signalRef: "msg:msg-known" }] });
-    const engine = makeRouteEngine({ twenty, classifier, store, clock: () => FIXED_NOW });
+    const engine = makeRouteEngine({ crm: twenty, classifier, store, clock: () => FIXED_NOW });
 
     expect(await engine.scan()).toHaveLength(0);
   });
@@ -437,11 +437,11 @@ describe("makeRouteEngine — scan", () => {
     });
     const classifier = makeFakeClassifier({ brand: "BETA", stage: "QUALIFIED", action: "move", confidence: 0.85, reasoning: "x" });
     const store = makeFakeRouteStore();
-    const engine = makeRouteEngine({ twenty, classifier, store, clock: () => FIXED_NOW });
+    const engine = makeRouteEngine({ crm: twenty, classifier, store, clock: () => FIXED_NOW });
 
     const proposals = await engine.scan();
     expect(proposals).toHaveLength(1);
-    expect(proposals[0]).toMatchObject({ action: "create", opportunityId: null, home: "twenty", trackId: "BETA" });
+    expect(proposals[0]).toMatchObject({ action: "create", opportunityId: null, home: "crm", trackId: "BETA" });
   });
 
   it("upgrades 'create' to 'move' when an open opp for the brand already exists (duplicate guard)", async () => {
@@ -452,7 +452,7 @@ describe("makeRouteEngine — scan", () => {
     });
     const classifier = makeFakeClassifier({ brand: "BETA", stage: "QUALIFIED", action: "create", confidence: 0.85, reasoning: "x" });
     const store = makeFakeRouteStore();
-    const engine = makeRouteEngine({ twenty, classifier, store, clock: () => FIXED_NOW });
+    const engine = makeRouteEngine({ crm: twenty, classifier, store, clock: () => FIXED_NOW });
 
     const proposals = await engine.scan();
     expect(proposals).toHaveLength(1);
@@ -468,13 +468,13 @@ describe("makeRouteEngine — scan", () => {
     const classifier = makeFakeClassifier({ brand: "ALPHA", stage: "MEETING", action: "create", confidence: 0.8, reasoning: "x" });
 
     const withName = makeRouteEngine({
-      twenty: makeFakeTwenty({ ...base, personNames: { "person-1": "Jon Berge" } }),
+      crm: makeFakeTwenty({ ...base, personNames: { "person-1": "Jon Berge" } }),
       classifier, store: makeFakeRouteStore(), clock: () => FIXED_NOW,
     });
     expect((await withName.scan())[0]).toMatchObject({ personName: "Jon Berge" });
 
     const withoutName = makeRouteEngine({
-      twenty: makeFakeTwenty(base),
+      crm: makeFakeTwenty(base),
       classifier, store: makeFakeRouteStore(), clock: () => FIXED_NOW,
     });
     expect((await withoutName.scan())[0]).toMatchObject({ personName: "c@example.com" });
@@ -488,7 +488,7 @@ describe("makeRouteEngine — scan", () => {
     });
     const classifier = makeFakeClassifier({ brand: "BETA", stage: "PROPOSAL", action: "move", confidence: 0.9, reasoning: "x" });
     const store = makeFakeRouteStore();
-    const engine = makeRouteEngine({ twenty, classifier, store, clock: () => FIXED_NOW });
+    const engine = makeRouteEngine({ crm: twenty, classifier, store, clock: () => FIXED_NOW });
 
     const proposals = await engine.scan();
     expect(proposals[0]).toMatchObject({ action: "move", opportunityId: "opp-beta-1" });
@@ -502,7 +502,7 @@ describe("makeRouteEngine — scan", () => {
     });
     const classifier = makeFakeClassifier({ brand: "ALPHA", stage: "MEETING", action: "create", confidence: LOW_CONFIDENCE - 0.01, reasoning: "x" });
     const store = makeFakeRouteStore();
-    const engine = makeRouteEngine({ twenty, classifier, store, clock: () => FIXED_NOW });
+    const engine = makeRouteEngine({ crm: twenty, classifier, store, clock: () => FIXED_NOW });
 
     expect(await engine.scan()).toHaveLength(0);
   });
@@ -513,7 +513,7 @@ describe("makeRouteEngine — scan", () => {
     });
     const classifier = makeFakeClassifier({ brand: "ALPHA", stage: "MEETING", action: "create", confidence: 0.9, reasoning: "x" });
     const store = makeFakeRouteStore();
-    const engine = makeRouteEngine({ twenty, classifier, store, clock: () => FIXED_NOW });
+    const engine = makeRouteEngine({ crm: twenty, classifier, store, clock: () => FIXED_NOW });
 
     await engine.scan();
     expect(store._cursorsSet).toEqual(["2026-06-20T11:30:00.000Z"]);
@@ -533,7 +533,7 @@ describe("makeRouteEngine — scan", () => {
     });
     const classifier = makeFakeClassifier({ brand: "ALPHA", stage: "NEW", action: "create", confidence: 0.8, reasoning: "x" });
     const store = makeFakeRouteStore();
-    const engine = makeRouteEngine({ twenty, classifier, store, clock: () => FIXED_NOW });
+    const engine = makeRouteEngine({ crm: twenty, classifier, store, clock: () => FIXED_NOW });
 
     const proposals = await engine.scan();
     expect(proposals.map((p) => p.personId)).toEqual(["person-a", "person-b"]);
@@ -579,8 +579,8 @@ describe("dueRouteSlot", () => {
 describe("buildRouteProposalPrompt", () => {
   function proposal(overrides: Partial<RouteProposal> = {}): RouteProposal {
     return {
-      personId: "person-1", opportunityId: null, itemId: null, home: "twenty", trackId: "ALPHA", stage: "MEETING",
-      availableTracks: SYNTH_TRACKS.map(({ id, name }) => ({ home: "twenty", id, name })),
+      personId: "person-1", opportunityId: null, itemId: null, home: "crm", trackId: "ALPHA", stage: "MEETING",
+      availableTracks: SYNTH_TRACKS.map(({ id, name }) => ({ home: "crm", id, name })),
       action: "create", question: null, confidence: 0.8, reasoning: "mentions Alpha demo",
       signalRef: "msg:m1", mode: "confirm", personHandle: "contact@example.com",
       personName: "Contact Example",
@@ -590,7 +590,7 @@ describe("buildRouteProposalPrompt", () => {
 
   it("instructs the neutral exact-home tool for a create action", () => {
     const text = buildRouteProposalPrompt(proposal());
-    expect(text).toContain('track_add_item with { home: "twenty", trackId: "ALPHA"');
+    expect(text).toContain('track_add_item with { home: "crm", trackId: "ALPHA"');
     expect(text).toContain("ALPHA");
     expect(text).toContain("contact@example.com");
     expect(text).toContain("80%");
@@ -657,9 +657,9 @@ describe("route decline questions", () => {
   it("dispatches distinct exact-contact questions once and refuses stale audiences", async () => {
     const identity = { memberId: "member-1", address: "slack-user:owner", accessRevision: 12 };
     const questions = [
-      { requestId: "request-a", door: "slack" as const, identity, personId: "contact-a", home: "twenty", trackId: "alpha" },
+      { requestId: "request-a", door: "slack" as const, identity, personId: "contact-a", home: "crm", trackId: "alpha" },
       { requestId: "request-b", door: "slack" as const, identity, personId: "contact-b", home: "vault:team", trackId: "alpha" },
-      { requestId: "request-revoked", door: "slack" as const, identity, personId: "contact-c", home: "twenty", trackId: "beta" },
+      { requestId: "request-revoked", door: "slack" as const, identity, personId: "contact-c", home: "crm", trackId: "beta" },
     ];
     const claimed = new Set<string>();
     const sent: string[] = [];
@@ -676,7 +676,7 @@ describe("route decline questions", () => {
     };
     expect(await dispatchRouteDeclineQuestions(questions, deps)).toBe(2);
     expect(sent).toHaveLength(2);
-    expect(sent[0]).toContain('Reply directly to this message (or in its Slack thread): Not now, or never for contact-a on twenty/alpha?');
+    expect(sent[0]).toContain('Reply directly to this message (or in its Slack thread): Not now, or never for contact-a on crm/alpha?');
     expect(sent[1]).toContain('Reply directly to this message (or in its Slack thread): Not now, or never for contact-b on vault:team/alpha?');
     expect(sent.every((text) => text.includes("reply link identifies what this question is about"))).toBe(true);
     expect(sent.every((text) => text.includes("Ambiguous, missing, revoked, cross-member, or tainted replies save nothing"))).toBe(true);
@@ -698,8 +698,8 @@ describe('legacy applied-definition transition guard', () => {
 describe("makeTrackRoutingTick", () => {
   function proposal(overrides: Partial<RouteProposal> = {}): RouteProposal {
     return {
-      personId: "person-1", opportunityId: null, itemId: null, home: "twenty", trackId: "ALPHA", stage: "MEETING",
-      availableTracks: SYNTH_TRACKS.map(({ id, name }) => ({ home: "twenty", id, name })),
+      personId: "person-1", opportunityId: null, itemId: null, home: "crm", trackId: "ALPHA", stage: "MEETING",
+      availableTracks: SYNTH_TRACKS.map(({ id, name }) => ({ home: "crm", id, name })),
       action: "create", question: null, confidence: 0.8, reasoning: "x",
       signalRef: "msg:m1", mode: "confirm", personHandle: "contact@example.com",
       personName: "Contact Example",
@@ -755,7 +755,7 @@ describe("makeTrackRoutingTick", () => {
     await expect(makeTrackRoutingTick(deps).tick(AT_SLOT, HOURS, BERLIN)).resolves.toBe(true);
     expect(sent).toHaveLength(1);
     expect(recorded).toHaveLength(1);
-    expect(recorded[0]).toMatchObject({ personId: "person-1", home: "twenty", trackId: "ALPHA", proposedStage: "MEETING", signalRef: "msg:m1" });
+    expect(recorded[0]).toMatchObject({ personId: "person-1", home: "crm", trackId: "ALPHA", proposedStage: "MEETING", signalRef: "msg:m1" });
   });
 
   it("has an exact pending row before the card sends and removes it on HOLD", async () => {
@@ -848,7 +848,7 @@ describe("CRM rate limit", () => {
     },
   };
   const limited = () => new CrmRateLimitedError("Twenty GET /messages/m-2 -> 429", 1);
-  const decision = { home: "twenty", trackId: "ALPHA", stage: "NEW", action: "create", confidence: 0.8, reasoning: "x" };
+  const decision = { home: "crm", trackId: "ALPHA", stage: "NEW", action: "create", confidence: 0.8, reasoning: "x" };
 
   // A fake Twenty that honours the cursor like the real `createdAt[gt]` filter does.
   function rig(failMessage: { id: string | null }) {
@@ -864,7 +864,7 @@ describe("CRM rate limit", () => {
         return fake.getMessage(id);
       },
     };
-    return { engine: makeRouteEngine({ twenty, classifier: makeFakeClassifier(decision), store, clock: () => FIXED_NOW }), store };
+    return { engine: makeRouteEngine({ crm: twenty, classifier: makeFakeClassifier(decision), store, clock: () => FIXED_NOW }), store };
   }
 
   it("stops at the limit: keeps what it found, parks the cursor just before the first unprocessed signal, throws nothing", async () => {
@@ -889,7 +889,7 @@ describe("CRM rate limit", () => {
   it("a limit on the very first read changes nothing: no proposals, cursor untouched", async () => {
     const twenty = { ...makeFakeTwenty(base), async listRecentMessageParticipants(): Promise<never> { throw limited(); } };
     const store = makeFakeRouteStore({ cursor: "2026-06-20T09:00:00.000Z" });
-    const engine = makeRouteEngine({ twenty, classifier: makeFakeClassifier(decision), store });
+    const engine = makeRouteEngine({ crm: twenty, classifier: makeFakeClassifier(decision), store });
     const out = await engine.scanDetailed();
     expect(out.proposals).toEqual([]);
     expect(out.deferredReason).not.toBeNull();
@@ -898,7 +898,7 @@ describe("CRM rate limit", () => {
 
   it("any other Twenty failure still throws out of the scan", async () => {
     const twenty = { ...makeFakeTwenty(base), async getMessage(): Promise<never> { throw new Error("boom"); } };
-    const engine = makeRouteEngine({ twenty, classifier: makeFakeClassifier(decision), store: makeFakeRouteStore() });
+    const engine = makeRouteEngine({ crm: twenty, classifier: makeFakeClassifier(decision), store: makeFakeRouteStore() });
     await expect(engine.scanDetailed()).rejects.toThrow("boom");
   });
 
@@ -974,7 +974,7 @@ describe("track-routing integration (real Postgres, stubbed Twenty)", () => {
       opportunities: { "person-int": [] },
     });
     const classifier = makeFakeClassifier({ brand: "ALPHA", stage: "PROPOSAL", action: "create", confidence: 0.9, reasoning: "pilot signal" });
-    const engine = makeRouteEngine({ twenty, classifier, store, clock: () => FIXED_NOW });
+    const engine = makeRouteEngine({ crm: twenty, classifier, store, clock: () => FIXED_NOW });
 
     const sent: string[] = [];
     const tick = makeTrackRoutingTick({ engine, store, door: { send: async (p) => { sent.push(p); } } });
@@ -985,7 +985,7 @@ describe("track-routing integration (real Postgres, stubbed Twenty)", () => {
 
     const { rows } = await pool.query("SELECT person_id, home, track_id, proposed_stage, signal_ref FROM route_proposals");
     expect(rows).toHaveLength(1);
-    expect(rows[0]).toMatchObject({ person_id: "person-int", home: "twenty", track_id: "ALPHA", proposed_stage: "PROPOSAL", signal_ref: "msg:msg-int" });
+    expect(rows[0]).toMatchObject({ person_id: "person-int", home: "crm", track_id: "ALPHA", proposed_stage: "PROPOSAL", signal_ref: "msg:msg-int" });
 
     // A second scan against the same store must not re-propose the same signal.
     const proposalsAgain = await engine.scan();

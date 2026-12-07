@@ -47,7 +47,7 @@ not for someone installing Lares. A new role is a pull request to this repositor
   exempt from the generic lint (`TOOL_NAMES` / `TOOL_NAME_PATTERNS` in
   `packages/agent-kit/src/persona/vocabulary.ts`).
 - **A skill never widens a grant.** `assertSkillsWithinGrants` (`packages/agent-kit/src/manifest.ts`)
-  fails with, for example: `agent.json: skill "commercial" requires "twenty" at "write", but the
+  fails with, for example: `agent.json: skill "commercial" requires "crm" at "write", but the
   grant is only "read" — a skill can never widen access`. The same check runs when a definition is
   saved and again when a session starts.
 - **`egress.sealed` stays `true`, and every `write-with-confirm` grant ships `autonomy: "gated"`**

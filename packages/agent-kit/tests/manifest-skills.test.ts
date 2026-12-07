@@ -9,7 +9,7 @@ const isDisabledToolSentinel = (v: unknown): boolean => typeof v === "object" &&
 const base = {
   name: "t", model: "m", persona: "p.md",
   grants: [
-    { capability: "twenty", scope: "write-with-confirm" },
+    { capability: "crm", scope: "write-with-confirm" },
     { capability: "read_url", scope: "read" },
   ],
 };
@@ -27,7 +27,7 @@ describe("the local disabled-tool recogniser", () => {
 describe("skills declaration", () => {
   it("parses a skills array beside grants, defaulting to []", () => {
     expect(parseManifest(base).skills).toEqual([]);
-    const m = parseManifest({ ...base, skills: [{ name: "commercial", requires: [{ capability: "twenty", scope: "read" }, { capability: "read_url", scope: "read" }] }] });
+    const m = parseManifest({ ...base, skills: [{ name: "commercial", requires: [{ capability: "crm", scope: "read" }, { capability: "read_url", scope: "read" }] }] });
     expect(skillFor(m, "commercial")?.requires).toHaveLength(2);
   });
 
@@ -59,8 +59,8 @@ describe("skills declaration", () => {
     expect(scopeAtLeast("write", "read")).toBe(true);
   });
 
-  it("assertSkillsWithinGrants passes on the model case: commercial over twenty:read + read_url:read", () => {
-    const m = parseManifest({ ...base, skills: [{ name: "commercial", requires: [{ capability: "twenty", scope: "read" }, { capability: "read_url", scope: "read" }] }] });
+  it("assertSkillsWithinGrants passes on the model case: commercial over crm:read + read_url:read", () => {
+    const m = parseManifest({ ...base, skills: [{ name: "commercial", requires: [{ capability: "crm", scope: "read" }, { capability: "read_url", scope: "read" }] }] });
     expect(() => assertSkillsWithinGrants(m)).not.toThrow();
   });
 
@@ -104,7 +104,7 @@ describe("KNOWN_SKILL_TOOLS", () => {
 
 describe("resolveSkillTool", () => {
   const tool = { description: "who to contact" };
-  const declared = { ...base, skills: [{ name: "commercial", requires: [{ capability: "twenty", scope: "read" }, { capability: "read_url", scope: "read" }] }] };
+  const declared = { ...base, skills: [{ name: "commercial", requires: [{ capability: "crm", scope: "read" }, { capability: "read_url", scope: "read" }] }] };
 
   it("returns the tool when the skill is declared and within grants", () => {
     expect(resolveSkillTool(declared, "commercial", tool)).toBe(tool);
@@ -201,7 +201,7 @@ const everything = {
     { capability: "outreach", scope: "write" },
     { capability: "read_url", scope: "read" },
     { capability: "signals", scope: "read" },
-    { capability: "twenty", scope: "write-with-confirm" },
+    { capability: "crm", scope: "write-with-confirm" },
     { capability: "voice", scope: "read" },
   ],
   skills: [{ name: "signals", requires: [{ capability: "signals", scope: "read" }] }],
@@ -246,15 +246,15 @@ describe("grantsCover", () => {
     // check would be weaker than the save check.
     for (const granted of SCOPES) {
       for (const required of SCOPES) {
-        const m = parseManifest({ ...base, grants: [{ capability: "twenty", scope: granted }], skills: [{ name: "commercial", requires: [{ capability: "twenty", scope: required }] }] });
+        const m = parseManifest({ ...base, grants: [{ capability: "crm", scope: granted }], skills: [{ name: "commercial", requires: [{ capability: "crm", scope: required }] }] });
         let passes = true;
         try { assertSkillsWithinGrants(m); } catch { passes = false; }
-        expect(grantsCover(m.grants, [{ capability: "twenty", scope: required }]), `${granted} over ${required}`).toBe(passes);
+        expect(grantsCover(m.grants, [{ capability: "crm", scope: required }]), `${granted} over ${required}`).toBe(passes);
       }
     }
   });
   it("says no for an ungranted capability and for one the engine does not know", () => {
-    expect(grantsCover([], [{ capability: "twenty", scope: "read" }])).toBe(false);
+    expect(grantsCover([], [{ capability: "crm", scope: "read" }])).toBe(false);
     expect(grantsCover([{ capability: "made_up", scope: "write" }], [{ capability: "made_up", scope: "read" }])).toBe(false);
   });
   it("says yes when nothing is required", () => {
@@ -284,10 +284,10 @@ describe("instructionSkillsAllowedBy", () => {
   }
 
   it("drops sales-outreach when a grant is too narrow for the tool the text names", () => {
-    // `gmail_send` and `twenty_comm_state` raise their own approval card, so a read grant does
+    // `gmail_send` and `crm_comm_state` raise their own approval card, so a read grant does
     // not reach them.
     expect(instructionSkillsAllowedBy(withScope("gmail", "read"))).not.toContain("sales-outreach");
-    expect(instructionSkillsAllowedBy(withScope("twenty", "read"))).not.toContain("sales-outreach");
+    expect(instructionSkillsAllowedBy(withScope("crm", "read"))).not.toContain("sales-outreach");
     // A wider grant than required is still inside it.
     expect(instructionSkillsAllowedBy(withScope("gmail", "write"))).toContain("sales-outreach");
   });

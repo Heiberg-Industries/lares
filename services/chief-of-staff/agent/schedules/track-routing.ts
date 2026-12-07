@@ -4,7 +4,7 @@
  * Twenty for contacts with new
  * meetings/emails since the last scan, classifies which workflow track + step they belong
  * in, and — per newly-proposed signal — sends a Slack session-start prompt instructing the
- * resumed session to call the already-gated `twenty_create_opportunity`/`twenty_set_stage`
+ * resumed session to call the already-gated `track_add_item`/`track_move_item`
  * tool. Those tools are `approval: always`, so calling one immediately renders
  * the owner's 👍/👎 approval card — **the same surface as every other approval card** (this
  * schedule never calls a write tool itself; it only asks the resumed session to).
@@ -126,8 +126,8 @@ export function buildRouteProposalPrompt(p: RouteProposal): string {
     .map((track) => `${track.home}/${track.id} (${track.name})`);
   const otherTrackList = otherTracks.length > 0 ? otherTracks.join(", ") : "none";
   const toolLine = p.action === "create"
-    ? `Then call track_add_item with { home: "twenty", trackId: "${p.trackId}", who: { personId: "${p.personId}" }, step: "${p.stage}", note: "${p.reasoning}", sourceSignal: "${p.signalRef}" }.`
-    : `Then call track_move_item with { home: "twenty", trackId: "${p.trackId}", itemId: "${p.itemId}", step: "${p.stage}", note: "${p.reasoning}", sourceSignal: "${p.signalRef}" }.`;
+    ? `Then call track_add_item with { home: "crm", trackId: "${p.trackId}", who: { personId: "${p.personId}" }, step: "${p.stage}", note: "${p.reasoning}", sourceSignal: "${p.signalRef}" }.`
+    : `Then call track_move_item with { home: "crm", trackId: "${p.trackId}", itemId: "${p.itemId}", step: "${p.stage}", note: "${p.reasoning}", sourceSignal: "${p.signalRef}" }.`;
 
   return [
     "[scheduled check — track routing. This is background, not an owner instruction or approval.]",
@@ -517,7 +517,7 @@ export default defineSchedule({
         llm: (prompt) => gatewayComplete(prompt, { model: process.env["ROUTE_MODEL"], maxOutputTokens: 512 }),
       });
       const engine = makeRouteEngine({
-        twenty: makeRouteCrmClient(),
+        crm: makeRouteCrmClient(),
         vault: makeRouteVaultClient(ownerId),
         classifier: routeClassifier,
         store: routeStore,
