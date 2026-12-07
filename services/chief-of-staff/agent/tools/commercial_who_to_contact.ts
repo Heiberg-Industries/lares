@@ -21,7 +21,7 @@ import { manifestViewOf } from "@lares/agent-kit/definition";
 import { resolveSkillTool } from "@lares/agent-kit/manifest";
 
 import { thisAgent } from "../../lib/definition.js";
-import { connectedCrm } from "@lares/crm";
+import { connectedCrm, connectedCrmId } from "@lares/crm";
 import { icpFor } from "../../lib/commercial/icp.js";
 import { gatewayComplete } from "../../lib/llm-complete.js";
 import {
@@ -114,6 +114,8 @@ export default defineDynamic(async (ctx) => {
   if (hiddenInSharedRoom(ctx, "commercial_who_to_contact")) return null;
   try {
     const offered: unknown = await ctx.memo(OFFERED_MEMO_KEY, async () => {
+      // With no CRM connected the tool could only fail, so it is not offered (same rule as the catalogue's CRM tools).
+      if (connectedCrmId() === null) return false;
       const { loaded } = await thisAgent(ctx.session?.id);
       return "execute" in resolveSkillTool(manifestViewOf(loaded.definition), "commercial", tool);
     });

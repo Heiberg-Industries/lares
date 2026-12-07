@@ -12,6 +12,7 @@
 import { readFileSync } from "node:fs";
 
 import { crmWrite } from "../write.js";
+import { CrmNotConnectedError } from "../connection.js";
 import {
   CrmNotAuthorisedError,
   CrmNotFoundError,
@@ -45,7 +46,9 @@ function readApiKey(): string {
   let value: string;
   try {
     value = readFileSync(path, "utf8").trim();
-  } catch {
+  } catch (error) {
+    // A missing key file means no CRM was ever connected: say that, not a file problem.
+    if ((error as NodeJS.ErrnoException)?.code === "ENOENT") throw new CrmNotConnectedError();
     throw new CrmUnavailableError("Twenty API key file is not readable");
   }
   if (value.length === 0) throw new CrmUnavailableError("Twenty API key file is empty");
@@ -54,7 +57,7 @@ function readApiKey(): string {
 
 function restBase(): string {
   const url = process.env["TWENTY_BASE_URL"];
-  if (!url) throw new CrmUnavailableError("TWENTY_BASE_URL is not set");
+  if (!url) throw new CrmNotConnectedError();
   return `${url.replace(/\/+$/, "")}/rest`;
 }
 

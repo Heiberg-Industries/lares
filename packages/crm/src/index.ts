@@ -9,6 +9,7 @@ import { makeTwentyCrm } from "./twenty/index.js";
 
 export * from "./contract.js";
 export * from "./errors.js";
+export { connectedCrmId, CrmNotConnectedError, NO_CRM_CONNECTED, type CrmId } from "./connection.js";
 export { crmWrite } from "./write.js";
 
 /** The connected CRM. One CRM per installation; Twenty is the only adapter so far. */
