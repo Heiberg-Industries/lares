@@ -153,6 +153,7 @@ function serve(fixture) {
       return { tool: settings.roomForceTool, input: settings.roomForceInput };
     }
     if (settings.roomPrompt && asked.includes(settings.roomPrompt)) return { text: settings.roomReply };
+    if (settings.roomStrangerPrompt && asked.includes(settings.roomStrangerPrompt)) return { text: settings.roomStrangerReply };
     if (settings.outsidePrompt && asked.includes(settings.outsidePrompt)) {
       // The connected vendor tool is `<connection>__<tool>`; the agent has its own lookups (a person lookup) that must not be picked instead.
       const tool = toolNames.find((name) => /__lookup/.test(name));

@@ -10,14 +10,16 @@
 export type DoorKind = string;
 export type DoorAuth = { authenticator?: unknown; principalType?: unknown; attributes?: Record<string, unknown> | null };
 
-/** `room` is the platform's own id of the shared room the message came from, or nothing when this door does not
+/** `workspace` is the platform's own id of the workspace the room is in (the same user id can exist in two Slack workspaces), or nothing.
+ *  `room` is the platform's own id of the shared room the message came from, or nothing when this door does not
  *  say (then no room can be named and nothing is offered there: fail closed). A door's `room` is added only after a
  *  live probe shows which attribute eve really carries for it. */
-export const DOORS: Readonly<Record<string, { readonly door: DoorKind; readonly sender: (a: DoorAuth) => unknown; readonly room: (a: DoorAuth) => unknown; readonly speaker: (a: DoorAuth) => unknown }>> = Object.freeze({
+export const DOORS: Readonly<Record<string, { readonly door: DoorKind; readonly sender: (a: DoorAuth) => unknown; readonly room: (a: DoorAuth) => unknown; readonly speaker: (a: DoorAuth) => unknown; readonly workspace: (a: DoorAuth) => unknown }>> = Object.freeze({
   'slack-webhook': { door: 'slack', sender: a => a.principalType === 'user' && a.attributes?.author_type === 'user' ? a.attributes.user_id : undefined,
-    room: a => a.attributes?.channel_id, speaker: a => a.principalType === 'user' && a.attributes?.author_type === 'user' ? a.attributes.user_id : undefined },
+    room: a => a.attributes?.channel_id, speaker: a => a.principalType === 'user' && a.attributes?.author_type === 'user' ? a.attributes.user_id : undefined,
+    workspace: a => a.attributes?.team_id },
   'telegram-webhook': { door: 'telegram', sender: a => a.principalType === 'user' && a.attributes?.chat_type === 'private' ? a.attributes.user_id : undefined,
-    room: () => undefined, speaker: () => undefined },
+    room: () => undefined, speaker: () => undefined, workspace: () => undefined },
 });
 
 /** Whether this kind names a door in the table. */

@@ -17,6 +17,14 @@
 import type { Pool } from "pg";
 import { isOrigin, type Origin } from "./origin.js";
 
+/** The `person_key` of an entry from someone other than the claimed person, who mentioned the agent in a shared room.
+ *  It names the door, the platform's workspace (the same user id can exist in two Slack workspaces) and the person's platform id, so erasing that person finds these rows, and nothing that learns
+ *  (the dream cycle's `since`) ever reads them: they are kept with the conversation and never learned from. */
+export const ROOM_OTHER_KEY_PREFIX = "room-other:";
+export function roomOtherPersonKey(door: string, workspace: string, platformId: string): string {
+  return `${ROOM_OTHER_KEY_PREFIX}${door}:${workspace}:${platformId}`;
+}
+
 export interface ConversationEntry {
   id: string; // uuid
   agent: string; // LARES_AGENT_NAME
@@ -229,7 +237,16 @@ export const EARLIEST_SANE_CLOCK = new Date("2026-01-01T00:00:00Z");
 
 export async function pruneForOwner(
   db: Pool,
-  opts: { owner: string; now: Date; floorDays?: number; batchLimit?: number },
+  opts: {
+    owner: string;
+    now: Date;
+    floorDays?: number;
+    batchLimit?: number;
+    /** The agent this run belongs to (its own configured name, never read from a row). Its
+     *  room-speaker rows (`room-other:*`) go with the owner's retention. Without it no
+     *  room-speaker row is touched: unknown ownership resolves towards keeping data. */
+    agent?: string;
+  },
 ): Promise<PruneOutcome> {
   const now = opts.now;
   if (Number.isNaN(now.getTime()) || now.getTime() < EARLIEST_SANE_CLOCK.getTime()) {
@@ -269,17 +286,25 @@ export async function pruneForOwner(
   try {
     // `person_key`, NOT `agent`: retention is a promise to a PERSON, and an installation running
     // three agents must not keep a copy of what was said because a different agent wrote the row.
+    // Room speakers' turns (`room-other:*`) belong to no owner key, but they are kept under the
+    // retention promise of the owner who hosts and pays for them. They are taken only when the
+    // agent that wrote them is the agent this run was given ($4, its configured name), so one
+    // owner's shorter retention never reaches another owner's agents' rooms. Ownership is never
+    // looked up from another pruneable row, so it cannot age out from under the rule.
     // The sub-select bounds the run; `ORDER BY at` makes it the OLDEST rows that go first, so a
     // limited run is a prefix of the same work and not an arbitrary sample of it.
     const result = await db.query(
       `DELETE FROM conversation_entries
         WHERE ctid IN (
           SELECT ctid FROM conversation_entries
-           WHERE person_key = $1 AND at < $2
+           WHERE (person_key = $1
+                  OR (person_key LIKE '${ROOM_OTHER_KEY_PREFIX}%'
+                      AND agent = $4::text))
+             AND at < $2
            ORDER BY at ASC
            LIMIT $3
         )`,
-      [opts.owner, cutoff, limit],
+      [opts.owner, cutoff, limit, opts.agent ?? null],
     );
     deleted = result.rowCount ?? 0;
   } catch (e) {
@@ -315,6 +340,8 @@ export function makeConversationRecord(db: Pick<Pool, "query">): {
   forAudience(opts: { agent: string; memberId: string; address: string; door: string; accessRevision: number; since: Date; limit?: number }): Promise<ConversationEntry[]>;
   forPerson(personKey: string): Promise<ConversationEntry[]>;
   pruneBefore(before: Date): Promise<number>;
+  /** Erase one person's entries by their key. For someone from a shared room the key is {@link roomOtherPersonKey}. Returns the count. */
+  erasePerson(personKey: string): Promise<number>;
 } {
   return {
     /** Append-only. Returns the stored row. Re-appending the same (agent, session, turn) is a NEW row —
@@ -334,7 +361,7 @@ export function makeConversationRecord(db: Pick<Pool, "query">): {
       const { rows } = await db.query<ConversationEntryRow>(
         `SELECT ${ROW_COLUMNS}
            FROM conversation_entries
-          WHERE agent = $1 AND at > $2 ${opts.excludeLanes ? "AND lane IS NULL" : ""}
+          WHERE agent = $1 AND at > $2 AND person_key NOT LIKE '${ROOM_OTHER_KEY_PREFIX}%' ${opts.excludeLanes ? "AND lane IS NULL" : ""}
           ORDER BY at ASC
           LIMIT $3`,
         [opts.agent, opts.since, opts.limit ?? null],
@@ -368,6 +395,11 @@ export function makeConversationRecord(db: Pick<Pool, "query">): {
         [personKey],
       );
       return rows.map(toEntry);
+    },
+
+    async erasePerson(personKey: string): Promise<number> {
+      const result = await db.query("DELETE FROM conversation_entries WHERE person_key = $1", [personKey]);
+      return result.rowCount ?? 0;
     },
 
     /** Rows older than `before`. Returns the count deleted. Used only by the prune job. */
