@@ -179,6 +179,10 @@ export function definitionModelResolver(input: DefinitionModelInput) {
     const verifyAuthority = () => verifyPrivateConsoleModel(authorityContext);
     const turnId = stepEvent.data.turnId;
     // Decided before any await. A failure to decide keeps the pin, never widens it.
+    // A session saved before the turn marker existed has an alias but no marker: that alias may
+    // belong to a turn still running or paused, so adopt this turn under it and reread from the
+    // next turn on, never switch models in the middle of a turn.
+    if (gatewayAlias.get() !== null && gatewayAliasTurn.get() === null) gatewayAliasTurn.update(() => turnId);
     const rereadForThisTurn = gatewayAlias.get() !== null && gatewayAliasTurn.get() !== turnId &&
       input.followsDefinitionPerTurn?.(authorityContext.session) === true;
     if (gatewayAlias.get() === null || rereadForThisTurn) {

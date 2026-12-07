@@ -155,6 +155,19 @@ describe('the agent model resolver', () => {
     expect(resolveAlias.mock.calls.map(c => c[2])).toEqual([false, true]);
   });
 
+  it('a session saved before the turn marker existed finishes its running turn on its pinned model', async () => {
+    let onDisk = 'model-after-the-edit';
+    const resolveAlias = vi.fn(async (_id: string | undefined, _s: ModelInvocationSession | undefined, _reread?: boolean) => onDisk);
+    const select = definitionModelResolver({ resolveAlias, followsDefinitionPerTurn: () => true, provider: (alias) => new MockLanguageModelV3({ modelId: alias }) });
+    const modelId = async (ctx: DynamicModelContext) => ((await select(ctx)).model as { modelId: string }).modelId;
+    // An older session: an alias is pinned, no turn marker was ever written.
+    state.values = new Map<string, unknown>([['lares.session-gateway-alias', 'model-before-the-edit']]);
+    expect(await modelId(modelContext('old-run', { id: 'turn_4' }, 7))).toBe('model-before-the-edit');
+    expect(resolveAlias).not.toHaveBeenCalled();
+    // The next turn follows the definition.
+    expect(await modelId(modelContext('old-run', { id: 'turn_5' }, 9))).toBe('model-after-the-edit');
+  });
+
   it('a conversation that does not follow the definition keeps its first model on later turns', async () => {
     let onDisk = 'model-before-the-edit';
     const select = definitionModelResolver({ resolveAlias: async () => onDisk, followsDefinitionPerTurn: () => false, provider: (alias) => new MockLanguageModelV3({ modelId: alias }) });
