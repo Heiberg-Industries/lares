@@ -1324,6 +1324,12 @@ it('a tool level: the read list always equals the lookup levels, whatever the ca
     await levelSet(f, f.sessions.owner, { level: 'public-lookup', expectedDefinitionHash: changed.definitionHash, expectedAccessRevision: changed.accessRevision });
     expect((await stateOf()).read).toEqual(['find_rate']);
 });
+it('a tool level: a server tool that shares the placeholder name is never in the read list; only the lone provisional entry is', async () => {
+    const f = await dangerFixture();
+    const first: any = await levelSet(f, f.sessions.owner);
+    const saved: any = await connectionCall(f.sessions.owner, 'bookkeeper', first.definitionHash, first.accessRevision, [{ ...f.changing, tools: { allow: ['find_rate', 'connect-pending'], read: ['connect-pending'] } }]);
+    expect(saved.connections[0].tools.read).toEqual(['find_rate']);
+});
 it('a tool level: one review confirming several levels is ONE save: a read-only agent with two lookups, the later one changed, keeps both', async () => {
     const f = await dangerFixture();
     // Both tools are lookups while the grant allows changes; the grant is then narrowed to read-only with both allowed.

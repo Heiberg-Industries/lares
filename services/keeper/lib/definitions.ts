@@ -426,7 +426,9 @@ export function registerDefinitionActions(o: DefinitionOptions): void {
             const dangerList = await dangerAfter(name, entry, before?.danger ?? [], change, levelList);
             // ONE rule for the read list: it is built here, on every save, from the confirmed levels. A tool is in it only if its confirmed level is a
             // lookup. Nothing a caller sends for it is believed (ADR-0037), so the console never has to keep it in step.
-            const read = entry.tools.allow.filter(t => t === PENDING_OUTSIDE_TOOL || levelList.some(g => g.tool === t));
+            // The placeholder counts only as the connection's single provisional entry; a server tool that happens to share its name never does.
+            const provisional = entry.tools.allow.length === 1 && entry.tools.allow[0] === PENDING_OUTSIDE_TOOL;
+            const read = entry.tools.allow.filter(t => (provisional && t === PENDING_OUTSIDE_TOOL) || levelList.some(g => g.tool === t));
             out.push({ ...entry, tools: { ...tools, read, ...(levelList.length > 0 ? { levels: levelList } : {}), ...(dangerList.length > 0 ? { danger: dangerList } : {}) } });
         }
         return out;
