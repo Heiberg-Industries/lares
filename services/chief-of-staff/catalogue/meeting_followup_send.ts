@@ -27,7 +27,7 @@ import { assertApproval } from "../lib/approvals.js";
 import { getPool } from "@lares/agent-kit/db";
 import { KitRatchet, type AutonomyLevel } from "@lares/agent-kit/ratchet";
 import { fingerprintRecipients, lastRecipientsFingerprint, recordSent } from "../lib/meeting-followup-store.js";
-import { connectedCrm } from "@lares/crm";
+import { connectedCrm, connectedCrmId, NO_CRM_CONNECTED } from "@lares/crm";
 import { emitSignal } from "../lib/signal-emit.js";
 import { errorDetail } from "../lib/error-detail.js";
 import { agentName } from "../lib/agent-name.js";
@@ -237,7 +237,10 @@ export default defineTool({
       `Subject: ${input.subject}\n\n` +
       input.bodyText;
     const noteTitle = `Meeting follow-up sent — ${input.meetingTitle}`;
-    for (const recipient of input.to) {
+    // With no CRM connected there is nothing to note: one plain line, no error and no signal.
+    const crmConnected = connectedCrmId() !== null;
+    if (!crmConnected) console.log(`meeting_followup_send: no CRM note for ${input.notionPageId} — ${NO_CRM_CONNECTED}`);
+    for (const recipient of crmConnected ? input.to : []) {
       try {
         const note = await connectedCrm().contacts.addNote({
           target: recipient, body: noteBody, title: noteTitle, requireResolvedPerson: true,
