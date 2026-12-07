@@ -39,6 +39,7 @@ import { runTranscriptSync, type TranscriptSyncResult } from "./transcript-sync.
 import { runNotionBornSync, type NotionBornSyncResult } from "./notion-born-sync.js";
 import { runPeopleSync, type PeopleSyncResult } from "./people-sync.js";
 import { makeCrmPeopleSource } from "@lares/crm/read-only";
+import { connectedCrmId, NO_CRM_CONNECTED } from "@lares/crm";
 import { runAdoptionReport, type AdoptionReportResult } from "./adoption-report.js";
 import { parseNotionPage, assertPullSafe, normalizeForFidelity } from "./translate-pull.js";
 import { renderWikiPage, assertPushSafe, type ResolvedWikiLink } from "./translate.js";
@@ -977,6 +978,11 @@ export async function syncPeopleOnce(opts: { dryRun: boolean }): Promise<PeopleS
   const people = cfg.people;
   if (people === undefined) {
     console.log("notion-sync: people: not configured, skipping");
+    return null;
+  }
+  // The people come from the CRM: with none connected the pass has nothing to project, so it says so in one line.
+  if (connectedCrmId() === null) {
+    console.log(`notion-sync: people: ${NO_CRM_CONNECTED}, skipping`);
     return null;
   }
   const notion = makeNotionClient({ token: readSecret("NOTION_TOKEN"), version: cfg.notionVersion });
