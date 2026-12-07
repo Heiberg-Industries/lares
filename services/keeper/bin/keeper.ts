@@ -276,7 +276,7 @@ async function main(): Promise<void> {
                     // settings it was accepted for have changed, and stays off until the owner accepts a fresh preview).
                     // A failed agent restart leaves the sync untouched: applying the candidate would drop its accepted preview, which the put-back could not restore.
                     if (connector.restartsSync && sync && result.failed.length === 0) {
-                        try { await sync.apply('console', { start: true }); } catch { result.failed.push('notion-sync'); }
+                        try { await sync.apply('console', { start: true, keepAcceptance: true }); } catch { result.failed.push('notion-sync'); }
                         // Starting it again recreated its container with Docker's own restart policy: held again until the change settles.
                         if (await sync.consumesCrm()) { try { await docker!.setServiceAutoRestart?.(NOTION_SYNC_SERVICE, false); } catch { result.failed.push('notion-sync'); } }
                     }
@@ -351,7 +351,7 @@ async function main(): Promise<void> {
         // The sync is only ever STOPPED here, never started: a keeper that has just come up (perhaps on a restored
         // copy) must not begin syncing by itself. A service still allowed to run is left as the host's Docker keeps it.
         // After connector recovery: before it, the sync could read candidate settings and forget an acceptance a put-back restores.
-        void reconciled.then(() => sync?.apply("keeper", { start: false })).catch(() => console.error("keeper: could not check the Notion sync at startup; check it in the console"));
+        void reconciled.then(ok => ok ? sync?.apply("keeper", { start: false }) : undefined).catch(() => console.error("keeper: could not check the Notion sync at startup; check it in the console"));
     }
     catch {
         // Cleanup is best-effort but keeps the ownership order: stop listeners, drain

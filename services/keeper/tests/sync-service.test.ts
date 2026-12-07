@@ -167,6 +167,11 @@ describe('NotionSyncService', () => {
     expect(await make().apply('owner', { start: true })).toBe('off');
     expect(calls).not.toContain('up:lares-notion-sync');
   });
+  it('keeps a stale acceptance while a connector change is still in progress', async () => {
+    set('sync.notion.enabled', true); set('sync.notion.preview_ack', 'e'.repeat(64));
+    expect(await make().apply('owner', { start: true, keepAcceptance: true })).toBe('off');
+    expect(state.rows.get('sync.notion.preview_ack')).toBe('e'.repeat(64));
+  });
   it('starts nothing without an applied Notion key', async () => {
     set('sync.notion.enabled', true); set('sync.notion.preview_ack', await currentHash()); revision = null;
     expect(await make().apply('owner', { start: true })).toBe('off');

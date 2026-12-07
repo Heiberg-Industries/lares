@@ -306,7 +306,7 @@ export class NotionSyncService implements ManagedServices {
     }
     /** Brings the service in line with the gate. `start: false` (the keeper's own startup) only ever STOPS: a
      * keeper that has just come up, perhaps after a restore, never starts the sync by itself. */
-    async apply(actor: string, opts: { start: boolean }): Promise<'running' | 'off'> {
+    async apply(actor: string, opts: { start: boolean; keepAcceptance?: boolean }): Promise<'running' | 'off'> {
         if (!this.o.docker.serviceUp || !this.servicesFile) return 'off';
         const { settings, plan, inEffect } = await this.current();
         const revision = await this.o.credentialRevision();
@@ -314,7 +314,8 @@ export class NotionSyncService implements ManagedServices {
         // setting and changing it back must not quietly bring an old acceptance to life.
         // It is forgotten only after the stop and the firewall change have worked: a failure before then leaves the
         // acceptance as it was, so a connector change that is put back finds the sync still accepted.
-        const stale = settings.ack !== null && settings.ack !== plan.hash;
+        // `keepAcceptance` (a connector change still in progress) never forgets it: a put-back after a stop mid-change must find it intact.
+        const stale = !opts.keepAcceptance && settings.ack !== null && settings.ack !== plan.hash;
         const want = inEffect && typeof revision === 'string';
         if (!want) {
             const touched = settings.enabled || settings.address !== null;
