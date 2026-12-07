@@ -27,7 +27,7 @@ export interface EgressAgent {
 export interface EgressOptions {
   /** Missing endpoint means the integration is not connected. Only granted
    * capabilities consume these values; READABILITY_URL is the worker, not the URL read. */
-  endpoints?: Partial<Record<'READABILITY_URL' | 'TWENTY_BASE_URL', string>>;
+  endpoints?: Partial<Record<'READABILITY_URL' | 'CRM_BASE_URL', string>>;
   /** Non-agent consumers retained in BOTH the seal and source-scoped proxy ACLs.
    * Enumerate all retained sources at migration; never add a subnet fallback. */
   legacyConsumers?: readonly { name: string; address: string; hosts: readonly string[] }[];

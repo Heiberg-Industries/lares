@@ -16,6 +16,7 @@ const sessionToken = z.string().regex(/^[A-Za-z0-9_-]{43}$/);
 const id = z.enum(CONNECTORS.map(c => c.id) as [string, ...string[]]);
 const address = z.string().min(1).max(200);
 const key = z.string().min(1).max(4096);
+const choice = z.string().regex(/^[a-z][a-z0-9-]{0,39}$/);
 const sha256 = (value: string) => createHash('sha256').update(value).digest('hex');
 
 /** The console's way to set a connector's address and key. Owner only on every action that changes or tests
@@ -53,15 +54,15 @@ export function registerConnectorActions(options: { pool: Pool; settings: Connec
     successDetail: () => 'connector status read',
   });
   registerAction({
-    name: 'connector.check', input: z.strictObject({ sessionToken, id, address, key: key.optional() }), secretFields: ['sessionToken', 'key'],
-    run: async input => { await requireOwner(input.sessionToken); return settings.check(input.id, { address: input.address, ...(input.key ? { key: input.key } : {}) }); },
+    name: 'connector.check', input: z.strictObject({ sessionToken, id, address, key: key.optional(), choice: choice.optional() }), secretFields: ['sessionToken', 'key'],
+    run: async input => { await requireOwner(input.sessionToken); return settings.check(input.id, { address: input.address, ...(input.key ? { key: input.key } : {}), ...(input.choice ? { choice: input.choice } : {}) }); },
     successDetail: () => 'connector checked',
   });
   registerAction({
-    name: 'connector.save', input: z.strictObject({ sessionToken, id, address, key: key.optional() }), secretFields: ['sessionToken', 'key'],
+    name: 'connector.save', input: z.strictObject({ sessionToken, id, address, key: key.optional(), choice: choice.optional() }), secretFields: ['sessionToken', 'key'],
     run: async (input, ctx) => {
       const who = await requireOwner(input.sessionToken);
-      const accepted = await settings.save(input.id, { address: input.address, ...(input.key ? { key: input.key } : {}) }, who);
+      const accepted = await settings.save(input.id, { address: input.address, ...(input.key ? { key: input.key } : {}), ...(input.choice ? { choice: input.choice } : {}) }, who);
       // Which fields changed, never a value.
       recordResult(ctx, 'connector.save', input.id, input.key ? 'address+key' : 'address');
       return accepted;

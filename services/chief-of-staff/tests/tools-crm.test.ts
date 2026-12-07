@@ -98,7 +98,8 @@ function listen(responses: Array<{ status: number; body: unknown }>): Promise<vo
     });
     server.listen(0, "127.0.0.1", () => {
       const port = (server!.address() as AddressInfo).port;
-      process.env["TWENTY_BASE_URL"] = `http://127.0.0.1:${port}`;
+      process.env["CRM_BASE_URL"] = `http://127.0.0.1:${port}`;
+      process.env["CRM_KIND"] = "twenty";
       resolve();
     });
   });
@@ -108,15 +109,16 @@ beforeEach(() => {
   requests = [];
   keyDir = mkdtempSync(join(tmpdir(), "twenty-tools-key-"));
   writeFileSync(join(keyDir, "twenty-key"), "test-api-key\n");
-  process.env["TWENTY_KEY_FILE"] = join(keyDir, "twenty-key");
+  process.env["CRM_KEY_FILE"] = join(keyDir, "twenty-key");
   process.env["SLACK_ALLOWED_USER_IDS"] = OWNER_SLACK_ID;
   process.env["TELEGRAM_PRINCIPAL_ID"] = TELEGRAM_OWNER;
   process.env["CRM_BRANDS"] = JSON.stringify([{ id: "project-a", description: "test track", closingSteps: ["WON"] }]);
 });
 
 afterEach(async () => {
-  delete process.env["TWENTY_BASE_URL"];
-  delete process.env["TWENTY_KEY_FILE"];
+  delete process.env["CRM_BASE_URL"];
+  delete process.env["CRM_KIND"];
+  delete process.env["CRM_KEY_FILE"];
   delete process.env["SLACK_ALLOWED_USER_IDS"];
   delete process.env["TELEGRAM_PRINCIPAL_ID"];
   delete process.env["CRM_BRANDS"];

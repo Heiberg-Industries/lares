@@ -423,18 +423,19 @@ describe("syncPeopleOnce — the composition root", () => {
     await writeFile(cfgPath, JSON.stringify(peopleCfg));
     const prev = {
       cfg: process.env.NOTION_SYNC_CONFIG, token: process.env.NOTION_TOKEN,
-      base: process.env.TWENTY_BASE_URL, key: process.env.TWENTY_KEY,
+      base: process.env.CRM_BASE_URL, key: process.env.CRM_KEY, kind: process.env.CRM_KIND,
     };
     process.env.NOTION_SYNC_CONFIG = cfgPath;
     process.env.NOTION_TOKEN = "notion-test-token";
-    process.env.TWENTY_BASE_URL = "https://crm.example.com";
-    process.env.TWENTY_KEY = "twenty-test-key";
+    process.env.CRM_BASE_URL = "https://crm.example.com";
+    process.env.CRM_KEY = "twenty-test-key";
+    process.env.CRM_KIND = "twenty";
     try {
       await fn();
     } finally {
       for (const [name, value] of [
         ["NOTION_SYNC_CONFIG", prev.cfg], ["NOTION_TOKEN", prev.token],
-        ["TWENTY_BASE_URL", prev.base], ["TWENTY_KEY", prev.key],
+        ["CRM_BASE_URL", prev.base], ["CRM_KEY", prev.key], ["CRM_KIND", prev.kind],
       ] as const) {
         if (value === undefined) delete process.env[name];
         else process.env[name] = value;

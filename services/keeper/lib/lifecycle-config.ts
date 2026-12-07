@@ -2,17 +2,21 @@ import { z } from 'zod';
 import { isAbsolute, normalize } from 'node:path';
 import { personalMicrosoftSchema } from './personal-microsoft.js';
 import { DIGEST } from './compose-agents.js';
-import { runtimeBindingsSchema, isRetiredRole } from './runtime-bindings.js';
+import { runtimeBindingsSchema, isRetiredRole, LEGACY_CRM_NAMES } from './runtime-bindings.js';
 const path = z.string().refine(isAbsolute), image = z.string().regex(DIGEST);
 const admissionPath = z.string().refine(value => isAbsolute(value) && normalize(value) === value && !/[\r\n\0$]/.test(value), 'must be an absolute normalized host path');
-const SUPPORTED_ENDPOINTS = new Set(['READABILITY_URL', 'TWENTY_BASE_URL']);
+const SUPPORTED_ENDPOINTS = new Set(['READABILITY_URL', 'CRM_BASE_URL']);
 /** An older keeper.json may still name an endpoint this engine no longer supports. Dropping it
  * (with a log line) keeps that file loading; it never reaches the egress or compose output. */
 function ignoreRetiredEndpoints(value: unknown): unknown {
     if (typeof value !== 'object' || value === null || Array.isArray(value)) return value;
     const kept: Record<string, unknown> = {};
     for (const [key, entry] of Object.entries(value)) {
-        if (SUPPORTED_ENDPOINTS.has(key)) kept[key] = entry;
+        if (key in LEGACY_CRM_NAMES) {
+            const neutral = LEGACY_CRM_NAMES[key]!;
+            console.warn(`keeper: the egress endpoint "${key}" is read as "${neutral}"`);
+            if (!(neutral in value)) kept[neutral] = entry;
+        } else if (SUPPORTED_ENDPOINTS.has(key)) kept[key] = entry;
         else console.warn(`keeper: ignoring unsupported egress endpoint "${key}" in the config`);
     }
     return kept;
@@ -74,7 +78,7 @@ export const lifecycleSchema = z.object({
         gatewayKeys: z.record(z.string(), path), gatewayMasterKeyFile: path.optional(),
         microsoft: personalMicrosoftSchema.optional(),
         google: z.object({principal:z.string().min(1).optional(),tokenKeyFile:path,clients:z.record(z.string().regex(/^(?:[a-z][a-z0-9_-]*|[a-z0-9]{1,32})$/),z.object({clientIdFile:path,clientSecretFile:path}).strict())}).strict().optional() }).strict(),
-    egress: z.object({ endpoints: z.preprocess(ignoreRetiredEndpoints, z.object({ READABILITY_URL: z.string().url().optional(), TWENTY_BASE_URL: z.string().url().optional() }).strict()), legacyConsumers: z.array(z.object({ name: z.string(), address: z.string(), hosts: z.array(z.string()) }).strict()), internalNetworks: z.array(z.string()), directDestinations: z.array(z.string()), infrastructureHosts: z.array(z.string()) }).strict(),
+    egress: z.object({ endpoints: z.preprocess(ignoreRetiredEndpoints, z.object({ READABILITY_URL: z.string().url().optional(), CRM_BASE_URL: z.string().url().optional() }).strict()), legacyConsumers: z.array(z.object({ name: z.string(), address: z.string(), hosts: z.array(z.string()) }).strict()), internalNetworks: z.array(z.string()), directDestinations: z.array(z.string()), infrastructureHosts: z.array(z.string()) }).strict(),
     // Optional managed services (the Notion sync). Absent on an installation whose release names none.
     // The file is the keeper's own rendering, separate from the agents' compose file; the image is a
     // digest out of the release file, never a tag.

@@ -136,8 +136,8 @@ describe('NotionSyncService', () => {
       maintenanceAdmission: { hostDirectory: '/x', installationId: 'inst-1', epoch: 1 },
       runtime: { databaseUrl: 'postgres://lares_app@db:5432/lares_state', passwordFile: '/srv/secrets/db', proxyUrl: 'http://lares-egress-proxy:8888',
         google: { principal: 'owner', tokenKeyFile: '/srv/secrets/token-key', clients: { acme: { clientIdFile: '/srv/secrets/gid', clientSecretFile: '/srv/secrets/gsecret' } } } },
-      egress: { endpoints: { TWENTY_BASE_URL: 'https://crm.example.org' }, legacyConsumers: variant === 'legacy' ? [{ name: 'notion-sync', address: '172.30.0.7', hosts: ['api.notion.com'] }] : [], internalNetworks: [], directDestinations: [], infrastructureHosts: [] },
-      defaultBindings: { 'chief-of-staff': { role: 'chief-of-staff', environment: {}, mounts: [], secrets: { TWENTY_KEY_FILE: '/srv/secrets/crm-key' } } },
+      egress: { endpoints: { CRM_BASE_URL: 'https://crm.example.org' }, legacyConsumers: variant === 'legacy' ? [{ name: 'notion-sync', address: '172.30.0.7', hosts: ['api.notion.com'] }] : [], internalNetworks: [], directDestinations: [], infrastructureHosts: [] },
+      defaultBindings: { 'chief-of-staff': { role: 'chief-of-staff', environment: {}, mounts: [], secrets: { CRM_KEY_FILE: '/srv/secrets/crm-key' } } },
     } as never },
   });
   const set = (key: string, value: unknown) => state.rows.set(key, value);

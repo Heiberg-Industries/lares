@@ -116,7 +116,8 @@ function listen(opts?: { resolvable?: readonly string[]; down?: boolean }): Prom
     });
     server.listen(0, "127.0.0.1", () => {
       const port = (server!.address() as AddressInfo).port;
-      process.env["TWENTY_BASE_URL"] = `http://127.0.0.1:${port}`;
+      process.env["CRM_BASE_URL"] = `http://127.0.0.1:${port}`;
+      process.env["CRM_KIND"] = "twenty";
       resolve();
     });
   });
@@ -130,12 +131,13 @@ beforeEach(() => {
   emitSignalMock.mockClear();
   keyDir = mkdtempSync(join(tmpdir(), "twenty-followup-key-"));
   writeFileSync(join(keyDir, "twenty-key"), "test-api-key\n");
-  process.env["TWENTY_KEY_FILE"] = join(keyDir, "twenty-key");
+  process.env["CRM_KEY_FILE"] = join(keyDir, "twenty-key");
 });
 
 afterEach(async () => {
-  delete process.env["TWENTY_BASE_URL"];
-  delete process.env["TWENTY_KEY_FILE"];
+  delete process.env["CRM_BASE_URL"];
+  delete process.env["CRM_KIND"];
+  delete process.env["CRM_KEY_FILE"];
   rmSync(keyDir, { recursive: true, force: true });
   if (server) {
     await new Promise<void>((resolve) => server!.close(() => resolve()));

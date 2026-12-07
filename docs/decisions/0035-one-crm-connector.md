@@ -29,3 +29,7 @@
 ADR-0038 adds one operation to the `Crm` contract: close a deal as won or lost. Twenty does it by
 moving the deal to its pipeline's mapped won or lost stage. Pipedrive does it by setting the deal's
 status. Like every change to a CRM, it goes through the neutral write helper.
+
+## Amendment, 7 December 2026: neutral settings
+
+The CRM's settings are `CRM_KIND`, `CRM_BASE_URL` and `CRM_KEY_FILE`; the `TWENTY_*` address and key names of the first step are gone (an older installation file that still uses them is read as the neutral names). ADR-0033 records how the console sets them.

@@ -4,7 +4,7 @@ import { z } from 'zod';
 import type { KeeperConfig } from './config.js';
 import { INTEGRATION_SECRET_FILES, isRetiredRole } from './runtime-bindings.js';
 import type { CredentialConsumer, CredentialGrant } from './credential-state.js';
-import { NOTION_SYNC_NAME, notionSyncRequested } from './sync-service.js';
+import { NOTION_SYNC_NAME, notionSyncRequested, type CrmConnection } from './sync-service.js';
 
 /** Root-owned retained inventory plus actual resource/definition records, not catalogue rows.
  * Missing data fails closed. Runtime activation must recheck Docker ownership itself.
@@ -12,7 +12,7 @@ import { NOTION_SYNC_NAME, notionSyncRequested } from './sync-service.js';
 export type CredentialConsumerConfig = Pick<KeeperConfig, 'secretsDir' | 'credentials'> & {
   lifecycle?: Pick<NonNullable<KeeperConfig['lifecycle']>, 'bindings' | 'defaultBindings'> & Partial<Pick<NonNullable<KeeperConfig['lifecycle']>, 'maintenanceAdmission' | 'runtime'>> & { egress?: Pick<NonNullable<KeeperConfig['lifecycle']>['egress'], 'legacyConsumers'> & Partial<Pick<NonNullable<KeeperConfig['lifecycle']>['egress'], 'endpoints'>> };
 };
-export async function credentialConsumers(pool: Pool, config: CredentialConsumerConfig, grants: CredentialGrant[] = []): Promise<CredentialConsumer[]> {
+export async function credentialConsumers(pool: Pool, config: CredentialConsumerConfig, grants: CredentialGrant[] = [], crm?: () => CrmConnection | null | undefined): Promise<CredentialConsumer[]> {
   // A grant is only honoured for the chief of staff role; anything else is listed, never silent.
   const granted = new Set(grants.filter(g => (g.purposes as string[]).includes('clipping')).map(g => g.agent));
   if (!config.credentials?.inventoryComplete || !config.lifecycle) throw new Error('Credential inventory unavailable');
@@ -29,7 +29,7 @@ export async function credentialConsumers(pool: Pool, config: CredentialConsumer
   }
   // The Notion sync is a consumer exactly while it is allowed to run (switched on, a preview of this very
   // configuration accepted): the keeper stops it before the key moves and starts it again after.
-  if (await notionSyncRequested(pool, config))
+  if (await notionSyncRequested(pool, config, crm))
     result.push({ name: NOTION_SYNC_NAME, category: 'managed-service', incarnation: null });
   // An alternate mount/key can retain token access after removing the named binding.
   if (bindingSources.some(b => b && (b.mounts.some(m => m.source === activePath || activePath.startsWith(m.source.replace(/\/$/, '') + '/')) ||

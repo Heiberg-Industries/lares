@@ -49,7 +49,8 @@ function statusOf(id: string, input: CardInput): CardStatus {
   const rows = input.rows.filter(r => r.connectionId === id);
   if (id === "gateway") return gatewayStatus(input.gateway);
   // No grant leads to Karakeep, so use cannot show it. The keeper says "connected" only when an agent has the key.
-  if (id === "karakeep" && input.connectors?.kind === "status" && input.connectors.connectors.some(c => c.id === id && c.state === "connected")) return "enabled";
+  const connectorId = id === "twenty" ? "crm" : id;
+  if ((id === "karakeep" || id === "twenty") && input.connectors?.kind === "status" && input.connectors.connectors.some(c => c.id === connectorId && c.state === "connected")) return "enabled";
   if (id === "notion" && input.credential.kind === "status" && input.credential.status.state === "applied") return "enabled";
   if (rows.some(isActiveRow)) return "enabled";
   if (rows.length > 0 && rows.every(r => r.status === "unavailable")) return "unavailable";

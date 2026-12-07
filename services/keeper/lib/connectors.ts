@@ -20,6 +20,8 @@ export interface CheckInput {
   /** The proxy a PUBLIC address is reached through; a private address is reached directly. */
   proxyUrl?: string;
   kind: 'public' | 'private';
+  /** Which service of a connector with a choice (for the CRM: which CRM). */
+  choice?: string;
   /** Test seam. Production uses undici. */
   send?: CheckSender;
 }
@@ -30,14 +32,19 @@ export interface ConnectorDeclaration {
   id: string;
   label: string;
   /** The setting an address is stored under; the same name the agents' environment carries. */
-  addressEnv: 'READABILITY_URL' | 'KARAKEEP_URL';
+  addressEnv: 'READABILITY_URL' | 'KARAKEEP_URL' | 'CRM_BASE_URL';
   /** The key's file name under the host secrets directory. */
   keyFile: string;
   /** Who consumes the connector: agents holding a capability (scope other than none), or agents whose runtime
    * binding mounts a key file (a service with no capability of its own, such as the digest's bookmarks). The keeper
    * mounts that key file in every agent of the listed roles while the connector is connected from the console,
    * and removes it again on Disconnect. */
-  consumers: { capability: string } | { keyBinding: 'KARAKEEP_API_KEY_FILE'; roles: readonly string[] };
+  consumers: { capability: string; keyBinding?: 'CRM_KEY_FILE' } | { keyBinding: 'KARAKEEP_API_KEY_FILE'; roles: readonly string[] };
+  /** The services the owner chooses between on this connector (the CRM row: which CRM). Absent: no choice. The
+   * first one is the choice an installation's own starting address stands for. */
+  choices?: readonly { id: string; label: string }[];
+  /** True when the managed People sync (notion-sync) also reads this connector and is brought in line on a change. */
+  restartsSync?: boolean;
   /** False when the service cannot run without its key (its worker refuses to start), so the console offers no Disconnect. */
   disconnectable: boolean;
   /** True when an agent's runtime binding mounts the key file, so removing the file would stop the agent from
@@ -104,9 +111,40 @@ async function checkKarakeep(input: CheckInput): Promise<CheckOutcome> {
   finally { await dispatcher?.close().catch(() => undefined); }
 }
 
+/** Twenty's call: a one-row read of a standard object, `GET /rest/people?limit=1`, with the key as a bearer token.
+ * It answers 401 for a wrong key and 200 with JSON for a right one. The row is never kept: only the status and
+ * whether the answer is JSON are looked at. */
+async function checkTwenty(input: CheckInput): Promise<CheckOutcome> {
+  const send = input.send ?? undiciSend;
+  const dispatcher = input.kind === 'public' && input.proxyUrl ? new ProxyAgent(input.proxyUrl) : undefined;
+  try {
+    const answer = await send(`${input.address}/rest/people?limit=1`, {
+      method: 'GET', headers: { authorization: `Bearer ${input.key}`, accept: 'application/json' }, body: '',
+      ...(dispatcher ? { dispatcher } : {}), timeoutMs: CHECK_TIMEOUT_MS });
+    if (answer.status === 401 || answer.status === 403) return 'refused';
+    if (answer.status === 200) {
+      try { const parsed = JSON.parse(answer.body) as unknown; return parsed !== null && typeof parsed === 'object' ? 'ok' : 'unexpected'; }
+      // The answer is cut at a size limit, so a long page of one row may not parse: a JSON object that starts
+      // as one still shows this is Twenty answering, never a web page.
+      catch { return answer.body.trimStart().startsWith('{') ? 'ok' : 'unexpected'; }
+    }
+    return 'unexpected';
+  } catch { return 'unreachable'; }
+  finally { await dispatcher?.close().catch(() => undefined); }
+}
+
+/** One check per CRM; the form's choice picks it. */
+const CRM_CHECKS: Record<string, (input: CheckInput) => Promise<CheckOutcome>> = { twenty: checkTwenty };
+async function checkCrm(input: CheckInput): Promise<CheckOutcome> {
+  const run = input.choice ? CRM_CHECKS[input.choice] : undefined;
+  return run ? run(input) : 'unexpected';
+}
+
 export const CONNECTORS: readonly ConnectorDeclaration[] = [
   { id: 'readability', label: 'Readability', addressEnv: 'READABILITY_URL', keyFile: 'readability-token', consumers: { capability: 'read_url' }, disconnectable: false, loadsKeyAtStart: true, check: checkReadability },
   { id: 'karakeep', label: 'Karakeep', addressEnv: 'KARAKEEP_URL', keyFile: 'karakeep-api-key', consumers: { keyBinding: 'KARAKEEP_API_KEY_FILE', roles: ['chief-of-staff'] }, disconnectable: true, keepKeyFile: true, check: checkKarakeep },
+  { id: 'crm', label: 'CRM', addressEnv: 'CRM_BASE_URL', keyFile: 'crm-key', consumers: { capability: 'crm', keyBinding: 'CRM_KEY_FILE' }, choices: [{ id: 'twenty', label: 'Twenty' }],
+    restartsSync: true, disconnectable: true, keepKeyFile: true, check: checkCrm },
 ];
 export function connectorById(id: string): ConnectorDeclaration | undefined { return CONNECTORS.find(c => c.id === id); }
 

@@ -14,7 +14,7 @@ it('seals bare agents and grants/revokes vendor and enabled door access by sourc
   expect(generateEgress([{ ...agent, grants: [{ capability: 'notion', scope: 'none' }] }]).perAgent.alpha).toEqual([]);
 });
 it('resolves only granted configured endpoints and explicit infrastructure', () => {
-  const options = { endpoints: { READABILITY_URL: 'https://reader.example.org/extract', TWENTY_BASE_URL: 'https://crm.example.org' } };
+  const options = { endpoints: { READABILITY_URL: 'https://reader.example.org/extract', CRM_BASE_URL: 'https://crm.example.org' } };
   expect(generateEgress([agent], options).perAgent.alpha).toEqual([]);
   expect(generateEgress([{ ...agent, grants: [{ capability: 'read_url', scope: 'read' }], infrastructureHosts: ['gateway.example.org'] }], options).perAgent.alpha).toEqual(['gateway.example.org', 'reader.example.org']);
 });

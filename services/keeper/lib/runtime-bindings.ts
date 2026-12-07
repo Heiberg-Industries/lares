@@ -74,10 +74,18 @@ function dropRetiredSecrets(value: unknown): unknown {
   const kept: Record<string, unknown> = {};
   for (const [key, entry] of Object.entries(value)) {
     if (RETIRED_SECRET_KEYS.has(key)) console.warn(`keeper: ignoring retired secret binding "${key}" in a runtime binding`);
-    else kept[key] = entry;
+    else if (key in LEGACY_CRM_NAMES) {
+      // The CRM's settings were named after the one CRM that existed. An older keeper.json still uses those names:
+      // they load as the neutral names, with one log line, and the file on the server is not edited.
+      const neutral = LEGACY_CRM_NAMES[key]!;
+      console.warn(`keeper: the runtime binding "${key}" is read as "${neutral}"`);
+      if (!(neutral in value)) kept[neutral] = entry;
+    } else kept[key] = entry;
   }
   return kept;
 }
+/** The CRM's older setting names and their neutral replacements (one-time migration, read on load). */
+export const LEGACY_CRM_NAMES: Readonly<Record<string, string>> = { TWENTY_BASE_URL: 'CRM_BASE_URL', TWENTY_KEY_FILE: 'CRM_KEY_FILE' };
 /** Roles this engine used to run and no longer does. A stored definition or an old keeper.json
  * may still name one; the keeper skips it with a message instead of failing for every agent. */
 export const RETIRED_ROLES: ReadonlySet<string> = new Set(['travel']);

@@ -75,7 +75,9 @@ export default async function IntegrationPage({ params }: { params: Promise<{ id
   const [rows, credential, gateway] = await Promise.all([getConnectionRows(), getCredentialView(), getGatewayStatusView()]);
   // The shared connector form (ADR-0033). Its status also decides the card's badge, for anyone who may open the page;
   // the form itself is the owner's.
-  const hasConnectorForm = id === "readability" || id === "karakeep";
+  const hasConnectorForm = id === "readability" || id === "karakeep" || id === "twenty";
+  // The Twenty card is the CRM row: the form sets the one CRM connector, of which Twenty is the choice on offer.
+  const connectorId = id === "twenty" ? "crm" : id;
   const sessionToken = hasConnectorForm ? (await cookies()).get("lares_session")?.value : undefined;
   const auditAddress = sessionToken ? await memberAuditAddress(member.id) : null;
   const connectors = sessionToken && auditAddress ? await connectorStatusFor(sessionToken, auditAddress) : null;
@@ -99,7 +101,7 @@ export default async function IntegrationPage({ params }: { params: Promise<{ id
     return { ...r, usedBy: agentNames(ids, agents) };
   });
   const form = hasConnectorForm && mayUse(member, "owner");
-  const connector = connectors?.kind === "status" ? connectors.connectors.find((c) => c.id === card.id) : undefined;
+  const connector = connectors?.kind === "status" ? connectors.connectors.find((c) => c.id === connectorId) : undefined;
   return (
     <Page className="lares-stack">
       <IntegrationDetail card={card} rows={shown} board={board} owner={mayUse(member, "owner")} usage={!notion}>

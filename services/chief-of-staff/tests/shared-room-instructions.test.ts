@@ -66,8 +66,9 @@ const keyFile = join(mkdtempSync(join(tmpdir(), "room-contacts-")), "key");
 writeFileSync(keyFile, "synthetic-key");
 /** What the contacts decision reads: the base URL setting and whether the key file exists. */
 function contactsConnected(on: boolean): void {
-  vi.stubEnv("TWENTY_BASE_URL", on ? "https://contacts.example.invalid" : "");
-  vi.stubEnv("TWENTY_KEY_FILE", on ? keyFile : join(tmpdir(), "room-contacts-missing-key"));
+  vi.stubEnv("CRM_BASE_URL", on ? "https://contacts.example.invalid" : "");
+  vi.stubEnv("CRM_KIND", on ? "twenty" : "");
+  vi.stubEnv("CRM_KEY_FILE", on ? keyFile : join(tmpdir(), "room-contacts-missing-key"));
 }
 const CONNECTED_LINE =
   "Your contacts service (the CRM) is connected; you can use the contact lookups you have here. If a lookup fails, say that the contact lookup did not work, and do not repeat a tool's error text.";
@@ -102,7 +103,8 @@ describe("chief-of-staff: a conversation started in a shared room", () => {
     it(`${name}: contacts not connected: the connections block is exactly the not-connected line, for no setting and for no key file`, async () => {
       contactsConnected(false);
       expect((await (await resolverOf("ac-connections.ts"))(context(initiator, real)))?.content).toBe(NOT_CONNECTED_LINE);
-      vi.stubEnv("TWENTY_BASE_URL", "https://contacts.example.invalid");
+      vi.stubEnv("CRM_BASE_URL", "https://contacts.example.invalid");
+      vi.stubEnv("CRM_KIND", "twenty");
       expect((await (await resolverOf("ac-connections.ts"))(context(initiator, real)))?.content).toBe(NOT_CONNECTED_LINE);
     });
 

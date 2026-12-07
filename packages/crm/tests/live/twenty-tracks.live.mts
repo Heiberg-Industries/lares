@@ -6,7 +6,7 @@
  *
  *   pnpm -C packages/crm exec tsx tests/live/twenty-tracks.live.mts
  *
- * Requires `TWENTY_BASE_URL`, `TWENTY_KEY_FILE`, and `CRM_BRANDS` entries with exact live
+ * Requires `CRM_BASE_URL`, `CRM_KEY_FILE`, and `CRM_BRANDS` entries with exact live
  * `closingSteps` values. Performs GET requests only.
  */
 import { TwentyTracksHome } from '../../src/twenty/tracks.js';

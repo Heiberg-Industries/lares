@@ -11,6 +11,9 @@ export const connectorStatusSchema = z.strictObject({
   disconnectable: z.boolean(),
   changedAt: z.string().max(40).nullable(),
   changedBy: z.string().max(200).nullable(),
+  /** Which service, for a connector with a choice (the CRM row). */
+  choice: z.string().max(40).nullable().default(null),
+  choices: z.array(z.strictObject({ id: z.string().max(40), label: z.string().max(80) })).max(10).default([]),
   note: z.string().max(300).optional(),
 });
 export type ConnectorStatus = z.infer<typeof connectorStatusSchema>;
@@ -20,10 +23,11 @@ export type ConnectorView = { kind: 'status'; connectors: ConnectorStatus[]; pri
 const id = z.string().regex(/^[a-z][a-z0-9-]{0,30}$/);
 const address = z.string().min(1).max(200);
 const key = z.string().min(1).max(4096);
+const choice = z.string().regex(/^[a-z][a-z0-9-]{0,39}$/);
 export const connectorRequest = z.discriminatedUnion('operation', [
   z.strictObject({ operation: z.literal('status') }),
-  z.strictObject({ operation: z.literal('check'), id, address, key: key.optional() }),
-  z.strictObject({ operation: z.literal('save'), id, address, key: key.optional() }),
+  z.strictObject({ operation: z.literal('check'), id, address, key: key.optional(), choice: choice.optional() }),
+  z.strictObject({ operation: z.literal('save'), id, address, key: key.optional(), choice: choice.optional() }),
   z.strictObject({ operation: z.literal('disconnect'), id }),
 ]);
 export const checkAnswer = z.strictObject({ result: z.enum(['ok', 'unreachable', 'refused', 'unexpected', 'invalid']), private: z.boolean().optional(), message: z.string().max(300) });

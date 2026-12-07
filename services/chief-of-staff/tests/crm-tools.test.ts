@@ -24,7 +24,7 @@ describe("the connections text with no CRM", () => {
     expect(text).not.toMatch(/not readable/i);
   });
   it("adds nothing about it when a CRM is connected", async () => {
-    const state = await readConnections(probes({ TWENTY_BASE_URL: "https://crm.example.test" }, true));
+    const state = await readConnections(probes({ CRM_KIND: "twenty", CRM_BASE_URL: "https://crm.example.test" }, true));
     expect(state.crm).toBe(true);
     expect(connectionsMarkdown(state)).not.toContain("no CRM is connected");
   });

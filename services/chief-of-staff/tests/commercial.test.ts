@@ -351,12 +351,13 @@ function listen(handler: (req: IncomingMessage, res: ServerResponse) => void): P
 beforeEach(() => {
   keyDir = mkdtempSync(join(tmpdir(), "twenty-key-"));
   writeFileSync(join(keyDir, "twenty-key"), "test-api-key\n");
-  process.env["TWENTY_KEY_FILE"] = join(keyDir, "twenty-key");
+  process.env["CRM_KEY_FILE"] = join(keyDir, "twenty-key");
 });
 
 afterEach(async () => {
-  delete process.env["TWENTY_BASE_URL"];
-  delete process.env["TWENTY_KEY_FILE"];
+  delete process.env["CRM_BASE_URL"];
+  delete process.env["CRM_KIND"];
+  delete process.env["CRM_KEY_FILE"];
   rmSync(keyDir, { recursive: true, force: true });
   if (server) {
     await new Promise<void>((resolve) => server!.close(() => resolve()));
@@ -376,7 +377,8 @@ describe("listPeopleCapped", () => {
       res.end(JSON.stringify(pages[call] ?? pages[pages.length - 1]));
       call++;
     });
-    process.env["TWENTY_BASE_URL"] = `http://127.0.0.1:${port}`;
+    process.env["CRM_BASE_URL"] = `http://127.0.0.1:${port}`;
+    process.env["CRM_KIND"] = "twenty";
 
     const out = await listPeopleCapped({ pageSize: 1 });
     expect(out.map((p) => p.id)).toEqual(["a", "b"]);
@@ -391,7 +393,8 @@ describe("listPeopleCapped", () => {
         pageInfo: { hasNextPage: true, endCursor: "always-more" },
       }));
     });
-    process.env["TWENTY_BASE_URL"] = `http://127.0.0.1:${port}`;
+    process.env["CRM_BASE_URL"] = `http://127.0.0.1:${port}`;
+    process.env["CRM_KIND"] = "twenty";
 
     const out = await listPeopleCapped({ cap: 3, pageSize: 1 });
     expect(out.length).toBe(3);
@@ -401,7 +404,8 @@ describe("listPeopleCapped", () => {
     const port = await listen((_req, res) => res.end());
     await new Promise<void>((resolve) => server!.close(() => resolve()));
     server = undefined;
-    process.env["TWENTY_BASE_URL"] = `http://127.0.0.1:${port}`;
+    process.env["CRM_BASE_URL"] = `http://127.0.0.1:${port}`;
+    process.env["CRM_KIND"] = "twenty";
 
     await expect(listPeopleCapped()).rejects.toThrow(TwentyUnavailableError);
   });
@@ -433,8 +437,9 @@ describe("commercial_who_to_contact (live wiring)", () => {
     delete process.env["ATLAS_PATH"];
     delete process.env["GATEWAY_KEY_FILE"];
     delete process.env["GATEWAY_URL"];
-    delete process.env["TWENTY_BASE_URL"];
-    delete process.env["TWENTY_KEY_FILE"];
+    delete process.env["CRM_BASE_URL"];
+    delete process.env["CRM_KIND"];
+    delete process.env["CRM_KEY_FILE"];
     delete process.env["COMMERCIAL_BRANDS"];
     delete process.env["COMMERCIAL_MODEL"];
     rmSync(atlasDir, { recursive: true, force: true });
@@ -511,9 +516,10 @@ describe("commercial_who_to_contact (live wiring)", () => {
   it("returns a scored contact via the full live wiring (Twenty + ICP file + gateway)", async () => {
     const twentyPort = await startTwenty();
     const gatewayPort = await startGateway();
-    process.env["TWENTY_BASE_URL"] = `http://127.0.0.1:${twentyPort}`;
-    process.env["TWENTY_KEY_FILE"] = join(mkdtempSync(join(tmpdir(), "twenty-key-tool-")), "twenty-key");
-    writeFileSync(process.env["TWENTY_KEY_FILE"]!, "test-key\n");
+    process.env["CRM_BASE_URL"] = `http://127.0.0.1:${twentyPort}`;
+    process.env["CRM_KIND"] = "twenty";
+    process.env["CRM_KEY_FILE"] = join(mkdtempSync(join(tmpdir(), "twenty-key-tool-")), "twenty-key");
+    writeFileSync(process.env["CRM_KEY_FILE"]!, "test-key\n");
     process.env["GATEWAY_URL"] = `http://127.0.0.1:${gatewayPort}`;
     process.env["COMMERCIAL_MODEL"] = "claude-test-model";
     process.env["COMMERCIAL_BRANDS"] = '["alpha"]';
@@ -527,10 +533,11 @@ describe("commercial_who_to_contact (live wiring)", () => {
   it("filters to a single brand when the brand argument is given", async () => {
     const twentyPort = await startTwenty();
     const gatewayPort = await startGateway();
-    process.env["TWENTY_BASE_URL"] = `http://127.0.0.1:${twentyPort}`;
+    process.env["CRM_BASE_URL"] = `http://127.0.0.1:${twentyPort}`;
+    process.env["CRM_KIND"] = "twenty";
     const tKeyDir = mkdtempSync(join(tmpdir(), "twenty-key-tool2-"));
     writeFileSync(join(tKeyDir, "twenty-key"), "test-key\n");
-    process.env["TWENTY_KEY_FILE"] = join(tKeyDir, "twenty-key");
+    process.env["CRM_KEY_FILE"] = join(tKeyDir, "twenty-key");
     process.env["GATEWAY_URL"] = `http://127.0.0.1:${gatewayPort}`;
     process.env["COMMERCIAL_MODEL"] = "claude-test-model";
     process.env["COMMERCIAL_BRANDS"] = '["alpha","beta"]';
@@ -554,10 +561,12 @@ describe("commercial_who_to_contact (live wiring)", () => {
     });
     await new Promise<void>((resolve) => probe.close(() => resolve()));
 
-    process.env["TWENTY_BASE_URL"] = `http://127.0.0.1:${port}`;
+    process.env["CRM_BASE_URL"] = `http://127.0.0.1:${port}`;
+
+    process.env["CRM_KIND"] = "twenty";
     const tKeyDir = mkdtempSync(join(tmpdir(), "twenty-key-tool3-"));
     writeFileSync(join(tKeyDir, "twenty-key"), "test-key\n");
-    process.env["TWENTY_KEY_FILE"] = join(tKeyDir, "twenty-key");
+    process.env["CRM_KEY_FILE"] = join(tKeyDir, "twenty-key");
     process.env["COMMERCIAL_BRANDS"] = '["alpha"]';
 
     // `freshCommercialTool()` re-imports `lib/twenty-client.ts` through a reset module
@@ -611,8 +620,9 @@ describe("commercial_who_to_contact (where it exists)", () => {
     neutral = structuredClone((await vi.importActual<{ default: Declaration }>("../agent.json")).default);
     vi.stubEnv("LARES_AGENT_NAME", AGENT);
     vi.stubEnv("LARES_AGENT_INCARNATION", "11111111-1111-4111-8111-111111111111");
-    vi.stubEnv("TWENTY_BASE_URL", "https://crm.example.test");
-    vi.stubEnv("TWENTY_KEY", "test-key");
+    vi.stubEnv("CRM_BASE_URL", "https://crm.example.test");
+    vi.stubEnv("CRM_KIND", "twenty");
+    vi.stubEnv("CRM_KEY", "test-key");
     consoleBinding.mockResolvedValue({});
     definitionStore.remembered.clear();
     definitionStore.reads = 0;
@@ -633,9 +643,10 @@ describe("commercial_who_to_contact (where it exists)", () => {
   });
 
   it("does not exist when no CRM is connected", async () => {
-    vi.stubEnv("TWENTY_BASE_URL", "");
-    vi.stubEnv("TWENTY_KEY", "");
-    vi.stubEnv("TWENTY_KEY_FILE", "/nonexistent/crm-key");
+    vi.stubEnv("CRM_BASE_URL", "");
+    vi.stubEnv("CRM_KIND", "");
+    vi.stubEnv("CRM_KEY", "");
+    vi.stubEnv("CRM_KEY_FILE", "/nonexistent/crm-key");
     mount(neutral);
     expect(await (await commercialResolver())(ordinaryConversation())).toBeNull();
   });

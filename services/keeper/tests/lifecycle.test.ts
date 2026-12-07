@@ -1931,3 +1931,62 @@ it('does not call Karakeep connected when no running agent mounts its key',async
  await pool.query("UPDATE agent_resources SET state='retired' WHERE name='bookkeeper'");
  expect(await row()).toMatchObject({state:'not-connected',hasKey:true,note:expect.stringContaining('No agent')});
 });
+
+// A fresh install with no CRM: connecting Twenty from the console gives the agent that holds the crm capability its key,
+// its address and its kind, opens its way out and restarts it; Disconnect takes all three back (and closes the host again).
+async function crmInstall(){
+ const chief:any={...JSON.parse(readFileSync(join(repo,'packages/agent-kit/templates/chief-of-staff/agent.json'),'utf8')),name:'bookkeeper',role:'chief-of-staff',doors:[]};
+ await pool.query('UPDATE agent_definitions SET definition=$1::jsonb WHERE name=$2',[JSON.stringify(chief),'bookkeeper']);
+ writeFileSync(config.runtime.passwordFile,'synthetic-db');writeFileSync(config.runtime.gatewayKeys.bookkeeper!,'synthetic-gateway');
+ config.defaultBindings={'chief-of-staff':{role:'chief-of-staff',environment:{},mounts:[],secrets:{}}};
+ const l=lifecycle();
+ const settings=new ConnectorSettings({stateDir:l.stateDir,secretsDir:join(root,'secrets'),startingAddress:()=>undefined,resolve:async()=>undefined,
+  newKeyFile:{uid:process.getuid!(),gid:process.getgid!(),mode:0o600},check:async()=>'ok',log:()=>{},
+  withCheckRoute:(_target,run)=>run(),reseal:()=>l.resealNow(),
+  restartConsumers:c=>l.restartConnectorConsumers(c),stopConsumers:c=>l.stopConnectorConsumers(c),
+  holdConsumers:(c,hold)=>l.holdConnectorConsumers(c,hold),saveConsumerLogs:c=>l.saveConnectorConsumerLogs(c),
+  hasMountedConsumer:c=>l.hasMountedConsumer(c)});
+ l.attachConnectors(settings);
+ await l.create('bookkeeper',chief);
+ events=[];
+ const service=()=>parse(readFileSync(config.composeFile,'utf8')).services['lares-bookkeeper'];
+ const proxy=()=>readFileSync(join(config.egressDir,'squid.conf'),'utf8');
+ const row=async()=>(await settings.statusChecked()).find(s=>s.id==='crm')!;
+ const save=async(extra:object={})=>{await settings.save('crm',{address:'https://crm.example.com',key:'synthetic-crm-key',choice:'twenty',...extra},'Ada');return settings.settled('crm');};
+ return {l,settings,service,proxy,row,save};
+}
+it('connects Twenty from the console with no file edited: key, address and kind reach the agent, and Disconnect takes them back',async()=>{
+ const {l,settings,service,proxy,row,save}=await crmInstall();
+ expect(service().environment.CRM_KEY_FILE).toBeUndefined();
+ expect(service().environment.CRM_KIND).toBeUndefined();
+ expect(await l.consumersOf(connectorById('crm')!)).toEqual(['bookkeeper']);
+ expect(proxy()).not.toContain('crm.example.com');
+ expect(await save()).toBe('ok');
+ expect(service().environment.CRM_KEY_FILE).toBe('/run/secrets/crm-key');
+ expect(service().environment.CRM_BASE_URL).toBe('https://crm.example.com');
+ expect(service().environment.CRM_KIND).toBe('twenty');
+ expect(events).toContain('stop:bookkeeper');expect(events).toContain('start:bookkeeper');
+ expect(proxy()).toContain('crm.example.com');
+ expect(await row()).toMatchObject({state:'connected',choice:'twenty'});
+ expect(l.crmConnection()).toMatchObject({kind:'twenty',baseUrl:'https://crm.example.com'});
+ events=[];
+ await settings.disconnect('crm','Ada');
+ expect(await settings.settled('crm')).toBe('ok');
+ expect(service().environment.CRM_KEY_FILE).toBeUndefined();
+ expect(service().environment.CRM_BASE_URL).toBeUndefined();
+ expect(service().environment.CRM_KIND).toBeUndefined();
+ expect(events).toContain('start:bookkeeper');
+ expect(proxy()).not.toContain('crm.example.com');
+ expect(await row()).toMatchObject({state:'not-connected'});
+ expect(l.crmConnection()).toBeNull();
+});
+it('puts the agent back with no CRM when its restart fails',async()=>{
+ const {service,proxy,row,save,settings}=await crmInstall();
+ const start=vi.spyOn(docker,'start');start.mockRejectedValueOnce(new Error('injected start'));
+ try{ expect(await save()).toBe('put-back'); }finally{start.mockRestore();}
+ expect(service().environment.CRM_KEY_FILE).toBeUndefined();
+ expect(service().environment.CRM_KIND).toBeUndefined();
+ expect(proxy()).not.toContain('crm.example.com');
+ expect(settings.saved('crm')).toBeUndefined();
+ expect(await row()).toMatchObject({state:'put-back'});
+});

@@ -77,7 +77,7 @@ export interface SyncPlanInput {
 type SyncConfigInput = Pick<KeeperConfig, 'credentials'> & { lifecycle?: {
     maintenanceAdmission?: { installationId: string };
     runtime?: { google?: SyncPlanInput['google'] };
-    egress?: { endpoints?: { TWENTY_BASE_URL?: string } };
+    egress?: { endpoints?: { CRM_BASE_URL?: string } };
     defaultBindings?: Partial<Record<string, { environment: Record<string, string | undefined>; secrets: Record<string, string | undefined> }>>;
 } };
 
@@ -87,16 +87,22 @@ export function syncPlanInput(config: SyncConfigInput): SyncPlanInput {
         installationId: l?.maintenanceAdmission?.installationId, ownerEmail: config.credentials?.administrator,
         meetingsFallback: chief?.environment.NOTION_MEETINGS_DATA_SOURCE_ID,
         google: l?.runtime?.google,
-        crm: { baseUrl: l?.egress?.endpoints?.TWENTY_BASE_URL, keyFile: chief?.secrets.TWENTY_KEY_FILE },
+        crm: { baseUrl: l?.egress?.endpoints?.CRM_BASE_URL, keyFile: chief?.secrets.CRM_KEY_FILE },
         legacySync: (l?.egress as { legacyConsumers?: { name: string }[] } | undefined)?.legacyConsumers?.some(c => c.name === NOTION_SYNC_NAME) === true,
     };
 }
 
 /** The plan input plus the one fact that lives in the database: whether a live agent has the service's name. */
-async function planInputFor(pool: Pool, config: SyncConfigInput): Promise<SyncPlanInput> {
+async function planInputFor(pool: Pool, config: SyncConfigInput, crm?: () => CrmConnection | null | undefined): Promise<SyncPlanInput> {
     const named = await pool.query("SELECT 1 FROM agent_definitions WHERE name=$1 AND status<>'retired'", [NOTION_SYNC_NAME]);
-    return { ...syncPlanInput(config), agentNamedSync: named.rows.length > 0 };
+    const input = syncPlanInput(config);
+    // The CRM connected from the console replaces the installation file's starting value; disconnected (null) means none.
+    const live = crm?.();
+    if (live !== undefined) input.crm = live ? { baseUrl: live.baseUrl, keyFile: live.keyFile } : {};
+    return { ...input, agentNamedSync: named.rows.length > 0 };
 }
+/** The CRM connection the owner saved from the console: what the People sync reads. */
+export interface CrmConnection { kind: string; baseUrl: string; keyFile: string }
 
 export interface NotionSyncPlan {
     passes: SyncPass[];
@@ -156,9 +162,9 @@ export function syncInEffect(s: NotionSyncSettings, plan: NotionSyncPlan): boole
 }
 
 /** True when the credential inventory has to list the service as a consumer of the shared key. */
-export async function notionSyncRequested(pool: Pool, config: SyncConfigInput): Promise<boolean> {
+export async function notionSyncRequested(pool: Pool, config: SyncConfigInput, crm?: () => CrmConnection | null | undefined): Promise<boolean> {
     const settings = await readNotionSyncSettings(pool);
-    return syncInEffect(settings, planNotionSync(settings, await planInputFor(pool, config)));
+    return syncInEffect(settings, planNotionSync(settings, await planInputFor(pool, config, crm)));
 }
 
 // ---- running it ---------------------------------------------------------------------------------
@@ -209,15 +215,19 @@ export interface NotionSyncServiceOptions {
     /** Every address already taken on the fleet network. */
     takenAddresses: () => Promise<string[]>;
     now?: () => Date;
+    /** The CRM saved from the console: undefined until one is saved (the installation file's value applies), null once disconnected. */
+    crm?: () => CrmConnection | null | undefined;
 }
 
 export class NotionSyncService implements ManagedServices {
     constructor(private o: NotionSyncServiceOptions) {}
+    /** The CRM saved from the console, for the credential inventory (same view the plan uses). */
+    crmConnection = (): CrmConnection | null | undefined => this.o.crm?.();
     private get lifecycle() { return this.o.config.lifecycle; }
     private get servicesFile(): string | undefined { return this.lifecycle?.services?.composeFile; }
     private async current() {
         const settings = await readNotionSyncSettings(this.o.pool);
-        const plan = planNotionSync(settings, await planInputFor(this.o.pool, this.o.config));
+        const plan = planNotionSync(settings, await planInputFor(this.o.pool, this.o.config, this.o.crm));
         return { settings, plan, inEffect: syncInEffect(settings, plan) };
     }
     async egress(): Promise<ManagedEgress[]> {
@@ -267,10 +277,16 @@ export class NotionSyncService implements ManagedServices {
                 secrets.push({ file: client.clientIdFile, target: `google-client-id-${org}` }, { file: client.clientSecretFile, target: `google-client-secret-${org}` });
             }
         }
-        if (plan.passes.includes('people') && l.egress.endpoints.TWENTY_BASE_URL && chief?.secrets.TWENTY_KEY_FILE) {
-            environment.TWENTY_BASE_URL = l.egress.endpoints.TWENTY_BASE_URL;
-            environment.TWENTY_KEY_FILE = '/run/secrets/twenty-key';
-            secrets.push({ file: chief.secrets.TWENTY_KEY_FILE, target: 'twenty-key' });
+        if (plan.passes.includes('people')) {
+            const live = this.o.crm?.();
+            const baseUrl = live === undefined ? l.egress.endpoints.CRM_BASE_URL : live?.baseUrl;
+            const keyFile = live === undefined ? chief?.secrets.CRM_KEY_FILE : live?.keyFile;
+            if (baseUrl && keyFile) {
+                environment.CRM_KIND = live?.kind ?? 'twenty';
+                environment.CRM_BASE_URL = baseUrl;
+                environment.CRM_KEY_FILE = '/run/secrets/crm-key';
+                secrets.push({ file: keyFile, target: 'crm-key' });
+            }
         }
         return { configFile, spec: { service: NOTION_SYNC_SERVICE, image: l.services.notionSyncImage, command: COMMAND, address, environment, secrets,
             files: [{ source: configFile, target: CONFIG_IN_CONTAINER }],

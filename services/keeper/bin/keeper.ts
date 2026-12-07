@@ -153,7 +153,8 @@ async function main(): Promise<void> {
     // of the shared Notion key while it is allowed to run. Never started here: see NotionSyncService.apply.
     const sync = lifecycle && docker && config.lifecycle?.services ? new NotionSyncService({ pool, config, docker,
         credentialRevision: async () => { if (!managed) return null; const record = await credentialStore.read(); return record.effectiveRevision === undefined ? record.activeRevision : record.effectiveRevision; },
-        reseal: () => lifecycle.resealNow(), takenAddresses: () => lifecycle.takenAddresses() }) : undefined;
+        reseal: () => lifecycle.resealNow(), takenAddresses: () => lifecycle.takenAddresses(),
+        crm: () => lifecycle.crmConnection() }) : undefined;
     if (sync) lifecycle!.setManagedServices(sync);
     const context = { actor: "host", audit: auditor(pool) };
         // Native custody is opened and verified before the journal or any action can mutate
@@ -240,7 +241,7 @@ async function main(): Promise<void> {
         // The key check leaves from the keeper's own address; before each test, make sure the proxy lets it.
         const notionTester = notionCredentialTester(config.lifecycle?.runtime.proxyUrl);
         const keeperNotionTester = lifecycle ? { ready: notionTester.ready, test: notionTester.test, prepare: () => lifecycle!.prepareKeeperChecks() } : notionTester;
-        registerCredentialActions(new Credentials(config.credentials, credentialStore, credentialFiles, grants => credentialConsumers(pool, config, grants), keeperNotionTester,
+        registerCredentialActions(new Credentials(config.credentials, credentialStore, credentialFiles, grants => credentialConsumers(pool, config, grants, sync?.crmConnection), keeperNotionTester,
             managed && lifecycle && docker ? new CredentialActivation(credentialFiles, new OwnedCredentialRuntime(pool, config, lifecycle, docker, sync)) : undefined,
             names => deletedAgents(pool, names)));
         if (sync) registerSyncActions({ pool, service: sync, administrator: config.credentials?.administrator, namespaceGuard });
@@ -268,7 +269,13 @@ async function main(): Promise<void> {
                 startingAddress: id => { const c = CONNECTORS.find(x => x.id === id); return c ? lifecycle.startingValue(c.addressEnv) : undefined; },
                 resolve: async name => (await lookup(name, { family: 4 })).address, proxyUrl: config.lifecycle?.runtime.proxyUrl,
                 withCheckRoute: (target, run) => lifecycle.withCheckRoute(target, run), reseal: () => lifecycle.resealNow(),
-                restartConsumers: connector => lifecycle.restartConnectorConsumers(connector),
+                restartConsumers: async connector => {
+                    const result = await lifecycle.restartConnectorConsumers(connector);
+                    // The People sync reads the CRM too: it is brought in line with what was just saved (it stops when the
+                    // settings it was accepted for have changed, and stays off until the owner accepts a fresh preview).
+                    if (connector.restartsSync && sync) { try { await sync.apply('console', { start: true }); } catch { result.failed.push('notion-sync'); } }
+                    return result;
+                },
                 stopConsumers: connector => lifecycle.stopConnectorConsumers(connector),
                 hasMountedConsumer: connector => lifecycle.hasMountedConsumer(connector),
                 saveConsumerLogs: connector => lifecycle.saveConnectorConsumerLogs(connector),
