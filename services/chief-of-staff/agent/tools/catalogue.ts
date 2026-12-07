@@ -37,6 +37,7 @@ import { currentMailboxPolicy, noteRegisteredPolicy, registryNeedsRefresh } from
 import { registerAgent } from "@lares/agent-kit/agent-registry";
 
 import { CATALOGUE } from "../../catalogue/index.js";
+import { withoutCrmTools } from "../../lib/crm-tools.js";
 import { thisAgent } from "../../lib/definition.js";
 import { callerIsAgentOwner } from "../../lib/webchat-owner.js";
 import { consoleAdmission } from "@lares/agent-kit/console-turn-authority";
@@ -86,7 +87,7 @@ export default defineDynamic(async (ctx) => {
       void Promise.resolve(registerAgent({ manifest: loaded.definition, dynamicTools: grantedToolNames(CATALOGUE, loaded.definition, { mailboxPolicy }) }))
         .then(ok => { if (ok !== false) noteRegisteredPolicy(mailboxPolicy); }, () => undefined);
     }
-    const names = grantedToolNames(CATALOGUE, loaded.definition, { mailboxPolicy }).filter(name => privateSession
+    const names = withoutCrmTools(grantedToolNames(CATALOGUE, loaded.definition, { mailboxPolicy }), CATALOGUE).filter(name => privateSession
       ? privateToolAllowed("chief-of-staff", name, { callerIsOwner })
       : (!privateOnlyTool(name) || (doorNotes && doorVaultReadTool(name))) && !managedDoorToolHidden(ctx, name) && (!sharedRoom || sharedRoomAllows(name)));
     return { names };
