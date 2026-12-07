@@ -66,14 +66,19 @@ export function startedIn(ctx: unknown): StartedIn {
   return chatKindOf(session?.auth?.current as Identity) === 'not-a-door' ? 'not-a-door' : 'shared-room';
 }
 
-/** Everything a conversation started in a shared room may use: tools, own-resolver tools and skills.
- *  Public material, the conversation's own language, and read-only looks at contacts, deadlines
- *  and reminders. Nothing here writes outside the conversation or raises an approval card. */
-export const SHARED_ROOM_ALLOWED: ReadonlySet<string> = new Set([
+/** What ANYONE who may ask in a shared room may use: the conversation's own language and public material.
+ *  Nothing here reads anything of the owner's, writes outside the conversation or raises an approval card.
+ *  Outside tools at the Public lookup level are decided by the placement rule (`outside-tools.ts`), not by this list. */
+export const SHARED_ROOM_ANYONE: ReadonlySet<string> = new Set([
   'set_language', // writes this conversation's language and nothing else
   'lares_read_public_doc', // the reviewed public Lares pages
   'lares-docs', // the skill that points at those pages
   'agent-kit__transit_plan', // public transport
+]);
+
+/** What only the CLAIMED person may use in a shared room, besides everything in {@link SHARED_ROOM_ANYONE}:
+ *  read-only looks at contacts, deadlines and reminders. Nothing here writes outside the conversation or raises a card. */
+export const SHARED_ROOM_CLAIMED_ONLY: ReadonlySet<string> = new Set([
   'crm_lookup', // contacts: read-only
   'crm_get_person', // contacts: read-only
   'crm_company_for_person', // contacts: read-only
@@ -81,9 +86,34 @@ export const SHARED_ROOM_ALLOWED: ReadonlySet<string> = new Set([
   'remind_list', // reminders: read-only
 ]);
 
-/** Whether a conversation started in a shared room may be offered and may call this name. */
-export function sharedRoomAllows(name: string): boolean {
-  return SHARED_ROOM_ALLOWED.has(name);
+/** Everything the claimed person may use in a conversation started in a shared room. */
+export const SHARED_ROOM_ALLOWED: ReadonlySet<string> = new Set([...SHARED_ROOM_ANYONE, ...SHARED_ROOM_CLAIMED_ONLY]);
+
+export type RoomSpeaker = 'claimed' | 'other';
+
+/** Whether a conversation started in a shared room may be offered and may call this name, for the claimed person
+ *  (the default) or for someone else who mentioned the agent there. */
+export function sharedRoomAllows(name: string, speaker: RoomSpeaker = 'claimed'): boolean {
+  return (speaker === 'other' ? SHARED_ROOM_ANYONE : SHARED_ROOM_ALLOWED).has(name);
+}
+
+/** The door's env name for the claimed person's platform id, per authenticator. */
+const CLAIMED_PRINCIPAL_ENV: Readonly<Record<string, string>> = {
+  'slack-webhook': 'LARES_SLACK_PRINCIPAL',
+  'telegram-webhook': 'LARES_TELEGRAM_PRINCIPAL',
+};
+
+/** Who is speaking NOW (`auth.current`, which follows the speaker, unlike the initiator): `other` when a door identity
+ *  names a person who is not this runtime's claimed person. Where no claim is applied there is no one to be "other"
+ *  than, and the conversation keeps the claimed person's list (nobody else can reach such a runtime, `room-admission.ts`). */
+export function roomSpeakerOf(ctx: unknown): RoomSpeaker {
+  const current = (ctx as { session?: { auth?: { current?: Identity } | null } } | undefined)?.session?.auth?.current;
+  const authenticator = current?.authenticator;
+  if (typeof authenticator !== 'string' || !Object.hasOwn(CLAIMED_PRINCIPAL_ENV, authenticator)) return 'claimed';
+  const claimed = process.env[CLAIMED_PRINCIPAL_ENV[authenticator]!];
+  if (!claimed) return 'claimed';
+  const speaker = current?.attributes?.['user_id'];
+  return (typeof speaker === 'string' || typeof speaker === 'number') && String(speaker) === claimed ? 'claimed' : 'other';
 }
 
 /** Why a tool is refused in a conversation started in a shared room, in words for the room. */
@@ -97,6 +127,18 @@ export function sharedRoomRefusal(offeredInDirectMessage: boolean): string {
   return offeredInDirectMessage ? SHARED_ROOM_REFUSED : SHARED_ROOM_UNAVAILABLE;
 }
 
+/** The door and platform id of someone other than the claimed person speaking NOW in a shared room, or nothing. */
+export function roomOtherOf(ctx: unknown): { door: string; speaker: string; workspace: string } | undefined {
+  const current = (ctx as { session?: { auth?: { current?: Identity } | null } } | undefined)?.session?.auth?.current;
+  const authenticator = current?.authenticator;
+  if (typeof authenticator !== 'string' || !Object.hasOwn(CLAIMED_PRINCIPAL_ENV, authenticator)) return undefined;
+  if (chatKindOf(current) !== 'shared-room' || roomSpeakerOf(ctx) !== 'other') return undefined;
+  const speaker = current?.attributes?.['user_id'];
+  if (typeof speaker !== 'string' && typeof speaker !== 'number') return undefined;
+  const workspace = authenticator === 'slack-webhook' ? current?.attributes?.['team_id'] : undefined;
+  return { door: authenticator === 'slack-webhook' ? 'slack' : 'telegram', speaker: String(speaker), workspace: typeof workspace === 'string' && workspace !== '' ? workspace : 'unknown' };
+}
+
 /** What a conversation started in a shared room is told about where it is, appended to the
  *  persona by each role's `agent/instructions/aa-definition.ts`. One fixed text for every role, so
  *  it names no tool: it speaks of "the tools you have here". "People allowed to use you" and not "the
@@ -104,7 +146,8 @@ export function sharedRoomRefusal(offeredInDirectMessage: boolean): string {
  *  that can be several people). It ends with {@link SHARED_ROOM_REFUSED}, so that sentence is written once. */
 export const SHARED_ROOM_INSTRUCTIONS = [
   'This conversation is in a shared channel. Everyone in the channel reads your answers, including people who cannot ask you anything.',
-  'Only people allowed to use you can ask you things here, and the owner is one of them.',
+  'Anyone in the channel may ask you for things from general knowledge, the public pages about this product, public transport and public lookups. The owner pays for those answers.',
+  'The person this agent belongs to may also use the read-only looks that the tools you have here offer; anyone else who asks for one gets the sentence at the end.',
   'Answer from general knowledge and the tools you have here.',
   'If you are asked for something one of those tools looks up, you may say what it finds; remember that everyone in the channel reads it.',
   'Do not repeat or guess anything else private about the owner or other people: mail, calendar, notes, what the owner asked you to remember, or details of your own duties.',
@@ -113,7 +156,7 @@ export const SHARED_ROOM_INSTRUCTIONS = [
 
 /** Whether this name is kept from this conversation by the room rule. */
 export function hiddenInSharedRoom(ctx: unknown, name: string): boolean {
-  return !sharedRoomAllows(name) && startedIn(ctx) === 'shared-room';
+  return startedIn(ctx) === 'shared-room' && !sharedRoomAllows(name, roomSpeakerOf(ctx));
 }
 
 /** Throws the room's sentence for a name a conversation started in a shared room may not use. */

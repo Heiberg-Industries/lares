@@ -27,7 +27,7 @@ vi.mock('node:fs', async importOriginal => {
 
 import { captureModelInvocation } from '../src/model-invocation.js';
 import {
-  claimDoorModelAuthority, closeDoorModelTurn, doorModelAuthority, modelAuthorityRoute, prepareDoorModelInvocation,
+  claimDoorModelAuthority, isRoomOtherSession, roomAdmitsSpeaker, closeDoorModelTurn, doorModelAuthority, modelAuthorityRoute, prepareDoorModelInvocation,
 } from '../src/door-model-authority.js';
 import { approvalReplySentence, DOOR_MODEL_REFUSED, DOOR_MODEL_REFUSED_SENTENCE } from '../src/approval-reply-sentence.js';
 import { respondToSessionFailed, respondToTurnFailed } from '../src/gateway-budget.js';
@@ -42,6 +42,7 @@ type Frame = { op: string; input: Record<string, unknown> };
 const frames: Frame[] = [];
 const ops = (op: string) => frames.filter(f => f.op === op);
 let doorMode = 'valid';
+let admitMode = 'open';
 let closeMode = 'valid';
 let releaseHeld: (() => void) | undefined;
 let heldArrived: (() => void) | undefined;
@@ -92,6 +93,7 @@ beforeAll(async () => {
       const envelope = JSON.parse(bytes.slice(0, bytes.indexOf('\n'))) as ModelPurposeRuntimeEnvelope & Frame;
       frames.push({ op: envelope.op, input: envelope.input });
       if (envelope.op === 'door.open') return doorAnswer(socket, envelope);
+      if (envelope.op === 'room.admit') { socket.end(admitMode === 'open' ? signed(envelope, { admitted: true }) : '{"ok":false}\n'); return; }
       if (envelope.op === 'step.claim') { socket.end(signed(envelope, { claim: STEP_CLAIM, expiresAt: Date.now() + 20_000 })); return; }
       if (envelope.op === 'turn.close') { socket.end(closeMode === 'refuse' ? '{"ok":false}\n' : signed(envelope, {})); return; }
       socket.end('{"ok":false}\n');
@@ -115,6 +117,7 @@ beforeEach(() => {
   for (const [name, value] of Object.entries(MANAGED_ENV)) vi.stubEnv(name, value);
   frames.length = 0;
   doorMode = 'valid';
+  admitMode = 'open';
   closeMode = 'valid';
   releaseHeld = undefined;
   heldArrived = undefined;
@@ -136,7 +139,7 @@ const slack = (user: unknown = 'U0EXAMPLE', over: { principalType?: string; auth
 /** A mention of the agent in a Slack room: eve's identity has a room channel id and no verified
  * kind of chat, so the claimed person is a door turn there too. */
 const slackRoom = (user = 'U0EXAMPLE') => ({
-  ...slack(user), attributes: { author_type: 'user', channel_id: 'C0EXAMPLE', thread_ts: '1700000000.000100', user_id: user },
+  ...slack(user), attributes: { author_type: 'user', channel_id: 'C0EXAMPLE', team_id: 'T0EXAMPLE', thread_ts: '1700000000.000100', user_id: user },
 });
 const telegram = (user: unknown = '700000001', chatType = 'private') => ({
   authenticator: 'telegram-webhook', issuer: 'telegram', principalId: `telegram:${String(user)}`, principalType: 'user',
@@ -206,10 +209,66 @@ describe('per door: Telegram only in a private chat, Slack wherever the claimed 
     expect(ops('door.open')[0]!.input).toMatchObject({ door: 'slack', principal: 'U0EXAMPLE' });
   });
 
-  it('another person writing in that Slack room thread is refused and causes no spending', async () => {
-    const s = session(slackRoom('U0OTHER'), slackRoom());
-    expect(() => modelAuthorityRoute(s)).toThrow(new Error(DOOR_MODEL_REFUSED));
-    await expect(selectModel(s)).rejects.toThrow(new Error(DOOR_MODEL_REFUSED));
+  it('the claimed person in a room tells Keeper the room (for every role), and in a direct message tells it nothing', async () => {
+    await selectModel(session(slackRoom(), slackRoom()));
+    expect(ops('door.open')[0]!.input).toMatchObject({ room: 'C0EXAMPLE' });
+    await selectModel(session(slack(), slack()));
+    expect(Object.keys(ops('door.open').at(-1)!.input as object)).not.toContain('room');
+  });
+
+  it('before any turn, someone else in a room is admitted only when Keeper says the room is open', async () => {
+    await expect(roomAdmitsSpeaker(slackRoom('U0OTHER'))).resolves.toBe(true);
+    expect(ops('room.admit')[0]!.input).toEqual({ door: 'slack', workspace: 'T0EXAMPLE', room: 'C0EXAMPLE', speaker: 'U0OTHER' });
+    admitMode = 'closed';
+    await expect(roomAdmitsSpeaker(slackRoom('U0OTHER'))).resolves.toBe(false);
+  });
+  it('the switch-off case starts nothing: a closed room, or Keeper out of reach, admits no one; the claimed person is not asked', async () => {
+    admitMode = 'closed';
+    expect(await roomAdmitsSpeaker(slackRoom('U0OTHER'))).toBe(false);
+    vi.stubEnv('LARES_MODEL_PURPOSE_RUNTIME_SOCKET', join(root, 'absent.sock'));
+    expect(await roomAdmitsSpeaker(slackRoom('U0OTHER'))).toBe(false);
+    frames.length = 0;
+    // A speaker whose identity cannot be fully built (no workspace) is refused, and Keeper is not asked.
+    const noWorkspace = slackRoom('U0OTHER') as any;
+    delete noWorkspace.attributes?.team_id;
+    expect(await roomAdmitsSpeaker(noWorkspace)).toBe(false);
+    expect(ops('room.admit')).toHaveLength(0);
+  });
+  it('a failed model permission for someone else in a room is recognised, so the door can stay silent', () => {
+    expect(isRoomOtherSession(session(slackRoom('U0OTHER'), slackRoom('U0OTHER')))).toBe(true);
+    expect(isRoomOtherSession(session(slackRoom(), slackRoom()))).toBe(false);
+  });
+  it('another person mentioning the agent in a Slack room is a "someone else in a room" turn, asked with no claim', async () => {
+    const s = session(slackRoom('U0OTHER'), slackRoom('U0OTHER'));
+    expect(modelAuthorityRoute(s)).toBe('door-other');
+    await expect(selectModel(s)).resolves.toBe('door-other');
+    const open = ops('door.open')[0]!.input as Record<string, unknown>;
+    expect(open).toMatchObject({ door: 'slack', workspace: 'T0EXAMPLE', room: 'C0EXAMPLE', speaker: 'U0OTHER' });
+    expect(Object.keys(open)).not.toContain('principal');
+    expect(Object.keys(open)).not.toContain('claimRevision');
+  });
+
+  it('someone in a room whose verified workspace is not known is refused', () => {
+    const { team_id: _unused, ...rest } = slackRoom('U0OTHER').attributes;
+    expect(() => modelAuthorityRoute(session({ ...slackRoom('U0OTHER'), attributes: rest }, slackRoom('U0OTHER')))).toThrow();
+  });
+  it('another person joining a room thread the claimed person started, and the claimed person joining theirs, are admitted', () => {
+    expect(modelAuthorityRoute(session(slackRoom('U0OTHER'), slackRoom()))).toBe('door-other');
+    expect(modelAuthorityRoute(session(slackRoom(), slackRoom('U0OTHER')))).toBe('door');
+  });
+
+  it('a person in a direct message, a bot in a room, and a room thread from another room start nothing', async () => {
+    const otherRoom = { ...slackRoom('U0OTHER'), attributes: { ...slackRoom('U0OTHER').attributes, channel_id: 'C0ELSEWHERE' } };
+    for (const s of [
+      session(slack('U0OTHER'), slack('U0OTHER')),
+      session(slackRoom('U0OTHER'), slack('U0OTHER')),
+      session(slackRoom('U0OTHER'), otherRoom),
+      session({ ...slackRoom('U0OTHER'), attributes: { ...slackRoom('U0OTHER').attributes, author_type: 'bot' } }, slackRoom('U0OTHER')),
+      session(slackRoom('U0OTHER'), schedule()),
+    ]) {
+      expect(() => modelAuthorityRoute(s)).toThrow(new Error(DOOR_MODEL_REFUSED));
+      await expect(selectModel(s)).rejects.toThrow(new Error(DOOR_MODEL_REFUSED));
+    }
     expect(frames).toEqual([]);
   });
 

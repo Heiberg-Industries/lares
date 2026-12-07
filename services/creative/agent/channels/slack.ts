@@ -10,6 +10,8 @@ export const { authorizeSlackAnswer, onTurnSettled, onSessionEnded, slackDoorCon
   // answered card (which this role cannot raise) is left to eve's own words.
   replyBeforeClaim: false,
   postsApprovalReplyRefusal: false,
+  // Creative stays private: someone off the allow-list who mentions it in a room starts nothing.
+  admitsRoomSpeakers: false,
 });
 
 export default slackChannel(slackDoorConfig);

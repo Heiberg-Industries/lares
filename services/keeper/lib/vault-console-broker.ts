@@ -146,7 +146,7 @@ const NOTE_WRITE:ApprovedWrite={tools:new Set([VAULT_NOTE_WRITE_TOOL]),area:'pri
   if(target.kind!=='vault-note'||target.id!==path||typeof target.ownerMemberId!=='string')throw new Error('approval');return path;}};
 /** What the audit keeps of a place: the kind, and for a door its name and room. A speaker who is not the claimed person is named here and nowhere else. */
 function placeAudit(place:OutsideWirePlace):Record<string,unknown>{
- return {place:place.kind,...(place.kind==='web-chat'?{}:{door:place.door}),...(isRoomPlace(place)?{room:place.room}:{}),...(place.kind==='room-other'?{speaker:place.speaker}:{})};
+ return {place:place.kind,...(place.kind==='web-chat'?{}:{door:place.door}),...(isRoomPlace(place)?{room:place.room}:{}),...(place.kind==='room-other'?{workspace:place.workspace,speaker:place.speaker}:{})};
 }
 async function trackArea(db:AuthorityPool,agent:string,incarnation:string,proof:Record<string,unknown>,operation:string,rawInput:unknown,
  lockApproval=false,claimed=false,use?:(client:any,meta:any)=>Promise<unknown>,write:ApprovedWrite=TRACK_WRITE,door?:DoorWrite):Promise<any>{
