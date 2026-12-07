@@ -219,25 +219,22 @@ function GiveAccess({ conn, agents, canWiden, preTicked = [] }: { conn: Conn; ag
     const connection = { name: conn.slug, url: conn.url, description: conn.description || `Tools from ${new URL(conn.url).hostname}`, token: needsToken,
       allow: use.map(r => r.name) };
     const steps: Plan = [];
+    // Pressing Give access is the owner's confirmation of the levels shown. They go to the keeper in the same save as the access (owner only), bound to the
+    // description the owner saw, so a confirmed lookup is already a lookup when the agent's read-only check runs. With no login there is no description to bind to.
+    const levels = !canWiden || !needsToken ? [] : use.filter(r => r.level !== "changes-something").map(r => {
+      const t = seen.current?.find(x => x.name === r.name);
+      return t ? { tool: r.name, level: r.level as "public-lookup" | "private-lookup", shown: t } : undefined;
+    }).filter((l): l is NonNullable<typeof l> => !!l);
     for (const agent of ticked) {
       const declare = async (applyNow: boolean): Promise<ConnectStep<unknown>> => {
-        let r = await connectDeclare({ agent, provisional: false, connection, ...(applyNow ? {} : { applyNow: false }) });
+        let r = await connectDeclare({ agent, provisional: false, connection, ...(levels.length ? { levels } : {}), ...(applyNow ? {} : { applyNow: false }) });
         if (r.ok && r.value.conflicts.length) {
           const tools = r.value.conflicts;
-          if (await ask(agent, tools) === "ask") { r = await connectDeclare({ agent, provisional: false, connection, widen: true, ...(applyNow ? {} : { applyNow: false }) }); if (r.ok) setNotes(n => [...n, `${tools.length} tool${tools.length === 1 ? " may" : "s may"} be used by ${nameOf(agent)}, always after asking you first.`]); }
+          if (await ask(agent, tools) === "ask") { r = await connectDeclare({ agent, provisional: false, connection, ...(levels.length ? { levels } : {}), widen: true, ...(applyNow ? {} : { applyNow: false }) }); if (r.ok) setNotes(n => [...n, `${tools.length} tool${tools.length === 1 ? " may" : "s may"} be used by ${nameOf(agent)}, always after asking you first.`]); }
           else setNotes(n => [...n, `${tools.length} tool${tools.length === 1 ? "" : "s"} left out for ${nameOf(agent)}, whose outside access is read-only. A new tool stays off until you widen that agent and confirm its level.`]);
         }
         return r;
       };
-      // Pressing Give access is the owner's confirmation of the levels shown. Only the owner's session may write them, one tool at a time.
-      const levelStep = { label: `confirming what each tool does for ${nameOf(agent)}`, run: async (): Promise<ConnectStep<unknown>> => {
-        const chosen = use.filter(x => x.level !== "changes-something");
-        if (chosen.length === 0) return { ok: true as const, value: null };
-        const done = await connectSetLevels({ agent, name: conn.slug, levels: chosen.map(r => ({ tool: r.name, level: r.level })) });
-        if (!done.ok) return done;
-        if (done.value.removed.length) setNotes(n => [...n, removedLine(done.value.removed)]);
-        return { ok: true as const, value: null };
-      } };
       if (!needsToken) { steps.push({ label: nameOf(agent), run: () => declare(true) }); continue; }
       let identity: ConnectIdentity | undefined, staged: OutsidePendingApplyDto | undefined;
       steps.push(
@@ -250,7 +247,6 @@ function GiveAccess({ conn, agents, canWiden, preTicked = [] }: { conn: Conn; ag
           if (!staged) return { ok: false as const, message: "The previous step has no result. Start over.", retryable: false };
           return connectActivateCredential({ staged }); } },
         { label: `applying to ${nameOf(agent)}`, run: () => connectApplyAgent({ agent }) },
-        ...(canWiden && use.some(r => r.level !== "changes-something") ? [levelStep] : []),
       );
     }
     setPhase("connecting");

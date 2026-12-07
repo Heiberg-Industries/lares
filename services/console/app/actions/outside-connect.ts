@@ -92,9 +92,12 @@ export async function connectListAgents(): Promise<ConnectStep<{ name: string; d
  */
 export async function connectDeclare(input: unknown): Promise<ConnectStep<ConnectDeclared>> {
   await requireAction("admin");
-  const parsed = z.strictObject({ agent: nameSchema, connection: connectionSchema, provisional: z.boolean(), applyNow: z.boolean().optional(), widen: z.boolean().optional() }).safeParse(input);
+  const parsed = z.strictObject({ agent: nameSchema, connection: connectionSchema, provisional: z.boolean(), applyNow: z.boolean().optional(), widen: z.boolean().optional(),
+    /** The levels the owner confirmed by pressing Give access, each with the description they were shown. They are saved with the access in ONE keeper action, owner only. */
+    levels: z.array(z.strictObject({ tool: z.string().min(1).max(200), level: z.enum(["public-lookup", "private-lookup"]),
+      shown: z.strictObject({ name: z.string().min(1).max(200), description: z.string().optional(), inputSchema: z.unknown().optional(), readOnly: z.boolean().optional(), openWorld: z.boolean().optional() }) })).max(200).optional() }).safeParse(input);
   if (!parsed.success) return fail("The connection details are not valid. Check the address, the name and the tool list.");
-  const { agent, connection, provisional } = parsed.data, applyNow = parsed.data.applyNow !== false, widen = parsed.data.widen === true;
+  const { agent, connection, provisional } = parsed.data, levels = provisional ? [] : parsed.data.levels ?? [], applyNow = parsed.data.applyNow !== false, widen = parsed.data.widen === true;
   return step("The connection could not be saved.", async (who) => {
     const state = await read(who, agent);
     const existing = state.connections.find(c => c.name === connection.name);
@@ -113,7 +116,8 @@ export async function connectDeclare(input: unknown): Promise<ConnectStep<Connec
         connections, ...(staging.length ? { stagingCredentialFor: staging } : {}),
         // A tool that changes something, on an agent with read-only outside access, is left out and reported instead of refusing the whole save;
         // the owner's explicit "let it ask first" widens that agent's outside access to write-with-confirm (the keeper requires edit access to the agent).
-        resolveReadOnlyConflicts: true, ...(widen ? { widenOutsideGrant: true } : {}) }, who.actor, TIMEOUT));
+        resolveReadOnlyConflicts: true, ...(widen ? { widenOutsideGrant: true } : {}),
+        ...(levels.length ? { levels: levels.map(l => ({ connection: connection.name, tool: l.tool, level: l.level, shown: l.shown })) } : {}) }, who.actor, TIMEOUT));
     const result = (s: State) => ({ definitionHash: s.definitionHash, accessRevision: s.accessRevision, applied: s.applicationStatus === "applied", previousTools,
       conflicts: (saved.conflicts ?? []).filter(c => c.connection === connection.name).map(c => c.tool) });
     if (saved.applicationStatus === "applied" || !applyNow) return result(saved);

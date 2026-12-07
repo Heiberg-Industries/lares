@@ -149,6 +149,13 @@ export function registerDefinitionActions(o: DefinitionOptions): { renameCrmName
         // The owner's explicit answer to such a conflict: raise this agent's outside grant from read-only to write-with-confirm (every
         // change still asks first). Only reachable through this action, which already requires current edit access to the agent.
         widenOutsideGrant: z.boolean().optional(),
+        // The levels the owner confirmed on the connect screen, saved in THIS action together with the access, so a confirmed lookup is a lookup before
+        // the read-only check runs. `shown` is the description the owner was looking at: the level binds to it, and is refused if the keeper has already
+        // stored a different one. Owner only, audited; the connect screen is the only caller.
+        levels: z.array(z.strictObject({ connection: z.string().regex(OUTSIDE_TOOL_NAME_RE), tool: z.string().min(1).max(200),
+            level: z.enum(['public-lookup', 'private-lookup', 'changes-something']),
+            shown: z.strictObject({ name: z.string().min(1).max(200), description: z.string().optional(), inputSchema: z.unknown().optional(),
+                readOnly: z.boolean().optional(), openWorld: z.boolean().optional() }) })).max(200).optional(),
     });
     const outsideConnectionsApplyInput = outsideConnectionsReadInput.extend({
         expectedDefinitionHash: z.string().regex(/^[a-f0-9]{64}$/), expectedAccessRevision: z.number().int().positive(),
@@ -348,7 +355,7 @@ export function registerDefinitionActions(o: DefinitionOptions): { renameCrmName
      *  entry of the SAVED list that still points at an allowed tool and still matches the description stored for it. Only
      *  `outside.level.set` passes a `change`, and it has already checked that the designated owner's signed-in console session is asking. */
     type LevelGrants = NonNullable<NonNullable<AgentDefinition['outsideTools']>[number]['tools']['levels']>;
-    type LevelChange = { connection: string; tool: string; level: 'public-lookup' | 'private-lookup' | 'changes-something' };
+    type LevelChange = { connection: string; tool: string; level: 'public-lookup' | 'private-lookup' | 'changes-something'; shown?: ListedTool };
     async function levelsAfter(name: string, entry: NonNullable<AgentDefinition['outsideTools']>[number], applied: LevelGrants,
         changes: ReadonlyArray<LevelChange & { by: string; now: string }>): Promise<LevelGrants> {
         const kept: LevelGrants = [];
@@ -361,7 +368,11 @@ export function registerDefinitionActions(o: DefinitionOptions): { renameCrmName
         for (const change of changes) {
             if (change.level === 'changes-something' || change.connection !== entry.name) continue;
             if (!entry.tools.allow.includes(change.tool)) refused('A lookup must be a tool the agent may use.');
-            const found = await storedTool(name, entry.name, change.tool);
+            const stored = await storedTool(name, entry.name, change.tool);
+            // The level the owner confirmed on the connect screen binds to the description they were shown. If the keeper has already stored a
+            // description for the tool, it must be that one.
+            if (stored && change.shown && toolPinHash(stored) !== toolPinHash(change.shown)) refused('The server describes this tool differently from what you were shown. Nothing was saved. Start again to read the new description.');
+            const found = stored ?? change.shown;
             if (!found) refused('This tool cannot be set yet: the agent has not read its description from the server. Start a conversation with the agent first.');
             kept.push({ tool: change.tool, level: change.level, by: change.by, at: change.now, pin: toolPinHash(found!) });
         }
@@ -480,6 +491,8 @@ export function registerDefinitionActions(o: DefinitionOptions): { renameCrmName
     async function admittedConnectionEdit(input: z.infer<typeof outsideConnectionsReadInput> & Partial<z.infer<typeof outsideConnectionsWriteInput>>, ctx: ActionContext, write: boolean,
         danger?: { connection: string; tool: string; on: boolean }, levelSet?: readonly LevelChange[], acceptDescriptions?: { connection: string; expectedHash: string }) {
         nameOf(input.name);
+        // The connect screen sends its confirmed levels with the access it saves; every other caller passes its own level change.
+        if (!levelSet?.length && input.levels?.length) levelSet = input.levels.map(l => ({ connection: l.connection, tool: l.tool, level: l.level, shown: l.shown as ListedTool }));
         let dangerPriorPin: string | null = null;
         let priorLevel: { level: string; pin: string } | null = null;
         // The accepted description is written ahead of the levels (a level binds to the accepted description), so it is put back if anything after it fails:
@@ -519,7 +532,7 @@ export function registerDefinitionActions(o: DefinitionOptions): { renameCrmName
                     ? (await client.query<{ status: string; org_role: string }>('SELECT status,org_role FROM users WHERE id=$1', [initial.member.id])).rows[0] : undefined;
                 if (!who || who.status !== 'active' || who.org_role !== 'owner') refused("Only the installation's owner can set what level a tool has.");
                 for (const one of levelSet) {
-                    const entry = (initial.loaded.definition.outsideTools ?? []).find(c => c.name === one.connection);
+                    const entry = (input.connections ?? initial.loaded.definition.outsideTools ?? []).find(c => c.name === one.connection);
                     if (!entry || !entry.tools.allow.includes(one.tool)) refused('A level can only be set on a tool this agent may use.');
                 }
                 // On a read-only agent, a tool that changes something cannot run at all: choosing Changes something takes the tool off that agent in this
@@ -594,6 +607,9 @@ export function registerDefinitionActions(o: DefinitionOptions): { renameCrmName
                 nextRevision = Number(next.rows[0]?.revision);
                 if (!Number.isSafeInteger(nextRevision) || nextRevision <= 0) refused('Connection save could not be confirmed.');
                 await client.query('COMMIT');
+                // Published: from here the definition (its levels and read list) is the new one, so the accepted description stays with it.
+                // Only a failure before this point puts the old description back; a failed runtime step afterwards must not split the two.
+                undoAccept.run = undefined;
             } catch (error) { await client.query('ROLLBACK').catch(() => {}); throw error; }
             await auditCarried(ctx, input.name, carriedNow);
             const result = await finishSave(saveInput, ctx, false, prepared.d, loaded);
@@ -724,8 +740,14 @@ export function registerDefinitionActions(o: DefinitionOptions): { renameCrmName
     registerAction({ name: 'outside.connections.get', input: outsideConnectionsReadInput, secretFields: ['sessionToken'],
         run: (input, ctx) => admittedConnectionEdit(input, ctx, false) });
     registerAction({ name: 'outside.connections.save', input: outsideConnectionsWriteInput, secretFields: ['sessionToken'],
-        successDetail: (result: { definitionHash: string; accessRevision: number }) => JSON.stringify({ definitionHash: result.definitionHash, accessRevision: result.accessRevision }),
-        run: (input, ctx) => admittedConnectionEdit(input, ctx, true) });
+        successDetail: (result: { definitionHash: string; accessRevision: number; connections?: NonNullable<AgentDefinition['outsideTools']>; confirmedLevels?: { connection: string; tool: string; level: string }[] }) =>
+            JSON.stringify({ definitionHash: result.definitionHash, accessRevision: result.accessRevision,
+                ...(result.confirmedLevels?.length ? { levels: result.confirmedLevels.map(l => ({ connection: l.connection, tool: l.tool, level: l.level,
+                    fingerprint: result.connections?.find(c => c.name === l.connection)?.tools.levels?.find(g => g.tool === l.tool)?.pin ?? null })) } : {}) }),
+        run: async (input, ctx) => {
+            const result = await admittedConnectionEdit(input, ctx, true);
+            return { ...result, confirmedLevels: (input.levels ?? []).map(l => ({ connection: l.connection, tool: l.tool, level: l.level })) };
+        } });
     // The danger zone: one tool that changes something may run without a card. Designated owner only, from a signed-in console
     // session, one tool at a time, typed name required to switch on. Every on and off is an audit record of who, when, which connection,
     // which tool and the exact description fingerprint it was bound to. The console applies the saved definition afterwards, like any connection edit.

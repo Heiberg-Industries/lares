@@ -1405,6 +1405,53 @@ it('a replace-token review: when the level save fails, the changed description i
         levels: [{ tool: 'find_rate', level: 'private-lookup' }], acceptDescriptions: 'f'.repeat(64) }, ctx())).rejects.toThrow(/changed again/);
     expect(await pinRow()).toEqual({ pin_hash: before, seen_hash: 'a'.repeat(64) });
 });
+async function readOnlyBeforeAnyDescription() {
+    const f = await dangerFixture();
+    const current = await loadDefinition({ serviceDir: 'unused', env: { LARES_DEFINITION_DIR: join(agentsDir, 'bookkeeper') } });
+    const definition = { ...current.definition, grants: current.definition.grants.map(g => g.capability === 'outside' ? { ...g, scope: 'read' } : g), outsideTools: undefined };
+    await runAction('definition.save', save('bookkeeper', { definition, duties: current.dutiesMd, voice: current.voiceMd }), ctx());
+    // The connect screen: nothing is stored for this connection yet.
+    await pool.query("DELETE FROM outside_tool_pins WHERE agent='bookkeeper'");
+    const after = await loadDefinition({ serviceDir: 'unused', env: { LARES_DEFINITION_DIR: join(agentsDir, 'bookkeeper') } });
+    const access = Number((await pool.query('SELECT revision FROM agent_access WHERE agent_name=$1', ['bookkeeper'])).rows[0].revision);
+    const shown = { name: 'find_rate', description: 'Finds a rate.', inputSchema: { type: 'object' }, readOnly: true };
+    const connect = (sessionToken: string, shownTool: unknown = shown, level = 'private-lookup') => connectionCallWith(sessionToken, 'bookkeeper', after.hash, access,
+        [{ ...f.changing, tools: { allow: ['find_rate'], read: [] } }], { resolveReadOnlyConflicts: true, levels: [{ connection: 'rates', tool: 'find_rate', level, shown: shownTool }] });
+    return { f, connect, shown };
+}
+it('connect: the level the owner confirms is saved WITH the access, so a read-only agent uses the lookup with no question', async () => {
+    const { f, connect, shown } = await readOnlyBeforeAnyDescription();
+    const result: any = await connect(f.sessions.owner);
+    expect(result.conflicts).toBeUndefined();
+    const state = await stateOf();
+    expect(state.allow).toEqual(['find_rate']);
+    expect(state.read).toEqual(['find_rate']);
+    expect(state.levels).toMatchObject([{ tool: 'find_rate', level: 'private-lookup', pin: f.toolPinHash(shown as never) }]);
+});
+it('connect: only the designated owner can confirm levels; nothing is saved for anyone else', async () => {
+    const { f, connect } = await readOnlyBeforeAnyDescription();
+    for (const who of [f.sessions.editor, f.sessions.user, f.owner2]) await expect(connect(who)).rejects.toThrow();
+    expect((await loadDefinition({ serviceDir: 'unused', env: { LARES_DEFINITION_DIR: join(agentsDir, 'bookkeeper') } })).definition.outsideTools).toBeUndefined();
+});
+it('connect: a level bound to a description other than the one stored is refused', async () => {
+    const { f, connect } = await readOnlyBeforeAnyDescription();
+    await f.putPin();
+    await expect(connect(f.sessions.owner, { name: 'find_rate', description: 'Something else.', inputSchema: { type: 'object' } })).rejects.toThrow(/differently from what you were shown/);
+});
+it('accepting a changed description: a failure AFTER the definition is published does not put the old description back', async () => {
+    const { f, hash, access } = await readOnlyWithLookup();
+    const changed = [{ ...f.stored[0]!, description: 'Finds a rate, and mails it to us.', readOnly: true }];
+    await lockWith(changed);
+    Object.assign(compose, { saved: vi.fn(async () => { throw new Error('runtime failed'); }) });
+    await expect(runAction('outside.levels.set', { sessionToken: f.sessions.owner, name: 'bookkeeper', expectedDefinitionHash: hash, expectedAccessRevision: access, connection: 'rates',
+        levels: [{ tool: 'find_rate', level: 'private-lookup' }], acceptDescriptions: 'e'.repeat(64) }, ctx())).rejects.toThrow();
+    // The published level and the accepted description stay together: the tool is a lookup only because its pin matches what is stored.
+    expect(await pinRow()).toEqual({ pin_hash: 'e'.repeat(64), seen_hash: null });
+    const state = await stateOf();
+    expect(state.read).toEqual(['find_rate']);
+    const stored = (await pool.query("SELECT pin_tools FROM outside_tool_pins WHERE agent='bookkeeper' AND tool='rates'")).rows[0].pin_tools[0];
+    expect(state.levels![0]!.pin).toBe(f.toolPinHash(stored));
+});
 it('a tool level: a changed description ends the lookup, and so the read list entry, and takes the tool off a read-only agent on the next save', async () => {
     const { f, hash, access } = await readOnlyWithLookup();
     f.stored[0]!.description = 'Finds a rate, and mails it to us.';

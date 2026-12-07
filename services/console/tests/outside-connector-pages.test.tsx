@@ -292,6 +292,25 @@ describe("Replace token keeps confirmed levels", () => {
   });
 });
 
+describe("Give access confirms levels in the same save as the access", () => {
+  it("sends the confirmed level with the shown description in the one save, and never in a separate level step", async () => {
+    mocks.declare.mockResolvedValue({ ok: true, value: { definitionHash: "h", accessRevision: 1, applied: true, previousTools: [], conflicts: [] } });
+    mocks.lookUp.mockResolvedValue(looked); mocks.review.mockResolvedValue({ ok: true, value: { staged: true } });
+    const actions = await import("../app/actions/outside-connect") as unknown as { connectActivateCredential: ReturnType<typeof vi.fn>; connectApplyAgent: ReturnType<typeof vi.fn> };
+    actions.connectActivateCredential.mockResolvedValue({ ok: true, value: null }); actions.connectApplyAgent.mockResolvedValue({ ok: true, value: null });
+    render(<ConnectorAccess conn={conn} uses={[]} allAgents={[agents[0]!]} canWiden keyLines={{}} />);
+    fireEvent.change(screen.getByLabelText(/^Token/), { target: { value: "tok" } });
+    fireEvent.click(screen.getByLabelText(/I allow Lares to send this token/));
+    fireEvent.click(screen.getByRole("button", { name: "Find tools" }));
+    await screen.findByText(/offers 1 tool/);
+    fireEvent.click(screen.getByRole("button", { name: "Give access" }));
+    await vi.waitFor(() => expect(actions.connectApplyAgent).toHaveBeenCalled());
+    const full = mocks.declare.mock.calls.map(c => c[0] as { provisional: boolean; levels?: { tool: string; level: string; shown: { name: string } }[] }).find(c => !c.provisional)!;
+    expect(full.levels).toEqual([expect.objectContaining({ tool: "find_rate", level: "private-lookup", shown: expect.objectContaining({ name: "find_rate" }) })]);
+    expect(mocks.setLevel).not.toHaveBeenCalled();
+  });
+});
+
 describe("a connector with no login", () => {
   it("offers no lookup choice, saves the connector once, and never calls the level action", async () => {
     mocks.declare.mockResolvedValue({ ok: true, value: { definitionHash: "h", accessRevision: 1, applied: true, previousTools: [], conflicts: [] } });
