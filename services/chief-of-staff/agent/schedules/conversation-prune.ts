@@ -60,6 +60,7 @@ import { thisAgent } from "../../lib/definition.js";
 import { slotIn } from "../../lib/recurrence.js";
 import { ownerTz } from "../../lib/owner-clock.js";
 import { ownerId } from "../../lib/principals.js";
+import { agentName } from "../../lib/agent-name.js";
 import { emitSignal } from "../../lib/signal-emit.js";
 import { errorDetail } from "../../lib/error-detail.js";
 
@@ -75,7 +76,7 @@ export const HEARTBEAT_KEY = "chief-of-staff/conversation-prune";
 /** One pass. Returns the outcome so a caller (and the test) can read what happened. */
 export async function runConversationPrune(now: Date = new Date()): Promise<boolean> {
   const owner = ownerId();
-  const result = await pruneForOwner(getPool(), { owner, now });
+  const result = await pruneForOwner(getPool(), { owner, now, agent: agentName() });
   const line =
     `conversation-prune: ${result.outcome} — owner=${owner} deleted=${result.deleted} deletedReads=${result.deletedReads}` +
     (result.cutoff ? ` cutoff=${result.cutoff.toISOString()}` : "") +

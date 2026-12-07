@@ -237,7 +237,16 @@ export const EARLIEST_SANE_CLOCK = new Date("2026-01-01T00:00:00Z");
 
 export async function pruneForOwner(
   db: Pool,
-  opts: { owner: string; now: Date; floorDays?: number; batchLimit?: number },
+  opts: {
+    owner: string;
+    now: Date;
+    floorDays?: number;
+    batchLimit?: number;
+    /** The agent this run belongs to (its own configured name, never read from a row). Its
+     *  room-speaker rows (`room-other:*`) go with the owner's retention. Without it no
+     *  room-speaker row is touched: unknown ownership resolves towards keeping data. */
+    agent?: string;
+  },
 ): Promise<PruneOutcome> {
   const now = opts.now;
   if (Number.isNaN(now.getTime()) || now.getTime() < EARLIEST_SANE_CLOCK.getTime()) {
@@ -279,8 +288,9 @@ export async function pruneForOwner(
     // three agents must not keep a copy of what was said because a different agent wrote the row.
     // Room speakers' turns (`room-other:*`) belong to no owner key, but they are kept under the
     // retention promise of the owner who hosts and pays for them. They are taken only when the
-    // agent that wrote them also holds this owner's own conversation, so one owner's shorter
-    // retention never reaches another owner's agents' rooms.
+    // agent that wrote them is the agent this run was given ($4, its configured name), so one
+    // owner's shorter retention never reaches another owner's agents' rooms. Ownership is never
+    // looked up from another pruneable row, so it cannot age out from under the rule.
     // The sub-select bounds the run; `ORDER BY at` makes it the OLDEST rows that go first, so a
     // limited run is a prefix of the same work and not an arbitrary sample of it.
     const result = await db.query(
@@ -289,12 +299,12 @@ export async function pruneForOwner(
           SELECT ctid FROM conversation_entries
            WHERE (person_key = $1
                   OR (person_key LIKE '${ROOM_OTHER_KEY_PREFIX}%'
-                      AND agent IN (SELECT DISTINCT agent FROM conversation_entries WHERE person_key = $1)))
+                      AND agent = $4::text))
              AND at < $2
            ORDER BY at ASC
            LIMIT $3
         )`,
-      [opts.owner, cutoff, limit],
+      [opts.owner, cutoff, limit, opts.agent ?? null],
     );
     deleted = result.rowCount ?? 0;
   } catch (e) {
