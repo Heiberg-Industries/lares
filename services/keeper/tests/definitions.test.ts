@@ -1377,6 +1377,34 @@ it('a tool level: one review confirming several levels is ONE save: a read-only 
     expect(JSON.parse(record.detail!).levels).toEqual([{ tool: 'find_rate', level: 'private-lookup' }, { tool: 'set_rate', level: 'private-lookup' }]);
     void two;
 });
+const lockWith = (seen: unknown[], hash = 'e'.repeat(64)) => pool.query(`UPDATE outside_tool_pins SET seen_hash=$1, seen_tools=$2::jsonb, seen_at=now() WHERE agent='bookkeeper' AND tool='rates'`, [hash, JSON.stringify(seen)]);
+const pinRow = async () => (await pool.query('SELECT pin_hash, seen_hash FROM outside_tool_pins WHERE agent=$1 AND tool=$2', ['bookkeeper', 'rates'])).rows[0] as { pin_hash: string; seen_hash: string | null };
+it('a replace-token review: accepting the changed description and saving the shown level are ONE action; both are saved', async () => {
+    const { f, hash, access } = await readOnlyWithLookup();
+    const changed = [{ ...f.stored[0]!, description: 'Finds a rate, and mails it to us.', readOnly: true }];
+    await lockWith(changed);
+    const result: any = await runAction('outside.levels.set', { sessionToken: f.sessions.owner, name: 'bookkeeper', expectedDefinitionHash: hash, expectedAccessRevision: access, connection: 'rates',
+        levels: [{ tool: 'find_rate', level: 'private-lookup' }], acceptDescriptions: 'e'.repeat(64) }, ctx());
+    expect(result.removed).toBeUndefined();
+    expect(await pinRow()).toEqual({ pin_hash: 'e'.repeat(64), seen_hash: null });
+    const state = await stateOf();
+    expect(state.read).toEqual(['find_rate']);
+    expect(state.levels!.map(g => g.tool)).toEqual(['find_rate']);
+});
+it('a replace-token review: when the level save fails, the changed description is not accepted and a read-only agent keeps no admitted lookup it should not have', async () => {
+    const { f, hash, access } = await readOnlyWithLookup();
+    // The description the owner is asked to accept does not even list the tool, so its level cannot be saved.
+    const before = (await pinRow()).pin_hash;
+    await lockWith([{ name: 'other_tool', description: 'Something else.', inputSchema: { type: 'object' } }], 'a'.repeat(64));
+    await expect(runAction('outside.levels.set', { sessionToken: f.sessions.owner, name: 'bookkeeper', expectedDefinitionHash: hash, expectedAccessRevision: access, connection: 'rates',
+        levels: [{ tool: 'find_rate', level: 'private-lookup' }], acceptDescriptions: 'a'.repeat(64) }, ctx())).rejects.toThrow();
+    // Nothing was accepted: the old description is still the accepted one and the new one is still waiting for review.
+    expect(await pinRow()).toEqual({ pin_hash: before, seen_hash: 'a'.repeat(64) });
+    // And a stale or wrong fingerprint is refused before anything changes.
+    await expect(runAction('outside.levels.set', { sessionToken: f.sessions.owner, name: 'bookkeeper', expectedDefinitionHash: hash, expectedAccessRevision: access, connection: 'rates',
+        levels: [{ tool: 'find_rate', level: 'private-lookup' }], acceptDescriptions: 'f'.repeat(64) }, ctx())).rejects.toThrow(/changed again/);
+    expect(await pinRow()).toEqual({ pin_hash: before, seen_hash: 'a'.repeat(64) });
+});
 it('a tool level: a changed description ends the lookup, and so the read list entry, and takes the tool off a read-only agent on the next save', async () => {
     const { f, hash, access } = await readOnlyWithLookup();
     f.stored[0]!.description = 'Finds a rate, and mails it to us.';

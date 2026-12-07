@@ -478,11 +478,14 @@ export function registerDefinitionActions(o: DefinitionOptions): { renameCrmName
         return { member, loaded, revision };
     }
     async function admittedConnectionEdit(input: z.infer<typeof outsideConnectionsReadInput> & Partial<z.infer<typeof outsideConnectionsWriteInput>>, ctx: ActionContext, write: boolean,
-        danger?: { connection: string; tool: string; on: boolean }, levelSet?: readonly LevelChange[]) {
+        danger?: { connection: string; tool: string; on: boolean }, levelSet?: readonly LevelChange[], acceptDescriptions?: { connection: string; expectedHash: string }) {
         nameOf(input.name);
         let dangerPriorPin: string | null = null;
         let priorLevel: { level: string; pin: string } | null = null;
-        return locked(async () => {
+        // The accepted description is written ahead of the levels (a level binds to the accepted description), so it is put back if anything after it fails:
+        // the review is all or nothing, and a failed level save can never leave a changed tool accepted while a read-only agent's read list admits it.
+        const undoAccept: { run?: () => Promise<void> } = {};
+        try { return await locked(async () => {
             const client = connection.getStore();
             if (!client) throw new Error('Connection access requires the definition namespace client.');
             if (!write) {
@@ -524,6 +527,20 @@ export function registerDefinitionActions(o: DefinitionOptions): { renameCrmName
                 const first = levelSet[0]!;
                 const before = ((initial.loaded.definition.outsideTools ?? []).find(c => c.name === first.connection)?.tools.levels ?? []).find(g => g.tool === first.tool);
                 priorLevel = before ? { level: before.level, pin: before.pin } : null;
+            }
+            if (acceptDescriptions) {
+                if (!levelSet?.length) refused('Accepting new descriptions needs the levels that were shown with them.');
+                const pin = await o.pool.query<{ pin_hash: string | null; pin_tools: unknown; seen_hash: string | null; seen_tools: unknown; seen_at: Date | null; pinned_at: Date | null }>(
+                    'SELECT pin_hash, pin_tools, seen_hash, seen_tools, seen_at, pinned_at FROM outside_tool_pins WHERE agent = $1 AND tool = $2', [input.name, acceptDescriptions.connection]);
+                const row = pin.rows[0];
+                if (!row) refused('This outside tool has no recorded descriptions yet');
+                if (row!.seen_hash === null) refused('This outside tool is not locked; there is nothing to accept');
+                if (row!.seen_hash !== acceptDescriptions.expectedHash) refused('The tool descriptions changed again since this page was loaded. Reload and review them before accepting');
+                await o.pool.query(`UPDATE outside_tool_pins SET pin_hash = seen_hash, pin_tools = seen_tools, seen_hash = NULL, seen_tools = NULL, seen_at = NULL, pinned_at = now()
+                    WHERE agent = $1 AND tool = $2 AND seen_hash = $3`, [input.name, acceptDescriptions.connection, acceptDescriptions.expectedHash]);
+                const prior = row!;
+                undoAccept.run = async () => { await o.pool.query(`UPDATE outside_tool_pins SET pin_hash = $3, pin_tools = $4, seen_hash = $5, seen_tools = $6, seen_at = $7, pinned_at = $8
+                    WHERE agent = $1 AND tool = $2`, [input.name, acceptDescriptions.connection, prior.pin_hash, prior.pin_tools === null ? null : JSON.stringify(prior.pin_tools), prior.seen_hash, prior.seen_tools === null ? null : JSON.stringify(prior.seen_tools), prior.seen_at, prior.pinned_at]); };
             }
             // Who switched a tool on, and when, is written here by the keeper, never from the browser.
             if (input.widenOutsideGrant) {
@@ -582,7 +599,10 @@ export function registerDefinitionActions(o: DefinitionOptions): { renameCrmName
             const result = await finishSave(saveInput, ctx, false, prepared.d, loaded);
             const application = await connectionApplication(o.pool, input.name, connections);
             return { name: result.name, definitionHash: result.hash, accessRevision: nextRevision, connections, ...application, ...(conflicts.length ? { conflicts } : {}), ...(removed.length ? { removed } : {}), dangerPriorPin, priorLevel };
-        });
+        }); } catch (error) {
+            await undoAccept.run?.().catch(() => {});
+            throw error;
+        }
     }
     // `leaveOutWaiting`: a refresh applies the definition without an entry still waiting for its key, so a read
     // compares against that same set, or the connection would show "pending" for as long as it waits. A read
@@ -745,6 +765,8 @@ export function registerDefinitionActions(o: DefinitionOptions): { renameCrmName
         expectedDefinitionHash: z.string().regex(/^[a-f0-9]{64}$/), expectedAccessRevision: z.number().int().positive(),
         connection: z.string().regex(OUTSIDE_TOOL_NAME_RE),
         levels: z.array(z.strictObject({ tool: z.string().min(1).max(200), level: z.enum(['public-lookup', 'private-lookup', 'changes-something']) })).min(1).max(200),
+        // The fingerprint of the new descriptions the owner was shown. When set, accepting them and saving every shown level is ONE action.
+        acceptDescriptions: z.string().regex(/^[a-f0-9]{64}$/).optional(),
     });
     registerAction({ name: 'outside.levels.set', input: outsideLevelsInput, secretFields: ['sessionToken'],
         successDetail: (result: { definitionHash: string; accessRevision: number; levelsSet: LevelChange[] }) =>
@@ -753,7 +775,8 @@ export function registerDefinitionActions(o: DefinitionOptions): { renameCrmName
         run: async (input, ctx) => {
             if (new Set(input.levels.map(l => l.tool)).size !== input.levels.length) refused('A tool can only be listed once.');
             const levelsSet: LevelChange[] = input.levels.map(l => ({ connection: input.connection, tool: l.tool, level: l.level }));
-            const result = await admittedConnectionEdit({ sessionToken: input.sessionToken, name: input.name, expectedDefinitionHash: input.expectedDefinitionHash, expectedAccessRevision: input.expectedAccessRevision }, ctx, true, undefined, levelsSet);
+            const result = await admittedConnectionEdit({ sessionToken: input.sessionToken, name: input.name, expectedDefinitionHash: input.expectedDefinitionHash, expectedAccessRevision: input.expectedAccessRevision }, ctx, true, undefined, levelsSet,
+                input.acceptDescriptions ? { connection: input.connection, expectedHash: input.acceptDescriptions } : undefined);
             return { ...result, levelsSet };
         } });
     const successDetail = (result: {

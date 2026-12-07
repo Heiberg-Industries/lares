@@ -138,8 +138,20 @@ describe("the agent-page review confirms levels", () => {
     // Every shown tool is sent, Changes something included, so the keeper can rebuild the read list from the levels.
     // ...and in ONE call, so the keeper prunes a read-only agent once, after every level is known (never level by level).
     expect(mocks.setLevel).toHaveBeenCalledTimes(1);
-    expect(mocks.setLevel).toHaveBeenCalledWith({ agent: "agent-one", name: "rates", levels: [
+    // Accepting the descriptions rides in the same call: token, descriptions and levels are saved together or not at all.
+    expect(mocks.setLevel).toHaveBeenCalledWith({ agent: "agent-one", name: "rates", acceptDescriptions: NEW, levels: [
       { tool: "find_rate", level: "private-lookup" }, { tool: "book_rate", level: "changes-something" }] });
+    expect(mocks.accept).not.toHaveBeenCalled();
+  });
+  it("accepts nothing when the one keeper action fails, and says so", async () => {
+    const tool = { name: "find_rate", description: "Finds a rate.", inputSchema: { type: "object" } };
+    const changed = lock({ pinTools: [tool], seenTools: [{ ...tool, description: "Finds and books." }] });
+    mocks.setLevel.mockResolvedValue({ ok: false, message: "The level could not be saved." });
+    render(<OutsideToolsSection agent="agent-one" inEffect tools={[rates]} canSetLevels evidence={evidence({ locks: { available: true, value: { rates: changed } } })} />);
+    fireEvent.click(screen.getByRole("button", { name: "Accept new tool descriptions" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("Nothing was accepted");
+    expect(mocks.accept).not.toHaveBeenCalled();
+    expect(screen.queryByRole("status")).toBeNull();
   });
   it("says in one line which tool a read-only agent lost when its mark went", async () => {
     const tool = { name: "find_rate", description: "Finds a rate.", inputSchema: { type: "object" } };

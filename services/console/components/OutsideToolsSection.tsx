@@ -96,27 +96,28 @@ function AcceptDescriptions({ agent, connection, tool, lock, allowed, confirmed,
     setState("busy");
     setError("");
     try {
-      const r = await acceptOutsideDescriptions({ name: agent, tool, expectedHash: lock.seenHash });
-      if (!r.ok) {
-        setState("idle");
-        setError(r.error.outcomeMayBeUnknown
-          ? `${r.error.message} Reload to check whether it was accepted before trying again.`
-          : r.error.message);
-        return;
-      }
-      // Accepting is also the owner's confirmation of the levels shown. Only the owner's session can write them.
-      // Every shown tool is sent, Changes something included: the keeper rebuilds the agent's read list from the levels on each save, and a
-      // read-only agent loses a tool that no longer has a lookup level.
-      // One keeper save for every level shown: the read list is rebuilt and a read-only agent pruned once, after all of them are known.
+      // With levels shown, accepting the descriptions and saving every shown level is ONE keeper action: all of it is saved or none of it, so a
+      // failed level save never leaves a changed tool accepted. Every shown tool is sent, Changes something included: the keeper rebuilds the
+      // agent's read list from the levels, and a read-only agent loses a tool that no longer has a lookup level.
       const gone: string[] = [];
       if (shown.length > 0) {
-        const done = await connectSetLevels({ agent, name: connection, levels: shown.map(t => ({ tool: t.name, level: levels[t.name] ?? "changes-something" })) });
+        const done = await connectSetLevels({ agent, name: connection, acceptDescriptions: lock.seenHash,
+          levels: shown.map(t => ({ tool: t.name, level: levels[t.name] ?? "changes-something" })) });
         if (!done.ok) {
           setState("idle");
-          setError(`The descriptions are accepted, but the levels could not be saved: ${done.message} Set them on the connector page.`);
+          setError(`Nothing was accepted: ${done.message}`);
           return;
         }
         gone.push(...done.value.removed);
+      } else {
+        const r = await acceptOutsideDescriptions({ name: agent, tool, expectedHash: lock.seenHash });
+        if (!r.ok) {
+          setState("idle");
+          setError(r.error.outcomeMayBeUnknown
+            ? `${r.error.message} Reload to check whether it was accepted before trying again.`
+            : r.error.message);
+          return;
+        }
       }
       setRemoved(gone);
       setState("done");
