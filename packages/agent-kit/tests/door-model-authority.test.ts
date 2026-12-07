@@ -394,7 +394,7 @@ describe('the door.open exchange with Keeper', () => {
 });
 
 describe('the one sentence a person sees', () => {
-  const sentence = 'I could not get permission to answer this message here. Please try again later, or write to me in web chat.';
+  const sentence = 'I could not get permission to answer this message here. If you only just changed my settings, send it again; otherwise write to me in web chat.';
 
   it('maps the door refusal, as thrown and as eve wraps it, to its sentence', () => {
     expect(DOOR_MODEL_REFUSED).toBe('A door turn has no model permission');
