@@ -613,21 +613,27 @@ SINGLE_QUOTED = re.compile(r"'([^'\\\n]*)'")
 
 def shared_room_rule() -> tuple[set[str], str]:
     """The kit's room rule as packages/agent-kit/src/shared-room.ts holds it: the names on
-    SHARED_ROOM_ALLOWED, and the text SHARED_ROOM_INSTRUCTIONS joins (its last sentence built from
-    SHARED_ROOM_REFUSED). Only the shapes that file uses today are read: single-quoted literals, one
+    SHARED_ROOM_ANYONE and
+    SHARED_ROOM_CLAIMED_ONLY (together what a room may use), and the text SHARED_ROOM_INSTRUCTIONS joins
+    (its last sentence built from SHARED_ROOM_REFUSED). Only the shapes that file uses today are read: single-quoted literals, one
     per line, a `//` comment after each name, and one template literal naming SHARED_ROOM_REFUSED.
     Any other shape stops the probe at its first stage rather than check against the wrong words."""
     where = SHARED_ROOM_MODULE.relative_to(REPO)
     source = SHARED_ROOM_MODULE.read_text()
-    allowed = re.search(r"^export const SHARED_ROOM_ALLOWED\b[^=]*=\s*new Set\(\[(.*?)\]\);", source, re.MULTILINE | re.DOTALL)
     refused = re.search(r"^export const SHARED_ROOM_REFUSED = '([^'\\\n]*)';$", source, re.MULTILINE)
     text = re.search(r"^export const SHARED_ROOM_INSTRUCTIONS = \[(.*?)\]\.join\(' '\);", source, re.MULTILINE | re.DOTALL)
-    if not allowed or not refused or not text:
-        raise RuntimeError(f"{where} no longer has SHARED_ROOM_ALLOWED, SHARED_ROOM_REFUSED and SHARED_ROOM_INSTRUCTIONS in the shapes this check reads")
-    body = "\n".join(line.split("//")[0] for line in allowed.group(1).splitlines())
-    names = SINGLE_QUOTED.findall(body)
-    if not names or SINGLE_QUOTED.sub("", body).replace(",", "").strip() or not all(re.fullmatch(r"[a-z0-9_-]+", name) for name in names):
-        raise RuntimeError(f"SHARED_ROOM_ALLOWED in {where} is not a list of plain names")
+    if not refused or not text:
+        raise RuntimeError(f"{where} no longer has SHARED_ROOM_REFUSED and SHARED_ROOM_INSTRUCTIONS in the shapes this check reads")
+    names: list[str] = []
+    for list_name in ("SHARED_ROOM_ANYONE", "SHARED_ROOM_CLAIMED_ONLY"):
+        found_list = re.search(rf"^export const {list_name}\b[^=]*=\s*new Set\(\[(.*?)\]\);", source, re.MULTILINE | re.DOTALL)
+        if not found_list:
+            raise RuntimeError(f"{where} no longer has {list_name} in the shape this check reads")
+        body = "\n".join(line.split("//")[0] for line in found_list.group(1).splitlines())
+        listed = SINGLE_QUOTED.findall(body)
+        if not listed or SINGLE_QUOTED.sub("", body).replace(",", "").strip() or not all(re.fullmatch(r"[a-z0-9_-]+", name) for name in listed):
+            raise RuntimeError(f"{list_name} in {where} is not a list of plain names")
+        names.extend(listed)
     parts: list[str] = []
     rest = text.group(1)
     while rest.strip():
