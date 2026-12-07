@@ -56,10 +56,10 @@ describe("preview counts", () => {
   });
   it("maps a people dry run onto the four counts", () => {
     const result = {
-      created: 2, updated: 1, relationsUpdated: 4, unchanged: 5, notNeeded: 7, noEmail: 3, relationsUnchanged: 2,
+      created: 2, updated: 1, relationsUpdated: 4, markedPrevious: 3, unchanged: 5, notNeeded: 7, noEmail: 3, relationsUnchanged: 2,
       skipped: [{}], contestedAddresses: [{}, {}], duplicates: [], errored: 1,
     } as unknown as PeopleSyncResult;
-    expect(peoplePreview(result)).toEqual({ create: 2, adoptPatch: 5, skip: 17, conflict: 4 });
+    expect(peoplePreview(result)).toEqual({ create: 2, adoptPatch: 8, skip: 17, conflict: 4 });
   });
 });
 
