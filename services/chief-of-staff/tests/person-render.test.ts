@@ -38,7 +38,7 @@ const fixture: PersonDossier = {
   query: { name: "Per" },
   resolution: {
     kind: "resolved",
-    person: { source: "twenty", sourceId: "p1", displayName: "Per Hansen", emails: ["per@partner.example"] },
+    person: { source: "crm", sourceId: "p1", displayName: "Per Hansen", emails: ["per@partner.example"] },
     alsoSeenIn: ["other"],
     setAside: [{ source: "other", sourceId: "p9", displayName: "Per Hansen", emails: [] }],
     matchedLoosely: { asked: "Per", matched: "Per Hansen" },
@@ -190,8 +190,8 @@ describe("renderDossier — ambiguous and unknown branches ignore bounded entire
     resolution: {
       kind: "ambiguous",
       candidates: [
-        { source: "twenty", sourceId: "p1", displayName: "Per Hansen", emails: ["per@partner.example"] },
-        { source: "twenty", sourceId: "p2", displayName: "Per Hansen", emails: ["per@other.co"] },
+        { source: "crm", sourceId: "p1", displayName: "Per Hansen", emails: ["per@partner.example"] },
+        { source: "crm", sourceId: "p2", displayName: "Per Hansen", emails: ["per@other.co"] },
       ],
       question: "Which Per Hansen did you mean — per@partner.example or per@other.co?",
     },

@@ -563,10 +563,10 @@ describe('7. a procedure edit treated as permission to execute it', () => {
   });
 
   it('a skill whose procedure needs more than the agent was granted is rejected when the definition is checked', () => {
-    expect(() => assertSkillsWithinGrants({ grants: [{ capability: 'twenty', scope: 'read' }],
-      skills: [{ name: 'commercial', requires: [{ capability: 'twenty', scope: 'write' }] }] })).toThrow('never widen');
-    expect(() => assertSkillsWithinGrants({ grants: [{ capability: 'twenty', scope: 'write' }],
-      skills: [{ name: 'commercial', requires: [{ capability: 'twenty', scope: 'write' }] }] })).not.toThrow();
+    expect(() => assertSkillsWithinGrants({ grants: [{ capability: 'crm', scope: 'read' }],
+      skills: [{ name: 'commercial', requires: [{ capability: 'crm', scope: 'write' }] }] })).toThrow('never widen');
+    expect(() => assertSkillsWithinGrants({ grants: [{ capability: 'crm', scope: 'write' }],
+      skills: [{ name: 'commercial', requires: [{ capability: 'crm', scope: 'write' }] }] })).not.toThrow();
   });
 });
 

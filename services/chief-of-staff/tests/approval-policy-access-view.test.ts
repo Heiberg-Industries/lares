@@ -11,7 +11,7 @@ import { payloadFingerprint } from '@lares/agent-kit/approval-ledger';
 import { outsideApprovalAdapter } from '@lares/agent-kit/outside-approval';
 import type { ExactApprovalAdapter } from '@lares/agent-kit/approval-execution';
 import { deadlineApprovalAdapter } from '../lib/deadlines-store.js';
-import { tracksApprovalAdapter, twentyTracksApprovalAdapter } from '../lib/tracks-approval.js';
+import { tracksApprovalAdapter, crmTracksApprovalAdapter } from '../lib/tracks-approval.js';
 import { calendarApprovalAdapter } from '../lib/calendar-approval.js';
 import { vaultNoteApprovalAdapter } from '../lib/vault-note-write.js';
 import { requirePersonalSendPolicy } from '../lib/personal-send.js';
@@ -23,10 +23,10 @@ const base = {
   description: 'Keeps the office running',
   grants: [
     { capability: 'deadline', scope: 'write-with-confirm' }, { capability: 'vault', scope: 'write-with-confirm', areas: ['private', 'shared'] },
-    { capability: 'twenty', scope: 'write-with-confirm' }, { capability: 'calendar', scope: 'write-with-confirm' },
+    { capability: 'crm', scope: 'write-with-confirm' }, { capability: 'calendar', scope: 'write-with-confirm' },
     { capability: 'personal_mailbox', scope: 'write-with-confirm' }, { capability: 'outside', scope: 'read' },
   ],
-  autonomy: { deadline: 'gated', vault: 'gated', twenty: 'gated', calendar: 'gated', personal_mailbox: 'gated', outside: 'gated' },
+  autonomy: { deadline: 'gated', vault: 'gated', crm: 'gated', calendar: 'gated', personal_mailbox: 'gated', outside: 'gated' },
   outsideTools: [{ name: 'mail', url: 'https://mail.example.com/mcp', description: 'Mail tools', token: true, tools: { allow: ['search'], read: ['search'] } }],
 };
 type Def = typeof base & Record<string, unknown>;
@@ -50,7 +50,7 @@ const CARDS: [string, () => Promise<string>][] = [
   ['outside tool', adapterPolicy(outsideApprovalAdapter('mail', 'search'))],
   ['note write', adapterPolicy(vaultNoteApprovalAdapter)],
   ['tracks change', adapterPolicy(tracksApprovalAdapter)],
-  ['company CRM track', adapterPolicy(twentyTracksApprovalAdapter)],
+  ['company CRM track', adapterPolicy(crmTracksApprovalAdapter)],
   ['calendar change', adapterPolicy(calendarApprovalAdapter)],
   ['deadline dismissal', adapterPolicy(deadlineApprovalAdapter)],
   ['personal mail', personalMail],

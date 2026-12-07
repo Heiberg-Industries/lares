@@ -310,14 +310,12 @@ const TABLE: readonly Row[] = [
   // People and the CRM
   ["person_lookup",                       R,       H,       R,       H,       H],
   ["identity_my_addresses",               R,       H,       R,       H,       H],
-  ["twenty_lookup",                       R,       R,       R,       H,       H],
-  ["twenty_get_person",                   R,       R,       R,       H,       H],
-  ["twenty_company_for_person",           R,       R,       R,       H,       H],
-  ["twenty_comm_state",                   C,       H,       C,       H,       H],
-  ["twenty_create_opportunity",           C,       H,       C,       H,       H],
-  ["twenty_do_not_contact",               C,       H,       C,       H,       H],
-  ["twenty_note",                         C,       H,       C,       H,       H],
-  ["twenty_set_stage",                    C,       H,       C,       H,       H],
+  ["crm_lookup",                       R,       R,       R,       H,       H],
+  ["crm_get_person",                   R,       R,       R,       H,       H],
+  ["crm_company_for_person",           R,       R,       R,       H,       H],
+  ["crm_comm_state",                   C,       H,       C,       H,       H],
+  ["crm_do_not_contact",               C,       H,       C,       H,       H],
+  ["crm_note",                         C,       H,       C,       H,       H],
   ["outreach_track",                      R,       H,       R,       H,       H],
   // Meetings
   ["meeting_followup_auto",               C,       H,       C,       H,       H],
@@ -1090,8 +1088,7 @@ describe("Found: what the table records today, and what should hold instead", ()
     const dm = TABLE.filter((row) => row[column("slackDm")] !== H).map((row) => row[0]);
     expect(dm.filter((tool) => !sharedRoomAllows(tool)).sort()).toEqual([...SHARED_ROOM_HIDDEN].sort());
     // What the owner chose to keep in a room: public material, the language, and read-only looks.
-    expect(dm.filter((tool) => sharedRoomAllows(tool)).sort()).toEqual(["deadline_list", "remind_list", "set_language",
-      "twenty_company_for_person", "twenty_get_person", "twenty_lookup"]);
+    expect(dm.filter((tool) => sharedRoomAllows(tool)).sort()).toEqual(["crm_company_for_person", "crm_get_person", "crm_lookup", "deadline_list", "remind_list", "set_language"]);
   });
 
   // The mailbox only writes drafts: no door is handed a tool that sends mail, so no "Send email" card can be raised.

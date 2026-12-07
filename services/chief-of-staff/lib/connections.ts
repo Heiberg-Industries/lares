@@ -28,7 +28,7 @@ export type ConnectionState = Record<ConnectionKey, boolean | "unknown">;
 /** What each connection unlocks, in the owner's words. Order is the order they are listed in. */
 const LABELS: Record<ConnectionKey, string> = {
   google: "Google (mail and calendar)",
-  crm: "the CRM (Twenty), including outreach follow-up",
+  crm: "the CRM, including outreach follow-up",
   notion: "Notion",
   vault: "the personal vault of notes",
   atlas: "the shared business vault (Atlas)",
@@ -90,8 +90,8 @@ export async function readConnections(probes: ConnectionProbes = liveProbes): Pr
  *  missing connection with their own error text, and the persona calls the CRM "real, connected". */
 export function sharedRoomContactsLine(probes: Pick<ConnectionProbes, "env" | "fileExists"> = liveProbes): string {
   return crmConnected(probes.env, probes.fileExists)
-    ? "Your contacts service (the CRM, Twenty) is connected; you can use the contact lookups you have here. If a lookup fails, say that the contact lookup did not work, and do not repeat a tool's error text."
-    : "Your contacts service (the CRM, Twenty) is not connected. If you are asked to look someone up, say that contacts are not connected. Nothing is broken, and do not repeat a tool's error text.";
+    ? "Your contacts service (the CRM) is connected; you can use the contact lookups you have here. If a lookup fails, say that the contact lookup did not work, and do not repeat a tool's error text."
+    : "Your contacts service (the CRM) is not connected. If you are asked to look someone up, say that contacts are not connected. Nothing is broken, and do not repeat a tool's error text.";
 }
 
 /** The chat doors this installation talks through, worked out from its own state: web chat is always

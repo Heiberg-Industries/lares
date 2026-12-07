@@ -136,7 +136,7 @@
   ],
 
   "capabilities": {
-    "twenty": ["twenty"],
+    "crm": ["twenty"],
     "read_url": ["readability"],
     "person": ["twenty", "google"],
     "studio": ["gateway:shared"],

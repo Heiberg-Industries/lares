@@ -4,7 +4,7 @@
  * READ FROM THE LIVE SCHEMA, not from a doc: `GET /rest/metadata/fields` against
  * the live CRM. They are **UPPERCASE**.
  *
- * WHY THIS FILE EXISTS. `twenty_comm_state` declared `state: z.string()`, so nothing
+ * WHY THIS FILE EXISTS. `crm_comm_state` declared `state: z.string()`, so nothing
  * told the model what the members were and nothing checked its guess. Once it guessed
  * `email_sent`, Twenty rejected it, and the retry needed **a second 👍 from the owner for the
  * identical intent**. An approval gate is a scarce human-attention resource: a gated write that

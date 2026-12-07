@@ -10,14 +10,14 @@ afterAll(async () => { await tdb?.stop(); });
 describe("audit", () => {
   it("appends an audit row with a redacted summary, no raw args", async () => {
     await appendAudit(db, {
-      agent: "agent-a", action: "twenty.write",
-      credential: "twenty:write-with-confirm", argsSummary: "create company Acme",
+      agent: "agent-a", action: "crm.write",
+      credential: "crm:write-with-confirm", argsSummary: "create company Acme",
     });
     const { rows } = await db.query(
-      `SELECT agent, action, credential, args_summary, principal FROM audit WHERE action = 'twenty.write'`,
+      `SELECT agent, action, credential, args_summary, principal FROM audit WHERE action = 'crm.write'`,
     );
     expect(rows[0].agent).toBe("agent-a");
-    expect(rows[0].credential).toBe("twenty:write-with-confirm");
+    expect(rows[0].credential).toBe("crm:write-with-confirm");
     expect(rows[0].args_summary).toBe("create company Acme");
     expect(rows[0].principal).toBeNull(); // non-breaking: callers that pass no principal write NULL
   });

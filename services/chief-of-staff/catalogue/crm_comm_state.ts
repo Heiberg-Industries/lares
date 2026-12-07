@@ -38,9 +38,9 @@ export default defineTool({
     // write as `rep_edit_detected`, silently.
     expectedPrevious: commStateSchema.nullable().optional(),
   }),
-  approval: approvalFor("twenty_comm_state"),
+  approval: approvalFor("crm_comm_state"),
   async execute(input, ctx) {
-    await assertApproval(ctx, "twenty_comm_state", input);
+    await assertApproval(ctx, "crm_comm_state", input);
     const { recordId, state, expectedPrevious } = input;
 
     const outreach = connectedCrm().extras.outreachState;

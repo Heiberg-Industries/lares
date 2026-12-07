@@ -70,9 +70,9 @@ function contactsConnected(on: boolean): void {
   vi.stubEnv("TWENTY_KEY_FILE", on ? keyFile : join(tmpdir(), "room-contacts-missing-key"));
 }
 const CONNECTED_LINE =
-  "Your contacts service (the CRM, Twenty) is connected; you can use the contact lookups you have here. If a lookup fails, say that the contact lookup did not work, and do not repeat a tool's error text.";
+  "Your contacts service (the CRM) is connected; you can use the contact lookups you have here. If a lookup fails, say that the contact lookup did not work, and do not repeat a tool's error text.";
 const NOT_CONNECTED_LINE =
-  "Your contacts service (the CRM, Twenty) is not connected. If you are asked to look someone up, say that contacts are not connected. Nothing is broken, and do not repeat a tool's error text.";
+  "Your contacts service (the CRM) is not connected. If you are asked to look someone up, say that contacts are not connected. Nothing is broken, and do not repeat a tool's error text.";
 
 beforeEach(() => { vi.clearAllMocks(); });
 afterEach(() => { vi.unstubAllEnvs(); });

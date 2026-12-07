@@ -20,7 +20,7 @@ describe("renderEnvironment", () => {
     expect(env).toMatch(/remind[\s\S]*directly/);
   });
   it("names NO ungranted capability (the reverse of an overclaiming persona)", () => {
-    expect(env).not.toMatch(/gmail|calendar|twenty/);
+    expect(env).not.toMatch(/gmail|calendar|crm/);
   });
   it("states the sandbox posture and the egress seal", () => {
     expect(env).toMatch(/no shell/i);
@@ -33,28 +33,28 @@ describe("renderEnvironment", () => {
 
 // `renderEnvironment` names tools only through the
 // capability docs, and a skill has no doc — so the skills block used to end at "composes
-// twenty:read, read_url:read." and never name `commercial_who_to_contact`. The chief of staff's instructions.md
+// crm:read, read_url:read." and never name `commercial_who_to_contact`. The chief of staff's instructions.md
 // therefore said "**My only capabilities are the tools below.**" over 57 of its 58 compiled
 // tools, the 58th being a skill tool the model was never told it had. Both branches are pinned
 // here so neither can rot.
 describe("renderEnvironment — a skill names its own tools", () => {
   const withSkill = parseManifest({
     name: "t", model: "m", persona: "x", channels: [], egress: { sealed: true },
-    grants: [{ capability: "read_url", scope: "read" }, { capability: "twenty", scope: "read" }],
+    grants: [{ capability: "read_url", scope: "read" }, { capability: "crm", scope: "read" }],
     autonomy: {},
-    skills: [{ name: "commercial", requires: [{ capability: "twenty", scope: "read" }, { capability: "read_url", scope: "read" }] }],
+    skills: [{ name: "commercial", requires: [{ capability: "crm", scope: "read" }, { capability: "read_url", scope: "read" }] }],
   });
 
   it("names the skill's tool when the agent deploys it", () => {
     const env = renderEnvironment(withSkill, { deployedTools: ["commercial_who_to_contact", "read_url"] });
-    expect(env).toContain("- **commercial** — composes twenty:read, read_url:read. Tools: `commercial_who_to_contact`.");
+    expect(env).toContain("- **commercial** — composes crm:read, read_url:read. Tools: `commercial_who_to_contact`.");
   });
 
   it("says so plainly when the skill is declared but none of its tools ships here", () => {
     // The bullet stays, exactly as an unserved capability's does: a declared skill nothing
     // implements is a defect in the declaration worth seeing, not one to paper over.
     const env = renderEnvironment(withSkill, { deployedTools: ["read_url"] });
-    expect(env).toContain("- **commercial** — composes twenty:read, read_url:read. No tool of this skill is deployed here.");
+    expect(env).toContain("- **commercial** — composes crm:read, read_url:read. No tool of this skill is deployed here.");
     expect(env).not.toContain("`commercial_who_to_contact`");
   });
 
@@ -213,10 +213,10 @@ describe("renderEnvironment — exclusion branches", () => {
     name: "t2", model: "m", persona: "x", channels: [], egress: { sealed: false },
     grants: [
       { capability: "gmail", scope: "none" },
-      { capability: "twenty", scope: "read" },
+      { capability: "crm", scope: "read" },
       { capability: "remind", scope: "write" },
     ],
-    autonomy: { twenty: "never" },
+    autonomy: { crm: "never" },
     skills: [],
   });
   const env = renderEnvironment(excluded);
@@ -225,7 +225,7 @@ describe("renderEnvironment — exclusion branches", () => {
     expect(env).not.toMatch(/gmail/);
   });
   it("excludes a capability whose autonomy is never, even though it is scoped", () => {
-    expect(env).not.toMatch(/twenty/);
+    expect(env).not.toMatch(/crm/);
   });
   it("still renders a real grant alongside the two exclusions", () => {
     expect(env).toMatch(/remind/);
@@ -302,18 +302,18 @@ describe("renderEnvironment — rules keyed to the tools they concern", () => {
 describe("renderEnvironment — keyed summary parts", () => {
   const crm = parseManifest({
     name: "t", model: "m", persona: "x", channels: [], egress: { sealed: true },
-    grants: [{ capability: "gmail", scope: "write-with-confirm" }, { capability: "twenty", scope: "write-with-confirm" }],
+    grants: [{ capability: "gmail", scope: "write-with-confirm" }, { capability: "crm", scope: "write-with-confirm" }],
     autonomy: {}, skills: [],
   });
   const ALL = [
     "gmail_accounts", "gmail_search", "gmail_read", "gmail_signature", "gmail_draft", "gmail_send",
-    "twenty_lookup", "twenty_get_person", "twenty_company_for_person",
-    "twenty_note", "twenty_comm_state", "twenty_do_not_contact", "twenty_create_opportunity", "twenty_set_stage",
+    "crm_lookup", "crm_get_person", "crm_company_for_person",
+    "crm_note", "crm_comm_state", "crm_do_not_contact",
     "meeting_followup_send", "gmail_draft_recipients",
     // keyed two more sentences of the gmail summary on these — "every tool" includes them.
     "meeting_followup_record_denial", "meeting_followup_redraft",
   ];
-  const READS = ["gmail_accounts", "gmail_search", "gmail_read", "gmail_signature", "twenty_lookup", "twenty_get_person", "twenty_company_for_person"];
+  const READS = ["gmail_accounts", "gmail_search", "gmail_read", "gmail_signature", "crm_lookup", "crm_get_person", "crm_company_for_person"];
   const bulletFor = (env: string, cap: string): string => env.split("\n").filter((l) => l.includes(`**${cap}**`)).join("\n");
 
   it("an agent holding every tool renders the paragraph unchanged — keying is invisible", () => {
@@ -338,16 +338,16 @@ describe("renderEnvironment — keyed summary parts", () => {
     const env = renderEnvironment(crm, { deployedTools: READS });
     expect(bulletFor(env, "gmail")).toContain("I search it, read a message by id");
     expect(bulletFor(env, "gmail")).not.toMatch(/A draft is saved|renders a card/);
-    expect(bulletFor(env, "twenty")).toContain("I look up a person or company by name or email");
-    expect(bulletFor(env, "twenty")).not.toMatch(/writes without approval|do-not-contact/);
+    expect(bulletFor(env, "crm")).toContain("I look up a person or company by name or email");
+    expect(bulletFor(env, "crm")).not.toMatch(/writes without approval|do-not-contact/);
   });
 
   it("a write-only installation is told nothing about searching or looking up", () => {
     const env = renderEnvironment(crm, { deployedTools: ALL.filter((t) => !READS.includes(t)) });
     expect(bulletFor(env, "gmail")).toContain("A draft is saved in the owner's real mailbox");
     expect(bulletFor(env, "gmail")).not.toMatch(/I search it/);
-    expect(bulletFor(env, "twenty")).toContain("Nothing here writes without approval");
-    expect(bulletFor(env, "twenty")).not.toMatch(/I look up a person|returning nothing/);
+    expect(bulletFor(env, "crm")).toContain("Nothing here writes without approval");
+    expect(bulletFor(env, "crm")).not.toMatch(/I look up a person|returning nothing/);
   });
 
   it("keeps the unconditional sentences whatever ships — a mailbox is chosen for a search too", () => {

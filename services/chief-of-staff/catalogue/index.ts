@@ -10,7 +10,7 @@
 // `commercial_who_to_contact` stays in `agent/tools/`. It is gated by the "commercial" SKILL
 // declaration (`resolveSkillTool`), not by a capability grant. `grantedToolNames` below only ever asks a capability's
 // grant whether a tool is present; it has no notion of a skill declaration. Moving this tool into
-// the pool would silently swap what gates it (present whenever `twenty` is granted,
+// the pool would silently swap what gates it (present whenever `crm` is granted,
 // even with the "commercial" skill undeclared) rather than genuinely widening what a catalogue
 // entry can express. `tests/catalogue-index.test.ts` does not expect to find it here, and
 // `tests/tool-harness.test.ts`'s AUTHORED map still imports it from `agent/tools/`.
@@ -89,14 +89,12 @@ import remind_list from "./remind_list.js";
 import remind_set from "./remind_set.js";
 import save_note from "./save_note.js";
 import set_language from "./set_language.js";
-import twenty_comm_state from "./twenty_comm_state.js";
-import twenty_company_for_person from "./twenty_company_for_person.js";
-import twenty_create_opportunity from "./twenty_create_opportunity.js";
-import twenty_do_not_contact from "./twenty_do_not_contact.js";
-import twenty_get_person from "./twenty_get_person.js";
-import twenty_lookup from "./twenty_lookup.js";
-import twenty_note from "./twenty_note.js";
-import twenty_set_stage from "./twenty_set_stage.js";
+import crm_comm_state from "./crm_comm_state.js";
+import crm_company_for_person from "./crm_company_for_person.js";
+import crm_do_not_contact from "./crm_do_not_contact.js";
+import crm_get_person from "./crm_get_person.js";
+import crm_lookup from "./crm_lookup.js";
+import crm_note from "./crm_note.js";
 import voice_guide from "./voice_guide.js";
 
 import personal_mailbox_send from "./personal_mailbox_send.js";
@@ -181,14 +179,12 @@ export const CATALOGUE: Catalogue = {
   remind_set: { capability: "remind", tool: remind_set },
   save_note: { capability: "vault", tool: save_note },
   set_language: { capability: ALWAYS_PRESENT_CAPABILITY, tool: set_language },
-  twenty_comm_state: { capability: "twenty", tool: twenty_comm_state },
-  twenty_company_for_person: { capability: "twenty", tool: twenty_company_for_person },
-  twenty_create_opportunity: { capability: "twenty", tool: twenty_create_opportunity },
-  twenty_do_not_contact: { capability: "twenty", tool: twenty_do_not_contact },
-  twenty_get_person: { capability: "twenty", tool: twenty_get_person },
-  twenty_lookup: { capability: "twenty", tool: twenty_lookup },
-  twenty_note: { capability: "twenty", tool: twenty_note },
-  twenty_set_stage: { capability: "twenty", tool: twenty_set_stage },
+  crm_comm_state: { capability: "crm", tool: crm_comm_state },
+  crm_company_for_person: { capability: "crm", tool: crm_company_for_person },
+  crm_do_not_contact: { capability: "crm", tool: crm_do_not_contact },
+  crm_get_person: { capability: "crm", tool: crm_get_person },
+  crm_lookup: { capability: "crm", tool: crm_lookup },
+  crm_note: { capability: "crm", tool: crm_note },
   tracks_list: { capability: "vault", tool: tracks_list },
   track_items: { capability: "vault", tool: track_items },
   track_add_item: { capability: "vault", tool: track_add_item },

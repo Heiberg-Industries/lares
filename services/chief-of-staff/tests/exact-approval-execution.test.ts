@@ -17,12 +17,12 @@ import { recordAsk, recordAnswer, assertApprovedCall, approvalLedger, payloadFin
 import { readApprovalCounts } from '@lares/agent-kit/approval-stats';
 import { makeApprovalRecord } from '@lares/agent-kit/approval-record-hook';
 import { deadlineApprovalAdapter, dismissExactDeadline } from '../lib/deadlines-store.js';
-import { twentyTracksApprovalAdapter } from '../lib/tracks-approval.js';
+import { crmTracksApprovalAdapter } from '../lib/tracks-approval.js';
 import resolver from '../agent/tools/catalogue.js';
 import { driveAnswer } from './helpers/answer-check.js';
 import { eveSession } from '../../../packages/agent-kit/tests/helpers/eve-session.js';
 import { runDynamic, type MemoStore } from '../../../packages/agent-kit/tests/helpers/eve-dynamic.js';
-import { assertApproval, catalogueApprovalRequest, catalogueApprovalResponse, guardCatalogueExecution, humanTurnRefusal, runApprovedTwentyTrackOnce } from '../lib/approvals.js';
+import { assertApproval, catalogueApprovalRequest, catalogueApprovalResponse, guardCatalogueExecution, humanTurnRefusal, runApprovedCrmTrackOnce } from '../lib/approvals.js';
 import { TwentyTracksHome } from '../../../packages/crm/src/twenty/tracks.js';
 
 const inc='11111111-1111-4111-8111-111111111111';
@@ -519,13 +519,13 @@ describe('answering an exact card through the private route',()=>{
   await expect(requireApprovedExecution(context('resolver'),'deadline_dismiss',input,opts())).resolves.toMatchObject({callId:'call-1'});
  });
  describe('a card that writes to the company CRM',()=>{
-  const twenty={home:'twenty',trackId:'sales',who:{personId:'person-1'},step:'Open',note:'n',sourceSignal:'s'};
+  const twenty={home: 'crm',trackId:'sales',who:{personId:'person-1'},step:'Open',note:'n',sourceSignal:'s'};
   const crm=(member='member-a')=>({...context('human',twenty),toolName:'track_add_item',session:{...context('human',twenty).session,auth:{current:auth('human',member),initiator:auth('human',member)}}});
   const answerCard=(raw:unknown=twenty,decision:'approve'|'deny'='approve',principal:unknown=auth('resolver','member-a','a'.repeat(43),decision))=>({request:{interactionId:'request-1',callId:'call-1',toolName:'track_add_item',toolInput:raw},response:{decision,principal},session:{id:'wrun_exact',initiator:auth(),turn:{id:'t',sequence:1}}});
   const running=()=>({...context('resolver',twenty),toolName:'track_add_item'});
   let listTracks:ReturnType<typeof vi.spyOn>;
   beforeEach(async()=>{
-   await getPool().query("UPDATE agent_resources SET applied_definition=$1 WHERE name='helper'",[{...def,grants:[{capability:'twenty',scope:'write-with-confirm'}],autonomy:{twenty:'gated'}}]);
+   await getPool().query("UPDATE agent_resources SET applied_definition=$1 WHERE name='helper'",[{...def,grants:[{capability: 'crm',scope:'write-with-confirm'}],autonomy:{crm:'gated'}}]);
    listTracks=vi.spyOn(TwentyTracksHome.prototype,'listTracks').mockResolvedValue([{id:'sales',name:'Sales',purpose:'Work',steps:['Open','Won'],closingSteps:['Won']}]);
   });
   afterEach(()=>{listTracks.mockRestore();});
@@ -539,8 +539,8 @@ describe('answering an exact card through the private route',()=>{
    await expect(guardCatalogueExecution(running(),'track_add_item',twenty)).resolves.toBeUndefined();
    const approved=await assertApproval(running(),'track_add_item',twenty);
    const write=vi.fn(async()=>'written');
-   await expect(runApprovedTwentyTrackOnce(approved,write)).resolves.toBe('written');
-   await expect(runApprovedTwentyTrackOnce(approved,write)).rejects.toThrow();
+   await expect(runApprovedCrmTrackOnce(approved,write)).resolves.toBe('written');
+   await expect(runApprovedCrmTrackOnce(approved,write)).rejects.toThrow();
    expect(write).toHaveBeenCalledOnce();
   });
   it('answers a refusal while the card is built as a reason the model reads, never a failed turn',async()=>{
@@ -551,7 +551,7 @@ describe('answering an exact card through the private route',()=>{
     .resolves.toEqual({type:'denied',reason:expect.stringMatching(/could not be prepared for approval.*nothing was changed/i)});
    // A refusal written for the model, such as a note title already in use, reaches it word for word.
    const said='A private note with this title already exists. Choose another title: this tool saves new notes only.';
-   const target=vi.spyOn(twentyTracksApprovalAdapter,'readTarget').mockRejectedValueOnce(new ApprovalRefusal(said));
+   const target=vi.spyOn(crmTracksApprovalAdapter,'readTarget').mockRejectedValueOnce(new ApprovalRefusal(said));
    try{
     await expect(catalogueApprovalRequest('track_add_item',crm(),()=>'user-approval')).resolves.toEqual({type:'denied',reason:said});
    }finally{target.mockRestore();}

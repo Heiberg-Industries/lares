@@ -1,7 +1,7 @@
 /**
  * — a guessable formatting detail must never spend an approval.
  *
- * The live failure: the model called `twenty_comm_state` with `state: "email_sent"`, Twenty
+ * The live failure: the model called `crm_comm_state` with `state: "email_sent"`, Twenty
  * rejected it, and the retry with `"EMAIL_SENT"` needed a SECOND 👍 for the identical intent.
  * The cause was `state: z.string()` — nothing advertised the members and nothing checked.
  *
