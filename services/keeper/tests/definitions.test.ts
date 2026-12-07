@@ -98,7 +98,7 @@ function register(ceiling = 2, storage = true, spendingKeys?: { retire: AnyMock 
             : (target.query as any)(sql, ...rest)
         : Reflect.get(target, key).bind?.(target) ?? Reflect.get(target, key) }) as Pool;
     const custody = new OutsideCustodyStore(pool as never, Buffer.alloc(32, 7));
-    registerDefinitionActions({ designatedOwnerId: 'connection-owner', pool: appRole, outsideCustodyHeld: name => custody.heldConnections(name), agentsDir, retiredDir, secretsDir, providerKeys: new ProviderKeyFiles(secretsDir, { uid: process.getuid!(), gid: process.getgid!() }), ceiling: async () => ceiling, memory: () => 0, compose, backup, spendingKeys: spendingKeys as never,
+    return registerDefinitionActions({ designatedOwnerId: 'connection-owner', pool: appRole, outsideCustodyHeld: name => custody.heldConnections(name), agentsDir, retiredDir, secretsDir, providerKeys: new ProviderKeyFiles(secretsDir, { uid: process.getuid!(), gid: process.getgid!() }), ceiling: async () => ceiling, memory: () => 0, compose, backup, spendingKeys: spendingKeys as never,
         roleInfo: (r) => ({ roleMd: readFileSync(join(repo, 'packages/agent-kit/templates', r, 'role.md'), 'utf8'), deployedTools: deployedToolsFor(join(repo, 'services', r)) }),
         storage: storage ? { prepareDelete: async (name) => ({ delete: async () => { await pool.query('DELETE FROM owned_memory WHERE agent=$1', [name]); } }) } : undefined,
     });
@@ -1411,6 +1411,62 @@ it('a tool level: nothing a definition save, import or the console\'s ordinary s
     await runAction('definition.save', save('bookkeeper', { definition: withLevel }), ctx(), { host: true });
     expect((await stateOf()).levels).toBeUndefined();
     await expect(runAction('outside.level.set', { name: 'bookkeeper', connection: 'rates', tool: 'find_rate', level: 'private-lookup' }, ctx())).rejects.toThrow();
+});
+
+// An agent as an older release saved it: the validator no longer knows the old CRM name, so the files and the database copy are written directly.
+async function seedOldCrm(name: string) {
+    await create(name);
+    const old = { ...GOOD, name, grants: [...GOOD.grants, { capability: 'twenty', scope: 'read' }], autonomy: { ...GOOD.autonomy, twenty: 'gated' } };
+    const file = join(agentsDir, name, 'agent.json');
+    writeFileSync(file, JSON.stringify(old, null, 2) + '\n');
+    await pool.query('UPDATE agent_definitions SET definition=$2::jsonb WHERE name=$1', [name, JSON.stringify(old)]);
+    return old;
+}
+
+it('crm rename start-up step: an agent with no old name is not touched, and a definition it cannot rewrite keeps its last valid form', async () => {
+    const actions = register();
+    await create('bookkeeper');
+    const path = join(agentsDir, 'bookkeeper', 'agent.json');
+    const before = readFileSync(path, 'utf8');
+    const lines: string[] = [];
+    expect(await actions.renameCrmNames(l => lines.push(l))).toEqual({ rewritten: [], left: [] });
+    expect(readFileSync(path, 'utf8')).toBe(before);
+    // Carries the old name; the step rewrites it through the normal save path.
+    await seedOldCrm('ledger');
+    const ledger = join(agentsDir, 'ledger', 'agent.json');
+    expect(await actions.renameCrmNames(l => lines.push(l))).toEqual({ rewritten: ['ledger'], left: [] });
+    expect(readFileSync(ledger, 'utf8')).toContain('"crm"');
+    expect(readFileSync(ledger, 'utf8')).not.toContain('twenty');
+    // A definition it cannot rewrite keeps its last valid form.
+    const stuckOld = JSON.parse(readFileSync(ledger, 'utf8'));
+    stuckOld.grants = stuckOld.grants.map((g: { capability: string }) => g.capability === 'crm' ? { ...g, capability: 'twenty' } : g);
+    stuckOld.autonomy = { ...stuckOld.autonomy, twenty: stuckOld.autonomy.crm, crm: undefined };
+    writeFileSync(ledger, JSON.stringify(stuckOld, null, 2) + '\n');
+    const stuck = ledger;
+    const kept = readFileSync(stuck, 'utf8').replace('"read"', '"nonsense"');
+    writeFileSync(stuck, kept);
+    const outcome = await actions.renameCrmNames(l => lines.push(l));
+    expect(outcome.left).toEqual(['ledger']);
+    expect(readFileSync(stuck, 'utf8')).toBe(kept);
+    expect(lines.join('\n')).toContain('crm rename: ledger left as it was');
+    const again = await actions.renameCrmNames(() => { });
+    expect(again.rewritten).toEqual([]);
+});
+
+it('crm rename start-up step: old permission rows stay for an agent still on its old applied definition, and go for one that has moved', async () => {
+    const actions = register();
+    await create('bookkeeper');
+    const old = await seedOldCrm('pending-one');
+    // The agent has an unrelated change waiting, so it still runs on its old applied definition.
+    await pool.query(`INSERT INTO agent_resources(name,address,workflow_database,ownership,ownership_token,state,applied_definition,pending)
+        VALUES ('pending-one','10.0.0.9','wf_pending','owned',gen_random_uuid(),'ready',$1::jsonb,true)
+        ON CONFLICT (name) DO UPDATE SET applied_definition=EXCLUDED.applied_definition, pending=true`, [JSON.stringify(old)]);
+    await pool.query(`DELETE FROM ratchet; INSERT INTO ratchet(agent,capability,action,level,updated_by) VALUES
+        ('pending-one','twenty','twenty_note','autonomous','o'),('bookkeeper','twenty','twenty_note','gated','o'),('bookkeeper','gmail','','gated','o')`);
+    await actions.renameCrmNames(() => { });
+    const rows = (await pool.query('SELECT agent,capability FROM ratchet ORDER BY agent,capability')).rows;
+    expect(rows).toEqual([{ agent: 'bookkeeper', capability: 'gmail' }, { agent: 'pending-one', capability: 'twenty' }]);
+    await pool.query('DELETE FROM ratchet');
 });
 
 // The retired `trusted` list is carried over into Private lookups, once, before anything drops it.
