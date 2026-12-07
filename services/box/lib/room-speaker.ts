@@ -86,9 +86,14 @@ export function renderRoomSpeakerExport(r: RoomSpeakerExport): string {
   return `Exported ${r.rows} conversation ${r.rows === 1 ? "entry" : "entries"} from ${r.person} to ${r.outDir}. Only what they said in shared rooms is kept; nothing else is held about them.`;
 }
 
+/** Said after every applied erase, true or not: a turn of theirs that is still open writes its row when it ends. */
+export const ROOM_SPEAKER_OPEN_TURN_NOTE =
+  "A conversation of theirs that is still open is not covered: its last exchange is saved when the turn ends, " +
+  "which can be after this erase. Run this command again once that conversation has finished, and check that it finds nothing left.";
+
 export function renderRoomSpeakerErase(r: RoomSpeakerErase): string {
   if (r.refusals.length) return ["**Nothing was erased.**", "", ...r.refusals.map(x => `- ${x}`)].join("\n");
   return r.dryRun
     ? `Practice run: ${r.rows} conversation ${r.rows === 1 ? "entry" : "entries"} from ${r.person} would be erased. Nothing was changed. Run again with --apply to erase.`
-    : `Erased ${r.deleted} conversation ${r.deleted === 1 ? "entry" : "entries"} from ${r.person}.`;
+    : `Erased ${r.deleted} conversation ${r.deleted === 1 ? "entry" : "entries"} from ${r.person}. ${ROOM_SPEAKER_OPEN_TURN_NOTE}`;
 }

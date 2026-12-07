@@ -648,4 +648,18 @@ describe('door turns: someone else mentioning the agent in a shared room, paid f
       expect((await socketRequest(running.runtimeSocket,runtimeEnvelope('door.open',otherInput({sequence:2,turnId:'turn_2'}),files.runtimeKey))).ok).toBe(false);
     }finally{await stopBroker?.();}
   });
+
+  it('room.admit answers before any turn: open with the switch on, refused when it is off, an unseen room, or an extra key; nothing is opened',async()=>{
+    const files=brokerFiles();let stopBroker:(()=>Promise<void>)|undefined;
+    try{
+      const running=await startBroker(db,files,db,{designatedOwnerId:'Owner-ID'});stopBroker=running.stopBroker;
+      const ask=(input:Record<string,unknown>)=>socketRequest(running.runtimeSocket,runtimeEnvelope('room.admit',input,files.runtimeKey));
+      const who={door:'slack',workspace:'T0WORK',room:'C0ROOM',speaker:'U0OTHER'};
+      expect(await ask(who)).toMatchObject({ok:true,admitted:true});
+      expect((await ask({...who,room:'C0UNSEEN'})).ok).toBe(false);
+      expect((await ask({...who,sessionId:'slack_session_9'})).ok).toBe(false);
+      await db.query("UPDATE outside_rooms SET others_may_ask=false");
+      expect((await ask(who)).ok).toBe(false);
+    }finally{await stopBroker?.();}
+  });
 });

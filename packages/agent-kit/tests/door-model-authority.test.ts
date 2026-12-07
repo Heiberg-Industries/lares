@@ -27,7 +27,7 @@ vi.mock('node:fs', async importOriginal => {
 
 import { captureModelInvocation } from '../src/model-invocation.js';
 import {
-  claimDoorModelAuthority, closeDoorModelTurn, doorModelAuthority, modelAuthorityRoute, prepareDoorModelInvocation,
+  claimDoorModelAuthority, isRoomOtherSession, roomAdmitsSpeaker, closeDoorModelTurn, doorModelAuthority, modelAuthorityRoute, prepareDoorModelInvocation,
 } from '../src/door-model-authority.js';
 import { approvalReplySentence, DOOR_MODEL_REFUSED, DOOR_MODEL_REFUSED_SENTENCE } from '../src/approval-reply-sentence.js';
 import { respondToSessionFailed, respondToTurnFailed } from '../src/gateway-budget.js';
@@ -42,6 +42,7 @@ type Frame = { op: string; input: Record<string, unknown> };
 const frames: Frame[] = [];
 const ops = (op: string) => frames.filter(f => f.op === op);
 let doorMode = 'valid';
+let admitMode = 'open';
 let closeMode = 'valid';
 let releaseHeld: (() => void) | undefined;
 let heldArrived: (() => void) | undefined;
@@ -92,6 +93,7 @@ beforeAll(async () => {
       const envelope = JSON.parse(bytes.slice(0, bytes.indexOf('\n'))) as ModelPurposeRuntimeEnvelope & Frame;
       frames.push({ op: envelope.op, input: envelope.input });
       if (envelope.op === 'door.open') return doorAnswer(socket, envelope);
+      if (envelope.op === 'room.admit') { socket.end(admitMode === 'open' ? signed(envelope, { admitted: true }) : '{"ok":false}\n'); return; }
       if (envelope.op === 'step.claim') { socket.end(signed(envelope, { claim: STEP_CLAIM, expiresAt: Date.now() + 20_000 })); return; }
       if (envelope.op === 'turn.close') { socket.end(closeMode === 'refuse' ? '{"ok":false}\n' : signed(envelope, {})); return; }
       socket.end('{"ok":false}\n');
@@ -115,6 +117,7 @@ beforeEach(() => {
   for (const [name, value] of Object.entries(MANAGED_ENV)) vi.stubEnv(name, value);
   frames.length = 0;
   doorMode = 'valid';
+  admitMode = 'open';
   closeMode = 'valid';
   releaseHeld = undefined;
   heldArrived = undefined;
@@ -213,6 +216,25 @@ describe('per door: Telegram only in a private chat, Slack wherever the claimed 
     expect(Object.keys(ops('door.open').at(-1)!.input as object)).not.toContain('room');
   });
 
+  it('before any turn, someone else in a room is admitted only when Keeper says the room is open', async () => {
+    await expect(roomAdmitsSpeaker(slackRoom('U0OTHER'))).resolves.toBe(true);
+    expect(ops('room.admit')[0]!.input).toEqual({ door: 'slack', workspace: 'T0EXAMPLE', room: 'C0EXAMPLE', speaker: 'U0OTHER' });
+    admitMode = 'closed';
+    await expect(roomAdmitsSpeaker(slackRoom('U0OTHER'))).resolves.toBe(false);
+  });
+  it('the switch-off case starts nothing: a closed room, or Keeper out of reach, admits no one; the claimed person is not asked', async () => {
+    admitMode = 'closed';
+    expect(await roomAdmitsSpeaker(slackRoom('U0OTHER'))).toBe(false);
+    vi.stubEnv('LARES_MODEL_PURPOSE_RUNTIME_SOCKET', join(root, 'absent.sock'));
+    expect(await roomAdmitsSpeaker(slackRoom('U0OTHER'))).toBe(false);
+    frames.length = 0;
+    expect(await roomAdmitsSpeaker(slackRoom())).toBe(true);
+    expect(ops('room.admit')).toHaveLength(0);
+  });
+  it('a failed model permission for someone else in a room is recognised, so the door can stay silent', () => {
+    expect(isRoomOtherSession(session(slackRoom('U0OTHER'), slackRoom('U0OTHER')))).toBe(true);
+    expect(isRoomOtherSession(session(slackRoom(), slackRoom()))).toBe(false);
+  });
   it('another person mentioning the agent in a Slack room is a "someone else in a room" turn, asked with no claim', async () => {
     const s = session(slackRoom('U0OTHER'), slackRoom('U0OTHER'));
     expect(modelAuthorityRoute(s)).toBe('door-other');

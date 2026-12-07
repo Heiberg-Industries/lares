@@ -137,6 +137,30 @@ export function otherInRoom(auth: unknown): { door: DoorKind; workspace: string;
   return { ...where, workspace, speaker };
 }
 
+/**
+ * Admission, before any turn: may this speaker's mention start one? Anyone but "someone else in a
+ * room" passes (the other rules decide them). For someone else, Keeper is asked whether the room's
+ * "Others may ask here" is on and the payer is an active owner. Any refusal, error or silence means
+ * no: the door starts nothing, charges nothing and posts nothing. The kit's rule, for every door.
+ */
+export async function roomAdmitsSpeaker(auth: unknown): Promise<boolean> {
+  const other = otherInRoom(auth);
+  if (!other) return true;
+  try {
+    const answer = await modelPurposeRequest<Record<string, unknown>>('room.admit', {
+      door: other.door, workspace: other.workspace, room: other.room, speaker: other.speaker,
+    });
+    return answer.admitted === true;
+  } catch {
+    return false;
+  }
+}
+
+/** Whether this session is "someone else in a room" (a failed model permission for it is never posted). */
+export function isRoomOtherSession(session: unknown): boolean {
+  try { return modelAuthorityRoute(session) === 'door-other'; } catch { return false; }
+}
+
 // ── One Keeper turn per door turn, held only in this process ─────────────────────────────
 
 type Point = Readonly<{ sessionId: string; turnId: string; sequence: number; incarnation: string }>;

@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { roomOtherPersonKey } from "@lares/agent-kit/conversation-record";
 import { startThreeSpellingsDb, FIXTURE_OWNER, type TestDb } from "./helpers/three-spellings.js";
 import { exportPerson } from "../lib/export-person.js";
-import { eraseRoomSpeaker, exportRoomSpeaker, parseRoomSpeaker } from "../lib/room-speaker.js";
+import { eraseRoomSpeaker, exportRoomSpeaker, parseRoomSpeaker, renderRoomSpeakerErase } from "../lib/room-speaker.js";
 import { main as eraseMain } from "../bin/erase-person.js";
 import { main as exportMain } from "../bin/export-person.js";
 
@@ -66,6 +66,14 @@ describe("room speaker export and erase", () => {
     expect(await count("room-other:slack:T0AAAA:U0SAME")).toBe(0);
     expect(await count("room-other:slack:T0BBBB:U0SAME")).toBe(1);
     expect(await count(FIXTURE_OWNER)).toBe(1);
+  });
+
+  it("an applied erase says plainly that a conversation still open is not covered, and a practice run does not claim it", async () => {
+    const dry = renderRoomSpeakerErase(await eraseRoomSpeaker(db.pool, { speaker: A, apply: false }));
+    expect(dry).toContain("Practice run");
+    const done = renderRoomSpeakerErase(await eraseRoomSpeaker(db.pool, { speaker: A, apply: true }));
+    expect(done).toMatch(/Erased \d+ conversation/);
+    expect(done).toContain("still open is not covered");
   });
 
   it("the commands take the flag, and the member erase still refuses a non-member", async () => {

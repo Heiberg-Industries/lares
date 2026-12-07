@@ -9,7 +9,7 @@ import { isValidDoorOtherTurn } from '@lares/agent-kit/budget-model-authority';
 import { captureBudgetAuthorityReference, captureDoorBudgetAuthorityReference, captureDoorOtherBudgetAuthorityReference, validateBudgetAuthorityReference, type ConversationBudgetAuthorityReference, type DoorBudgetAuthorityReference, type DoorOtherBudgetAuthorityReference, type DoorTurnRequest, type DoorOtherTurnRequest } from '@lares/agent-kit/budget-model-authority';
 import {PgBudgetAdmissionStore,type BudgetFinancialWriter,type GatewayModelRequestIdentity,type ModelPurposeClaimSource} from '@lares/agent-kit/budget-admission-store';
 import {GATEWAY_ANTHROPIC_MODEL_PATH,GATEWAY_OPENAI_MODEL_PATH} from '@lares/agent-kit/gateway-admission-protocol';
-import { recordRoomSeen } from './outside-rooms.js';
+import { recordRoomSeen, requireOutsidePlace } from './outside-rooms.js';
 import { checkConsoleSourceDeadlines, consoleSourceTransaction, retainSourceTransactionDeadline, type SourceDatabase, type SourcePool } from '@lares/agent-kit/console-source-transaction';
 import { consoleAdmission, requireConsoleSessionBinding, type ConsoleAuthorityContext } from '@lares/agent-kit/console-turn-authority';
 import { MODEL_PURPOSE_EMPTY_DIGEST, modelPurposeAckFields, modelPurposeAdmissionResponse, modelPurposeChallengeFields, modelPurposeConsoleRequestFields, modelPurposeDigest, modelPurposeEqualMac, modelPurposeMac, modelPurposeRuntimeRequestFields, type ModelPurposeMacFields } from '@lares/agent-kit/model-purpose-protocol';
@@ -459,6 +459,21 @@ export async function serveModelPurposeBroker(pool:SourcePool,options:ModelPurpo
       },undefined,{deadlineAtMs});
       if(signal.aborted)throw deny();
       return signedAck(key,req,input,state.registerDoorTurn(agent,incarnation,reference,door.turnId,door.sequence,definition.hash,definition.alias));
+    }
+    if(req.op==='room.admit'){
+      // A read-only question the door asks BEFORE a stranger's mention starts any turn: is this room open to
+      // others, and is the payer still an active owner? Nothing is opened, reserved or charged. A refusal
+      // means the door starts nothing and says nothing.
+      if(req.outcomeDigest!==EMPTY_DIGEST||req.payloadDigest!==modelPurposeDigest(input)||
+        Object.keys(input).sort().join(',')!=='door,room,speaker,workspace'||!options.designatedOwnerId)throw deny();
+      const probe:DoorOtherTurnRequest={door:input.door as DoorOtherTurnRequest['door'],workspace:String(input.workspace),room:String(input.room),speaker:String(input.speaker),sessionId:'room-admit',turnId:'room-admit',sequence:0};
+      if(!isValidDoorOtherTurn(probe))throw deny();
+      const agent=String(req.agent),incarnation=String(req.incarnation),env=runtimeEnv(agent,incarnation);
+      await consoleSourceTransaction(pool,async db=>{
+        await requireOutsidePlace(db as never,{agent,ownerId:options.designatedOwnerId as string,env,place:{kind:'room-other',door:probe.door,workspace:probe.workspace,room:probe.room,speaker:probe.speaker}});
+      },undefined,{deadlineAtMs});
+      if(signal.aborted)throw deny();
+      return signedAck(key,req,input,{admitted:true});
     }
     if(req.op==='turn.close'){
       if(typeof input.turnCapability!=='string'||typeof input.turnId!=='string'||!Number.isSafeInteger(input.sequence))throw deny();

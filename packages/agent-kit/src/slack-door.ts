@@ -29,6 +29,8 @@ import { slackDoorVerifier, interceptSlackClaim, tellRefusedSlackTapper, slackFa
 import { assertDoorAuthority, managedIdentity } from "./door-authority.js";
 import { isAllowedSlackUserId } from "./principals.js";
 import { admitSpeaker } from "./room-admission.js";
+import { roomAdmitsSpeaker, isRoomOtherSession } from "./door-model-authority.js";
+import { DOOR_MODEL_REFUSED_SENTENCE, approvalReplySentence } from "./approval-reply-sentence.js";
 import { chatKindOf } from "./shared-room.js";
 import { decideTap } from "./card-layer.js";
 import { askedCallOf } from "./approval-events.js";
@@ -289,6 +291,9 @@ export function slackDoor(settings: SlackDoorSettings): SlackDoor {
   }
 
   async function answerFailure(event: SettledEvent, ctx: ThreadContext, next: () => Promise<void>): Promise<void> {
+    // A turn of someone else in a room that got no model permission (the room closed meanwhile): say
+    // nothing, and leave eve's own failure notice out too.
+    if (approvalReplySentence(event.data.error?.message) === DOOR_MODEL_REFUSED_SENTENCE && isRoomOtherSession(ctx.session)) return;
     const refusal = refusalText(event.data);
     // Anything that is not one of the door's refusals is eve's to answer, in eve's own words.
     if (refusal === null) return next();
@@ -387,7 +392,12 @@ export function slackDoor(settings: SlackDoorSettings): SlackDoor {
     credentials: slackCredentials as { botToken: SlackBotToken; signingSecret: string },
     // Both enabled inbound handlers are overridden. Overriding only one would leave eve's
     // permissive default in place for the other — the documented footgun.
-    onAppMention: async (ctx, message) => await interceptSlackClaim(message, undefined, process.env, claimReply(message)) ? null : admitSlackMessage(ctx, message, { mention: settings.admitsRoomSpeakers !== false }),
+    onAppMention: async (ctx, message) => {
+      if (await interceptSlackClaim(message, undefined, process.env, claimReply(message))) return null;
+      const admitted = admitSlackMessage(ctx, message, { mention: settings.admitsRoomSpeakers !== false });
+      // Someone else in a room: the room's switch is checked here, before any turn, so a closed room starts nothing.
+      return admitted && await roomAdmitsSpeaker(admitted.auth) ? admitted : null;
+    },
     onDirectMessage: async (ctx, message) => await interceptSlackClaim(message, undefined, process.env, claimReply(message)) ? null : admitDirect(ctx, message),
     onMessageEdited: ignoreSlackMessageEdit,
     // The third way in: a tap on a card. The card layer decides whether it counts.
