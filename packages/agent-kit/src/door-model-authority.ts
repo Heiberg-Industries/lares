@@ -138,14 +138,16 @@ export function otherInRoom(auth: unknown): { door: DoorKind; workspace: string;
 }
 
 /**
- * Admission, before any turn: may this speaker's mention start one? Anyone but "someone else in a
- * room" passes (the other rules decide them). For someone else, Keeper is asked whether the room's
- * "Others may ask here" is on and the payer is an active owner. Any refusal, error or silence means
- * no: the door starts nothing, charges nothing and posts nothing. The kit's rule, for every door.
+ * Admission, before any turn, for someone NOT on the allow-list who mentions the agent in a room.
+ * Callers ask it only for such a speaker: an allowed person is admitted as before, without Keeper.
+ * A speaker whose identity cannot be fully built (no usable workspace, room or id) is refused here.
+ * Otherwise Keeper is asked whether the room's "Others may ask here" is on and the payer is an active
+ * owner. Any refusal, error or silence means no: the door starts nothing, charges nothing and posts
+ * nothing. The kit's rule, for every door.
  */
 export async function roomAdmitsSpeaker(auth: unknown): Promise<boolean> {
   const other = otherInRoom(auth);
-  if (!other) return true;
+  if (!other) return false;
   try {
     const answer = await modelPurposeRequest<Record<string, unknown>>('room.admit', {
       door: other.door, workspace: other.workspace, room: other.room, speaker: other.speaker,

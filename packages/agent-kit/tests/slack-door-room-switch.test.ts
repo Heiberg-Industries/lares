@@ -52,6 +52,20 @@ describe('a stranger mentions the agent in a room', () => {
     expect(await door.slackDoorConfig.onAppMention!(ctx, mention('U0EXAMPLEOWNER') as never)).not.toBeNull();
     expect(room.asked).toBe(0);
   });
+  it('an allowed person with no claim on the door is admitted in a room without asking Keeper', async () => {
+    vi.stubEnv('LARES_MODEL_PURPOSE_RUNTIME_SOCKET', '/run/example.sock');
+    vi.stubEnv('SLACK_ALLOWED_USER_IDS', 'U0EXAMPLEOWNER');
+    room.open = false;
+    expect(await door.slackDoorConfig.onAppMention!(ctx, mention('U0EXAMPLEOWNER') as never)).not.toBeNull();
+    expect(room.asked).toBe(0);
+  });
+  it('a stranger whose identity cannot be fully built (no team id) is refused, and Keeper is not asked', async () => {
+    vi.stubEnv('LARES_MODEL_PURPOSE_RUNTIME_SOCKET', '/run/example.sock');
+    vi.stubEnv('SLACK_ALLOWED_USER_IDS', 'U0EXAMPLEOWNER');
+    const noTeam = { ...mention('U0OTHER'), teamId: undefined };
+    expect(await door.slackDoorConfig.onAppMention!(ctx, noTeam as never)).toBeNull();
+    expect(room.asked).toBe(0);
+  });
   it('a refused model permission for such a turn is never posted', async () => {
     const posted: string[] = []; const next = vi.fn(async () => {});
     vi.stubEnv('LARES_AGENT_NAME', 'example-agent');

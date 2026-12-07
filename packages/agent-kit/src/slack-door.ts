@@ -395,8 +395,12 @@ export function slackDoor(settings: SlackDoorSettings): SlackDoor {
     onAppMention: async (ctx, message) => {
       if (await interceptSlackClaim(message, undefined, process.env, claimReply(message))) return null;
       const admitted = admitSlackMessage(ctx, message, { mention: settings.admitsRoomSpeakers !== false });
-      // Someone else in a room: the room's switch is checked here, before any turn, so a closed room starts nothing.
-      return admitted && await roomAdmitsSpeaker(admitted.auth) ? admitted : null;
+      if (!admitted) return null;
+      // An allowed person is admitted as before, without asking Keeper.
+      if (isAllowedSlackUser(message)) return admitted;
+      // Someone else in a room: the room's switch is checked here, before any turn, so a closed room
+      // (or an identity that cannot be fully built) starts nothing.
+      return await roomAdmitsSpeaker(admitted.auth) ? admitted : null;
     },
     onDirectMessage: async (ctx, message) => await interceptSlackClaim(message, undefined, process.env, claimReply(message)) ? null : admitDirect(ctx, message),
     onMessageEdited: ignoreSlackMessageEdit,

@@ -228,7 +228,10 @@ describe('per door: Telegram only in a private chat, Slack wherever the claimed 
     vi.stubEnv('LARES_MODEL_PURPOSE_RUNTIME_SOCKET', join(root, 'absent.sock'));
     expect(await roomAdmitsSpeaker(slackRoom('U0OTHER'))).toBe(false);
     frames.length = 0;
-    expect(await roomAdmitsSpeaker(slackRoom())).toBe(true);
+    // A speaker whose identity cannot be fully built (no workspace) is refused, and Keeper is not asked.
+    const noWorkspace = slackRoom('U0OTHER') as any;
+    delete noWorkspace.attributes?.team_id;
+    expect(await roomAdmitsSpeaker(noWorkspace)).toBe(false);
     expect(ops('room.admit')).toHaveLength(0);
   });
   it('a failed model permission for someone else in a room is recognised, so the door can stay silent', () => {
