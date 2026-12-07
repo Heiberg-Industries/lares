@@ -168,6 +168,26 @@ describe('the agent model resolver', () => {
     expect(await modelId(modelContext('old-run', { id: 'turn_5' }, 9))).toBe('model-after-the-edit');
   });
 
+  it('a failed re-read at a new turn keeps the old pin, does not advance the turn marker, and the next call tries again', async () => {
+    let onDisk: string | Error = 'model-before-the-edit';
+    const resolveAlias = vi.fn(async (_id: string | undefined, _s: ModelInvocationSession | undefined, _reread?: boolean) => {
+      if (onDisk instanceof Error) throw onDisk;
+      return onDisk;
+    });
+    const select = definitionModelResolver({ resolveAlias, followsDefinitionPerTurn: () => true, provider: (alias) => new MockLanguageModelV3({ modelId: alias }) });
+    const modelId = async (ctx: DynamicModelContext) => ((await select(ctx)).model as { modelId: string }).modelId;
+    state.values = new Map<string, unknown>();
+    expect(await modelId(modelContext('retry-run', { id: 'turn_0' }, 1))).toBe('model-before-the-edit');
+    // The definition becomes unreadable: the new turn's selection fails and nothing moves.
+    onDisk = new Error('definition invalid');
+    await expect(modelId(modelContext('retry-run', { id: 'turn_1' }, 9))).rejects.toThrow('definition invalid');
+    expect(state.values.get('lares.session-gateway-alias')).toBe('model-before-the-edit');
+    // Still turn_0's marker: the next call must read again, not assume turn_1 was handled.
+    onDisk = 'model-after-the-edit';
+    expect(await modelId(modelContext('retry-run', { id: 'turn_1' }, 10))).toBe('model-after-the-edit');
+    expect(resolveAlias.mock.calls.map(c => c[2])).toEqual([false, true, true]);
+  });
+
   it('a conversation that does not follow the definition keeps its first model on later turns', async () => {
     let onDisk = 'model-before-the-edit';
     const select = definitionModelResolver({ resolveAlias: async () => onDisk, followsDefinitionPerTurn: () => false, provider: (alias) => new MockLanguageModelV3({ modelId: alias }) });
