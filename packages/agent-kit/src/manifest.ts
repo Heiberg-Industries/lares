@@ -16,7 +16,7 @@ const KNOWN_CAPABILITY_SET: ReadonlySet<string> = new Set(KNOWN_CAPABILITIES);
 //   - An unset level defaults to the safe baseline `"gated"`.
 //
 // That last-but-one point is load-bearing for a typical agent. A manifest can say
-// `twenty: read` AND `twenty: gated`; the read tools carry no `approval`. Reading
+// `crm: read` AND `crm: gated`; the read tools carry no `approval`. Reading
 // `autonomy: gated` as "gate everything" would put a thumbs-up in front of a read-only
 // lookup. It does not, and `tests/manifest.test.ts` pins that.
 //
@@ -66,7 +66,7 @@ const level = z.enum(AUTONOMY_LEVELS);
  *
  *  A skill is not a capability: `renderEnvironment` names tools only through `capability-docs`,
  *  and a skill has no doc, so before this table the generated "where I run" section rendered
- *  `- **commercial** — composes twenty:read.` and stopped. Under that section's own
+ *  `- **commercial** — composes crm:read.` and stopped. Under that section's own
  *  heading — **"My only capabilities are the tools below."** — that made the chief of staff's persona
  *  under-claim in its purest form: `commercial_who_to_contact` is compiled, callable, and
  *  named NOWHERE in the file that claims to be the whole truth about the agent's tools.

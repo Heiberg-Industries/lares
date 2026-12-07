@@ -316,7 +316,7 @@ describe("renderDossierForDraft", () => {
    * says so on the drafter's own function rather than on the renderer.
    */
   it("a populated Organisation block NEVER reaches the outbound drafter", () => {
-    const person = { source: "twenty", sourceId: "1", displayName: "Per Hansen", emails: ["per@partner.example"] };
+    const person = { source: "crm", sourceId: "1", displayName: "Per Hansen", emails: ["per@partner.example"] };
     const d: PersonDossier = {
       query: { email: "per@partner.example" },
       resolution: { kind: "resolved", person, alsoSeenIn: [], setAside: [] },
@@ -361,7 +361,7 @@ describe("renderDossierForDraft", () => {
   });
 
   it("returns null for an AMBIGUOUS dossier", () => {
-    const candidate = { source: "twenty", sourceId: "1", displayName: "Per Hansen", emails: ["per@a.com"] };
+    const candidate = { source: "crm", sourceId: "1", displayName: "Per Hansen", emails: ["per@a.com"] };
     const d: PersonDossier = {
       query: { name: "Per" },
       resolution: { kind: "ambiguous", candidates: [candidate], question: "Which Per?" },
@@ -373,7 +373,7 @@ describe("renderDossierForDraft", () => {
   });
 
   it("returns the rendered dossier text for a RESOLVED dossier", () => {
-    const person = { source: "twenty", sourceId: "1", displayName: "Per Hansen", emails: ["per@a.com"] };
+    const person = { source: "crm", sourceId: "1", displayName: "Per Hansen", emails: ["per@a.com"] };
     const d: PersonDossier = {
       query: { email: "per@a.com" },
       resolution: { kind: "resolved", person, alsoSeenIn: [], setAside: [] },
@@ -450,7 +450,7 @@ describe("draftDossierLookup — the drafter never asks the organisation sources
     const calls: string[] = [];
     const sources = {
       myAddresses: async () => ["owner@project.example"],
-      crm: async () => [{ source: "twenty", sourceId: "p1", displayName: "Per Hansen", emails: ["per@partner.example"] }],
+      crm: async () => [{ source: "crm", sourceId: "p1", displayName: "Per Hansen", emails: ["per@partner.example"] }],
       mail: async () => [],
       meetings: async () => [],
       transcripts: async () => [],

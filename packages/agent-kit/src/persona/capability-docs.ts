@@ -29,7 +29,7 @@
 //
 // "The owner" stands in for the person these agents work for;
 // vendor names appear ONLY on `kind: "adapter"` entries, where the adapter genuinely IS the
-// vendor (gmail, twenty and notion take their capability name from the exact
+// vendor (gmail and notion take their capability name from the exact
 // product they wrap). A capability whose tools merely call out to an external API without the
 // capability being identified with that vendor's brand — `currency` (a live ECB/Frankfurter
 // rate), `read_url` (the shared in-house readability worker), `network` (a replica fed by
@@ -556,54 +556,47 @@ export const CAPABILITY_DOCS: Record<string, CapabilityDoc> = {
     ],
   },
 
-  twenty: {
-    capability: "twenty",
+  crm: {
+    capability: "crm",
     hosts: [],
     endpoint: "TWENTY_BASE_URL",
-    kind: "adapter",
-    vendor: "Twenty",
-    region: "global",
+    kind: "core",
     // item 2, same shape as `gmail` above. The write sentence names five specific tools
     // and used to render for a `read`-scoped installation that ships none of them; the two read
     // sentences are keyed for the mirror case, an installation that writes to the CRM without
     // holding the lookups. Finer keying than read/write is not available here: the write sentence
     // enumerates the five in one clause, so a single-write installation still reads all five.
     summary: [
-      "A real, connected Twenty CRM.",
+      "A real, connected CRM.",
       {
-        tools: ["twenty_lookup", "twenty_get_person", "twenty_company_for_person"],
+        tools: ["crm_lookup", "crm_get_person", "crm_company_for_person"],
         text: "I look up a person or company by name or email, and read a person's or a company's record.",
       },
       {
         tools: [
-          "twenty_note",
-          "twenty_comm_state",
-          "twenty_do_not_contact",
-          "twenty_create_opportunity",
-          "twenty_set_stage",
+          "crm_note",
+          "crm_comm_state",
+          "crm_do_not_contact",
           "meeting_followup_send",
         ],
         text:
           "Nothing here writes without approval: a note, an outreach comm-state change, a " +
-          "do-not-contact flag, a new opportunity, and moving one to a pipeline stage all " +
-          "render a card first.",
+          "do-not-contact flag all render a card first.",
       },
       {
-        tools: ["twenty_lookup", "twenty_get_person", "twenty_company_for_person"],
+        tools: ["crm_lookup", "crm_get_person", "crm_company_for_person"],
         text:
           "A lookup or a read returning nothing is a real, expected outcome — a person may " +
           "genuinely not exist in it, or have no linked company — not a failure.",
       },
     ],
     tools: [
-      "twenty_lookup",
-      "twenty_get_person",
-      "twenty_company_for_person",
-      "twenty_note",
-      "twenty_comm_state",
-      "twenty_do_not_contact",
-      "twenty_create_opportunity",
-      "twenty_set_stage",
+      "crm_lookup",
+      "crm_get_person",
+      "crm_company_for_person",
+      "crm_note",
+      "crm_comm_state",
+      "crm_do_not_contact",
       "meeting_followup_send",
     ],
   },

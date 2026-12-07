@@ -16,9 +16,9 @@ export default defineTool({
     "Propose a CRM note on a person (requires the owner to tap Approve on the card). `target` = person id from " +
     "lookup (or a name); `body` = the note text.",
   inputSchema: z.object({ target: z.string(), body: z.string(), title: z.string().optional() }),
-  approval: approvalFor("twenty_note"),
+  approval: approvalFor("crm_note"),
   async execute(input, ctx) {
-    await assertApproval(ctx, "twenty_note", input);
+    await assertApproval(ctx, "crm_note", input);
     const { target, body, title } = input;
     return connectedCrm().contacts.addNote({ target, body, title });
   },

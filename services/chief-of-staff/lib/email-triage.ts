@@ -14,7 +14,7 @@
  *    already-drafted thread does not draft again.
  *  - voice-matched draft (voice.ts/voice-store.ts), real Gmail
  *    signature appended, proper In-Reply-To/References threading.
- *  - context gathering is deliberately SIMPLE: CRM lookup (twentyLookup) and
+ *  - context gathering is deliberately SIMPLE: CRM lookup (crmLookup) and
  *    calendar busy windows are included (both best-effort — a failed read never blocks the
  *    draft); network-history and vault-notes lookups are NOT done here (lower
  *    value for a one-shot triage reply, and neither has a ready chief-of-staff equivalent to call
@@ -333,7 +333,7 @@ export async function triageOneMessage(
     // to them. One more search plus up to 8 reads, no extra model call; best-effort.
     tryOrNull(() => recipientExamples(deps.gmail, addr, threadId), failing("Voice examples (this person)")),
     tryOrNull(() => deps.gmail.getSignature(account), failing("Signature")),
-    // twentyLookup needs the bare address — `from` is the raw "Name <email>" header, and a
+    // crmLookup needs the bare address — `from` is the raw "Name <email>" header, and a
     // CRM email-equality match against the whole header string never matches anything,
     // leaving grounding silently empty in every draft.
     tryOrNull(() => connectedCrm().contacts.search(addr), failing("CRM record")),

@@ -112,7 +112,7 @@ describe("offline shared sync and CRM schema", () => {
 
     const proposal = await route.recordProposal({
       personId: "external-contact-43",
-      home: "twenty",
+      home: "crm",
       trackId: "BETA",
       proposedStage: "MEETING",
       signalRef: "msg:new",
@@ -163,9 +163,9 @@ describe("offline shared sync and CRM schema", () => {
 
   it("links one exact declined approval to one route row under the same member and audience", async () => {
     const route = makeRouteStore(schemaOwner);
-    const proposal = await route.reserveProposal({ personId: "contact-188", home: "twenty", trackId: "north",
+    const proposal = await route.reserveProposal({ personId: "contact-188", home: "crm", trackId: "north",
       proposedStage: "intro", signalRef: "signal-188", confidence: 0.9 });
-    const input = { home: "twenty", trackId: "north", who: { personId: "contact-188" },
+    const input = { home: "crm", trackId: "north", who: { personId: "contact-188" },
       step: "intro", note: "new activity", sourceSignal: "signal-188" };
     const hash = payloadFingerprint("track_add_item", input);
     await schemaOwner.query(`INSERT INTO approval_asks(request_id,call_id,agent,tool,payload_hash)
@@ -190,17 +190,17 @@ describe("offline shared sync and CRM schema", () => {
     } finally { client.release(); }
     expect((await schemaOwner.query("SELECT status FROM route_proposals WHERE id=$1", [proposal.id])).rows[0].status).toBe("vetoed");
     const afterDecline = new Date();
-    expect(await route.proposedSince({ personId: "contact-188", home: "twenty", trackId: "north",
+    expect(await route.proposedSince({ personId: "contact-188", home: "crm", trackId: "north",
       sinceIso: new Date(afterDecline.getTime() - 14 * 24 * 60 * 60 * 1000).toISOString() })).toBe(true);
     await schemaOwner.query("UPDATE route_proposals SET created_at=now()-interval '15 days' WHERE id=$1", [proposal.id]);
-    expect(await route.proposedSince({ personId: "contact-188", home: "twenty", trackId: "north",
+    expect(await route.proposedSince({ personId: "contact-188", home: "crm", trackId: "north",
       sinceIso: new Date(afterDecline.getTime() - 14 * 24 * 60 * 60 * 1000).toISOString() })).toBe(false);
     expect((await schemaOwner.query("SELECT count(*)::int AS n FROM route_proposal_approval_links WHERE request_id='request-188'")).rows[0].n).toBe(1);
     expect((await schemaOwner.query("SELECT question_pending,question_claimed_at,contact_person_id,door,home,track_id FROM route_proposal_approval_links WHERE request_id='request-188'")).rows[0])
-      .toMatchObject({ question_pending: true, question_claimed_at: null, contact_person_id: "contact-188", door: "slack", home: "twenty", track_id: "north" });
+      .toMatchObject({ question_pending: true, question_claimed_at: null, contact_person_id: "contact-188", door: "slack", home: "crm", track_id: "north" });
     const pending = await listPendingRouteDeclineQuestions(schemaOwner);
     expect(pending).toHaveLength(1);
-    expect(pending[0]).toMatchObject({ requestId: "request-188", personId: "contact-188", home: "twenty", trackId: "north" });
+    expect(pending[0]).toMatchObject({ requestId: "request-188", personId: "contact-188", home: "crm", trackId: "north" });
     expect(await claimRouteDeclineQuestion(schemaOwner, { ...pending[0]!, identity: { ...pending[0]!.identity, accessRevision: 8 } })).toBe(false);
     expect(await claimRouteDeclineQuestion(schemaOwner, pending[0]!)).toBe(true);
     expect(await claimRouteDeclineQuestion(schemaOwner, pending[0]!)).toBe(false);
@@ -211,7 +211,7 @@ describe("offline shared sync and CRM schema", () => {
       (request_id,session_id,request_turn_sequence,member_id,door,audience_address,audience_access_revision,tool_name,call_id,payload_hash,
        person_id,contact_person_id,home,track_id,proposed_stage,signal_ref,declined_at,question_pending)
       VALUES('request-next','private-session-188',6,'member-1','slack','slack-user:owner-1',7,'track_add_item','call-next',$1,
-       'contact-next','contact-next','twenty','north','intro','signal-next',now(),true)`, ["b".repeat(64)]);
+       'contact-next','contact-next','crm','north','intro','signal-next',now(),true)`, ["b".repeat(64)]);
     expect(await listPendingRouteDeclineQuestions(schemaOwner)).toEqual([]);
     expect((await schemaOwner.query("SELECT count(*)::int AS n FROM standing_facts WHERE source_turn='owner-turn-188'")).rows[0].n).toBe(0);
     const current = pending[0]!.identity;
@@ -220,13 +220,13 @@ describe("offline shared sync and CRM schema", () => {
       await clientForAnswer.query("BEGIN");
       expect(await routeDeclineAnswerScope(clientForAnswer, "request-188", { ...current, memberId: "member-other" }, "slack:message-188")).toBeUndefined();
       const scope = await routeDeclineAnswerScope(clientForAnswer, "request-188", current, "slack:message-188");
-      expect(scope).toEqual({ personId: "contact-188", home: "twenty", trackId: "north" });
+      expect(scope).toEqual({ personId: "contact-188", home: "crm", trackId: "north" });
       await clientForAnswer.query("COMMIT");
     } finally { clientForAnswer.release(); }
     await rememberFact(schemaOwner, { fact: "Never", category: "preference", sourceTurn: "owner-turn-188",
-      userId: "owner-1", routeScope: { personId: "contact-188", home: "twenty", trackId: "north", choice: "never" } });
+      userId: "owner-1", routeScope: { personId: "contact-188", home: "crm", trackId: "north", choice: "never" } });
     const active = await listActiveFacts(schemaOwner, "owner-1");
-    expect(active[0]).toMatchObject({ fact: "Never", routePersonId: "contact-188", routeHome: "twenty", routeTrackId: "north", routeChoice: "never" });
+    expect(active[0]).toMatchObject({ fact: "Never", routePersonId: "contact-188", routeHome: "crm", routeTrackId: "north", routeChoice: "never" });
     await schemaOwner.query("UPDATE route_proposal_approval_links SET answered_at=now() WHERE request_id='request-188'");
     expect(await listPendingRouteDeclineQuestions(schemaOwner)).toHaveLength(1);
     const repeat = await schemaOwner.connect();
@@ -249,7 +249,7 @@ describe("offline shared sync and CRM schema", () => {
       (request_id,session_id,request_turn_sequence,member_id,door,audience_address,audience_access_revision,tool_name,call_id,payload_hash,
        person_id,contact_person_id,home,track_id,proposed_stage,signal_ref,declined_at,question_pending)
       VALUES('request-after-silence','private-session-188',7,'member-1','slack','slack-user:owner-1',7,'track_add_item','call-after-silence',$1,
-       'contact-after-silence','contact-after-silence','twenty','south','intro','signal-after-silence',now(),true)`, ["c".repeat(64)]);
+       'contact-after-silence','contact-after-silence','crm','south','intro','signal-after-silence',now(),true)`, ["c".repeat(64)]);
     const afterSilence = await listPendingRouteDeclineQuestions(schemaOwner);
     expect(afterSilence.map((q) => q.requestId)).toEqual(["request-after-silence"]);
     expect(await claimRouteDeclineQuestion(schemaOwner, afterSilence[0]!)).toBe(true);
@@ -264,11 +264,11 @@ describe("offline shared sync and CRM schema", () => {
 
   it("serializes approval-link creation against failed-send cleanup", async () => {
     const route = makeRouteStore(schemaOwner);
-    const proposal = await route.reserveProposal({ personId: "contact-race", home: "twenty", trackId: "north",
+    const proposal = await route.reserveProposal({ personId: "contact-race", home: "crm", trackId: "north",
       proposedStage: "intro", signalRef: "signal-race", confidence: 0.9 });
-    expect(await route.reserveProposal({ personId: "contact-race", home: "twenty", trackId: "north",
+    expect(await route.reserveProposal({ personId: "contact-race", home: "crm", trackId: "north",
       proposedStage: "intro", signalRef: "signal-race", confidence: 0.9 })).toEqual(proposal);
-    const input = { home: "twenty", trackId: "north", who: { personId: "contact-race" },
+    const input = { home: "crm", trackId: "north", who: { personId: "contact-race" },
       step: "intro", note: "new activity", sourceSignal: "signal-race" };
     const hash = payloadFingerprint("track_add_item", input);
     await schemaOwner.query(`INSERT INTO approval_asks(request_id,call_id,agent,tool,payload_hash)
@@ -286,10 +286,10 @@ describe("offline shared sync and CRM schema", () => {
 
   it("links the exact approval after a native send has already promoted its row", async () => {
     const route = makeRouteStore(schemaOwner);
-    const proposal = await route.reserveProposal({ personId: "contact-delivered", home: "twenty", trackId: "north",
+    const proposal = await route.reserveProposal({ personId: "contact-delivered", home: "crm", trackId: "north",
       proposedStage: "intro", signalRef: "signal-delivered", confidence: 0.9 });
     await route.confirmProposalSent(proposal.id);
-    const input = { home: "twenty", trackId: "north", who: { personId: "contact-delivered" },
+    const input = { home: "crm", trackId: "north", who: { personId: "contact-delivered" },
       step: "intro", note: "new activity", sourceSignal: "signal-delivered" };
     const hash = payloadFingerprint("track_add_item", input);
     await schemaOwner.query(`INSERT INTO approval_asks(request_id,call_id,agent,tool,payload_hash)

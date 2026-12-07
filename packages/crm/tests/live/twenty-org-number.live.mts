@@ -1,6 +1,6 @@
 /**
  * tests/live/twenty-org-number.live.mts — the LIVE sweep for the ONE Twenty company field
- * `catalogue/twenty_company_for_person.ts` believes holds the organisation number.
+ * `catalogue/crm_company_for_person.ts` believes holds the organisation number.
  *
  * Per the root AGENTS.md's third-party rule — "a fixture is what we believe an API does; only a live
  * call is what it does." `tests/tools-twenty.test.ts` proves the reading with shaped fixtures; it

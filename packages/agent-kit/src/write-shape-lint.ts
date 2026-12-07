@@ -571,7 +571,7 @@ export function classifyWriteShape(source: string, opts: ClassifyOptions = {}): 
 
   // --- Named write helpers. The optional `<…>` is TypeScript type arguments:
   // `twentyPost<unknown>("/opportunities", payload)` is the live call shape
-  // (services/chief-of-staff/catalogue/twenty_create_opportunity.ts).
+  // (the CRM adapter's opportunity create).
   {
     const names = [...WRITE_HELPERS, ...(opts.writeHelpers ?? [])];
     if (names.length > 0) {
@@ -580,7 +580,7 @@ export function classifyWriteShape(source: string, opts: ClassifyOptions = {}): 
       while ((m = re.exec(code)) !== null) {
         // A DECLARATION is not a call. Without this, every module that merely defines a write
         // verb taints every tool importing it: `services/chief-of-staff/lib/twenty-client.ts:106`
-        // exports `twentyPost`, and `twenty_lookup`/`twenty_get_person` — pure reads that only
+        // exports `twentyPost`, and `crm_lookup`/`crm_get_person` — pure reads that only
         // call `twentyGet` — import that module at depth 1.
         if (/\b(?:function|const|let|var)\s+$/.test(code.slice(Math.max(0, m.index - 24), m.index))) continue;
         add("write-helper", m[0], m.index);

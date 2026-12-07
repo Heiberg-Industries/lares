@@ -71,7 +71,7 @@ describe("summarizeApproval — what owner-1 reads before authorising a write", 
   it("shouts on destructive actions — a delete must not read like an update", () => {
     expect(summarizeApproval("agent-kit__vault_drop", { path: "inbox/note.md" })).toBe("DELETE private note inbox/note.md");
     expect(summarizeApproval("calendar_delete_event", { eventId: "evt_123" })).toBe("Calendar: DELETE event evt_123");
-    expect(summarizeApproval("twenty_do_not_contact", { recordId: "r1", reason: "unsubscribed" }))
+    expect(summarizeApproval("crm_do_not_contact", { recordId: "r1", reason: "unsubscribed" }))
       .toBe('CRM: mark DO-NOT-CONTACT — "unsubscribed"');
   });
 
@@ -142,9 +142,9 @@ describe("summarizeApproval — what owner-1 reads before authorising a write", 
   });
 
   it("renders the CRM writes distinctly, including the conditional one", () => {
-    expect(summarizeApproval("twenty_comm_state", { recordId: "r1", state: "EMAIL_SENT" }))
+    expect(summarizeApproval("crm_comm_state", { recordId: "r1", state: "EMAIL_SENT" }))
       .toBe("CRM: set comm-state to EMAIL_SENT");
-    expect(summarizeApproval("twenty_comm_state", { recordId: "r1", state: "REPLIED", expectedPrevious: "EMAIL_SENT" }))
+    expect(summarizeApproval("crm_comm_state", { recordId: "r1", state: "REPLIED", expectedPrevious: "EMAIL_SENT" }))
       .toBe("CRM: set comm-state to REPLIED (only if currently EMAIL_SENT)");
     expect(summarizeApproval("notion_resolve_proposal", { id: "p_1", decision: "approve" }))
       .toBe("Notion proposal — APPROVE (p_1)");
@@ -421,11 +421,9 @@ describe("coversApproval across coordinator's gated writes", () => {
       "agent-kit__vault_drop",
       "vault_write",
       "atlas_resolve_proposal",
-      "twenty_note",
-      "twenty_comm_state",
-      "twenty_do_not_contact",
-      "twenty_create_opportunity",
-      "twenty_set_stage",
+      "crm_note",
+      "crm_comm_state",
+      "crm_do_not_contact",
       "remind_set",
       "remind_cancel",
       "gmail_draft",
@@ -843,7 +841,7 @@ describe("details for every gated write — the exact change under the card", ()
   });
 
   it("a CRM note shows the whole text", () => {
-    const out = detailsForApproval("twenty_note", { target: "person-1", title: "Call", body: "Agreed to a pilot in March." })!;
+    const out = detailsForApproval("crm_note", { target: "person-1", title: "Call", body: "Agreed to a pilot in March." })!;
     expect(out).toContain("Agreed to a pilot in March.");
     expect(out).toContain("person-1");
   });

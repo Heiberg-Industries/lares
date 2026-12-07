@@ -9,7 +9,8 @@ import { getPool } from "@lares/agent-kit/db";
 import { personalSendApprovalRequest, personalSendApprovalResponse, requirePersonalSendCall } from "./personal-send-approval.js";
 import { callerIsAgentOwner } from "./webchat-owner.js";
 import { deadlineApprovalAdapter } from "./deadlines-store.js";
-import { canApproveCompanyTrack, tracksApprovalAdapter, twentyTracksApprovalAdapter } from "./tracks-approval.js";
+import { isCrmHome } from '@lares/crm';
+import { canApproveCompanyTrack, tracksApprovalAdapter, crmTracksApprovalAdapter } from "./tracks-approval.js";
 import { calendarApprovalAdapter } from "./calendar-approval.js";
 import { vaultNoteApprovalAdapter } from "./vault-note-write.js";
 import { ensureDoorVaultTurn } from "../agent/lib/door-vault-pass.js";
@@ -17,16 +18,16 @@ import * as principals from "./principals.js";
 import { declaredApprover, isAllowedPrincipal } from "./principals.js";
 import { noteAnswerApplied, outwardActionAfterAnswerRefusal, turnAskedACard } from "./approval-card-turns.js";
 
-const companyHome = (input: unknown) => !!input && typeof input === 'object' && !Array.isArray(input) && (input as Record<string, unknown>).home === 'twenty';
+const companyHome = (input: unknown) => !!input && typeof input === 'object' && !Array.isArray(input) && isCrmHome((input as Record<string, unknown>).home);
 const adapterFor = (tool: string, input?: unknown) => {
-  return companyHome(input) && twentyTracksApprovalAdapter.toolNames.includes(tool)
-    ? twentyTracksApprovalAdapter
+  return companyHome(input) && crmTracksApprovalAdapter.toolNames.includes(tool)
+    ? crmTracksApprovalAdapter
     : tracksApprovalAdapter.toolNames.includes(tool) ? tracksApprovalAdapter
     : vaultNoteApprovalAdapter.toolNames.includes(tool) ? vaultNoteApprovalAdapter
     : calendarApprovalAdapter.toolNames.includes(tool) ? calendarApprovalAdapter : deadlineApprovalAdapter;
 };
 /** Tools whose changes need an exact approved card in a bound console conversation. */
-const EXACT_TOOLS = [deadlineApprovalAdapter, tracksApprovalAdapter, twentyTracksApprovalAdapter, calendarApprovalAdapter, vaultNoteApprovalAdapter];
+const EXACT_TOOLS = [deadlineApprovalAdapter, tracksApprovalAdapter, crmTracksApprovalAdapter, calendarApprovalAdapter, vaultNoteApprovalAdapter];
 
 /**
  * WHO ANSWERED A NATIVE CARD. On eve 1.0 the settle hook's `session.auth.current` is the turn's
@@ -205,15 +206,15 @@ export async function ownerTurnRefusal(
   return `${lead} But this web chat message could not be confirmed as coming from this agent's owner. Nothing changed.`;
 }
 
-/** A durable, atomic one-use claim for an exact Twenty Tracks approval, made before provider I/O.
+/** A durable, atomic one-use claim for an exact CRM track approval, made before provider I/O.
  *  Vault approvals are claimed by Keeper in its write transaction and must not pass through here. */
-export async function runApprovedTwentyTrackOnce<T>(approved: ApprovedExecution | undefined,
+export async function runApprovedCrmTrackOnce<T>(approved: ApprovedExecution | undefined,
   write: () => Promise<T>, db = getPool()): Promise<T> {
   if (!approved) return write();
   if (!['track_add_item', 'track_move_item'].includes(approved.toolName) ||
       approved.authority.origin !== 'approval-resume' || !approved.authority.requestId ||
       !approved.authority.actingMemberId || !approved.authority.agentId || !approved.authority.sessionId) {
-    throw new Error('Exact Twenty track approval is unavailable');
+    throw new Error('Exact CRM track approval is unavailable');
   }
   const claimed = await db.query(`UPDATE approval_asks
     SET used_at=clock_timestamp(),use_count=use_count+1
@@ -221,7 +222,7 @@ export async function runApprovedTwentyTrackOnce<T>(approved: ApprovedExecution 
       AND acting_member_id=$5 AND resolved_by_member_id=$5 AND session_id=$6 AND agent=$7
     RETURNING request_id`, [approved.authority.requestId, approved.callId, approved.toolName, approved.payloadHash,
       approved.authority.actingMemberId, approved.authority.sessionId, approved.authority.agentId]);
-  if (claimed.rows.length !== 1) throw new Error('Exact Twenty track approval was already used or is unavailable');
+  if (claimed.rows.length !== 1) throw new Error('Exact CRM track approval was already used or is unavailable');
   return write();
 }
 

@@ -92,7 +92,7 @@ describe("the generated connections module", () => {
     expect(secretsForRefs(["gateway:shared"])).toEqual(["gateway-key"]);
     expect(connectionsByCapability.gmail).toEqual(["google"]);
     expect(connectionsByCapability.calendar).toEqual(["google"]);
-    expect(connectionsByCapability.twenty).toEqual(["twenty"]);
+    expect(connectionsByCapability.crm).toEqual(["twenty"]);
     expect(connectionsByCapability.studio).toEqual(["gateway:shared"]);
     expect(connectionsByCapability.commercial).toEqual(["twenty", "gateway:shared"]);
     expect([...connections.keys()].sort()).toEqual(

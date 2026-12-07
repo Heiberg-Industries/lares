@@ -161,7 +161,7 @@ export function deriveOrgQuery(
   // Only when no source already handed us a name — this costs the adapter one CRM call, and a
   // name we already have is worth more than the same name fetched again. Mirrors `company()`'s
   // own condition in lib/person-sources.ts: Twenty-sourced, so there is a record id to ask on.
-  const crmRecordId = !name && person?.source === "twenty" ? person.sourceId : undefined;
+  const crmRecordId = !name && person?.source === "crm" ? person.sourceId : undefined;
 
   if (!name && !domain && !crmRecordId) return null;
   return {

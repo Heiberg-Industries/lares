@@ -5,15 +5,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AddressInfo } from "node:net";
 
-import twentyLookup from "../catalogue/twenty_lookup.js";
+import crmLookup from "../catalogue/crm_lookup.js";
 import { buildLookupQueries, buildStrictPersonQueries } from "../../../packages/crm/src/twenty/contacts.js";
-import twentyGetPerson from "../catalogue/twenty_get_person.js";
-import twentyCompanyForPerson from "../catalogue/twenty_company_for_person.js";
-import twentyNote from "../catalogue/twenty_note.js";
-import twentySetStage from "../catalogue/twenty_set_stage.js";
-import twentyCreateOpportunity from "../catalogue/twenty_create_opportunity.js";
-import twentyCommState from "../catalogue/twenty_comm_state.js";
-import twentyDoNotContact from "../catalogue/twenty_do_not_contact.js";
+import twentyGetPerson from "../catalogue/crm_get_person.js";
+import crmCompanyForPerson from "../catalogue/crm_company_for_person.js";
+import twentyNote from "../catalogue/crm_note.js";
+import twentyCommState from "../catalogue/crm_comm_state.js";
+import twentyDoNotContact from "../catalogue/crm_do_not_contact.js";
 import { CrmUnavailableError as TwentyUnavailableError } from "@lares/crm";
 import { UnauthorizedApproverError } from "@lares/agent-kit/approval-policy";
 
@@ -135,7 +133,7 @@ const READ_CTX = {} as never;
 // Reads — free, no approval required
 // -----------------------------------------------------------------------------------------
 
-describe("twenty_lookup", () => {
+describe("crm_lookup", () => {
   it("dedupes people across sub-queries and returns matched companies", async () => {
     const queries = buildLookupQueries("Jane Doe");
     expect(queries).toHaveLength(7); // literal x2 tokens x2 fields, wildcard for "jane" x2 fields, company
@@ -170,7 +168,7 @@ describe("twenty_lookup", () => {
       { status: 200, body: { data: { companies: [{ id: "c1", name: "Acme" }] } } },
     ]);
 
-    const result = await twentyLookup.execute({ name: "Jane Doe" }, READ_CTX);
+    const result = await crmLookup.execute({ name: "Jane Doe" }, READ_CTX);
 
     expect(result).toEqual({
       people: [
@@ -183,14 +181,14 @@ describe("twenty_lookup", () => {
   });
 
   it("an empty term returns an empty result without any HTTP call", async () => {
-    const result = await twentyLookup.execute({ name: "   " }, READ_CTX);
+    const result = await crmLookup.execute({ name: "   " }, READ_CTX);
     expect(result).toEqual({ people: [], companies: [] });
     expect(requests).toHaveLength(0);
   });
 
   it("propagates TwentyUnavailableError from a failed sub-query rather than swallowing it as a warning", async () => {
     await listen([{ status: 503, body: { error: "down" } }]);
-    await expect(twentyLookup.execute({ name: "Jane Doe" }, READ_CTX)).rejects.toThrow(TwentyUnavailableError);
+    await expect(crmLookup.execute({ name: "Jane Doe" }, READ_CTX)).rejects.toThrow(TwentyUnavailableError);
   });
 });
 
@@ -266,7 +264,7 @@ describe("buildStrictPersonQueries (note linking)", () => {
   });
 });
 
-describe("twenty_lookup ranking", () => {
+describe("crm_lookup ranking", () => {
   it("puts a two-token match above a one-token match, folding accents", async () => {
     const empty = { status: 200, body: { data: { people: [] } } };
     await listen([
@@ -275,7 +273,7 @@ describe("twenty_lookup ranking", () => {
       empty, empty, empty, empty,
       { status: 200, body: { data: { companies: [] } } },
     ]);
-    const result = await twentyLookup.execute({ name: "Anna Mølle Brekke" }, READ_CTX);
+    const result = await crmLookup.execute({ name: "Anna Mølle Brekke" }, READ_CTX);
     expect(result.people.map((p) => p.id)).toEqual(["p2", "p1"]);
   });
 
@@ -286,7 +284,7 @@ describe("twenty_lookup ranking", () => {
       empty,
       { status: 200, body: { data: { companies: [] } } },
     ]);
-    const result = await twentyLookup.execute({ name: "Müller" }, READ_CTX);
+    const result = await crmLookup.execute({ name: "Müller" }, READ_CTX);
     expect(result.people.map((p) => p.id)).toEqual(["a", "b"]);
   });
 
@@ -297,7 +295,7 @@ describe("twenty_lookup ranking", () => {
       { status: 200, body: { data: { people: [] } } },
       { status: 200, body: { data: { companies: [] } } },
     ]);
-    const result = await twentyLookup.execute({ name: "Anna" }, READ_CTX);
+    const result = await crmLookup.execute({ name: "Anna" }, READ_CTX);
     expect(result.people).toHaveLength(10);
   });
 
@@ -306,13 +304,13 @@ describe("twenty_lookup ranking", () => {
       { status: 200, body: { data: { people: [] } } },
       { status: 200, body: { data: { people: [{ id: "p1", name: { firstName: "Anna", lastName: "Brekke" }, emails: { primaryEmail: "anna.brekke@example.org" }, companyId: null }] } } },
     ]);
-    const result = await twentyLookup.execute({ name: "anna.brekke@example.com" }, READ_CTX);
+    const result = await crmLookup.execute({ name: "anna.brekke@example.com" }, READ_CTX);
     expect(requests).toHaveLength(2);
     expect(result.people.map((p) => p.id)).toEqual(["p1"]);
   });
 });
 
-describe("twenty_get_person", () => {
+describe("crm_get_person", () => {
   it("returns the mapped person on a 200", async () => {
     await listen([
       {
@@ -358,7 +356,7 @@ describe("twenty_get_person", () => {
   });
 });
 
-describe("twenty_company_for_person", () => {
+describe("crm_company_for_person", () => {
   it("returns the linked company", async () => {
     await listen([
       {
@@ -371,7 +369,7 @@ describe("twenty_company_for_person", () => {
       },
     ]);
 
-    const result = await twentyCompanyForPerson.execute({ recordId: "p1" }, READ_CTX);
+    const result = await crmCompanyForPerson.execute({ recordId: "p1" }, READ_CTX);
 
     expect(result).toEqual({ recordId: "c1", name: "Acme", domain: "acme.com", orgNumber: "123" });
     expect(requests.map((r) => r.url)).toEqual(["/rest/people/p1", "/rest/companies/c1"]);
@@ -391,7 +389,7 @@ describe("twenty_company_for_person", () => {
           body: { data: { company: { id: "c1", name: "Acme", domainName: { primaryLinkUrl: "acme.com" }, orgNumber: "old", registryNumber: 987654321 } } },
         },
       ]);
-      const result = await twentyCompanyForPerson.execute({ recordId: "p1" }, READ_CTX);
+      const result = await crmCompanyForPerson.execute({ recordId: "p1" }, READ_CTX);
       expect(result).toEqual({ recordId: "c1", name: "Acme", domain: "acme.com", orgNumber: "987654321" });
     } finally {
       delete process.env["TWENTY_ORG_NUMBER_FIELD"];
@@ -402,14 +400,14 @@ describe("twenty_company_for_person", () => {
     await listen([
       { status: 200, body: { data: { person: { id: "p1", name: { firstName: "Ann", lastName: "Bo" }, emails: {}, companyId: null } } } },
     ]);
-    const result = await twentyCompanyForPerson.execute({ recordId: "p1" }, READ_CTX);
+    const result = await crmCompanyForPerson.execute({ recordId: "p1" }, READ_CTX);
     expect(result).toEqual({ ok: false, reason: "no linked company" });
     expect(requests).toHaveLength(1);
   });
 
   it("returns no-linked-company when the person doesn't exist", async () => {
     await listen([{ status: 404, body: {} }]);
-    const result = await twentyCompanyForPerson.execute({ recordId: "ghost" }, READ_CTX);
+    const result = await crmCompanyForPerson.execute({ recordId: "ghost" }, READ_CTX);
     expect(result).toEqual({ ok: false, reason: "no linked company" });
   });
 
@@ -418,13 +416,13 @@ describe("twenty_company_for_person", () => {
       { status: 200, body: { data: { person: { id: "p1", name: { firstName: "Ann", lastName: "Bo" }, emails: {}, companyId: "gone" } } } },
       { status: 404, body: {} },
     ]);
-    const result = await twentyCompanyForPerson.execute({ recordId: "p1" }, READ_CTX);
+    const result = await crmCompanyForPerson.execute({ recordId: "p1" }, READ_CTX);
     expect(result).toEqual({ ok: false, reason: "no linked company" });
   });
 
   it("propagates TwentyUnavailableError from the person fetch", async () => {
     await listen([{ status: 503, body: {} }]);
-    await expect(twentyCompanyForPerson.execute({ recordId: "p1" }, READ_CTX)).rejects.toThrow(TwentyUnavailableError);
+    await expect(crmCompanyForPerson.execute({ recordId: "p1" }, READ_CTX)).rejects.toThrow(TwentyUnavailableError);
   });
 
   it("propagates TwentyUnavailableError from the company fetch", async () => {
@@ -432,7 +430,7 @@ describe("twenty_company_for_person", () => {
       { status: 200, body: { data: { person: { id: "p1", name: { firstName: "A", lastName: "B" }, emails: {}, companyId: "c1" } } } },
       { status: 503, body: {} },
     ]);
-    await expect(twentyCompanyForPerson.execute({ recordId: "p1" }, READ_CTX)).rejects.toThrow(TwentyUnavailableError);
+    await expect(crmCompanyForPerson.execute({ recordId: "p1" }, READ_CTX)).rejects.toThrow(TwentyUnavailableError);
   });
 });
 
@@ -442,7 +440,7 @@ describe("twenty_company_for_person", () => {
 // approver, issue exactly the REST call the old client made.
 // -----------------------------------------------------------------------------------------
 
-describe("twenty_note", () => {
+describe("crm_note", () => {
   const UUID = "11111111-1111-1111-1111-111111111111";
 
   it("declares approval: always()", () => {
@@ -512,86 +510,7 @@ describe("twenty_note", () => {
   });
 });
 
-describe("twenty_set_stage", () => {
-  it("refuses a present-but-unidentified approver context, before any HTTP call", async () => {
-    await listen([]);
-    await expect(twentySetStage.execute({ opportunityId: "opp1", stage: "won" }, ctx({}))).rejects.toThrow(
-      UnauthorizedApproverError,
-    );
-    expect(requests).toHaveLength(0);
-  });
-
-  it("refuses a wrong/cross-channel approver, before any HTTP call", async () => {
-    await listen([]);
-    await expect(
-      twentySetStage.execute({ opportunityId: "opp1", stage: "won" }, ctx(slackAuth(SOMEONE_ELSE))),
-    ).rejects.toThrow(UnauthorizedApproverError);
-    expect(requests).toHaveLength(0);
-  });
-
-  it("on a valid approver, PATCHes the opportunity's stage", async () => {
-    await listen([
-      { status: 200, body: { data: { opportunity: { id: "opp1", brand: "project-a", stage: "NEW" } } } },
-      { status: 200, body: TRACK_METADATA },
-      { status: 200, body: { data: { opportunity: { id: "opp1", stage: "WON" } } } },
-    ]);
-    const result = await twentySetStage.execute({ opportunityId: "opp1", stage: "WON" }, ctx(slackAuth(OWNER_SLACK_ID)));
-    expect(result).toEqual({ ok: true });
-    expect(requests).toEqual([
-      { method: "GET", url: "/rest/opportunities/opp1", body: undefined },
-      { method: "GET", url: "/rest/metadata/fields", body: undefined },
-      { method: "PATCH", url: "/rest/opportunities/opp1", body: { stage: "WON" } },
-    ]);
-  });
-});
-
-describe("twenty_create_opportunity", () => {
-  it("refuses a present-but-unidentified approver context, before any HTTP call", async () => {
-    await listen([]);
-    await expect(
-      twentyCreateOpportunity.execute({ name: "Deal", stage: "new", brand: "project-a" }, ctx({})),
-    ).rejects.toThrow(UnauthorizedApproverError);
-    expect(requests).toHaveLength(0);
-  });
-
-  it("refuses a wrong/cross-channel approver, before any HTTP call", async () => {
-    await listen([]);
-    await expect(
-      twentyCreateOpportunity.execute({ name: "Deal", stage: "new", brand: "project-a" }, ctx(slackAuth(SOMEONE_ELSE))),
-    ).rejects.toThrow(UnauthorizedApproverError);
-    expect(requests).toHaveLength(0);
-  });
-
-  it("on a valid approver, POSTs the opportunity and returns its id", async () => {
-    await listen([
-      { status: 200, body: TRACK_METADATA },
-      { status: 200, body: { data: { opportunity: { id: "opp2" } } } },
-    ]);
-    const result = await twentyCreateOpportunity.execute(
-      { name: "Deal", stage: "NEW", brand: "project-a" },
-      ctx(slackAuth(OWNER_SLACK_ID)),
-    );
-    expect(result).toEqual({ id: "opp2" });
-    expect(requests).toEqual([
-      { method: "GET", url: "/rest/metadata/fields", body: undefined },
-      { method: "POST", url: "/rest/opportunities", body: { name: "Deal", stage: "NEW", brand: "project-a" } },
-    ]);
-  });
-
-  it("includes pointOfContactId in the body only when given", async () => {
-    await listen([
-      { status: 200, body: TRACK_METADATA },
-      { status: 200, body: { data: { opportunity: { id: "opp3" } } } },
-    ]);
-    await twentyCreateOpportunity.execute(
-      { name: "Deal", stage: "NEW", brand: "project-a", pointOfContactId: "p1" },
-      ctx(slackAuth(OWNER_SLACK_ID)),
-    );
-    expect(requests[1]!.body).toEqual({ name: "Deal", stage: "NEW", brand: "project-a", pointOfContactId: "p1" });
-  });
-});
-
-describe("twenty_comm_state", () => {
+describe("crm_comm_state", () => {
   it("refuses a present-but-unidentified approver context, before any HTTP call", async () => {
     await listen([]);
     await expect(
@@ -703,7 +622,7 @@ describe("twenty_comm_state", () => {
   });
 });
 
-describe("twenty_do_not_contact", () => {
+describe("crm_do_not_contact", () => {
   it("refuses a present-but-unidentified approver context, before any HTTP call", async () => {
     await listen([]);
     await expect(twentyDoNotContact.execute({ recordId: "p1", reason: "bounced" }, ctx({}))).rejects.toThrow(

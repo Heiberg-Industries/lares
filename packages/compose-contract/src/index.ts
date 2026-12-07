@@ -342,8 +342,8 @@ const STORE_TERMS: Array<{ store: string; toolPrefix: string; term: RegExp }> = 
   { store: "atlas", toolPrefix: "atlas__", term: /\batlas(?:et)?\b/i },
   // No bare note-words here — "no notes" would self-collide with the emptiness pattern.
   { store: "brain", toolPrefix: "brain__", term: /\b(?:brain|vault|hvelv(?:et)?|second brain)\b/i },
-  // CRM only — the bare word "twenty" collides with the number.
-  { store: "twenty", toolPrefix: "twenty__", term: /\bCRM(?:-en)?\b/i },
+  // CRM only — the bare word "twenty" would collide with the number.
+  { store: "crm", toolPrefix: "crm__", term: /\bCRM(?:-en)?\b/i },
   { store: "remind", toolPrefix: "remind__", term: /\b(?:reminders?|påminnelse(?:r|n)?)\b/i },
   { store: "calendar", toolPrefix: "calendar__", term: /\b(?:calendar|kalender(?:en)?)\b/i },
 ];

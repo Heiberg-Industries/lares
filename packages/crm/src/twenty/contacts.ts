@@ -177,7 +177,7 @@ export async function twentyLookup(term: string): Promise<CrmLookupResult> {
 
 
 
-/** Shared with `twenty_company_for_person.ts` so it doesn't re-implement this fetch. */
+/** Shared with `crm_company_for_person.ts` so it doesn't re-implement this fetch. */
 export async function fetchTwentyPerson(
   recordId: string,
 ): Promise<CrmPerson | CrmPersonNotFound> {
@@ -244,7 +244,7 @@ export async function twentyCompanyForPerson(recordId: string): Promise<CrmCompa
 /**
  * The CRM company matched BY MAIL DOMAIN, for person_lookup's organisation stage.
  *
- * Lives beside `twentyCompanyForPerson` rather than in `twenty_lookup.ts` because it answers a
+ * Lives beside `twentyCompanyForPerson` rather than in `crm_lookup.ts` because it answers a
  * COMPANY question, and because `buildLookupQueries` deliberately matches companies by NAME
  * substring only: handing it "atbridgeco.example" searches for a company literally called
  * "atbridgeco.example", finds nothing, and that nothing then reads as "the CRM does not know them".
@@ -370,7 +370,7 @@ export async function createTwentyNote(
     return { id: noteId };
   }
 
-  // The default path: `twenty_note`'s own `execute` always takes it.
+  // The default path: `crm_note`'s own `execute` always takes it.
   const noteRes = await twentyPost<unknown>("/notes", { title: noteTitle, bodyV2: { markdown: trimmedBody } });
   const noteId = extractId(noteRes);
   if (!noteId) throw new Error("Twenty note: no id in create response");

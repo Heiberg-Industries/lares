@@ -17,15 +17,15 @@ import type { PersonWiring } from "../lib/person-sources.js";
  * the chief of staff's real clients (identity-client, twenty tools, google.ts, notes-store) with the right shapes, plus one end-to-end `person_lookup` tool test.
  */
 
-// A TwentyPersonLite (catalogue/twenty_lookup.ts) always carries a non-null `name` in
+// A TwentyPersonLite (catalogue/crm_lookup.ts) always carries a non-null `name` in
 // practice (chief-of-staff's `mapPerson` synthesises one) — this fixture matches that.
 const wiring: PersonWiring = {
   myAddresses: async () => ["owner@owner.example", "owner@project.example"],
-  twentyLookup: async () => ({
+  crmLookup: async () => ({
     people: [{ id: "p1", name: "Per Hansen", email: "per@partner.example", companyId: null }],
     companies: [],
   }),
-  twentyCompanyForPerson: async () => null,
+  crmCompanyForPerson: async () => null,
   mailSearch: async () => ["m1"],
   mailRead: async () => ({
     id: "m1", threadId: "t1", from: "Per <per@partner.example>", to: ["owner@owner.example"],
@@ -43,13 +43,13 @@ describe("makePersonSources", () => {
   it("maps a Twenty hit into a Candidate", async () => {
     const s = makePersonSources(wiring);
     const found = await s.crm({ name: "Per Hansen" });
-    expect(found[0]).toMatchObject({ source: "twenty", sourceId: "p1", displayName: "Per Hansen", emails: ["per@partner.example"] });
+    expect(found[0]).toMatchObject({ source: "crm", sourceId: "p1", displayName: "Per Hansen", emails: ["per@partner.example"] });
   });
 
   it("marks a thread as owed when the last message is theirs", async () => {
     const s = makePersonSources(wiring);
     const mail = await s.mail(
-      { source: "twenty", sourceId: "p1", displayName: "Per", emails: ["per@partner.example"] },
+      { source: "crm", sourceId: "p1", displayName: "Per", emails: ["per@partner.example"] },
       ["owner@owner.example"],
     );
     expect(mail[0]!.lastSpeakerIsThem).toBe(true);
@@ -66,7 +66,7 @@ describe("makePersonSources", () => {
       }),
     });
     const mail = await s.mail(
-      { source: "twenty", sourceId: "p1", displayName: "Per", emails: ["per@partner.example"] },
+      { source: "crm", sourceId: "p1", displayName: "Per", emails: ["per@partner.example"] },
       ["owner@owner.example", "owner@project.example"],
     );
     expect(mail[0]!.lastSpeakerIsThem).toBe(false);
@@ -83,7 +83,7 @@ describe("makePersonSources", () => {
       }),
     });
     const mail = await s.mail(
-      { source: "twenty", sourceId: "p1", displayName: "Per", emails: ["per@partner.example"] },
+      { source: "crm", sourceId: "p1", displayName: "Per", emails: ["per@partner.example"] },
       ["owner@owner.example"],
     );
     expect(mail).toEqual([]);
@@ -99,7 +99,7 @@ describe("makePersonSources", () => {
       ],
     });
     const meetings = await s.meetings(
-      { source: "twenty", sourceId: "p1", displayName: "Per", emails: ["per@partner.example"] },
+      { source: "crm", sourceId: "p1", displayName: "Per", emails: ["per@partner.example"] },
       ["owner@owner.example"],
     );
     expect(meetings.map((m) => m.eventId)).toEqual(["e1"]);
@@ -118,7 +118,7 @@ describe("makePersonSources", () => {
     }));
     const s = makePersonSources({ ...wiring, listEvents: async () => full });
     await expect(s.meetings(
-      { source: "twenty", sourceId: "p1", displayName: "Per", emails: ["per@partner.example"] },
+      { source: "crm", sourceId: "p1", displayName: "Per", emails: ["per@partner.example"] },
       ["owner@owner.example"],
     )).rejects.toThrow(/maximum 250 events/);
   });
@@ -126,7 +126,7 @@ describe("makePersonSources", () => {
   it("mail: throws when the person has no email address — resolve.ts can hand back a candidate with none", async () => {
     const s = makePersonSources(wiring);
     await expect(s.mail(
-      { source: "twenty", sourceId: "p1", displayName: "Nameless Only", emails: [] },
+      { source: "crm", sourceId: "p1", displayName: "Nameless Only", emails: [] },
       ["owner@owner.example"],
     )).rejects.toThrow(/no email address/);
   });
@@ -134,7 +134,7 @@ describe("makePersonSources", () => {
   it("meetings: throws when the person has no email address", async () => {
     const s = makePersonSources(wiring);
     await expect(s.meetings(
-      { source: "twenty", sourceId: "p1", displayName: "Nameless Only", emails: [] },
+      { source: "crm", sourceId: "p1", displayName: "Nameless Only", emails: [] },
       ["owner@owner.example"],
     )).rejects.toThrow(/no email address/);
   });
@@ -142,17 +142,17 @@ describe("makePersonSources", () => {
   it("mail: throws when the identity registry returned no addresses — otherwise every thread looks owed", async () => {
     const s = makePersonSources(wiring);
     await expect(s.mail(
-      { source: "twenty", sourceId: "p1", displayName: "Per", emails: ["per@partner.example"] },
+      { source: "crm", sourceId: "p1", displayName: "Per", emails: ["per@partner.example"] },
       [],
     )).rejects.toThrow(/no addresses for the owner/);
   });
 
-  it("company: resolves a Twenty-sourced person's company NAME via twentyCompanyForPerson — Twenty's own record only carries a companyId, never a name", async () => {
+  it("company: resolves a Twenty-sourced person's company NAME via crmCompanyForPerson — Twenty's own record only carries a companyId, never a name", async () => {
     const s = makePersonSources({
       ...wiring,
-      twentyCompanyForPerson: async (id) => (id === "p1" ? "Northwind Audio" : null),
+      crmCompanyForPerson: async (id) => (id === "p1" ? "Northwind Audio" : null),
     });
-    const facts = await s.company({ source: "twenty", sourceId: "p1", displayName: "Per", emails: ["per@partner.example"] });
+    const facts = await s.company({ source: "crm", sourceId: "p1", displayName: "Per", emails: ["per@partner.example"] });
     expect(facts).toMatchObject({ name: "Northwind Audio" });
   });
 
@@ -160,7 +160,7 @@ describe("makePersonSources", () => {
     const calls: string[] = [];
     const s = makePersonSources({
       ...wiring,
-      twentyCompanyForPerson: async (id) => { calls.push(id); return "should not be called"; },
+      crmCompanyForPerson: async (id) => { calls.push(id); return "should not be called"; },
     });
     const facts = await s.company({ source: "other", sourceId: "c42", displayName: "Per", emails: ["per@partner.example"] });
     expect(facts).toBeNull();
@@ -170,7 +170,7 @@ describe("makePersonSources", () => {
   it("crm: throws when Twenty returned records but every one was dropped for lacking a usable name — Twenty DID find people, we failed to read them", async () => {
     const s = makePersonSources({
       ...wiring,
-      twentyLookup: async () => ({
+      crmLookup: async () => ({
         people: [
           { id: "p1", name: "", email: "per@partner.example", companyId: null },
           { id: "p2", name: "   ", email: null, companyId: null },
@@ -190,7 +190,7 @@ describe("makePersonSources", () => {
     const seenQueries: string[] = [];
     const s = makePersonSources({
       ...wiring,
-      twentyLookup: async ({ query }) => {
+      crmLookup: async ({ query }) => {
         seenQueries.push(query);
         if (query === "per@partner.example") return { people: [{ id: "p1", name: "Per Hansen", email: "per@partner.example", companyId: null }], companies: [] };
         if (query === "per@newco.example") return { people: [{ id: "p2", name: "Per Hansen", email: "per@newco.example", companyId: null }], companies: [] };
@@ -205,7 +205,7 @@ describe("makePersonSources", () => {
   it("crm: a plural `emails` query de-duplicates the same Twenty record found via more than one address", async () => {
     const s = makePersonSources({
       ...wiring,
-      twentyLookup: async () => ({ people: [{ id: "p1", name: "Per Hansen", email: "per@partner.example", companyId: null }], companies: [] }),
+      crmLookup: async () => ({ people: [{ id: "p1", name: "Per Hansen", email: "per@partner.example", companyId: null }], companies: [] }),
     });
     const found = await s.crm({ emails: ["per@partner.example", "per@newco.example"] });
     expect(found).toHaveLength(1);
@@ -214,7 +214,7 @@ describe("makePersonSources", () => {
   it("crm: a Twenty lookup that THROWS propagates as a plain failure, not an empty result", async () => {
     const s = makePersonSources({
       ...wiring,
-      twentyLookup: async () => { throw new Error("Twenty GET /people → 503"); },
+      crmLookup: async () => { throw new Error("Twenty GET /people → 503"); },
     });
     await expect(s.crm({ name: "Per Hansen" })).rejects.toThrow(/503/);
   });
@@ -230,7 +230,7 @@ describe("makePersonSources", () => {
     const seenQueries: string[] = [];
     const s = makePersonSources({
       ...wiring,
-      twentyLookup: async ({ query }) => {
+      crmLookup: async ({ query }) => {
         seenQueries.push(query);
         if (query === "per@partner.example") throw new Error("Twenty GET /people → 503");
         if (query === "per@newco.example") return { people: [{ id: "p2", name: "Per Hansen", email: "per@newco.example", companyId: null }], companies: [] };
@@ -240,13 +240,13 @@ describe("makePersonSources", () => {
     const found = await s.crm({ emails: ["per@partner.example", "per@newco.example"] });
     expect(seenQueries).toEqual(["per@partner.example", "per@newco.example"]);
     expect(found).toHaveLength(1);
-    expect(found[0]).toMatchObject({ source: "twenty", sourceId: "p2", displayName: "Per Hansen" });
+    expect(found[0]).toMatchObject({ source: "crm", sourceId: "p2", displayName: "Per Hansen" });
   });
 
   it("crm: a plural `emails` query still throws when EVERY address either errors or finds nothing (one erroring term, one clean-empty term)", async () => {
     const s = makePersonSources({
       ...wiring,
-      twentyLookup: async ({ query }) => {
+      crmLookup: async ({ query }) => {
         if (query === "per@partner.example") throw new Error("Twenty GET /people → 503");
         return { people: [], companies: [] };
       },
@@ -259,7 +259,7 @@ describe("makePersonSources", () => {
   it("crm: a plural `emails` query throws a combined message naming every address when ALL of them error", async () => {
     const s = makePersonSources({
       ...wiring,
-      twentyLookup: async ({ query }) => {
+      crmLookup: async ({ query }) => {
         if (query === "per@partner.example") throw new Error("Twenty GET /people → 503");
         throw new Error("Twenty GET /people → 401 Unauthorized");
       },
@@ -279,7 +279,7 @@ describe("makePersonSources", () => {
       mailSearch: async (q) => { seenMailQueries.push(q); return []; },
       listEvents: async (o) => { seenWindow = { timeMin: o.timeMin, timeMax: o.timeMax }; return []; },
     });
-    const per = { source: "twenty", sourceId: "p1", displayName: "Per", emails: ["per@partner.example"] };
+    const per = { source: "crm", sourceId: "p1", displayName: "Per", emails: ["per@partner.example"] };
     await s.mail(per, ["owner@owner.example"]);
     await s.meetings(per, ["owner@owner.example"]);
 
@@ -385,7 +385,7 @@ describe("makePersonSources.organisation", () => {
     const brain: string[] = [];
     const s = makePersonSources({
       ...wiring,
-      twentyCompanyForPerson: async (id) => (id === "p1" ? "Northwind Audio" : null),
+      crmCompanyForPerson: async (id) => (id === "p1" ? "Northwind Audio" : null),
       vaultSearch: async (q) => { brain.push(q); return q === "Northwind Audio" ? ["companies/northwind-audio.md"] : []; },
     });
     const facts = await s.organisation({ crmRecordId: "p1" });
@@ -398,7 +398,7 @@ describe("makePersonSources.organisation", () => {
     const asked: string[] = [];
     const s = makePersonSources({
       ...wiring,
-      twentyCompanyForPerson: async (id) => { asked.push(id); return "Whatever"; },
+      crmCompanyForPerson: async (id) => { asked.push(id); return "Whatever"; },
       vaultSearch: async () => ["a.md"],
     });
     await s.organisation({ name: "Northwind Audio", crmRecordId: "p1" });
@@ -406,7 +406,7 @@ describe("makePersonSources.organisation", () => {
   });
 
   it("returns null when the CRM record turns out to have no company either", async () => {
-    const s = makePersonSources({ ...wiring, twentyCompanyForPerson: async () => null });
+    const s = makePersonSources({ ...wiring, crmCompanyForPerson: async () => null });
     expect(await s.organisation({ crmRecordId: "p1" })).toBeNull();
   });
 

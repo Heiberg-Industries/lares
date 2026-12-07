@@ -78,11 +78,11 @@ describe('where a conversation started', () => {
 describe('what a shared room may use', () => {
   it('allows the public material and the read-only looks the owner chose', () => {
     for (const name of ['set_language', 'lares_read_public_doc', 'agent-kit__transit_plan', 'lares-docs',
-      'twenty_lookup', 'twenty_get_person', 'twenty_company_for_person', 'deadline_list', 'remind_list']) {
+      'crm_lookup', 'crm_get_person', 'crm_company_for_person', 'deadline_list', 'remind_list']) {
       expect(sharedRoomAllows(name), name).toBe(true);
     }
-    expect([...SHARED_ROOM_ALLOWED].sort()).toEqual(['agent-kit__transit_plan', 'deadline_list', 'lares-docs', 'lares_read_public_doc',
-      'remind_list', 'set_language', 'twenty_company_for_person', 'twenty_get_person', 'twenty_lookup']);
+    expect([...SHARED_ROOM_ALLOWED].sort()).toEqual(['agent-kit__transit_plan', 'crm_company_for_person', 'crm_get_person', 'crm_lookup', 'deadline_list', 'lares-docs', 'lares_read_public_doc',
+      'remind_list', 'set_language']);
   });
 
   it('allows nothing else: private reads, writes, card tools, other skills, and a name that does not exist', () => {

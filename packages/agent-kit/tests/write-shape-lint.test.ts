@@ -252,7 +252,7 @@ describe("the tool -> capability map", () => {
   it("a skill's tool is authorised by the capabilities the skill composes", () => {
     const manifest = manifestWith(
       [
-        { capability: "twenty", scope: "write-with-confirm" },
+        { capability: "crm", scope: "write-with-confirm" },
         { capability: "read_url", scope: "read" },
       ],
       {
@@ -260,7 +260,7 @@ describe("the tool -> capability map", () => {
           {
             name: "commercial",
             requires: [
-              { capability: "twenty", scope: "read" },
+              { capability: "crm", scope: "read" },
               { capability: "read_url", scope: "read" },
             ],
           },
@@ -406,8 +406,8 @@ describe("vendor mutations, write helpers and fs writes", () => {
   });
 
   it("does not count a helper's own DECLARATION as a call", () => {
-    // Without this, twenty-client.ts's `export function twentyPost` taints twenty_lookup and
-    // twenty_get_person — pure reads that import the module and only call twentyGet.
+    // Without this, twenty-client.ts's `export function twentyPost` taints crm_lookup and
+    // crm_get_person — pure reads that import the module and only call twentyGet.
     expect(classifyWriteShape("export function twentyPost<T = unknown>(path: string, body: unknown) { return 1; }")).toEqual(
       [],
     );

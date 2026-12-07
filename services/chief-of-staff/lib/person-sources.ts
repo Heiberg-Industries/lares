@@ -32,14 +32,14 @@ import type { CompanyFacts, MailItem, MeetingItem, PersonSources, TranscriptItem
 
 export interface PersonWiring {
   myAddresses(): Promise<string[]>;
-  /** chief-of-staff's `TwentyLookupResult` (catalogue/twenty_lookup.ts) has no `warnings` field,
+  /** chief-of-staff's `TwentyLookupResult` (catalogue/crm_lookup.ts) has no `warnings` field,
    *  because `the CRM client`'s `twentyGet` never
    *  swallows a sub-query failure into a warning string; it throws `CrmUnavailableError`
    *  directly. */
-  twentyLookup(args: { query: string }): Promise<TwentyLookupResult>;
+  crmLookup(args: { query: string }): Promise<TwentyLookupResult>;
   /** Twenty's own person record carries only companyId, never a company name (TwentyPersonLite)
-   *  this resolves the NAME via twenty_company_for_person's logic, for company() below. */
-  twentyCompanyForPerson(recordId: string): Promise<string | null>;
+   *  this resolves the NAME via crm_company_for_person's logic, for company() below. */
+  crmCompanyForPerson(recordId: string): Promise<string | null>;
   mailSearch(query: string, max: number): Promise<string[]>;
   mailRead(id: string): Promise<MailMessage | null>;
   /** Mirrors `googleClients().calendar().listEvents` exactly (lib/google.ts) — a flat array of
@@ -99,16 +99,16 @@ const ORG_STORES: readonly OrgStore[] = ["brain", "atlas"];
 const ORG_HITS_PER_TERM = 3;
 const ORG_HITS_PER_STORE = 4;
 
-/** One TwentyPersonLite (catalogue/twenty_lookup.ts) → Candidate. `email` is
+/** One TwentyPersonLite (catalogue/crm_lookup.ts) → Candidate. `email` is
  *  singular+nullable on the real record — there is no `emails` array and no company NAME
- *  (only companyId; see twentyCompanyForPerson in PersonWiring, used by company() below).
+ *  (only companyId; see crmCompanyForPerson in PersonWiring, used by company() below).
  *  chief-of-staff's `mapPerson` always synthesises a non-empty `name` (falling back to the primary
  *  email, then `"(unnamed)"`), so the empty-name guard below is defensive, not reachable in
  *  practice— kept as the `crm()` "none carried a usable name" check. */
 function asTwentyCandidate(p: TwentyPersonLite): Candidate[] {
   const name = p.name?.trim();
   if (!name) return [];
-  return [{ source: "twenty", sourceId: p.id || name, displayName: name, emails: p.email ? [p.email] : [] }];
+  return [{ source: "crm", sourceId: p.id || name, displayName: name, emails: p.email ? [p.email] : [] }];
 }
 
 export function makePersonSources(w: PersonWiring): PersonSources {
@@ -123,12 +123,12 @@ export function makePersonSources(w: PersonWiring): PersonSources {
       // Partial tolerance for a multi-term merge query. `Promise.all` would let ONE term's transient Twenty
       // hiccup (e.g. address 1 of 2 on a job-change merge) sink the whole call even though
       // address 2 still resolves — losing the "a partial read that found someone despite one
-      // degraded sub-query is still a find" behaviour. The `twentyLookup` wiring has no `warnings` field to inspect (`twentyGet` never
+      // degraded sub-query is still a find" behaviour. The `crmLookup` wiring has no `warnings` field to inspect (`twentyGet` never
       // swallows a failure into a warning) — the equivalent signal here is simply
       // whether THIS term's call threw. `Promise.allSettled` catches each individually so the
       // remaining terms still run; only surface `failed` when every term either errored or
       // came back with nothing usable.
-      const settled = await Promise.allSettled(terms.map((term) => w.twentyLookup({ query: term })));
+      const settled = await Promise.allSettled(terms.map((term) => w.crmLookup({ query: term })));
       const errors = settled.filter((r): r is PromiseRejectedResult => r.status === "rejected");
       const results = settled
         .filter((r): r is PromiseFulfilledResult<TwentyLookupResult> => r.status === "fulfilled")
@@ -255,8 +255,8 @@ export function makePersonSources(w: PersonWiring): PersonSources {
       // If that lookup itself throws, it propagates — attempt() in gather.ts handles it, same
       // as every other source here.
       let companyName = person.company;
-      if (!companyName && person.source === "twenty") {
-        companyName = (await w.twentyCompanyForPerson(person.sourceId)) ?? undefined;
+      if (!companyName && person.source === "crm") {
+        companyName = (await w.crmCompanyForPerson(person.sourceId)) ?? undefined;
       }
       // Genuinely nothing to look up: not Twenty-sourced (or Twenty confirmed no company on
       // file) and no company hint from any other source either — a real empty, not a skip.
@@ -272,7 +272,7 @@ export function makePersonSources(w: PersonWiring): PersonSources {
      *
      * The CRM is asked FIRST and BY DOMAIN — a CRM company matched on a name would just be
      * `company()` again, one source over; the domain join is what this stage adds. Its answer,
-     * and `twentyCompanyForPerson`'s, then become SEARCH TERMS: the name is usually the only
+     * and `crmCompanyForPerson`'s, then become SEARCH TERMS: the name is usually the only
      * word the notes actually use.
      *
      * Any store that cannot be READ throws straight out of here, so gather.ts's attempt() marks
@@ -289,7 +289,7 @@ export function makePersonSources(w: PersonWiring): PersonSources {
       // only, and every vault note that calls the company "Bridgeco" and never writes the domain
       // would be missed.
       const crmHit = org.domain ? await w.crmCompanyByDomain(org.domain) : null;
-      const crmName = org.crmRecordId && !org.name ? await w.twentyCompanyForPerson(org.crmRecordId) : null;
+      const crmName = org.crmRecordId && !org.name ? await w.crmCompanyForPerson(org.crmRecordId) : null;
 
       // What was ACTUALLY asked, after the CRM had its say — this is what `asked` echoes and
       // what the render labels the section with, so a "nothing found" is scoped to the real
@@ -353,9 +353,9 @@ export function eveSagaPersonWiring(): PersonWiring {
   return {
     myAddresses: () => listAliases(getPool(), configuredOwnerId(), "email"),
 
-    twentyLookup: ({ query }) => connectedCrm().contacts.search(query),
+    crmLookup: ({ query }) => connectedCrm().contacts.search(query),
 
-    twentyCompanyForPerson: async (recordId) => {
+    crmCompanyForPerson: async (recordId) => {
       const result = await connectedCrm().contacts.companyFor(recordId);
       if ("ok" in result) return null;
       return result.name;

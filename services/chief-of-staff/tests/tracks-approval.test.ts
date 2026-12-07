@@ -1,7 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { TwentyTracksHome } from '../../../packages/crm/src/twenty/tracks.js';
-import { tracksApprovalAdapter, twentyTracksApprovalAdapter } from '../lib/tracks-approval.js';
-import { runApprovedTwentyTrackOnce } from '../lib/approvals.js';
+import { tracksApprovalAdapter, crmTracksApprovalAdapter } from '../lib/tracks-approval.js';
+import { runApprovedCrmTrackOnce } from '../lib/approvals.js';
+
+// A stand-in for a second CRM: connectedCrm() answers with it while `otherCrm` is set, and with the
+// real adapter otherwise, so the gate under test sees a CRM that is not Twenty.
+const crmSwitch = vi.hoisted(() => ({ otherCrm: null as unknown }));
+vi.mock('@lares/crm', async (importOriginal) => {
+  const real = await importOriginal<typeof import('@lares/crm')>();
+  return { ...real, connectedCrm: () => (crmSwitch.otherCrm ?? real.connectedCrm()) as ReturnType<typeof real.connectedCrm> };
+});
 
 const context = { session: { turn: { id: 'turn-1', sequence: 1 } } } as never;
 const track = { id: 'sales', name: 'Sales', purpose: 'Qualified work', steps: ['Open', 'Qualified', 'Won'], closingSteps: ['Won'] };
@@ -9,44 +17,58 @@ const track = { id: 'sales', name: 'Sales', purpose: 'Qualified work', steps: ['
 const memberRow = { id: 'member-1', display_name: 'Owner', org_id: 'org', org_role: 'owner', status: 'active', primary_email: null, automation_mode: 'draft-and-ask' };
 const ownerDb = { query: async () => ({ rows: [memberRow] }) } as never;
 
-describe('exact Twenty Tracks approval binding', () => {
+describe('exact CRM Tracks approval binding', () => {
   beforeEach(() => { vi.stubEnv('AGENT_OWNER_USER_ID', 'member-1'); });
   afterEach(() => { vi.unstubAllEnvs(); vi.restoreAllMocks(); });
 
   it('reads nothing from the CRM for anyone but the designated owner still in the owner role', async () => {
     const listTracks = vi.spyOn(TwentyTracksHome.prototype, 'listTracks').mockResolvedValue([track]);
-    const input = { home: 'twenty', trackId: 'sales', who: { personId: 'person-1' }, step: 'Open', note: 'n', sourceSignal: 's' };
-    await expect(twentyTracksApprovalAdapter.readTarget(ownerDb, input, 'member-2', 'track_add_item', context)).rejects.toThrow('unavailable');
+    const input = { home: 'crm', trackId: 'sales', who: { personId: 'person-1' }, step: 'Open', note: 'n', sourceSignal: 's' };
+    await expect(crmTracksApprovalAdapter.readTarget(ownerDb, input, 'member-2', 'track_add_item', context)).rejects.toThrow('unavailable');
     const demoted = { query: async () => ({ rows: [{ ...memberRow, org_role: 'member' }] }) } as never;
-    await expect(twentyTracksApprovalAdapter.readTarget(demoted, input, 'member-1', 'track_add_item', context)).rejects.toThrow('unavailable');
+    await expect(crmTracksApprovalAdapter.readTarget(demoted, input, 'member-1', 'track_add_item', context)).rejects.toThrow('unavailable');
     const removed = { query: async () => ({ rows: [] }) } as never;
-    await expect(twentyTracksApprovalAdapter.readTarget(removed, input, 'member-1', 'track_add_item', context)).rejects.toThrow('unavailable');
+    await expect(crmTracksApprovalAdapter.readTarget(removed, input, 'member-1', 'track_add_item', context)).rejects.toThrow('unavailable');
     vi.stubEnv('AGENT_OWNER_USER_ID', '');
-    await expect(twentyTracksApprovalAdapter.readTarget(ownerDb, input, 'member-1', 'track_add_item', context)).rejects.toThrow('unavailable');
+    await expect(crmTracksApprovalAdapter.readTarget(ownerDb, input, 'member-1', 'track_add_item', context)).rejects.toThrow('unavailable');
     expect(listTracks).not.toHaveBeenCalled();
+  });
+
+  it('gives a CRM that is not Twenty the same gate: owner only, the same home, the same exact target', async () => {
+    const listTracks = vi.fn(async () => [track]);
+    crmSwitch.otherCrm = { tracks: () => ({ listTracks, listItems: async () => [] }) };
+    try {
+      const input = { home: 'crm', trackId: 'sales', who: { personId: 'person-1' }, step: 'Open', note: 'n', sourceSignal: 's' };
+      await expect(crmTracksApprovalAdapter.readTarget(ownerDb, input, 'member-2', 'track_add_item', context)).rejects.toThrow('unavailable');
+      expect(listTracks).not.toHaveBeenCalled();
+      const target = await crmTracksApprovalAdapter.readTarget(ownerDb, input, 'member-1', 'track_add_item', context);
+      expect(target.id).toBe('crm:sales');
+      expect(listTracks).toHaveBeenCalledTimes(1);
+      await expect(crmTracksApprovalAdapter.readTarget(ownerDb, { ...input, home: 'twenty' }, 'member-1', 'track_add_item', context)).rejects.toThrow('unavailable');
+    } finally { crmSwitch.otherCrm = null; }
   });
 
   it('rejects a Vault home and refuses a step removed from current metadata', async () => {
     vi.spyOn(TwentyTracksHome.prototype, 'listTracks').mockResolvedValue([track]);
-    await expect(twentyTracksApprovalAdapter.readTarget(ownerDb, {
+    await expect(crmTracksApprovalAdapter.readTarget(ownerDb, {
       home: 'vault:shared-area', trackId: 'sales', who: { personId: 'person-1' }, step: 'Open', note: 'n', sourceSignal: 's',
-    }, 'member-1', 'track_add_item', context)).rejects.toThrow('Exact Twenty track target is unavailable');
-    await expect(twentyTracksApprovalAdapter.readTarget(ownerDb, {
-      home: 'twenty', trackId: 'sales', who: { personId: 'person-1' }, step: 'Stale', note: 'n', sourceSignal: 's',
-    }, 'member-1', 'track_add_item', context)).rejects.toThrow('Exact Twenty track target is unavailable');
+    }, 'member-1', 'track_add_item', context)).rejects.toThrow('Exact CRM track target is unavailable');
+    await expect(crmTracksApprovalAdapter.readTarget(ownerDb, {
+      home: 'crm', trackId: 'sales', who: { personId: 'person-1' }, step: 'Stale', note: 'n', sourceSignal: 's',
+    }, 'member-1', 'track_add_item', context)).rejects.toThrow('Exact CRM track target is unavailable');
   });
 
   it('binds exact input and current metadata so changed payload or stale track data cannot reuse approval', async () => {
     const listTracks = vi.spyOn(TwentyTracksHome.prototype, 'listTracks').mockResolvedValue([track]);
-    const input = { home: 'twenty', trackId: 'sales', who: { personId: 'person-1' }, step: 'Open', note: 'n', sourceSignal: 's' };
-    const original = await twentyTracksApprovalAdapter.readTarget(ownerDb, input, 'member-1', 'track_add_item', context);
-    const changedPayload = await twentyTracksApprovalAdapter.readTarget(ownerDb, { ...input, step: 'Qualified' }, 'member-1', 'track_add_item', context);
+    const input = { home: 'crm', trackId: 'sales', who: { personId: 'person-1' }, step: 'Open', note: 'n', sourceSignal: 's' };
+    const original = await crmTracksApprovalAdapter.readTarget(ownerDb, input, 'member-1', 'track_add_item', context);
+    const changedPayload = await crmTracksApprovalAdapter.readTarget(ownerDb, { ...input, step: 'Qualified' }, 'member-1', 'track_add_item', context);
     expect(changedPayload.fingerprint).not.toBe(original.fingerprint);
     listTracks.mockResolvedValue([{ ...track, purpose: 'Different current purpose' }]);
-    const changedMetadata = await twentyTracksApprovalAdapter.readTarget(ownerDb, input, 'member-1', 'track_add_item', context);
+    const changedMetadata = await crmTracksApprovalAdapter.readTarget(ownerDb, input, 'member-1', 'track_add_item', context);
     expect(changedMetadata.fingerprint).not.toBe(original.fingerprint);
-    await expect(twentyTracksApprovalAdapter.readTarget(ownerDb, input, 'member-1', 'track_add_item', context, original))
-      .rejects.toThrow('Exact Twenty track target changed');
+    await expect(crmTracksApprovalAdapter.readTarget(ownerDb, input, 'member-1', 'track_add_item', context, original))
+      .rejects.toThrow('Exact CRM track target changed');
   });
 
   it('binds an existing item to its exact home, track and current item metadata', async () => {
@@ -54,22 +76,22 @@ describe('exact Twenty Tracks approval binding', () => {
     vi.spyOn(TwentyTracksHome.prototype, 'listItems').mockResolvedValue([{
       id: 'item-1', trackId: 'sales', who: { personId: 'person-1' }, step: 'Open', since: '2026-10-26', note: 'background', sourceSignal: 's',
     }]);
-    const input = { home: 'twenty', trackId: 'sales', itemId: 'item-1', step: 'Qualified', note: 'n', sourceSignal: 's' };
-    const target = await twentyTracksApprovalAdapter.readTarget(ownerDb, input, 'member-1', 'track_move_item', context);
-    expect(target.id).toBe('twenty:sales:item-1');
-    await expect(twentyTracksApprovalAdapter.readTarget(ownerDb, { ...input, trackId: 'other' }, 'member-1', 'track_move_item', context, target))
-      .rejects.toThrow('Exact Twenty track target is unavailable');
+    const input = { home: 'crm', trackId: 'sales', itemId: 'item-1', step: 'Qualified', note: 'n', sourceSignal: 's' };
+    const target = await crmTracksApprovalAdapter.readTarget(ownerDb, input, 'member-1', 'track_move_item', context);
+    expect(target.id).toBe('crm:sales:item-1');
+    await expect(crmTracksApprovalAdapter.readTarget(ownerDb, { ...input, trackId: 'other' }, 'member-1', 'track_move_item', context, target))
+      .rejects.toThrow('Exact CRM track target is unavailable');
   });
 
   it('accepts current provider track IDs with uppercase and underscore characters', async () => {
     const current = { ...track, id: 'Legacy_Sales_2024' };
     vi.spyOn(TwentyTracksHome.prototype, 'listTracks').mockResolvedValue([current]);
-    const input = { home: 'twenty', trackId: current.id, who: { personId: 'person-1' }, step: 'Open', note: 'n', sourceSignal: 's' };
-    const target = await twentyTracksApprovalAdapter.readTarget(ownerDb, input, 'member-1', 'track_add_item', context);
-    expect(target.id).toBe('twenty:Legacy_Sales_2024');
+    const input = { home: 'crm', trackId: current.id, who: { personId: 'person-1' }, step: 'Open', note: 'n', sourceSignal: 's' };
+    const target = await crmTracksApprovalAdapter.readTarget(ownerDb, input, 'member-1', 'track_add_item', context);
+    expect(target.id).toBe('crm:Legacy_Sales_2024');
   });
 
-  it('claims an exact Twenty approval once before calling the provider, even under replay races', async () => {
+  it('claims an exact CRM approval once before calling the provider, even under replay races', async () => {
     let used = false, writes = 0;
     const db = { async query(sql: string, values: unknown[]) {
       expect(sql).toContain("used_at IS NULL");
@@ -80,7 +102,7 @@ describe('exact Twenty Tracks approval binding', () => {
     } } as never;
     const approved = { callId: 'call-1', toolName: 'track_add_item', payloadHash: 'hash-1',
       authority: { origin: 'approval-resume', requestId: 'request-1', actingMemberId: 'member-1', sessionId: 'session-1', agentId: 'chief-of-staff' } } as never;
-    const run = () => runApprovedTwentyTrackOnce(approved, async () => { writes += 1; return 'sent'; }, db);
+    const run = () => runApprovedCrmTrackOnce(approved, async () => { writes += 1; return 'sent'; }, db);
     const results = await Promise.allSettled([run(), run()]);
     expect(results.filter(result => result.status === 'fulfilled')).toHaveLength(1);
     expect(writes).toBe(1);
@@ -93,7 +115,7 @@ describe('exact Twenty Tracks approval binding', () => {
     const db = { async query() { if (used) return { rows: [] }; used = true; return { rows: [{ request_id: 'request-1' }] }; } } as never;
     const approved = { callId: 'call-1', toolName: 'track_move_item', payloadHash: 'hash-1',
       authority: { origin: 'approval-resume', requestId: 'request-1', actingMemberId: 'member-1', sessionId: 'session-1', agentId: 'chief-of-staff' } } as never;
-    const run = () => runApprovedTwentyTrackOnce(approved, async () => { writes += 1; return 'sent'; }, db);
+    const run = () => runApprovedCrmTrackOnce(approved, async () => { writes += 1; return 'sent'; }, db);
     await expect(run()).resolves.toBe('sent');
     await expect(run()).rejects.toThrow('already used');
     expect(writes).toBe(1);
