@@ -28,7 +28,61 @@ beforeEach(async () => {
 }, 180_000);
 afterEach(async () => { await db.stop(); rmSync(work, { recursive: true, force: true }); });
 
+// A spending record and an audit record that name the speaker, next to the owner's own (unrelated) ones.
+const BUDGET = "a7777777-7777-4777-8777-777777777777";
+async function seedIdentityRecords(workspace: string, speaker: string) {
+  const ref = { kind: "door-other", binding: { door: "slack", workspace, room: "C0ROOM", speaker, memberId: FIXTURE_OWNER }, turnId: "t", turnSequence: 1 };
+  // The reference can only be set when the attempt is made, so make a second attempt beside the fixture's own.
+  await db.pool.query(
+    `INSERT INTO budget_attempts(invocation_hash,id,ticket_hash,installation_account_id,member_account_id,binding_id,live_member_id,installation_window_id,member_window_id,endpoint_hash,credential_generation,installation_policy_generation,member_policy_generation,endpoint_generation,recovery_epoch,request_hash,authority_hash,authority_reference,profile_hash,reserved_amount,installation_cap_snapshot,member_cap_snapshot,created_at,expires_at)
+       SELECT repeat('d',64),$2::uuid,repeat('e',64),'a1111111-1111-4111-8111-111111111111','a2222222-2222-4222-8222-222222222222','a4444444-4444-4444-8444-444444444444',$1,'a6666666-6666-4666-8666-666666666666','a3333333-3333-4333-8333-333333333333',repeat('a',64),0,0,0,0,'fixture-epoch',repeat('1',64),repeat('2',64),$3::jsonb,repeat('c',64),0.1,1,1,t,t+interval '30 seconds' FROM(SELECT clock_timestamp() AS t)c`,
+    [FIXTURE_OWNER, BUDGET, JSON.stringify(ref)]);
+  await db.pool.query(
+    "INSERT INTO keeper_audit (action, actor, input, outcome) VALUES ('outside.run', $1, $2::jsonb, 'ok')",
+    [FIXTURE_OWNER, JSON.stringify({ place: "room-other", door: "slack", room: "C0ROOM", workspace, speaker, tool: "lookup" })]);
+}
+const spendingRow = async () => (await db.pool.query("SELECT authority_reference, reserved_amount::text AS r, state FROM budget_attempts WHERE id = $1", [BUDGET])).rows[0];
+const auditInputs = async () => (await db.pool.query("SELECT input FROM keeper_audit WHERE action = 'outside.run'")).rows.map(r => r.input);
+
 describe("room speaker export and erase", () => {
+  it("erase removes the speaker's identity from the spending and audit records and keeps the amounts and evidence", async () => {
+    await seedIdentityRecords("T0AAAA", "U0SAME");
+    const before = await spendingRow();
+    expect(JSON.stringify(before.authority_reference)).toContain("U0SAME");
+    const practice = await eraseRoomSpeaker(db.pool, { speaker: A, apply: false });
+    expect(practice).toMatchObject({ spendingRows: 1, auditRows: 1, redacted: 0 });
+    expect(JSON.stringify((await spendingRow()).authority_reference)).toContain("U0SAME");
+    const done = await eraseRoomSpeaker(db.pool, { speaker: A, apply: true });
+    expect(done.redacted).toBe(2);
+    const after = await spendingRow();
+    expect(after.authority_reference).toBeNull();
+    expect({ r: after.r, state: after.state }).toEqual({ r: before.r, state: before.state });
+    const inputs = await auditInputs();
+    expect(inputs).toHaveLength(1);
+    expect(JSON.stringify(inputs)).not.toMatch(/T0AAAA|U0SAME/);
+    expect(inputs[0]).toMatchObject({ place: "room-other", room: "C0ROOM", tool: "lookup" });
+  });
+
+  it("erase leaves another workspace's same user id alone", async () => {
+    await seedIdentityRecords("T0BBBB", "U0SAME");
+    const done = await eraseRoomSpeaker(db.pool, { speaker: A, apply: true });
+    expect(done.redacted).toBe(0);
+    expect(JSON.stringify((await spendingRow()).authority_reference)).toContain("T0BBBB");
+    expect(JSON.stringify(await auditInputs())).toContain("T0BBBB");
+  });
+
+  it("export includes the spending and audit records for that person, and not another workspace's", async () => {
+    await seedIdentityRecords("T0AAAA", "U0SAME");
+    const out = join(work, "full");
+    const r = await exportRoomSpeaker(db.pool, { speaker: A, outDir: out });
+    expect(r).toMatchObject({ refusals: [], spendingRows: 1, auditRows: 1 });
+    expect(JSON.parse(readFileSync(join(out, "data/budget_attempts.json"), "utf8"))).toHaveLength(1);
+    expect(JSON.parse(readFileSync(join(out, "data/keeper_audit.json"), "utf8"))[0].input.speaker).toBe("U0SAME");
+    const none = await exportRoomSpeaker(db.pool, { speaker: B, outDir: join(work, "other") });
+    expect(none).toMatchObject({ spendingRows: 0, auditRows: 0 });
+    expect(existsSync(join(work, "other", "data/budget_attempts.json"))).toBe(false);
+  });
+
   it("parses only door:workspace:id of a known door", () => {
     expect(parseRoomSpeaker(A)?.key).toBe("room-other:slack:T0AAAA:U0SAME");
     for (const bad of ["slack:U1", "nowhere:T:U", "slack:T:U:X", "slack::U", FIXTURE_OWNER]) expect(parseRoomSpeaker(bad)).toBeUndefined();
