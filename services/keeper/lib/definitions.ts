@@ -427,10 +427,12 @@ export function registerDefinitionActions(o: DefinitionOptions): { renameCrmName
             const dangerList = await dangerAfter(name, entry, before?.danger ?? [], change, levelList);
             // ONE rule for the read list: it is built here, on every save, from the confirmed levels. A tool is in it only if its confirmed level is a
             // lookup. Nothing a caller sends for it is believed (ADR-0037), so the console never has to keep it in step.
-            // The placeholder counts only as the connection's single provisional entry; a server tool that happens to share its name never does.
-            const provisional = entry.tools.allow.length === 1 && entry.tools.allow[0] === PENDING_OUTSIDE_TOOL;
-            const read = entry.tools.allow.filter(t => (provisional && t === PENDING_OUTSIDE_TOOL) || levelList.some(g => g.tool === t));
-            out.push({ ...entry, tools: { ...tools, read, ...(levelList.length > 0 ? { levels: levelList } : {}), ...(dangerList.length > 0 ? { danger: dangerList } : {}) } });
+            // The placeholder is ours alone: it counts only as the connection's single provisional entry, and only while no server description is
+            // stored under that name. A tool a server advertises with that name is never allowed, never read-listed and never a lookup.
+            const provisional = entry.tools.allow.length === 1 && entry.tools.allow[0] === PENDING_OUTSIDE_TOOL && !(await storedTool(name, entry.name, PENDING_OUTSIDE_TOOL));
+            const allow = provisional ? entry.tools.allow : entry.tools.allow.filter(t => t !== PENDING_OUTSIDE_TOOL);
+            const read = allow.filter(t => (provisional && t === PENDING_OUTSIDE_TOOL) || levelList.some(g => g.tool === t));
+            out.push({ ...entry, tools: { ...tools, allow, read, ...(levelList.length > 0 ? { levels: levelList } : {}), ...(dangerList.length > 0 ? { danger: dangerList } : {}) } });
         }
         return out;
     }

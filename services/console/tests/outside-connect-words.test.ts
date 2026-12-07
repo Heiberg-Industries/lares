@@ -54,3 +54,10 @@ describe("discovery document read-only hint", () => {
     expect(parseOutsideDiscoveryDocument(doc({ openWorld: "no" }))).toBeUndefined();
   });
 });
+
+import { reservedLine } from "../lib/outside-connect-words";
+import { it as itReserved, expect as expectReserved } from "vitest";
+itReserved("a typed tool list never carries the reserved placeholder name", () => {
+  expectReserved(toolNamesOf("find_rate connect-pending, set_rate")).toEqual(["find_rate", "set_rate"]);
+  expectReserved(reservedLine).toMatch(/reserved name/);
+});

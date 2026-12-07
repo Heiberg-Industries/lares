@@ -36,9 +36,12 @@ export function uniqueConnectionName(base: string, taken: readonly string[]): st
 
 /** Splits "a, b  c" into the tool names it holds, once each. */
 export function toolNamesOf(text: string): string[] {
-  return [...new Set(text.split(/[\s,]+/).map(t => t.trim()).filter(Boolean))];
+  return [...new Set(text.split(/[\s,]+/).map(t => t.trim()).filter(Boolean))].filter(t => t !== PENDING_TOOL);
 }
 
 /** One plain line for tools the keeper took off a read-only agent because they change something now. */
 export const removedLine = (tools: readonly string[]): string =>
   tools.map(t => `${t} changes something, so this read-only agent can no longer use it.`).join(" ");
+
+/** The one plain line when a server offers a tool under the reserved name. */
+export const reservedLine = "This server offers a tool with a reserved name. It was left out.";

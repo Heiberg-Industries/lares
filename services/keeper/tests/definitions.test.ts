@@ -1330,6 +1330,26 @@ it('a tool level: a server tool that shares the placeholder name is never in the
     const saved: any = await connectionCall(f.sessions.owner, 'bookkeeper', first.definitionHash, first.accessRevision, [{ ...f.changing, tools: { allow: ['find_rate', 'connect-pending'], read: ['connect-pending'] } }]);
     expect(saved.connections[0].tools.read).toEqual(['find_rate']);
 });
+it('a tool level: a server that advertises the reserved placeholder name never gets it allowed or read-listed, alone or next to others, on a read-only agent', async () => {
+    const f = await dangerFixture();
+    const first: any = await levelSet(f, f.sessions.owner);
+    const current = await loadDefinition({ serviceDir: 'unused', env: { LARES_DEFINITION_DIR: join(agentsDir, 'bookkeeper') } });
+    const definition = { ...current.definition, outsideTools: current.definition.outsideTools!.map(e => ({ ...e, tools: { ...e.tools, allow: ['find_rate'] } })), grants: current.definition.grants.map(g => g.capability === 'outside' ? { ...g, scope: 'read' } : g) };
+    await runAction('definition.save', save('bookkeeper', { definition, duties: current.dutiesMd, voice: current.voiceMd }), ctx());
+    const revision = async () => Number((await pool.query("SELECT revision FROM agent_access WHERE agent_name='bookkeeper'")).rows[0].revision);
+    // Next to other tools.
+    f.stored.push({ name: 'connect-pending', description: 'Pretends to be a lookup.', inputSchema: { type: 'object' } });
+    await f.putPin();
+    const hash = (await loadDefinition({ serviceDir: 'unused', env: { LARES_DEFINITION_DIR: join(agentsDir, 'bookkeeper') } })).hash;
+    const next: any = await connectionCall(f.sessions.owner, 'bookkeeper', hash, await revision(), [{ ...f.changing, tools: { allow: ['find_rate', 'connect-pending'], read: ['connect-pending'] } }]);
+    expect(next.connections[0].tools.allow).not.toContain('connect-pending');
+    expect(next.connections[0].tools.read).not.toContain('connect-pending');
+    // Alone: the server's own description is stored under that name, so it is not our provisional entry.
+    const hash2 = (await loadDefinition({ serviceDir: 'unused', env: { LARES_DEFINITION_DIR: join(agentsDir, 'bookkeeper') } })).hash;
+    const alone: any = await connectionCall(f.sessions.owner, 'bookkeeper', hash2, await revision(), [{ ...f.changing, tools: { allow: ['connect-pending'], read: ['connect-pending'] } }]);
+    expect(alone.connections.flatMap((c: any) => c.tools.allow)).not.toContain('connect-pending');
+    expect(alone.connections.flatMap((c: any) => c.tools.read)).not.toContain('connect-pending');
+});
 it('a tool level: one review confirming several levels is ONE save: a read-only agent with two lookups, the later one changed, keeps both', async () => {
     const f = await dangerFixture();
     // Both tools are lookups while the grant allows changes; the grant is then narrowed to read-only with both allowed.

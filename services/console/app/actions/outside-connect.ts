@@ -177,7 +177,7 @@ export async function connectApplicationStates(input: unknown): Promise<ConnectS
  * the declared address through the reviewed route and keeps it sealed; it is not returned. If the answer
  * is lost on the way, the saved request is inspected once and never sent again.
  */
-export async function connectLookUpTools(input: { agent: string; name: string; credential: string }): Promise<ConnectStep<{ identity: ConnectIdentity; serverName: string; tools: ConnectTool[] }>> {
+export async function connectLookUpTools(input: { agent: string; name: string; credential: string }): Promise<ConnectStep<{ identity: ConnectIdentity; serverName: string; tools: ConnectTool[]; reservedLeftOut: boolean }>> {
   await requireAction("admin");
   const parsed = z.strictObject({ agent: nameSchema, name: nameSchema, credential: z.string().min(1).max(4096) }).safeParse(input);
   if (!parsed.success || Buffer.byteLength(parsed.data.credential) > 4096) return fail("The token is empty or too long.");
@@ -203,7 +203,9 @@ export async function connectLookUpTools(input: { agent: string; name: string; c
       document = found.document;
     }
     if (!document) throw new StepFailure("The server answered, but not with a tool list this screen can read. Check that the address is the server's MCP address.");
-    return { identity, serverName: `${document.serverInfo.name} ${document.serverInfo.version}`.trim(), tools: document.tools };
+    // The placeholder name is ours alone: a server's tool with that name is left out and the owner is told.
+    const tools = document.tools.filter(t => t.name !== PENDING_TOOL);
+    return { identity, serverName: `${document.serverInfo.name} ${document.serverInfo.version}`.trim(), tools, reservedLeftOut: tools.length !== document.tools.length };
   });
 }
 
@@ -223,7 +225,7 @@ export async function connectReviewAndStage(input: { identity: ConnectIdentity; 
     if (!review) throw new StepFailure("The keeper's review was not understood. Press Try again.");
     if (input.seen) {
       const seen = new Map(input.seen.map(t => [t.name, t]));
-      const changed = review.descriptor.tools.filter(t => { const before = seen.get(t.name); return !before || before.description !== t.description || !sameBytes(before.inputSchema, t.inputSchema) || (before.readOnly === true) !== (t.readOnly === true) || before.openWorld !== t.openWorld; });
+      const changed = review.descriptor.tools.filter(t => t.name !== PENDING_TOOL).filter(t => { const before = seen.get(t.name); return !before || before.description !== t.description || !sameBytes(before.inputSchema, t.inputSchema) || (before.readOnly === true) !== (t.readOnly === true) || before.openWorld !== t.openWorld; });
       if (changed.length) throw new StepFailure(`The server now describes ${changed.map(t => t.name).join(", ")} differently from what you were shown. Nothing was accepted. Start again to read the new descriptions.`, false);
     }
     const publication = parseOutsideDescriptorPublication(await keeper<unknown>("outside.discovery-review-publish", { ...base,

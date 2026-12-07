@@ -12,7 +12,7 @@ import { connectActivateCredential, connectApplyAgent, connectDeclare, connectLo
   type ConnectIdentity, type ConnectStep, type ConnectTool } from "../app/actions/outside-connect";
 import { removeFromAgent, switchConnectorToToken } from "../app/actions/outside-connectors";
 import type { OutsidePendingApplyDto } from "../lib/outside-discovery-dto";
-import { removedLine, toolNamesOf } from "../lib/outside-connect-words";
+import { PENDING_TOOL, removedLine, reservedLine, toolNamesOf } from "../lib/outside-connect-words";
 import { DANGER_BADGE, LEVELS, canonicalText, NO_TOKEN_LEVEL_LINE, UNMARKED_TOOL_WARNING, levelChangedLine, readOnlyChoiceWords, whereToolsWork } from "../lib/outside-tools-words";
 import type { AgentUse, ToolLevel } from "../lib/outside-connector-view";
 
@@ -154,7 +154,7 @@ function GiveAccess({ conn, agents, canWiden, preTicked = [] }: { conn: Conn; ag
   const [token, setToken] = useState(""), [consent, setConsent] = useState(false), [toolText, setToolText] = useState("");
   const [ticked, setTicked] = useState<string[]>(preTicked.length ? preTicked : agents.length === 1 ? [agents[0]!.name] : []);
   const [rows, setRows] = useState<Row[]>([]), [serverName, setServerName] = useState("");
-  const [error, setError] = useState(""), [busy, setBusy] = useState(false), [notes, setNotes] = useState<string[]>([]);
+  const [error, setError] = useState(""), [busy, setBusy] = useState(false), [notes, setNotes] = useState<string[]>([]), [reserved, setReserved] = useState(false);
   const [conflict, setConflict] = useState<Conflict | null>(null);
   const answer = useRef<(a: "leave" | "ask") => void>(() => {}), seen = useRef<ConnectTool[] | undefined>(undefined);
   const needsToken = conn.authKind === "token";
@@ -163,13 +163,14 @@ function GiveAccess({ conn, agents, canWiden, preTicked = [] }: { conn: Conn; ag
   /** Back to the form. Whatever a failed run saved is shown again by a refresh of the page. */
   function startOver() { reset(); router.refresh(); }
   // An agent that has the connector now is no longer in the list after the refresh, so it must not stay ticked for the next round.
-  function reset() { setPhase("form"); setToken(""); setConsent(false); setRows([]); setError(""); setNotes([]); setConflict(null); chain.reset(); seen.current = undefined; setTicked(list => list.filter(n => agents.some(a => a.name === n))); }
+  function reset() { setReserved(false); setPhase("form"); setToken(""); setConsent(false); setRows([]); setError(""); setNotes([]); setConflict(null); chain.reset(); seen.current = undefined; setTicked(list => list.filter(n => agents.some(a => a.name === n))); }
 
   async function findTools() {
     setError("");
     if (ticked.length === 0) { setError("Choose at least one agent."); return; }
     if (!needsToken) {
       const names = toolNamesOf(toolText);
+      setReserved(toolText.split(/[\s,]+/).includes(PENDING_TOOL));
       if (names.length === 0) { setError("This server needs no login, so Lares cannot ask it what it offers. Type the names of the tools you want the agents to use."); return; }
       if (names.some(looksLikeSecret)) { setError(SECRET_AS_NAME_MESSAGE); return; }
       setServerName(""); setRows(names.map(n => ({ name: n, use: true, kind: "change", seen: false, level: "changes-something" as ToolLevel }))); setPhase("pick"); return;
@@ -191,7 +192,7 @@ function GiveAccess({ conn, agents, canWiden, preTicked = [] }: { conn: Conn; ag
       setBusy(false); return;
     }
     setBusy(false);
-    seen.current = looked.value.tools; setServerName(looked.value.serverName);
+    seen.current = looked.value.tools; setReserved(looked.value.reservedLeftOut); setServerName(looked.value.serverName);
     setRows(looked.value.tools.map(t => ({ name: t.name, description: t.description, inputSchema: t.inputSchema, use: true, kind: t.readOnly ? "read" : "change", seen: true, level: (t.readOnly ? "private-lookup" : "changes-something") as ToolLevel })));
     setPhase("pick");
   }
@@ -313,6 +314,7 @@ function GiveAccess({ conn, agents, canWiden, preTicked = [] }: { conn: Conn; ag
     </div>}
     {phase === "done" && <div className="lares-stack">
       <Notice tone="success">Done. {ticked.map(nameOf).join(", ")} can now use {usedCount} tool{usedCount === 1 ? "" : "s"}. {whereToolsWork(usedCount)}</Notice>
+      {reserved && <Notice tone="info">{reservedLine}</Notice>}
       {notes.map((n, i) => <Notice key={i} tone="info">{n}</Notice>)}
       <div className="lares-actions"><Button type="button" variant="outline" onClick={reset}>Give access to more</Button></div>
     </div>}
