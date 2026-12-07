@@ -67,6 +67,10 @@ describe("the generated connections module", () => {
     expect(rendered).toMatch(/crm: \[\],/);
     const bad = { ...installation, capabilities: { ...installation.capabilities, crm: { oneOf: ["twenty", "nonesuch"] } } };
     expect(() => renderConnectionsModule(manifests, bad, KNOWN_CAPABILITIES)).toThrow(/nonesuch/);
+    for (const malformed of [{ oneof: ["twenty"] }, {}, { oneOf: [] }, { oneOf: "twenty" }, { oneOf: ["twenty"], extra: 1 }]) {
+      const typo = { ...installation, capabilities: { ...installation.capabilities, crm: malformed } } as never;
+      expect(() => renderConnectionsModule(manifests, typo, KNOWN_CAPABILITIES)).toThrow(/oneOf/);
+    }
   });
 
   it("refuses to render when a manifest has no connection at all", () => {

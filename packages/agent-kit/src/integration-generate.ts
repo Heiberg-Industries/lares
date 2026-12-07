@@ -306,6 +306,21 @@ function check(
     }
   }
 
+  // A capability's refs are a list (all of them) or exactly `{ oneOf: [...] }` with a nonempty list of strings.
+  // Anything else is a typo, and must not render as "no connection".
+  for (const [name, refs] of Object.entries(installation.capabilities)) {
+    if (Array.isArray(refs)) continue;
+    const keys = refs && typeof refs === "object" ? Object.keys(refs) : [];
+    const list = (refs as { oneOf?: unknown } | null)?.oneOf;
+    if (keys.length !== 1 || keys[0] !== "oneOf" || !Array.isArray(list) || list.length === 0 ||
+        !list.every((r) => typeof r === "string" && r !== "")) {
+      throw new Error(
+        `integration-generate: integrations/installation.json capability "${name}" must be a list of ` +
+          `connection refs or exactly { "oneOf": [a nonempty list of connection refs] }.`,
+      );
+    }
+  }
+
   const refSources: Array<[string, readonly string[]]> = [
     ...Object.entries(installation.capabilities).map(
       ([name, refs]) => [`capability ${name}`, oneOf(refs) ?? allOf(refs)] as [string, readonly string[]],
