@@ -12,7 +12,7 @@ import { connectActivateCredential, connectApplyAgent, connectDeclare, connectLo
   type ConnectIdentity, type ConnectStep, type ConnectTool } from "../app/actions/outside-connect";
 import { removeFromAgent, switchConnectorToToken } from "../app/actions/outside-connectors";
 import type { OutsidePendingApplyDto } from "../lib/outside-discovery-dto";
-import { toolNamesOf } from "../lib/outside-connect-words";
+import { removedLine, toolNamesOf } from "../lib/outside-connect-words";
 import { DANGER_BADGE, LEVELS, canonicalText, NO_TOKEN_LEVEL_LINE, UNMARKED_TOOL_WARNING, levelChangedLine, readOnlyChoiceWords, whereToolsWork } from "../lib/outside-tools-words";
 import type { AgentUse, ToolLevel } from "../lib/outside-connector-view";
 
@@ -64,11 +64,11 @@ function AgentTools({ use, universe, slug, canWiden, read }: { use: AgentUse; un
 
   async function save(widen = false) {
     setBusy(true); setNote(null); setConflict(null);
-    const r = await connectSetTools({ agent: use.agent, name: slug, tools: rows, ...(widen ? { widen: true } : {}) }).catch(() => ({ ok: false as const, message: "Lares could not confirm the save. Reload the page to see what is saved.", retryable: false }));
+    const r = await connectSetTools({ agent: use.agent, name: slug, tools: rows.map(({ name, allowed }) => ({ name, allowed })), ...(widen ? { widen: true } : {}) }).catch(() => ({ ok: false as const, message: "Lares could not confirm the save. Reload the page to see what is saved.", retryable: false }));
     setBusy(false);
     if (!r.ok) { setNote({ tone: "error", text: r.message }); return; }
     if (r.value.conflicts.length && !widen) setConflict({ agent: use.agent, tools: r.value.conflicts, confirming: false });
-    setNote({ tone: "success", text: "Saved." });
+    setNote({ tone: "success", text: r.value.removed.length ? `Saved. ${removedLine(r.value.removed)}` : "Saved." });
     router.refresh();
   }
   async function chooseLevel(tool: string, level: ToolLevel) {
@@ -76,7 +76,7 @@ function AgentTools({ use, universe, slug, canWiden, read }: { use: AgentUse; un
     const r = await connectSetLevel({ agent: use.agent, name: slug, tool, level }).catch(() => ({ ok: false as const, message: "Lares could not confirm the change. Reload the page to see what is saved.", retryable: false }));
     setBusy(false);
     if (!r.ok) { setNote({ tone: "error", text: r.message }); return; }
-    setNote({ tone: "success", text: "Saved." });
+    setNote({ tone: "success", text: r.value.removed.length ? `Saved. ${removedLine(r.value.removed)}` : "Saved." });
     router.refresh();
   }
   async function takeOff() {
@@ -178,7 +178,7 @@ function GiveAccess({ conn, agents, canWiden, preTicked = [] }: { conn: Conn; ag
     if (!consent) { setError("Tick the box to allow sending the token to this server."); return; }
     setBusy(true);
     const primary = ticked[0]!;
-    const base = { name: conn.slug, url: conn.url, description: conn.description || `Tools from ${new URL(conn.url).hostname}`, token: true as const, allow: [], read: [] };
+    const base = { name: conn.slug, url: conn.url, description: conn.description || `Tools from ${new URL(conn.url).hostname}`, token: true as const, allow: [] };
     const declared = await connectDeclare({ agent: primary, provisional: true, connection: base }).catch(() => undefined);
     if (!declared || !declared.ok) { setBusy(false); setError(declared?.message ?? "Lares could not save the connector on the first agent."); return; }
     const looked = await connectLookUpTools({ agent: primary, name: conn.slug, credential: token }).catch(() => undefined);
@@ -216,7 +216,7 @@ function GiveAccess({ conn, agents, canWiden, preTicked = [] }: { conn: Conn; ag
     if (use.length === 0) { setError("Choose at least one tool."); return; }
     setError(""); setNotes([]);
     const connection = { name: conn.slug, url: conn.url, description: conn.description || `Tools from ${new URL(conn.url).hostname}`, token: needsToken,
-      allow: use.map(r => r.name), read: use.filter(r => r.kind === "read").map(r => r.name) };
+      allow: use.map(r => r.name) };
     const steps: Plan = [];
     for (const agent of ticked) {
       const declare = async (applyNow: boolean): Promise<ConnectStep<unknown>> => {
@@ -233,6 +233,7 @@ function GiveAccess({ conn, agents, canWiden, preTicked = [] }: { conn: Conn; ag
         for (const r of use.filter(x => x.level !== "changes-something")) {
           const done = await connectSetLevel({ agent, name: conn.slug, tool: r.name, level: r.level });
           if (!done.ok) return done;
+          if (done.value.removed.length) setNotes(n => [...n, removedLine(done.value.removed)]);
         }
         return { ok: true as const, value: null };
       } };

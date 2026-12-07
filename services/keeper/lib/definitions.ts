@@ -5,7 +5,7 @@ import type { Pool, PoolClient } from 'pg';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { z } from 'zod';
 import { definitionSchema, outsideToolSchema, OUTSIDE_TOOL_NAME_RE, parseDefinition, hashOf, loadDefinition, readDefinitionFiles, doorsOf, type AgentDefinition } from '@lares/agent-kit/definition';
-import { outsideSecretName, OUTSIDE_CAPABILITY } from '@lares/agent-kit/outside-tools';
+import { outsideSecretName, OUTSIDE_CAPABILITY, PENDING_OUTSIDE_TOOL } from '@lares/agent-kit/outside-tools';
 import { toolPinHash, type ListedTool } from '@lares/agent-kit/outside-pins';
 import { currentSession } from '@lares/agent-kit/member-store';
 import { PgGrantStore, type GrantDatabase } from '@lares/agent-kit/grant-store';
@@ -395,7 +395,7 @@ export function registerDefinitionActions(o: DefinitionOptions): void {
     async function carriedLevels(name: string, entry: NonNullable<AgentDefinition['outsideTools']>[number], before: NonNullable<AgentDefinition['outsideTools']>[number]['tools'] | undefined): Promise<LevelGrants> {
         const carried: LevelGrants = [];
         for (const old of before?.trusted ?? []) {
-            if (!entry.tools.allow.includes(old.tool) || !entry.tools.read.includes(old.tool)) continue;
+            if (!entry.tools.allow.includes(old.tool) || !(before?.read ?? []).includes(old.tool)) continue;
             if ((before?.levels ?? []).some(g => g.tool === old.tool) || (before?.danger ?? []).some(g => g.tool === old.tool) || carried.some(g => g.tool === old.tool)) continue;
             const tool = await storedTool(name, entry.name, old.tool);
             if (tool && toolPinHash(tool) === old.pin) carried.push({ tool: old.tool, level: 'private-lookup', by: old.by, at: old.at, pin: old.pin });
@@ -423,14 +423,9 @@ export function registerDefinitionActions(o: DefinitionOptions): void {
             const levelList = await levelsAfter(name, entry, [...(before?.levels ?? []), ...carried], levelChange);
             for (const g of carried) if (levelList.some(k => k.tool === g.tool && k.pin === g.pin)) onCarried?.(entry.name, g.tool);
             const dangerList = await dangerAfter(name, entry, before?.danger ?? [], change, levelList);
-            // The read list is what a read-only outside grant may include. Choosing Changes something takes the tool out of it, so narrowing the
-            // grant to read-only later refuses or drops the tool, the same as the runtime (which treats a tool with no level as changing).
-            // Choosing a lookup puts it in, so a confirmed lookup stays usable on a read-only agent.
-            let read = tools.read;
-            if (levelChange && levelChange.connection === entry.name && entry.tools.allow.includes(levelChange.tool)) {
-                read = levelChange.level === 'changes-something' ? read.filter(t => t !== levelChange.tool)
-                    : read.includes(levelChange.tool) ? read : [...read, levelChange.tool];
-            }
+            // ONE rule for the read list: it is built here, on every save, from the confirmed levels. A tool is in it only if its confirmed level is a
+            // lookup. Nothing a caller sends for it is believed (ADR-0037), so the console never has to keep it in step.
+            const read = entry.tools.allow.filter(t => t === PENDING_OUTSIDE_TOOL || levelList.some(g => g.tool === t));
             out.push({ ...entry, tools: { ...tools, read, ...(levelList.length > 0 ? { levels: levelList } : {}), ...(dangerList.length > 0 ? { danger: dangerList } : {}) } });
         }
         return out;
@@ -516,10 +511,8 @@ export function registerDefinitionActions(o: DefinitionOptions): void {
                 if (!who || who.status !== 'active' || who.org_role !== 'owner') refused("Only the installation's owner can set what level a tool has.");
                 const entry = (initial.loaded.definition.outsideTools ?? []).find(c => c.name === levelSet.connection);
                 if (!entry || !entry.tools.allow.includes(levelSet.tool)) refused('A level can only be set on a tool this agent may use.');
-                // On a read-only agent, a tool that changes something cannot run at all. Setting a server-marked read-only tool back to
-                // Changes something would leave it on the list behind an approval card, so it is refused until the owner widens the agent or takes the tool off.
-                if (levelSet.level === 'changes-something' && initial.loaded.definition.grants.find(g => g.capability === OUTSIDE_CAPABILITY)?.scope === 'read')
-                    refused("This agent's outside access is read-only, so a tool that changes something cannot run at all. Take this tool off the agent, or widen its outside access first.");
+                // On a read-only agent, a tool that changes something cannot run at all: choosing Changes something takes the tool off that agent in this
+                // same action (see `removed` below).
                 const before = (entry.tools.levels ?? []).find(g => g.tool === levelSet.tool);
                 priorLevel = before ? { level: before.level, pin: before.pin } : null;
             }
@@ -545,7 +538,18 @@ export function registerDefinitionActions(o: DefinitionOptions): void {
                     const reads = new Set(entry.tools.read), writes = entry.tools.allow.filter(t => !reads.has(t));
                     for (const tool of writes) conflicts.push({ connection: entry.name, tool });
                     return writes.length ? { ...entry, tools: { ...entry.tools, allow: entry.tools.allow.filter(t => reads.has(t)) } } : entry;
-                });
+                    // A connection left with no tool at all is not saved (an entry needs at least one).
+                }).filter(entry => entry.tools.allow.length > 0);
+            // A tool that LOST its lookup level (the owner chose Changes something, or its description changed so the level lapsed) cannot stay on a
+            // read-only agent: it is taken off here, in the same action, and reported so the console can say so in one plain line.
+            const removed: { connection: string; tool: string }[] = [];
+            if (!input.widenOutsideGrant && outsideGrant?.scope === 'read')
+                connections = connections.map(entry => {
+                    const was = (initial.loaded.definition.outsideTools ?? []).find(p => p.name === entry.name)?.tools;
+                    const lost = entry.tools.allow.filter(t => !entry.tools.read.includes(t) && was?.allow.includes(t) && was.read.includes(t));
+                    for (const tool of lost) removed.push({ connection: entry.name, tool });
+                    return lost.length ? { ...entry, tools: { ...entry.tools, allow: entry.tools.allow.filter(t => !lost.includes(t)) } } : entry;
+                }).filter(entry => entry.tools.allow.length > 0);
             if (connections.length) definition.outsideTools = connections;
             else delete definition.outsideTools;
             const saveInput = { name: input.name, definition, duties: initial.loaded.dutiesMd, voice: initial.loaded.voiceMd };
@@ -568,7 +572,7 @@ export function registerDefinitionActions(o: DefinitionOptions): void {
             await auditCarried(ctx, input.name, carriedNow);
             const result = await finishSave(saveInput, ctx, false, prepared.d, loaded);
             const application = await connectionApplication(o.pool, input.name, connections);
-            return { name: result.name, definitionHash: result.hash, accessRevision: nextRevision, connections, ...application, ...(conflicts.length ? { conflicts } : {}), dangerPriorPin, priorLevel };
+            return { name: result.name, definitionHash: result.hash, accessRevision: nextRevision, connections, ...application, ...(conflicts.length ? { conflicts } : {}), ...(removed.length ? { removed } : {}), dangerPriorPin, priorLevel };
         });
     }
     // `leaveOutWaiting`: a refresh applies the definition without an entry still waiting for its key, so a read

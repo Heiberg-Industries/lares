@@ -1,9 +1,10 @@
+import { PENDING_OUTSIDE_TOOL } from "@lares/agent-kit/outside-tools";
 /**
  * The placeholder tool a connection carries between "ask the server what it offers" and "the owner has
  * chosen". It is replaced before anything is reviewed, accepted or activated; it is never offered to a
  * person as a real tool.
  */
-export const PENDING_TOOL = "connect-pending";
+export const PENDING_TOOL = PENDING_OUTSIDE_TOOL;
 
 /**
  * A short connection name from the server address: the first label of the host that is not a common
@@ -35,3 +36,7 @@ export function uniqueConnectionName(base: string, taken: readonly string[]): st
 export function toolNamesOf(text: string): string[] {
   return [...new Set(text.split(/[\s,]+/).map(t => t.trim()).filter(Boolean))];
 }
+
+/** One plain line for tools the keeper took off a read-only agent because they change something now. */
+export const removedLine = (tools: readonly string[]): string =>
+  tools.map(t => `${t} changes something, so this read-only agent can no longer use it.`).join(" ");

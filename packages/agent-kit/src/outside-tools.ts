@@ -10,6 +10,8 @@ import { isIP } from "node:net";
 import type { AgentDefinition, OutsideToolDeclaration } from "./definition.js";
 
 export const OUTSIDE_CAPABILITY = "outside";
+/** The placeholder tool a connection carries while the server is first asked what it offers. It never runs; the keeper counts it as a lookup. */
+export const PENDING_OUTSIDE_TOOL = "connect-pending";
 
 /** How the keeper names an outside tool's token file under the secrets directory. */
 export function outsideSecretName(agentName: string, toolName: string): string {

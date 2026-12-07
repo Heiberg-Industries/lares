@@ -20,7 +20,7 @@ import { PENDING_TOOL } from "../lib/outside-connect-words";
 const session = "A".repeat(43), actor = "member@example.test", secret = "tok-SECRET-value";
 const h = (c: string) => c.repeat(64);
 const id = (n: number) => `00000000-0000-4000-8000-00000000000${n}`;
-const connection = { name: "rates", url: "https://tools.example.org/mcp", description: "Rates", token: true, allow: ["find_rate"], read: ["find_rate"] };
+const connection = { name: "rates", url: "https://tools.example.org/mcp", description: "Rates", token: true, allow: ["find_rate"] };
 const declared = (allow: string[], read: string[] = []) => ({ name: "rates", url: connection.url, description: "Rates", token: true, tools: { allow, read } });
 const state = (over: Record<string, unknown> = {}) => ({ name: "worker", definitionHash: h("a"), accessRevision: 2, connections: [], applicationStatus: "applied", appliedConnections: [], ...over });
 const tool = { name: "find_rate", description: "Looks up a rate", inputSchema: { type: "object", properties: { id: { type: "string" } } } };
@@ -45,23 +45,23 @@ describe("connect: declare", () => {
     mocks.keeper.mockResolvedValueOnce(state())
       .mockResolvedValueOnce(state({ definitionHash: h("b"), accessRevision: 3, applicationStatus: "pending", connections: [declared([PENDING_TOOL])] }))
       .mockResolvedValueOnce(state({ definitionHash: h("b"), accessRevision: 3, connections: [declared([PENDING_TOOL])] }));
-    const result = await connectDeclare({ agent: "worker", provisional: true, connection: { ...connection, allow: [], read: [] } });
+    const result = await connectDeclare({ agent: "worker", provisional: true, connection: { ...connection, allow: [] } });
     expect(result).toEqual({ ok: true, value: { definitionHash: h("b"), accessRevision: 3, applied: true, previousTools: [], conflicts: [] } });
     expect(calls()).toEqual(["outside.connections.get", "outside.connections.save", "outside.connections.apply"]);
-    expect(mocks.keeper.mock.calls[1]![1]).toMatchObject({ sessionToken: session, name: "worker", connections: [declared([PENDING_TOOL], [PENDING_TOOL])], stagingCredentialFor: ["rates"] });
+    expect(mocks.keeper.mock.calls[1]![1]).toMatchObject({ sessionToken: session, name: "worker", connections: [declared([PENDING_TOOL])], stagingCredentialFor: ["rates"] });
     expect(mocks.keeper.mock.calls[2]![1]).toMatchObject({ stagingCredentialFor: ["rates"] });
   });
   it("asks the keeper to save what is valid and report read-only conflicts, and passes the conflicts back as tool names", async () => {
     mocks.keeper.mockResolvedValueOnce(state())
       .mockResolvedValueOnce(state({ applicationStatus: "pending", connections: [declared(["find_rate"], ["find_rate"])], conflicts: [{ connection: "rates", tool: "set_rate" }, { connection: "other", tool: "x" }] }));
-    const result = await connectDeclare({ agent: "worker", provisional: false, applyNow: false, connection: { ...connection, allow: ["find_rate", "set_rate"], read: ["find_rate"] } });
+    const result = await connectDeclare({ agent: "worker", provisional: false, applyNow: false, connection: { ...connection, allow: ["find_rate", "set_rate"] } });
     expect(result).toMatchObject({ ok: true, value: { conflicts: ["set_rate"] } });
     expect(mocks.keeper.mock.calls[1]![1]).toMatchObject({ resolveReadOnlyConflicts: true });
     expect(mocks.keeper.mock.calls[1]![1]).not.toHaveProperty("widenOutsideGrant");
   });
   it("widens the agent's outside access only when the owner's explicit answer says so", async () => {
     mocks.keeper.mockResolvedValueOnce(state()).mockResolvedValueOnce(state({ applicationStatus: "pending", connections: [declared(["find_rate", "set_rate"], ["find_rate"])] }));
-    const result = await connectDeclare({ agent: "worker", provisional: false, applyNow: false, widen: true, connection: { ...connection, allow: ["find_rate", "set_rate"], read: ["find_rate"] } });
+    const result = await connectDeclare({ agent: "worker", provisional: false, applyNow: false, widen: true, connection: { ...connection, allow: ["find_rate", "set_rate"] } });
     expect(result).toMatchObject({ ok: true, value: { conflicts: [] } });
     expect(mocks.keeper.mock.calls[1]![1]).toMatchObject({ resolveReadOnlyConflicts: true, widenOutsideGrant: true });
   });
@@ -76,12 +76,12 @@ describe("connect: declare", () => {
     const result = await connectDeclare({ agent: "worker", provisional: false, applyNow: false, connection });
     expect(result).toEqual({ ok: true, value: { definitionHash: h("a"), accessRevision: 2, applied: false, previousTools: [], conflicts: [] } });
     expect(calls()).toEqual(["outside.connections.get", "outside.connections.save"]);
-    expect(mocks.keeper.mock.calls[1]![1].connections).toEqual([declared(["find_rate"], ["find_rate"])]);
+    expect(mocks.keeper.mock.calls[1]![1].connections).toEqual([declared(["find_rate"])]);
   });
   it("reconnecting an existing connection at the same address asks through the declaration already there, so its tools are not wiped", async () => {
     const existing = { ...declared(["find_rate"], ["find_rate"]), tools: { allow: ["find_rate"], read: ["find_rate"] } };
     mocks.keeper.mockResolvedValueOnce(state({ connections: [existing] }));
-    const result = await connectDeclare({ agent: "worker", provisional: true, connection: { ...connection, allow: [], read: [] } });
+    const result = await connectDeclare({ agent: "worker", provisional: true, connection: { ...connection, allow: [] } });
     expect(result).toEqual({ ok: true, value: { definitionHash: h("a"), accessRevision: 2, applied: true, previousTools: ["find_rate"], conflicts: [] } });
     expect(calls()).toEqual(["outside.connections.get"]);
   });
@@ -194,11 +194,12 @@ describe("connect: set one agent's tools from the connector page", () => {
       .mockResolvedValueOnce(state({ applicationStatus: "pending", connections: [withTools(["find_rate", "set_rate"], ["find_rate"])] }))
       .mockResolvedValueOnce(state());
     const result = await connectSetTools({ agent: "worker", name: "rates", tools: [
-      { name: "find_rate", allowed: true, kind: "read" }, { name: "set_rate", allowed: true, kind: "change" }, { name: "drop_rate", allowed: false, kind: "change" }] });
-    expect(result).toEqual({ ok: true, value: { conflicts: [] } });
+      { name: "find_rate", allowed: true }, { name: "set_rate", allowed: true }, { name: "drop_rate", allowed: false }] });
+    expect(result).toEqual({ ok: true, value: { conflicts: [], removed: [] } });
     expect(calls()).toEqual(["outside.connections.get", "outside.connections.save", "outside.connections.apply"]);
     const sent = (mocks.keeper.mock.calls[1]![1] as { connections: { tools: { allow: string[]; read: string[] } }[]; resolveReadOnlyConflicts: boolean }).connections[0]!.tools;
     expect(sent.allow).toEqual(["find_rate", "set_rate"]);
+    // The console does not rebuild the read list from a server mark or a row kind; the keeper derives it from the confirmed levels.
     expect(sent.read).toEqual(["find_rate"]);
     expect(sent).not.toHaveProperty("trusted");
     expect(mocks.keeper.mock.calls[1]![1]).toMatchObject({ resolveReadOnlyConflicts: true });
@@ -207,12 +208,12 @@ describe("connect: set one agent's tools from the connector page", () => {
     mocks.keeper.mockResolvedValueOnce(state({ connections: [withTools(["find_rate"], ["find_rate"])] }))
       .mockResolvedValueOnce(state({ connections: [withTools(["find_rate"], ["find_rate"])], conflicts: [{ connection: "rates", tool: "set_rate" }] }));
     const result = await connectSetTools({ agent: "worker", name: "rates", widen: true, tools: [
-      { name: "find_rate", allowed: true, kind: "read" }, { name: "set_rate", allowed: true, kind: "change" }] });
-    expect(result).toEqual({ ok: true, value: { conflicts: ["set_rate"] } });
+      { name: "find_rate", allowed: true }, { name: "set_rate", allowed: true }] });
+    expect(result).toEqual({ ok: true, value: { conflicts: ["set_rate"], removed: [] } });
     expect(mocks.keeper.mock.calls[1]![1]).toMatchObject({ widenOutsideGrant: true });
     mocks.keeper.mockClear();
     mocks.keeper.mockResolvedValueOnce(state({ connections: [withTools(["find_rate"], ["find_rate"])] }));
-    expect(await connectSetTools({ agent: "worker", name: "rates", tools: [{ name: "find_rate", allowed: false, kind: "read" }] }))
+    expect(await connectSetTools({ agent: "worker", name: "rates", tools: [{ name: "find_rate", allowed: false }] }))
       .toMatchObject({ ok: false, message: expect.stringContaining("at least one tool") });
   });
 });

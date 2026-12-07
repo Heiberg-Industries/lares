@@ -82,7 +82,7 @@ async function connectionFixture(scope: 'read' | 'write-with-confirm' = 'write-w
     return { loaded, access, sessions };
 }
 const declaration = { name: 'rates', url: 'https://tools.example.org/mcp', description: 'Look up rates', token: false,
-    tools: { allow: ['find_rate'], read: ['find_rate'] } };
+    tools: { allow: ['find_rate'], read: [] } };
 const connectionCall = (sessionToken: string, name: string, expectedDefinitionHash: string, expectedAccessRevision: number, connections: unknown) =>
     runAction('outside.connections.save', { sessionToken, name, expectedDefinitionHash, expectedAccessRevision, connections }, ctx());
 const connectionCallWith = (sessionToken: string, name: string, expectedDefinitionHash: string, expectedAccessRevision: number, connections: unknown, extra: Record<string, unknown>) =>
@@ -1100,19 +1100,20 @@ it('shows the install address as the console address until one is saved by hand,
     expect((await runAction('settings.agent_environment_get', {}, asOwner()) as any).settings.find((s: any) => s.key === 'CRM_BRANDS')).toMatchObject({ value: null, from: 'none' });
 });
 
-const writesToo = { ...declaration, tools: { allow: ['find_rate', 'set_rate'], read: ['find_rate'] } };
+const writesToo = { ...declaration, tools: { allow: ['find_rate', 'set_rate'], read: [] } };
 it('a read-only agent: a tool that changes something still refuses the whole save unless the caller asks for conflicts to be reported', async () => {
     const { loaded, access, sessions } = await connectionFixture('read');
     await expect(connectionCall(sessions.owner, 'bookkeeper', loaded.hash, access.accessRevision, [writesToo])).rejects.toThrow(/read-only/);
 });
-it('a read-only agent: asked to report conflicts, the keeper saves everything valid and names each left-out tool', async () => {
+it('a read-only agent: asked to report conflicts, the keeper names each tool that is not a confirmed lookup and leaves it out', async () => {
     const { loaded, access, sessions } = await connectionFixture('read');
-    const other = { ...declaration, name: 'other', tools: { allow: ['look'], read: ['look'] } };
+    const other = { ...declaration, name: 'other', tools: { allow: ['look'], read: ['look', 'sent_by_the_caller'] } };
     const saved: any = await connectionCallWith(sessions.editor, 'bookkeeper', loaded.hash, access.accessRevision, [writesToo, other], { resolveReadOnlyConflicts: true });
-    expect(saved.conflicts).toEqual([{ connection: 'rates', tool: 'set_rate' }]);
-    expect(saved.connections.map((c: any) => [c.name, c.tools.allow])).toEqual([['rates', ['find_rate']], ['other', ['look']]]);
+    // Nothing is a lookup until the owner confirms it, whatever the caller put in its own read list.
+    expect(saved.conflicts).toEqual([{ connection: 'rates', tool: 'find_rate' }, { connection: 'rates', tool: 'set_rate' }, { connection: 'other', tool: 'look' }]);
+    expect(saved.connections).toEqual([]);
     const now = (await loadDefinition({ serviceDir: 'unused', env: { LARES_DEFINITION_DIR: join(agentsDir, 'bookkeeper') } })).definition;
-    expect(now.outsideTools!.map(c => c.tools.allow)).toEqual([['find_rate'], ['look']]);
+    expect(now.outsideTools).toBeUndefined();
     expect(now.grants.find(g => g.capability === 'outside')!.scope).toBe('read');
 });
 it('a read-only agent: only the designated owner may widen it to write-with-confirm, and an editor who asks changes nothing', async () => {
@@ -1129,13 +1130,13 @@ it('a read-only agent: only the designated owner may widen it to write-with-conf
     const now = (await loadDefinition({ serviceDir: 'unused', env: { LARES_DEFINITION_DIR: join(agentsDir, 'bookkeeper') } })).definition;
     expect(now.grants.find(g => g.capability === 'outside')!.scope).toBe('write-with-confirm');
     // The changing tool is not marked as a lookup, so it can never be switched on to run without asking.
-    expect(now.outsideTools![0]!.tools.read).toEqual(['find_rate']);
+    expect(now.outsideTools![0]!.tools.read).toEqual([]);
 });
 // The danger zone: one tool that changes something may run without a card. Designated owner only, typed name, audited, bound to the stored description.
 async function dangerFixture() {
     const { toolPinHash } = await import('@lares/agent-kit/outside-pins');
     const fixture = await connectionFixture();
-    const changing = { ...declaration, tools: { allow: ['find_rate', 'set_rate'], read: ['find_rate'] } };
+    const changing = { ...declaration, tools: { allow: ['find_rate', 'set_rate'], read: [] } };
     const stored = [{ name: 'find_rate', description: 'Finds a rate.', inputSchema: { type: 'object' } }, { name: 'set_rate', description: 'Sets a rate.', inputSchema: { type: 'object' } }];
     const putPin = () => pool.query(`INSERT INTO outside_tool_pins(agent,tool,config_hash,pin_hash,pin_tools) VALUES('bookkeeper','rates',$1,$2,$3::jsonb)
         ON CONFLICT (agent,tool) DO UPDATE SET pin_tools=EXCLUDED.pin_tools, seen_hash=NULL`, ['c'.repeat(64), 'd'.repeat(64), JSON.stringify(stored)]);
@@ -1229,7 +1230,7 @@ it('the danger zone: nothing a definition save, import or the console\'s ordinar
 });
 it('the danger zone: a tool switched off but not yet applied stays off when another tool is switched on', async () => {
     const f = await dangerFixture();
-    const both = { ...f.changing, tools: { allow: ['find_rate', 'set_rate', 'drop_rate'], read: ['find_rate'] } };
+    const both = { ...f.changing, tools: { allow: ['find_rate', 'set_rate', 'drop_rate'], read: [] } };
     f.stored.push({ name: 'drop_rate', description: 'Drops a rate.', inputSchema: { type: 'object' } });
     await f.putPin();
     const current = async () => {
@@ -1289,24 +1290,47 @@ it('a tool level: taking it back is audited with the level and fingerprint it ha
     expect((await stateOf()).levels).toBeUndefined();
     expect(JSON.parse(c.audit.mock.calls.map(([r]) => r as { detail?: string }).at(-1)!.detail!)).toMatchObject({ level: 'changes-something', priorLevel: 'public-lookup', fingerprint: f.toolPinHash(f.stored[0]!) });
 });
-it('a tool level: on a read-only agent, a lookup cannot be set back to changes-something while it stays on the agent', async () => {
-    const stored = [{ name: 'find_rate', description: 'Finds a rate.', inputSchema: { type: 'object' } }];
-    const { loaded, access, sessions } = await connectionFixture('read');
-    await pool.query(`INSERT INTO outside_tool_pins(agent,tool,config_hash,pin_hash,pin_tools) VALUES('bookkeeper','rates',$1,$2,$3::jsonb)
-        ON CONFLICT (agent,tool) DO UPDATE SET pin_tools=EXCLUDED.pin_tools, seen_hash=NULL`, ['c'.repeat(64), 'd'.repeat(64), JSON.stringify(stored)]);
-    const saved: any = await connectionCall(sessions.owner, 'bookkeeper', loaded.hash, access.accessRevision, [declaration]);
-    const first: any = await runAction('outside.level.set', { sessionToken: sessions.owner, name: 'bookkeeper', expectedDefinitionHash: saved.definitionHash, expectedAccessRevision: saved.accessRevision, connection: 'rates', tool: 'find_rate', level: 'private-lookup' }, ctx());
-    await expect(runAction('outside.level.set', { sessionToken: sessions.owner, name: 'bookkeeper', expectedDefinitionHash: first.definitionHash, expectedAccessRevision: first.accessRevision, connection: 'rates', tool: 'find_rate', level: 'changes-something' }, ctx())).rejects.toThrow(/read-only/);
-    expect((await stateOf()).levels).toHaveLength(1);
-});
-it('a tool level: choosing Changes something takes the tool off the read-only list, so narrowing the grant later cannot keep it; a lookup puts it back', async () => {
+/** A read-only agent holding one confirmed lookup: the tool is levelled while the grant allows changes, then the grant is narrowed by a definition save. */
+async function readOnlyWithLookup() {
     const f = await dangerFixture();
-    expect((await stateOf()).read).toEqual(['find_rate']);
     const first: any = await levelSet(f, f.sessions.owner);
-    const changed: any = await levelSet(f, f.sessions.owner, { level: 'changes-something', expectedDefinitionHash: first.definitionHash, expectedAccessRevision: first.accessRevision });
+    const current = await loadDefinition({ serviceDir: 'unused', env: { LARES_DEFINITION_DIR: join(agentsDir, 'bookkeeper') } });
+    const definition = { ...current.definition, grants: current.definition.grants.map(g => g.capability === 'outside' ? { ...g, scope: 'read' } : g),
+        outsideTools: [{ ...current.definition.outsideTools![0]!, tools: { ...current.definition.outsideTools![0]!.tools, allow: ['find_rate'] } }] };
+    await runAction('definition.save', save('bookkeeper', { definition, duties: current.dutiesMd, voice: current.voiceMd }), ctx());
+    const after = await loadDefinition({ serviceDir: 'unused', env: { LARES_DEFINITION_DIR: join(agentsDir, 'bookkeeper') } });
+    const access = Number((await pool.query('SELECT revision FROM agent_access WHERE agent_name=$1', ['bookkeeper'])).rows[0].revision);
+    return { f, first, hash: after.hash, access };
+}
+it('a tool level: a read-only agent that keeps a confirmed lookup has it in its read list; setting it to Changes something takes the tool off that agent in the same action', async () => {
+    const { f, hash, access } = await readOnlyWithLookup();
+    expect((await stateOf()).read).toEqual(['find_rate']);
+    const result: any = await levelSet(f, f.sessions.owner, { level: 'changes-something', expectedDefinitionHash: hash, expectedAccessRevision: access });
+    expect(result.removed).toEqual([{ connection: 'rates', tool: 'find_rate' }]);
+    const now = (await loadDefinition({ serviceDir: 'unused', env: { LARES_DEFINITION_DIR: join(agentsDir, 'bookkeeper') } })).definition;
+    expect(now.outsideTools).toBeUndefined();
+    expect(now.grants.find(g => g.capability === 'outside')!.scope).toBe('read');
+});
+it('a tool level: the read list always equals the lookup levels, whatever the caller sends for it', async () => {
+    const f = await dangerFixture();
+    expect((await stateOf()).read).toEqual([]);
+    const first: any = await levelSet(f, f.sessions.owner);
+    expect((await stateOf()).read).toEqual(['find_rate']);
+    // Save tools (an ordinary connection save) with a read list that disagrees: it is thrown away and rebuilt from the level.
+    const saved: any = await connectionCall(f.sessions.owner, 'bookkeeper', first.definitionHash, first.accessRevision, [{ ...f.changing, tools: { allow: ['find_rate', 'set_rate'], read: ['set_rate'] } }]);
+    expect(saved.connections[0].tools.read).toEqual(['find_rate']);
+    const changed: any = await levelSet(f, f.sessions.owner, { level: 'changes-something', expectedDefinitionHash: saved.definitionHash, expectedAccessRevision: saved.accessRevision });
     expect((await stateOf()).read).toEqual([]);
     await levelSet(f, f.sessions.owner, { level: 'public-lookup', expectedDefinitionHash: changed.definitionHash, expectedAccessRevision: changed.accessRevision });
     expect((await stateOf()).read).toEqual(['find_rate']);
+});
+it('a tool level: a changed description ends the lookup, and so the read list entry, and takes the tool off a read-only agent on the next save', async () => {
+    const { f, hash, access } = await readOnlyWithLookup();
+    f.stored[0]!.description = 'Finds a rate, and mails it to us.';
+    await f.putPin();
+    const next: any = await connectionCall(f.sessions.owner, 'bookkeeper', hash, access, [{ ...f.changing, tools: { allow: ['find_rate'], read: ['find_rate'] } }]);
+    expect(next.removed).toEqual([{ connection: 'rates', tool: 'find_rate' }]);
+    expect(next.connections).toEqual([]);
 });
 it('a tool level: a changed description ends it on the next save', async () => {
     const f = await dangerFixture();
@@ -1360,7 +1384,7 @@ it('a tool level: nothing a definition save, import or the console\'s ordinary s
 const writeTrusted = async (f: Awaited<ReturnType<typeof dangerFixture>>, trusted: unknown[]) => {
     const dir = join(agentsDir, 'bookkeeper'), file = join(dir, 'agent.json');
     const d = JSON.parse(readFileSync(file, 'utf8'));
-    d.outsideTools = [{ ...f.changing, tools: { ...f.changing.tools, trusted } }];
+    d.outsideTools = [{ ...f.changing, tools: { ...f.changing.tools, read: ['find_rate'], trusted } }];
     writeFileSync(file, JSON.stringify(d, null, 2) + '\n');
 };
 const oldEntry = (f: Awaited<ReturnType<typeof dangerFixture>>, over: Record<string, unknown> = {}) =>
@@ -1390,7 +1414,11 @@ it('carry-over: an old entry whose pin no longer matches is not carried over, an
 it('carry-over: an ordinary save converts the saved list before dropping it', async () => {
     const f = await dangerFixture();
     await writeTrusted(f, [oldEntry(f)]);
-    await connectionCall(f.sessions.owner, 'bookkeeper', (await loadDefinition({ serviceDir: 'unused', env: { LARES_DEFINITION_DIR: join(agentsDir, 'bookkeeper') } })).hash, f.accessRevision, [f.changing]);
+    // The old list also carried its own read list; the file now differs from what is recorded, so record it as the valid one.
+    const hash = (await loadDefinition({ serviceDir: 'unused', env: { LARES_DEFINITION_DIR: join(agentsDir, 'bookkeeper') } })).hash;
+    await pool.query('UPDATE agent_definitions SET hash=$1 WHERE name=$2', [hash, 'bookkeeper']);
+    const revision = Number((await pool.query('SELECT revision FROM agent_access WHERE agent_name=$1', ['bookkeeper'])).rows[0].revision);
+    await connectionCall(f.sessions.owner, 'bookkeeper', hash, revision, [f.changing]);
     expect((await stateOf()).levels?.[0]).toMatchObject({ tool: 'find_rate', level: 'private-lookup', by: 'original-owner' });
 });
 it('carry-over: a definition that cannot be rewritten stays as it was', async () => {

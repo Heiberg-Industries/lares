@@ -50,7 +50,7 @@ describe("Add", () => {
 
 describe("the connector page", () => {
   it("lists each agent's tools with kind, and saves them in one press", async () => {
-    mocks.setTools.mockResolvedValue({ ok: true, value: { conflicts: [] } });
+    mocks.setTools.mockResolvedValue({ ok: true, value: { conflicts: [], removed: [] } });
     render(<ConnectorAccess conn={conn} uses={uses} allAgents={agents} canWiden keyLines={{ ada: "Needs a key: yes. Key kept in Lares." }} />);
     expect(screen.getByText("Looks things up")).toBeTruthy();
     expect(screen.getAllByText("Changes something").length).toBeGreaterThan(0);
@@ -58,11 +58,13 @@ describe("the connector page", () => {
     fireEvent.click(screen.getByRole("button", { name: "Save tools" }));
     await vi.waitFor(() => expect(mocks.setTools).toHaveBeenCalled());
     expect(mocks.setTools.mock.calls[0]![0]).toMatchObject({ agent: "ada", name: "rates", tools: [
-      { name: "find_rate", allowed: true, kind: "read" }, { name: "set_rate", allowed: true, kind: "change" }] });
+      { name: "find_rate", allowed: true }, { name: "set_rate", allowed: true }] });
+    // The page sends only what is allowed; it never sends a kind or a read list.
+    expect(JSON.stringify(mocks.setTools.mock.calls[0]![0])).not.toContain("kind");
     await screen.findByText("Saved.");
   });
   it("offers Leave it out and Let Ada ask first when a tool that changes something meets read-only access, and asks again before widening", async () => {
-    mocks.setTools.mockResolvedValueOnce({ ok: true, value: { conflicts: ["set_rate"] } }).mockResolvedValueOnce({ ok: true, value: { conflicts: [] } });
+    mocks.setTools.mockResolvedValueOnce({ ok: true, value: { conflicts: ["set_rate"], removed: [] } }).mockResolvedValueOnce({ ok: true, value: { conflicts: [], removed: [] } });
     render(<ConnectorAccess conn={conn} uses={uses} allAgents={agents} canWiden keyLines={{}} />);
     fireEvent.click(screen.getByRole("button", { name: "Save tools" }));
     await screen.findByRole("button", { name: "Leave it out" });
@@ -72,7 +74,7 @@ describe("the connector page", () => {
     expect(mocks.setTools.mock.calls[1]![0]).toMatchObject({ widen: true });
   });
   it("hides the widen choice from anyone who is not the owner", async () => {
-    mocks.setTools.mockResolvedValue({ ok: true, value: { conflicts: ["set_rate"] } });
+    mocks.setTools.mockResolvedValue({ ok: true, value: { conflicts: ["set_rate"], removed: [] } });
     render(<ConnectorAccess conn={conn} uses={uses} allAgents={agents} canWiden={false} keyLines={{}} />);
     fireEvent.click(screen.getByRole("button", { name: "Save tools" }));
     await screen.findByRole("button", { name: "Leave it out" });

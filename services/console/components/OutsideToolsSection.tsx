@@ -5,6 +5,7 @@ import { Notice, RunStatus, StatusBadge, ToolList, ToolRow } from "@lares/ui/pat
 import { Select } from "@lares/ui/primitives/select";
 import { connectSetLevel } from "../app/actions/outside-connect";
 import { connectorReach, reachTone, reachWords, type ConnectionApplication } from "../lib/outside-connector-words";
+import { removedLine } from "../lib/outside-connect-words";
 import { Button } from "@lares/ui/primitives/button";
 import { acceptOutsideDescriptions } from "../app/actions/definition";
 import type { DescribedTool, OutsideToolEvidence, OutsideToolLock } from "../lib/outside-tools";
@@ -78,6 +79,7 @@ function AcceptDescriptions({ agent, connection, tool, lock, allowed, confirmed,
   allowed: string[]; confirmed: Record<string, ToolLevel>; canSetLevels: boolean }) {
   const [state, setState] = useState<"idle" | "busy" | "done">("idle");
   const [error, setError] = useState("");
+  const [removed, setRemoved] = useState<string[]>([]);
   const inFlight = useRef(false);
   // The tools this agent may use that the server describes now. Each gets a level, filled in as on the connect screen: a tool whose description
   // is unchanged keeps the level already confirmed; a new or changed tool starts from the server's read-only mark. Accepting confirms what is shown.
@@ -103,16 +105,20 @@ function AcceptDescriptions({ agent, connection, tool, lock, allowed, confirmed,
         return;
       }
       // Accepting is also the owner's confirmation of the levels shown. Only the owner's session can write them.
+      // Every shown tool is sent, Changes something included: the keeper rebuilds the agent's read list from the levels on each save, and a
+      // read-only agent loses a tool that no longer has a lookup level.
+      const gone: string[] = [];
       for (const t of shown) {
         const level = levels[t.name] ?? "changes-something";
-        if (level === "changes-something" && !confirmed[t.name]) continue;
         const done = await connectSetLevel({ agent, name: connection, tool: t.name, level });
         if (!done.ok) {
           setState("idle");
           setError(`The descriptions are accepted, but the level of ${t.name} could not be saved: ${done.message} Set it on the connector page.`);
           return;
         }
+        gone.push(...done.value.removed);
       }
+      setRemoved(gone);
       setState("done");
     } catch {
       setState("idle");
@@ -122,7 +128,7 @@ function AcceptDescriptions({ agent, connection, tool, lock, allowed, confirmed,
     }
   }
   if (state === "done") {
-    return <Notice tone="success">Accepted. The agent uses this tool again from its next conversation.</Notice>;
+    return <Notice tone="success">Accepted. The agent uses this tool again from its next conversation.{removed.length > 0 && ` ${removedLine(removed)}`}</Notice>;
   }
   return (
     <div className="lares-stack">
