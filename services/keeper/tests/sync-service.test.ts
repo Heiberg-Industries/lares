@@ -122,10 +122,10 @@ function fakePool() {
 }
 
 describe('NotionSyncService', () => {
-  let dir: string, calls: string[], revision: string | null, previewOutput: string, runningImage: string, removed: boolean, onRun: () => void;
+  let dir: string, calls: string[], revision: string | null, previewOutput: string, runningImage: string, removed: boolean, onRun: () => void, failRemove = false;
   let state: ReturnType<typeof fakePool>;
   const docker = (): DockerBoundary => ({
-    serviceUp: async (_f, s) => { calls.push(`up:${s}`); }, serviceRemove: async s => { calls.push(`remove:${s}`); },
+    serviceUp: async (_f, s) => { calls.push(`up:${s}`); }, serviceRemove: async s => { if (failRemove) throw new Error('docker down'); calls.push(`remove:${s}`); },
     serviceInspect: async () => (!removed && calls.includes('up:lares-notion-sync') && !calls.at(-1)?.startsWith('remove') ? { running: true, image: runningImage, notionRevision: revision, mounts: [{ source: '/srv/lares/secrets/notion-token', destination: '/run/secrets/notion-token' }] } : null),
     serviceRunOnce: async (_f, _s, command) => { calls.push(`once:${command.at(-1)}`); onRun(); return `some log line\n${previewOutput}\n`; },
   } satisfies Pick<DockerBoundary, 'serviceUp' | 'serviceRemove' | 'serviceInspect' | 'serviceRunOnce'> as unknown as DockerBoundary);
@@ -146,7 +146,7 @@ describe('NotionSyncService', () => {
     crm: { baseUrl: 'https://crm.example.org', keyFile: '/srv/secrets/crm-key' } }).hash!;
   beforeEach(() => {
     dir = mkdtempSync(join(tmpdir(), 'sync-'));
-    calls = []; runningImage = IMAGE; removed = false; onRun = () => {}; revision = '99999999-9999-4999-8999-999999999999'; state = fakePool();
+    calls = []; failRemove = false; runningImage = IMAGE; removed = false; onRun = () => {}; revision = '99999999-9999-4999-8999-999999999999'; state = fakePool();
     previewOutput = JSON.stringify({ version: 1, passes: { attendees: { create: 0, adoptPatch: 2, skip: 5, conflict: 0 }, people: { create: 1, adoptPatch: 0, skip: 3, conflict: 0 } } });
     set('notion.meetings_data_source', MEETINGS); set('sync.notion.people_data_source', PEOPLE);
   });
@@ -191,6 +191,15 @@ describe('NotionSyncService', () => {
     expect(compose.services['lares-notion-sync'].labels['lares.notion-revision']).toBe(revision);
     expect(JSON.parse(readFileSync(join(dir, 'notion-sync.config.json'), 'utf8')).passes).toEqual(['attendees', 'people']);
     expect(await service.egress()).toMatchObject([{ name: 'notion-sync', hosts: ['api.notion.com', '.googleapis.com'] }]);
+  });
+  it('keeps the acceptance when the stop itself fails, so a put-back finds the sync still accepted', async () => {
+    const service = make();
+    set('sync.notion.enabled', true);
+    await service.preview('owner'); const hash = await currentHash(); await service.accept('owner', hash);
+    set('sync.notion.people_data_source', '');
+    failRemove = true;
+    await expect(service.apply('owner', { start: true })).rejects.toThrow();
+    expect(state.rows.get('sync.notion.preview_ack')).toBe(hash);
   });
   it('stops the service as soon as the configuration changes, because the acceptance no longer matches', async () => {
     const service = make();

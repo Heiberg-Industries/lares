@@ -51,6 +51,8 @@ export interface ConnectorDeps {
   secretsDir: string;
   /** The starting address from keeper.json, until the first console save. */
   startingAddress(id: string): string | undefined;
+  /** The key file an installation's own bindings give a connector before its first console save (read only when the saved key file does not exist). */
+  startingKeyFile?(id: string): string | undefined;
   resolve(name: string): Promise<string | undefined>;
   proxyUrl?: string;
   /** Opens the keeper's way to a candidate address for one Check, and ALWAYS closes it again (finally). */
@@ -145,7 +147,13 @@ export class ConnectorSettings {
 
   private readKey(c: ConnectorDeclaration): string | null {
     try { return readFileSync(this.keyPath(c), 'utf8').replace(/\r?\n$/, '') || null; }
-    catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null; throw error; }
+    catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+      // An upgraded installation's key may still sit where its own bindings put it, until the first save moves it here.
+      const start = this.deps.startingKeyFile?.(c.id);
+      if (!start) return null;
+      try { return readFileSync(start, 'utf8').replace(/\r?\n$/, '') || null; } catch { return null; }
+    }
   }
   /** Replaces the key file in one rename; keeps the existing owner and mode. `null` removes it. */
   private writeKey(c: ConnectorDeclaration, key: string | null) {

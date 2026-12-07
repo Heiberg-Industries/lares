@@ -25,6 +25,14 @@ function make(over: Partial<ConnectorDeps> & { restart?: () => Promise<{ failed:
 const keyFile = () => join(secrets, 'readability-token');
 
 describe('saving a connector', () => {
+  it('reads the key where the installation\'s own bindings put it until the first save', async () => {
+    const legacy = join(stateDir, 'legacy-key');
+    writeFileSync(legacy, 'old-key\n');
+    const { settings } = make({ startingKeyFile: () => legacy });
+    expect(settings.status()[0]).toMatchObject({ hasKey: true });
+    const none = make({ startingKeyFile: () => join(stateDir, 'missing') });
+    expect(none.settings.status()[0]).toMatchObject({ hasKey: false });
+  });
   it('refuses a save or disconnect while the saved settings cannot be read, and leaves them alone', async () => {
     const { settings, calls } = make();
     writeFileSync(join(stateDir, 'connectors.json'), '{not json');

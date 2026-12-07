@@ -41,6 +41,8 @@ export interface DockerBoundary {
     serviceUp?(file: string, service: string): Promise<void>;
     /** Stops and removes every container of the service; none left is fine. */
     serviceRemove?(service: string): Promise<void>;
+    /** The log of the service's container (empty with none), so it can be kept before the service is removed. Keeper-owned storage only. */
+    serviceLogs?(service: string): Promise<string>;
     /** Null when no container of the service exists. */
     serviceInspect?(service: string): Promise<{ running: boolean; image: string; notionRevision: string | null; mounts: { source: string; destination: string }[] } | null>;
     /** One throw-away container of the service with the given command; resolves with its standard output. */
@@ -396,6 +398,12 @@ export function ownedDocker(c: OwnedDockerConfig, request: typeof fetch = global
         serviceRemove: async service => {
             const ids = await serviceIds(service);
             if (ids.length) await run(['rm', '--force', ...ids]);
+        },
+        serviceLogs: async service => {
+            const ids = await serviceIds(service);
+            if (ids.length !== 1) return '';
+            try { return (await execute('docker', ['logs', ids[0]!], { timeout: 120000, maxBuffer: 256 * 1024 * 1024 })).stdout; }
+            catch { throw new Error('keeper: fixed Docker operation failed; reconciliation required'); }
         },
         serviceInspect: async service => {
             const ids = await serviceIds(service);

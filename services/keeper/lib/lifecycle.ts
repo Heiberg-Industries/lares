@@ -231,6 +231,16 @@ export class AgentLifecycle {
         }
         return out;
     }
+    /** The key file an installation's own bindings give a connector (the same names it used before the neutral ones). */
+    startingKeyFile(connector: ConnectorDeclaration): string | undefined {
+        const key = connector.consumers.keyBinding;
+        if (!key) return undefined;
+        for (const b of [...Object.values(this.config.bindings ?? {}), ...Object.values(this.config.defaultBindings ?? {})]) {
+            const v = (b.secrets as Record<string, string | undefined>)[key];
+            if (v) return v;
+        }
+        return undefined;
+    }
     /** The value an installation's own files give a connector's address before the first console save. */
     startingValue(env: ConnectorDeclaration['addressEnv']): string | undefined {
         const c = this.config;
@@ -246,11 +256,19 @@ export class AgentLifecycle {
      * restart survives. Rejects when the log could not be saved. No container: nothing to keep. */
     private async keepContainerLog(name: string, reason: string): Promise<void> {
         if (!this.docker.logs) return;
+        await this.keepLogText(name, reason, await this.docker.logs(name));
+    }
+    /** The same for a managed service (the People sync): its log is kept before a connector change removes it. */
+    async saveManagedServiceLog(service: string, reason: string): Promise<void> {
+        if (!this.docker.serviceLogs) return;
+        const log = await this.docker.serviceLogs(service);
+        if (log !== '') await this.keepLogText(service, reason, log);
+    }
+    private async keepLogText(name: string, reason: string, log: string): Promise<void> {
         const dir = join(this.stateDir, 'consumer-logs');
         mkdirSync(dir, { recursive: true, mode: 0o700 });
         if (lstatSync(dir).isSymbolicLink()) throw new Error('the consumer log folder is a symbolic link');
         const stamp = new Date().toISOString().replace(/[:.]/g, '-');
-        const log = await this.docker.logs(name);
         const fd = openSync(join(dir, `${name}-before-${reason}-${stamp}-${randomUUID()}.log`), fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_EXCL | fsConstants.O_NOFOLLOW, 0o600);
         try { writeFileSync(fd, log); fsyncSync(fd); } finally { closeSync(fd); }
     }

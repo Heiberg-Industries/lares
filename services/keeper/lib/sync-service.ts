@@ -225,7 +225,7 @@ export class NotionSyncService implements ManagedServices {
     crmConnection = (): CrmConnection | null | undefined => this.o.crm?.();
     /** True while the People sync is switched on with a complete configuration: it then reads the CRM with its key. */
     async consumesCrm(): Promise<boolean> {
-        try { const { settings, plan } = await this.current(); return settings.enabled && plan.hash !== null; } catch { return false; }
+        try { const { settings, plan } = await this.current(); return settings.enabled && plan.hash !== null && plan.passes.includes('people'); } catch { return false; }
     }
     private get lifecycle() { return this.o.config.lifecycle; }
     private get servicesFile(): string | undefined { return this.lifecycle?.services?.composeFile; }
@@ -312,12 +312,15 @@ export class NotionSyncService implements ManagedServices {
         const revision = await this.o.credentialRevision();
         // An acceptance for settings that are no longer the current ones is forgotten, not parked: changing a
         // setting and changing it back must not quietly bring an old acceptance to life.
-        if (settings.ack !== null && settings.ack !== plan.hash) await writeSetting(this.o.pool, 'sync.notion.preview_ack', '', actor);
+        // It is forgotten only after the stop and the firewall change have worked: a failure before then leaves the
+        // acceptance as it was, so a connector change that is put back finds the sync still accepted.
+        const stale = settings.ack !== null && settings.ack !== plan.hash;
         const want = inEffect && typeof revision === 'string';
         if (!want) {
             const touched = settings.enabled || settings.address !== null;
             await this.stopService();
             if (touched && opts.start) await this.o.reseal();
+            if (stale) await writeSetting(this.o.pool, 'sync.notion.preview_ack', '', actor);
             return 'off';
         }
         if (!opts.start) {

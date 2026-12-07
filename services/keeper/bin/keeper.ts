@@ -31,7 +31,7 @@ import { lookup } from "node:dns/promises";
 import { ConnectorSettings } from "../lib/connector-settings.js";
 import { registerConnectorActions } from "../lib/connector-actions.js";
 import { CONNECTORS } from "../lib/connectors.js";
-import { NotionSyncService, registerSyncActions } from "../lib/sync-service.js";
+import { NOTION_SYNC_SERVICE, NotionSyncService, registerSyncActions } from "../lib/sync-service.js";
 import { keeperFinancialPool, keeperOutsideCustodyPool, keeperPool, loadKeeperConfig } from "../lib/config.js";
 import { loadBoundOutsideCustodyKey, OutsideCustodyStore } from "../lib/outside-custody.js";
 import { registerHumanOutsideDiscoveryActions } from "../lib/outside-discovery-actions.js";
@@ -266,6 +266,7 @@ async function main(): Promise<void> {
                 } } : {}) });
         if (lifecycle) {
             const settings = connectorSettings = new ConnectorSettings({ stateDir: lifecycle.stateDir, secretsDir: config.secretsDir,
+                startingKeyFile: id => { const c = CONNECTORS.find(x => x.id === id); return c ? lifecycle.startingKeyFile(c) : undefined; },
                 startingAddress: id => { const c = CONNECTORS.find(x => x.id === id); return c ? lifecycle.startingValue(c.addressEnv) : undefined; },
                 resolve: async name => (await lookup(name, { family: 4 })).address, proxyUrl: config.lifecycle?.runtime.proxyUrl,
                 withCheckRoute: (target, run) => lifecycle.withCheckRoute(target, run), reseal: () => lifecycle.resealNow(),
@@ -279,7 +280,10 @@ async function main(): Promise<void> {
                 },
                 stopConsumers: connector => lifecycle.stopConnectorConsumers(connector),
                 hasMountedConsumer: async connector => (await lifecycle.hasMountedConsumer(connector)) || (Boolean(connector.restartsSync) && sync !== undefined && await sync.consumesCrm()),
-                saveConsumerLogs: connector => lifecycle.saveConnectorConsumerLogs(connector),
+                saveConsumerLogs: async connector => {
+                    await lifecycle.saveConnectorConsumerLogs(connector);
+                    if (connector.restartsSync && sync && await sync.consumesCrm()) await lifecycle.saveManagedServiceLog(NOTION_SYNC_SERVICE, `${connector.id}-change`);
+                },
                 holdConsumers: (connector, hold) => lifecycle.holdConnectorConsumers(connector, hold) });
             lifecycle.attachConnectors(settings);
             registerConnectorActions({ pool, settings, designatedOwnerId: config.designatedOwnerId });
