@@ -41,6 +41,8 @@ export interface DockerBoundary {
     serviceUp?(file: string, service: string): Promise<void>;
     /** Stops and removes every container of the service; none left is fine. */
     serviceRemove?(service: string): Promise<void>;
+    /** Turns Docker's own restart-at-boot policy on or off for a managed service's container (none: nothing to do). */
+    setServiceAutoRestart?(service: string, on: boolean): Promise<void>;
     /** The log of the service's container (empty with none), so it can be kept before the service is removed. Keeper-owned storage only. */
     serviceLogs?(service: string): Promise<string>;
     /** Null when no container of the service exists. */
@@ -394,6 +396,10 @@ export function ownedDocker(c: OwnedDockerConfig, request: typeof fetch = global
         },
         serviceUp: async (file, service) => {
             await run(['compose', '--project-name', c.project, '--project-directory', c.dir, '-f', managedFile(file), 'up', '-d', '--no-deps', '--force-recreate', managedService(service)]);
+        },
+        setServiceAutoRestart: async (service, on) => {
+            const ids = await serviceIds(service);
+            if (ids.length) await run(['update', `--restart=${on ? 'unless-stopped' : 'no'}`, ...ids]);
         },
         serviceRemove: async service => {
             const ids = await serviceIds(service);

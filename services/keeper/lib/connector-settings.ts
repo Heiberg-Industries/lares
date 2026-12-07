@@ -443,6 +443,9 @@ export class ConnectorSettings {
       // The consumers were kept from starting by themselves before the change was accepted (holdBeforeChange).
       this.writeJournal(c.id, previousKey, before);
       if (next.key !== null) this.writeKey(c, next.key);
+      // First save on an upgraded installation with only the address changed: the key moves to its own place now,
+      // because once the saved entry exists the consumers mount that file, not the one the old bindings named.
+      else if (!next.disconnect && previousKey !== null && !existsSync(this.keyPath(c))) this.writeKey(c, previousKey);
       if (next.disconnect) this.writeKey(c, null);
       const state: State = { version: 1, connectors: { ...before.connectors, [c.id]: { address: next.address, ...(next.choice ? { choice: next.choice } : {}), changedAt: (this.deps.now?.() ?? new Date()).toISOString(), changedBy: actor } } };
       this.writeState(state);

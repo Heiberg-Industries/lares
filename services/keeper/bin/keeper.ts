@@ -275,7 +275,11 @@ async function main(): Promise<void> {
                     // The People sync reads the CRM too: it is brought in line with what was just saved (it stops when the
                     // settings it was accepted for have changed, and stays off until the owner accepts a fresh preview).
                     // A failed agent restart leaves the sync untouched: applying the candidate would drop its accepted preview, which the put-back could not restore.
-                    if (connector.restartsSync && sync && result.failed.length === 0) { try { await sync.apply('console', { start: true }); } catch { result.failed.push('notion-sync'); } }
+                    if (connector.restartsSync && sync && result.failed.length === 0) {
+                        try { await sync.apply('console', { start: true }); } catch { result.failed.push('notion-sync'); }
+                        // Starting it again recreated its container with Docker's own restart policy: held again until the change settles.
+                        if (await sync.consumesCrm()) { try { await docker!.setServiceAutoRestart?.(NOTION_SYNC_SERVICE, false); } catch { result.failed.push('notion-sync'); } }
+                    }
                     return result;
                 },
                 stopConsumers: connector => lifecycle.stopConnectorConsumers(connector),
@@ -284,7 +288,11 @@ async function main(): Promise<void> {
                     await lifecycle.saveConnectorConsumerLogs(connector);
                     if (connector.restartsSync && sync && await sync.consumesCrm()) await lifecycle.saveManagedServiceLog(NOTION_SYNC_SERVICE, `${connector.id}-change`);
                 },
-                holdConsumers: (connector, hold) => lifecycle.holdConnectorConsumers(connector, hold) });
+                holdConsumers: async (connector, hold) => {
+                    await lifecycle.holdConnectorConsumers(connector, hold);
+                    // The People sync is a consumer too: Docker must not start it by itself on half-applied settings after a reboot.
+                    if (connector.restartsSync && sync && docker?.setServiceAutoRestart && (hold || await sync.consumesCrm())) await docker.setServiceAutoRestart(NOTION_SYNC_SERVICE, !hold);
+                } });
             lifecycle.attachConnectors(settings);
             registerConnectorActions({ pool, settings, designatedOwnerId: config.designatedOwnerId });
         }
@@ -342,7 +350,8 @@ async function main(): Promise<void> {
         });
         // The sync is only ever STOPPED here, never started: a keeper that has just come up (perhaps on a restored
         // copy) must not begin syncing by itself. A service still allowed to run is left as the host's Docker keeps it.
-        void sync?.apply("keeper", { start: false }).catch(() => console.error("keeper: could not check the Notion sync at startup; check it in the console"));
+        // After connector recovery: before it, the sync could read candidate settings and forget an acceptance a put-back restores.
+        void reconciled.then(() => sync?.apply("keeper", { start: false })).catch(() => console.error("keeper: could not check the Notion sync at startup; check it in the console"));
     }
     catch {
         // Cleanup is best-effort but keeps the ownership order: stop listeners, drain
