@@ -60,7 +60,7 @@ eve has no notion of who pays (read in eve `1.0.0-rc.10`).
    is refused before any file is opened. There is no fallback, ever.
 5. **One sentence for a person.** When a door turn is refused, the person sees the kit's fixed
    sentence, from the same table as the other refusals of the model seam: "I could not get
-   permission to answer this message here. Please try again later, or write to me in web chat."
+   permission to answer this message here. If you only just changed my settings, send it again; otherwise write to me in web chat."
 6. **Door-neutral.** The only door-aware part is one table in
    `packages/agent-kit/src/door-model-authority.ts`, keyed by eve's authenticator. A new door adds
    one row there, plus its name in the checks that accept only known doors: the `ChatDoor` type
@@ -80,12 +80,14 @@ eve has no notion of who pays (read in eve `1.0.0-rc.10`).
   refused on a shared agent. The console asks the same owner-only condition first
   (`packages/agent-kit/src/owner-only-agent.ts`) so the owner gets a sentence, not an error in the
   chat; Keeper's refusal stays the guard.
-- Known limit: after an owner changes an agent's model and presses Apply, a Slack or Telegram
-  conversation that was already running is refused on every later message, because that conversation keeps the
-  model it started with and Keeper only admits a turn on the agent's current model. A new
-  conversation works. The person sees the sentence for a missing model permission, which does not
-  say why. This is a limit, not the intended end state; a later release is planned to change it. The console says so beside the model
-  field.
+- After an owner changes an agent's model and presses Apply, a Slack or Telegram conversation that
+  was already running reads the agent's model again at the start of its next turn and is answered on
+  the new model (this replaces an earlier limit under which it was refused until a new conversation
+  began). The model name holds for every step of one turn, which is the name Keeper checked when the
+  turn opened; Keeper's check is unchanged, and the spending key still follows agent, incarnation and
+  model name. A schedule-started conversation follows the same rule. A save that lands in the middle of
+  a turn refuses at most that one turn, and the sentence says to send the message again. Web chat is
+  not affected: a save ends open web-chat conversations (ADR-0027).
 - Left for later: several claimed people per door (a members stage, which needs a database
   change), and Keeper checking the platform event itself instead of trusting the agent's check.
 

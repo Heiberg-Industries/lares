@@ -34,7 +34,7 @@ export const APPROVAL_MESSAGE_AFTER_ANSWER_REFUSED_SENTENCE = 'Your answer was a
 /** An approval given on a chat door whose card record does not say the request was shown in full there (or has no record). */
 export const APPROVAL_NOT_SHOWN_WHOLE_SENTENCE = 'You approved this, but I could not confirm that the request was shown to you in full where you approved it, so nothing was done. Ask me again, then open the new request in the Reviews page in the console, where it shows in full, and approve it there.';
 export const DOOR_MODEL_REFUSED = 'A door turn has no model permission';
-export const DOOR_MODEL_REFUSED_SENTENCE = 'I could not get permission to answer this message here. Please try again later, or write to me in web chat.';
+export const DOOR_MODEL_REFUSED_SENTENCE = 'I could not get permission to answer this message here. If you only just changed my settings, send it again; otherwise write to me in web chat.';
 
 const SENTENCES: ReadonlyArray<readonly [string, string]> = [
   [APPROVAL_REPLY_REFUSED, APPROVAL_REPLY_REFUSED_SENTENCE],

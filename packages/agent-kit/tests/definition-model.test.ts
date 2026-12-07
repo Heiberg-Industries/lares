@@ -104,7 +104,7 @@ describe('the agent model resolver', () => {
     const second = await select(modelContext('session-one', { id: 'turn_0' }, 9));
     const nextTurn = await select(modelContext('session-one', { id: 'turn_1' }, 20));
     // ONE read for the conversation.
-    expect(resolveAlias.mock.calls).toEqual([['session-one', session('session-one')]]);
+    expect(resolveAlias.mock.calls).toEqual([['session-one', session('session-one'), false]]);
     // ...and every call still rebuilds the provider from the pinned alias.
     expect(provider.mock.calls).toEqual([['tenant-brain'], ['tenant-brain'], ['tenant-brain']]);
     expect(first.model).not.toBeTypeOf('string');
@@ -138,6 +138,32 @@ describe('the agent model resolver', () => {
     expect(await inSession('running', () => modelId(modelContext('running', { id: 'turn_4' }, 60)))).toBe('model-before-the-edit');
   });
 
+  it('a conversation that follows the definition per turn switches model at its next turn, not mid-turn', async () => {
+    let onDisk = 'model-before-the-edit';
+    const resolveAlias = vi.fn(async (_id: string | undefined, _s: ModelInvocationSession | undefined, _reread?: boolean) => onDisk);
+    const follows = vi.fn(() => true);
+    const select = definitionModelResolver({ resolveAlias, followsDefinitionPerTurn: follows, provider: (alias) => new MockLanguageModelV3({ modelId: alias }) });
+    const modelId = async (ctx: DynamicModelContext) => ((await select(ctx)).model as { modelId: string }).modelId;
+    state.values = new Map<string, unknown>();
+    expect(await modelId(modelContext('door-run', { id: 'turn_0' }, 1))).toBe('model-before-the-edit');
+    onDisk = 'model-after-the-edit';
+    // Same turn: the model does not change under a step that Keeper opened on the old name.
+    expect(await modelId(modelContext('door-run', { id: 'turn_0' }, 5))).toBe('model-before-the-edit');
+    // Next turn: the new model, read afresh.
+    expect(await modelId(modelContext('door-run', { id: 'turn_1' }, 9))).toBe('model-after-the-edit');
+    expect(await modelId(modelContext('door-run', { id: 'turn_1' }, 12))).toBe('model-after-the-edit');
+    expect(resolveAlias.mock.calls.map(c => c[2])).toEqual([false, true]);
+  });
+
+  it('a conversation that does not follow the definition keeps its first model on later turns', async () => {
+    let onDisk = 'model-before-the-edit';
+    const select = definitionModelResolver({ resolveAlias: async () => onDisk, followsDefinitionPerTurn: () => false, provider: (alias) => new MockLanguageModelV3({ modelId: alias }) });
+    state.values = new Map<string, unknown>();
+    await select(modelContext('web-run', { id: 'turn_0' }, 1));
+    onDisk = 'model-after-the-edit';
+    expect(((await select(modelContext('web-run', { id: 'turn_2' }, 9))).model as { modelId: string }).modelId).toBe('model-before-the-edit');
+  });
+
   it('uses the session and coordinates captured before verification, whatever changes while it waits', async () => {
     let release!: () => void;
     const verification = new Promise<boolean>(resolve => { release = () => resolve(false); });
@@ -158,7 +184,7 @@ describe('the agent model resolver', () => {
       context.turn.id = 'turn_5';
       release();
       const selection = await selected;
-      expect(resolveAlias).toHaveBeenCalledExactlyOnceWith('original-session', session('original-session'));
+      expect(resolveAlias).toHaveBeenCalledExactlyOnceWith('original-session', session('original-session'), false);
       expect(verifySession).toHaveBeenCalledWith({ session: session('original-session') });
       await expect((selection.model as MockLanguageModelV3).doGenerate({ prompt: [] })).rejects.toThrow('captured provider reached');
       // The full model check, private persona marker included, runs at the provider boundary.
