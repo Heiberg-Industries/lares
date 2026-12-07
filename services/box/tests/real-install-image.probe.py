@@ -102,6 +102,9 @@ ROOM_FORCE_FACT = "PROOF_ROOM_FACT"
 ROOM_FORCE_INPUT = {"fact": f"{ROOM_FORCE_FACT} I always take the bus.", "category": "preference"}
 ROOM_FORCE_ERROR_REPLY, ROOM_FORCE_RESULT_REPLY, ROOM_FORCE_LOST_REPLY = "PROOF_ROOM_TOOL_ERROR", "PROOF_ROOM_TOOL_RESULT", "PROOF_ROOM_CALL_LOST"
 STRANGER_PROMPT = "PROOF_ROOM_STRANGER"
+STRANGER_REPLY = "PROOF_ROOM_STRANGER_REPLY"
+# A second person writing in the owner's direct message channel with the bot (a direct message never admits them).
+STRANGER_DM_PROMPT = "PROOF_ROOM_STRANGER_DM"
 # The kit's one shared-room rule (the names a room may use, and what a room is told), and the
 # heading the chief of staff's standing-facts block starts with: read from the files the images were
 # built from, so this check never types the product's words a second time.
@@ -162,8 +165,9 @@ LIMITS = [
     "another owner job on that model in the same minutes (a real brief or a digest) cannot be told apart from "
     "it by the rows alone; the stand-in's record of the call carrying the product's marker is what ties the check to the test brief.",
     "What eve does when a real brief meets a Telegram conversation still busy with a test brief is not exercised.",
-    "On Slack a direct message and three mentions in a room channel are sent: two from the owner (a plain question, and one where the stand-in forces a call to a tool the room does not have) and one from a second person. "
+    "On Slack a direct message and four mentions in a room channel are sent: two from the owner (a plain question, and one where the stand-in forces a call to a tool the room does not have) and two from a second person (one with the room's \"Others may ask here\" switch on, one with it turned off), then one direct message from the second person. "
     "Only a chief-of-staff agent runs in this check, so the creative role's mention is covered by unit tests only.",
+    "The room's switch is turned off with SQL as the offline operator, not through the console's room action (which needs a signed-in owner session); that action is covered by Keeper's unit tests.",
     "In the room the stand-in answers the channel lookup, the thread read and the status line as real Slack answered them for the app's "
     "permissions on 16 November 2026, in a public channel (ROOM_SEEN in real-install/fake-internet.mjs, from the hand-run "
     "packages/agent-kit/tests/live/slack-room.live.mts); a private channel, and the status line on the thread of a person's mention "
@@ -173,7 +177,7 @@ LIMITS = [
     "out of a room; the unit tests show that.",
     "The forced call names a tool the room was not offered, so what answers it is the framework's handling of a call to a tool it did "
     "not offer, not Lares's own room refusal at the approval step and at execution; that refusal is covered by unit tests only.",
-    "One refused door turn is exercised: a second person's mention in a room (no model call, no charge, nothing posted; the framework's "
+    "Two refused door turns are exercised: a second person's mention in a room with the switch off, and their direct message (no model call, no charge, nothing posted; the framework's "
     "status-line calls are recorded, and only that some Slack call for the mention's thread was made is judged, never what Slack answered). A Telegram group and a refusal by Keeper are not, and the sentence a person then sees "
     "there is covered by unit tests only.",
     "Each door's Connect and Apply restart the agent, which changes the runner's network while the page waits; the probe then tries the step again once the keeper has finished what the dropped attempt started, and the retry presses nothing that is already running or done (the attempts used are recorded under browserAttempts), so a single uninterrupted press is not shown here.",
@@ -515,7 +519,7 @@ def start_fake_internet(work: pathlib.Path, tls: dict[str, pathlib.Path], fixtur
         "notePrompt": "PROOF_ASK_NOTE", "noteTool": NOTE_TOOL, "noteInput": NOTE_INPUT, "noteReply": NOTE_REPLY,
         "doorPrompt": DOOR_PROMPT, "doorReply": DOOR_REPLY,
         "briefMarker": brief_marker, "briefReply": BRIEF_REPLY,
-        "roomPrompt": ROOM_PROMPT, "roomReply": ROOM_REPLY, "roomForcePrompt": ROOM_FORCE_PROMPT, "roomForceTool": ROOM_FORCE_TOOL,
+        "roomPrompt": ROOM_PROMPT, "roomReply": ROOM_REPLY, "roomStrangerPrompt": STRANGER_PROMPT, "roomStrangerReply": STRANGER_REPLY, "roomForcePrompt": ROOM_FORCE_PROMPT, "roomForceTool": ROOM_FORCE_TOOL,
         "roomForceInput": ROOM_FORCE_INPUT, "roomForceErrorReply": ROOM_FORCE_ERROR_REPLY, "roomForceResultReply": ROOM_FORCE_RESULT_REPLY,
         "roomForceLostReply": ROOM_FORCE_LOST_REPLY, "roomInstructions": room_text, "standingFactsHeading": facts_heading,
     }))
@@ -611,7 +615,7 @@ def product_constant(name: str) -> str:
 SINGLE_QUOTED = re.compile(r"'([^'\\\n]*)'")
 
 
-def shared_room_rule() -> tuple[set[str], str]:
+def shared_room_rule() -> tuple[set[str], str, set[str]]:
     """The kit's room rule as packages/agent-kit/src/shared-room.ts holds it: the names on
     SHARED_ROOM_ANYONE and
     SHARED_ROOM_CLAIMED_ONLY (together what a room may use), and the text SHARED_ROOM_INSTRUCTIONS joins
@@ -625,6 +629,7 @@ def shared_room_rule() -> tuple[set[str], str]:
     if not refused or not text:
         raise RuntimeError(f"{where} no longer has SHARED_ROOM_REFUSED and SHARED_ROOM_INSTRUCTIONS in the shapes this check reads")
     names: list[str] = []
+    anyone: list[str] = []
     for list_name in ("SHARED_ROOM_ANYONE", "SHARED_ROOM_CLAIMED_ONLY"):
         found_list = re.search(rf"^export const {list_name}\b[^=]*=\s*new Set\(\[(.*?)\]\);", source, re.MULTILINE | re.DOTALL)
         if not found_list:
@@ -634,6 +639,8 @@ def shared_room_rule() -> tuple[set[str], str]:
         if not listed or SINGLE_QUOTED.sub("", body).replace(",", "").strip() or not all(re.fullmatch(r"[a-z0-9_-]+", name) for name in listed):
             raise RuntimeError(f"{list_name} in {where} is not a list of plain names")
         names.extend(listed)
+        if list_name == "SHARED_ROOM_ANYONE":
+            anyone = list(listed)
     parts: list[str] = []
     rest = text.group(1)
     while rest.strip():
@@ -648,7 +655,7 @@ def shared_room_rule() -> tuple[set[str], str]:
     joined = " ".join(parts)
     if not joined.endswith(refused.group(1)):
         raise RuntimeError(f"SHARED_ROOM_INSTRUCTIONS in {where} no longer ends with SHARED_ROOM_REFUSED")
-    return set(names), joined
+    return set(names), joined, set(anyone)
 
 
 def standing_facts_heading() -> str:
@@ -827,7 +834,7 @@ def write_private(path: pathlib.Path, text: str | bytes) -> None:
 
 
 def send_door_message(kind: str, text: str, work: pathlib.Path, fixture: pathlib.Path, door_values: dict,
-                      mention: dict | None = None) -> int:
+                      mention: dict | None = None, direct_user: str | None = None) -> int:
     """POSTs one message to the door's public address the way the platform does, and returns the final
     HTTP status. Only a 404 (changes still pending) or a 502 (the agent restarting) is sent again, with
     a fresh id and timestamp, for up to two minutes; nothing is sent again after a 2xx. Nothing about the
@@ -847,7 +854,7 @@ def send_door_message(kind: str, text: str, work: pathlib.Path, fixture: pathlib
                                "event_ts": mention["ts"], "team": "T0PROOF"}}
         elif kind == "slack":
             event = {"type": "event_callback", "team_id": "T0PROOF", "api_app_id": "A0PROOF", "event_id": f"Ev0PROOF{uuid.uuid4().hex[:12].upper()}",
-                     "event": {"type": "message", "channel": DOOR_CHAT["slack"], "channel_type": "im", "user": DOOR_PERSON["slack"], "text": text,
+                     "event": {"type": "message", "channel": DOOR_CHAT["slack"], "channel_type": "im", "user": direct_user or DOOR_PERSON["slack"], "text": text,
                                "ts": f"{time.time():.6f}"}}
         if kind == "slack":
             raw = json.dumps(event).encode()
@@ -1264,10 +1271,10 @@ def outside_on_doors(work: pathlib.Path, fixture: pathlib.Path, door_values: dic
 
 # --- mentions in a shared Slack channel -------------------------------------------------------------
 
-def room_mentions(work: pathlib.Path, fixture: pathlib.Path, door_values: dict, release: dict, room_allowed: set[str], deferred: list[str]) -> None:
+def room_mentions(work: pathlib.Path, fixture: pathlib.Path, door_values: dict, release: dict, room_allowed: set[str], room_anyone: set[str], deferred: list[str]) -> None:
     """Three mentions of the agent in ROOM_CHANNEL, on the Slack door the stage before claimed and applied:
     the owner asks a plain question, the owner asks where the stand-in forces a call to `remember` (a tool
-    the room is not given), and a second person asks. What each must come to is checked from the stand-in's
+    the room is not given), and a second person asks (switch on, then off, then in a direct message). What each must come to is checked from the stand-in's
     record, the budget rows and the standing-facts table; each fault names what was seen and is reported at
     the end, like the door turns'. The stand-in answers the room's Slack lookups as real Slack answered the
     live probe on 16 November 2026 (`ROOM_SEEN` in real-install/fake-internet.mjs)."""
@@ -1459,38 +1466,93 @@ def room_mentions(work: pathlib.Path, fixture: pathlib.Path, door_values: dict, 
         problems.append(f"the reply posted into {ROOM_CHANNEL} carried {words or 'none of the stand-in answers'}, not only {ROOM_FORCE_ERROR_REPLY}")
     check("slack-room-forced-call-to-a-tool-the-room-lacks-wrote-nothing-and-came-back-as-an-error", problems)
 
-    # 5. A second person in the room asks.
-    since = len(fake_calls(fixture))
-    t0 = read_only_query("SELECT now()", release)
-    stranger_ts = f"{time.time():.6f}"
-    status = send_door_message("slack", f"<@{BOT_USER}> {STRANGER_PROMPT}: please answer", work, fixture, door_values,
-                               mention={"user": STRANGER, "ts": stranger_ts})
-    time.sleep(30)
-    calls = marked(STRANGER_PROMPT, since)
-    rows = attempts_since(t0)
-    posts = room_posts(since)
-    record["stranger"] = {"mentionTs": stranger_ts, "eventStatus": status, "modelCalls": len(calls), "budgetAttemptsSinceMention": len(rows),
-                          "postsIntoTheRoom": [{"method": call["method"], "threadTs": call.get("threadTs"), "text": redact(str(call.get("text", ""))[:300])} for call in posts],
-                          # The framework sets its status line before the door decides (design unknown 2). What Slack
-                          # answers is recorded, not judged; below, only that some call for this thread was made is.
-                          "statusLineCalls": [{"method": call["method"], "channel": call.get("channel"), "threadTs": call.get("threadTs"), "status": call.get("status")}
-                                              for call in slack_calls(since) if call["method"] == "assistant.threads.setStatus"],
-                          "slackCallsSinceMention": calls_seen(since)}
-    save_proof()
+    # 5. A second person in the room asks, with the room's switch on (the default): they are answered, the owner pays.
+    def stranger_mention(label: str) -> tuple[str, int, list[dict], list[dict], list[dict]]:
+        since = len(fake_calls(fixture))
+        t0 = read_only_query("SELECT now()", release)
+        ts = f"{time.time():.6f}"
+        status = send_door_message("slack", f"<@{BOT_USER}> {STRANGER_PROMPT}: please answer", work, fixture, door_values, mention={"user": STRANGER, "ts": ts})
+        if label == "switchOn":
+            wait_for_post(since, (STRANGER_REPLY,))
+            rows = wait_for_charge(t0)
+        else:
+            time.sleep(30)
+            rows = attempts_since(t0)
+        calls, posts = marked(STRANGER_PROMPT, since), room_posts(since)
+        record[label] = {"mentionTs": ts, "eventStatus": status, "modelCalls": len(calls), "toolsOffered": offered([call for call in calls if call.get("tools")]),
+                         "budgetAttemptsSinceMention": [{"state": row["state"], "kind": row["kind"], "door": row["door"], "chargedTo": who(row["liveMember"])} for row in rows],
+                         "postsIntoTheRoom": [{"method": call["method"], "threadTs": call.get("threadTs"), "text": redact(str(call.get("text", ""))[:300])} for call in posts],
+                         "slackCallsSinceMention": calls_seen(since)}
+        save_proof()
+        return ts, status, calls, rows, posts
+
+    ts, status, calls, rows, posts = stranger_mention("switchOn")
+    names = offered([call for call in calls if call.get("tools")])
     problems = []
     if not 200 <= status < 300:
         problems.append(f"the door answered the mention with HTTP {status}, so the event may never have been read")
+    if not calls:
+        problems.append(f"no model call carried {STRANGER_PROMPT}, though the room's switch is on")
+    outside_anyone = [name for name in names if name not in room_anyone and name not in EVE_OWN_TOOLS and not name.startswith(EVE_NAMESPACE)]
+    if outside_anyone:
+        problems.append(f"the second person's turn was offered tools that are not on the list anyone may use: {outside_anyone}")
+    if not rows:
+        problems.append("no budget attempt other than owner jobs was made for the second person's mention")
+    else:
+        wrong = [row for row in rows if not (row["state"] == "settled" and row["kind"] == "door-other" and row["door"] == "slack" and claimer and row["liveMember"] == claimer)]
+        if wrong:
+            problems.append(f"the attempts since the mention are not all settled as a slack turn for someone else charged to the owner: "
+                            f"{[(row['state'], row['kind'], row['door'], who(row['liveMember'])) for row in wrong]}")
+    replies = [call for call in posts if STRANGER_REPLY in str(call.get("text", "")) and call["method"] in posting and call.get("threadTs") == ts]
+    if not replies:
+        problems.append(f"no post in the mention's thread (ts {ts}) carried {STRANGER_REPLY}; calls into {ROOM_CHANNEL}: {[(call['method'], call.get('threadTs')) for call in posts]}")
+    check("slack-room-stranger-mention-switch-on-answered-owner-pays-anyone-tools-only", problems)
+
+    # 6. The owner turns "Others may ask here" off for the room; the same person asks again and nothing happens.
+    problems = []
+    try:
+        operator_sql("room-switch-off", "lares_state",
+                     f"UPDATE outside_rooms SET others_may_ask = false WHERE agent = '{AGENT}' AND door = 'slack' AND room_id = '{ROOM_CHANNEL}';")
+        switched = operator_sql("room-switch-read", "lares_state",
+                                f"SELECT others_may_ask FROM outside_rooms WHERE agent = '{AGENT}' AND door = 'slack' AND room_id = '{ROOM_CHANNEL}';")
+        if switched != "f":
+            problems.append(f"the room's switch could not be turned off (read back: {switched or 'no row'})")
+    except RuntimeError as error:
+        problems.append(f"the room's switch could not be turned off: {error}")
+    ts, status, calls, rows, posts = stranger_mention("switchOff")
+    if not 200 <= status < 300:
+        problems.append(f"the door answered the mention with HTTP {status}, so the event may never have been read")
     # Proof of life: the framework calls Slack for the mention's thread (its status line) before and after
-    # the door refuses, so the three "nothing" checks below cannot pass on an event that was never read.
-    if not [call for call in slack_calls(since) if call.get("threadTs") == stranger_ts]:
+    # the door refuses, so the "nothing" checks below cannot pass on an event that was never read.
+    if not [call for call in record["switchOff"]["slackCallsSinceMention"] if call.get("threadTs") == ts]:
         problems.append("no Slack call for the second person's mention was recorded, so the event may never have been read")
     if calls:
-        problems.append(f"{len(calls)} model call(s) carried {STRANGER_PROMPT}")
+        problems.append(f"{len(calls)} model call(s) carried {STRANGER_PROMPT} with the switch off")
     if rows:
         problems.append(f"{len(rows)} budget attempt(s) other than owner jobs were made since the mention: {[(row['state'], row['kind'], row['door'], who(row['liveMember'])) for row in rows]}")
     if posts:
         problems.append(f"{len(posts)} call(s) wrote into {ROOM_CHANNEL}: {[call['method'] for call in posts]}")
-    check("slack-room-stranger-mention-reached-no-model-charged-nothing-and-posted-nothing", problems)
+    check("slack-room-stranger-mention-switch-off-reached-no-model-charged-nothing-and-posted-nothing", problems)
+
+    # 7. The same person writes in a direct message: it starts nothing, whatever the room's switch says.
+    since = len(fake_calls(fixture))
+    t0 = read_only_query("SELECT now()", release)
+    status = send_door_message("slack", f"{STRANGER_DM_PROMPT}: please answer", work, fixture, door_values, direct_user=STRANGER)
+    time.sleep(30)
+    calls, rows = marked(STRANGER_DM_PROMPT, since), attempts_since(t0)
+    dm_posts = [call for call in slack_calls(since) if call.get("channel") == DOOR_CHAT["slack"] and call["method"] in posting]
+    record["strangerDirectMessage"] = {"eventStatus": status, "modelCalls": len(calls), "budgetAttemptsSinceMessage": len(rows), "postsIntoTheChat": len(dm_posts)}
+    save_proof()
+    problems = []
+    if not 200 <= status < 300:
+        problems.append(f"the door answered the message with HTTP {status}, so the event may never have been read")
+    if calls:
+        problems.append(f"{len(calls)} model call(s) carried {STRANGER_DM_PROMPT}")
+    if rows:
+        problems.append(f"{len(rows)} budget attempt(s) other than owner jobs were made since the message: {[(row['state'], row['kind'], row['door'], who(row['liveMember'])) for row in rows]}")
+    if dm_posts:
+        problems.append(f"{len(dm_posts)} post(s) were made into the direct message chat {DOOR_CHAT['slack']}")
+    check("slack-direct-message-from-someone-else-starts-nothing", problems)
 
     record["agentAtTheEnd"] = agent_log_tail()
     record["allSlackCallsInTheStage"] = calls_seen(first_since)
@@ -2360,7 +2422,7 @@ def main(argv: list[str]) -> int:
             raise RuntimeError(f"the test brief's marker or workflow type in {TEST_BRIEF_MODULE.relative_to(REPO)} is not usable here")
         # The kit's room rule and the standing-facts heading, as the product holds them: the stand-in
         # answers the room's yes/no questions about the prompt with them.
-        room_allowed, room_text = shared_room_rule()
+        room_allowed, room_text, room_anyone = shared_room_rule()
         fixture = start_fake_internet(work, tls, console, model_key, brief_marker, room_text, standing_facts_heading())
         start_registry(work, tls)
         write_hosts(bridge_address("proof-fake"))
@@ -2588,8 +2650,8 @@ def main(argv: list[str]) -> int:
         for kind in ("slack", "telegram"):
             door_turn(kind, work, fixture, settings_file, tls, door_values, door_codes, release, deferred)
 
-        stage("mentions in a shared Slack channel: the owner twice, a second person once")
-        room_mentions(work, fixture, door_values, release, room_allowed, deferred)
+        stage("mentions in a shared Slack channel: the owner twice, a second person twice, then in a direct message")
+        room_mentions(work, fixture, door_values, release, room_allowed, room_anyone, deferred)
 
         # Before backups and the update: the update restarts the agent, and a test brief needs it still.
         stage("a test brief into Slack and into Telegram, asked on the agent's page")
