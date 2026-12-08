@@ -1,0 +1,37 @@
+{
+  "release": "2026-12-08-rc.16.test.1",
+  "images": {
+    "db": "docker.io/pgvector/pgvector@sha256:484e838076e04939d27d3e176e91c86eea96236126023be8d3059761122e579f",
+    "console": "ghcr.io/heiberg-industries/lares-engine-console@sha256:997eb847afded4923870f4d0faf859224c087a3777d68634064ea9a1ead9cfe4",
+    "lares-gateway": "ghcr.io/berriai/litellm@sha256:fc0e36a0965e4ffe75bc509b3a1085f5d6c6b78b16efa2ffbb525e122e51f83b",
+    "caddy": "docker.io/library/caddy@sha256:4851e54a46b206517c574821bb5cc67f170d2156041e9fbc4c9193b45e84a75b",
+    "lares-keeper": "ghcr.io/heiberg-industries/lares-engine-keeper@sha256:7a1ba9be8c14e59388e7ce946bc29838c8fb32b7dc93123cd76bb80e354fcb64",
+    "lares-egress-proxy": "ghcr.io/heiberg-industries/lares-engine-egress-proxy@sha256:4ab68555111905bd35ca7788f372f4b819451e40e1251a3f46ecb0a2879ee3a9",
+    "lares-firewall-helper": "ghcr.io/heiberg-industries/lares-engine-firewall-helper@sha256:88cc49096463446ba1dd3ac0552da5c4d05aa15bc3ff09cf1b50e414f8c43b3c",
+    "chief-of-staff": "ghcr.io/heiberg-industries/lares-engine-chief-of-staff-runtime@sha256:57edb7ad3a8dd55ab08ddc3acf371eb95f4ef32c36946ed4c809b01940ec158c",
+    "creative": "ghcr.io/heiberg-industries/lares-engine-creative-runtime@sha256:9050834ccdd3a4471b8c1bf2bf5f166a427bea62d1d5c04303eb903bf00c7b1f",
+    "sync-jobs": "ghcr.io/heiberg-industries/lares-sync-jobs@sha256:a1afd060852ff075bff12128064357f372c0a7e7a578ceea2008a054c0e438f5"
+  },
+  "sources": {
+    "console": "ddb2d5032d277c99ca46dd1326e39ba9c6cbac4e",
+    "lares-keeper": "ddb2d5032d277c99ca46dd1326e39ba9c6cbac4e",
+    "lares-egress-proxy": "ddb2d5032d277c99ca46dd1326e39ba9c6cbac4e",
+    "lares-firewall-helper": "ddb2d5032d277c99ca46dd1326e39ba9c6cbac4e",
+    "chief-of-staff": "ddb2d5032d277c99ca46dd1326e39ba9c6cbac4e",
+    "creative": "ddb2d5032d277c99ca46dd1326e39ba9c6cbac4e",
+    "sync-jobs": "ddb2d5032d277c99ca46dd1326e39ba9c6cbac4e"
+  },
+  "migrations": {
+    "box": "047_crm_neutral_names.sql",
+    "chiefOfStaff": "006-eve-workflow-beta32-to-beta42-upgrade.sql"
+  },
+  "breaking": [
+    "This is a test release, not a finished rc.16. Use it only on a test server or on an installation whose owner has agreed to test it.",
+    "Update from 2026-12-02-rc.15 or 2026-12-02-rc.15.test.25 by running sudo lares update --release 2026-12-08-rc.16.test.1 once; it applies database files 043 to 047.",
+    "The CRM tools are now named crm_*, the two opportunity tools are replaced by the track tools, and CRM approval cards still waiting at the update expire.",
+    "Approval cards made before the update are refused; ask again.",
+    "\"Run without asking\" for outside lookups is replaced by three levels: Public lookup, Private lookup and Changes something; check each tool's level after the update.",
+    "Others in a shared Slack channel may ask a chief of staff and the owner pays; the switch Others may ask here is on by default for each channel.",
+    "An existing Slack app needs the bot permissions files:read and files:write added by hand and the app installed again."
+  ]
+}
