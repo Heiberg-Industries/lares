@@ -136,6 +136,31 @@ Built: the admission rule is `room-admission.ts` (the Slack adapter passes facts
 - **Risk:** text a service returns can steer further lookups of the same level on that same service with no card, and can send conversation text to it as query input. It cannot reach another connection or a changing tool without the usual card.
 - **Not decided here:** Slack could later be given read-history permissions, so that Keeper can tell who else wrote in a room, and Private lookups could then be reconsidered. That would need its own decision record. It is not part of this one.
 
+## Amendment: what binds a saved token
+
+A saved token is bound to exactly these things, and the keeper compares only them between the stored policy and the
+current capture:
+
+- the owner and the agent;
+- the connection name and the server address;
+- the accepted publication (its descriptor digest);
+- the scope accepted at connect (read, or write). A change from read to write needs a new acceptance. Narrowing never does.
+
+A tool's level, the `read` list, the definition hash and the access revision are not credential scope. `read` is a
+list derived from the levels, never credential scope. Changing a level, or an update that restamps `read`, must not
+make a token stop working. Tokens saved by earlier builds already hold these same stable fields, so they pass again
+with no migration.
+
+Still checked live at every run, unchanged: the member's grant, each tool in `allow` and in the accepted list, its
+level, its place, its pin and spending. A new server address, a tool outside the accepted list, a changed description
+or a widening from read to write is refused with a named code until the owner accepts again.
+
+The `outside.binding-status` keeper action (owner's console session only) tries the binding without any outside call and
+returns `works`, `needs-attention` (with the refusal code) or `not-set-up`.
+
+A tool call's answer is read up to 1 MB from the server. The model receives at most 64 KB, with a fixed note saying the
+answer was shortened and how much was left out.
+
 ## Open questions for the build
 
 - The exact names of the list, the table, its SQL migration number and the renamed Keeper operation.
