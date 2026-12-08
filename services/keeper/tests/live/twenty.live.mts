@@ -1,6 +1,6 @@
 /** HAND-RUN ONLY. The LIVE check of what the console's CRM "Check" button believes about Twenty:
- * `GET /rest/people?limit=1` with the key as a bearer token answers 200 with JSON for a right key and 401 for a
- * wrong one, and the call reads one row of a standard object. A fixture only says what we believe Twenty does;
+ * `GET /rest/people?limit=1` with the key as a bearer token answers 200 with JSON for a right key and refuses a
+ * damaged one (400 "Unknown token error."), and the call reads one row of a standard object. A fixture only says what we believe Twenty does;
  * this says what it does.
  *
  *   CRM_BASE_URL=https://crm.example.com CRM_KEY_FILE=/path/to/key \

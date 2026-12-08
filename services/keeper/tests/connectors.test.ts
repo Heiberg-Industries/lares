@@ -148,6 +148,10 @@ describe('the CRM connector (Twenty first)', () => {
     expect(await run(200, '{"data":{"people":[{"id":"a","name":{"firstName":"A"')).toBe('ok');
     expect(await run(401, '{"messages":["no"]}')).toBe('refused');
     expect(await run(403, '')).toBe('refused');
+    // A damaged copy of a real key, as a real Twenty answered it.
+    expect(await run(400, '{"statusCode":400,"messages":["Unknown token error."],"error":"INVALID_INPUT"}')).toBe('refused');
+    expect(await run(400, '{"statusCode":400,"messages":["limit is invalid"],"error":"INVALID_INPUT"}')).toBe('unexpected');
+    expect(await run(400, 'html')).toBe('unexpected');
     expect(await run(200, '<html>')).toBe('unexpected');
     expect(await run(500, '')).toBe('unexpected');
     expect(await crm.check({ address: 'https://crm.example.com', key: 'k', kind: 'public', choice: 'twenty', send: async () => { throw new Error('down'); } })).toBe('unreachable');

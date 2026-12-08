@@ -112,8 +112,8 @@ async function checkKarakeep(input: CheckInput): Promise<CheckOutcome> {
 }
 
 /** Twenty's call: a one-row read of a standard object, `GET /rest/people?limit=1`, with the key as a bearer token.
- * It answers 401 for a wrong key and 200 with JSON for a right one. The row is never kept: only the status and
- * whether the answer is JSON are looked at. */
+ * It answers 200 with JSON for a right key, 401 or 403 for a made-up one, and 400 "Unknown token error." for a
+ * damaged copy of a real one. The row is never kept. */
 async function checkTwenty(input: CheckInput): Promise<CheckOutcome> {
   const send = input.send ?? undiciSend;
   const dispatcher = input.kind === 'public' && input.proxyUrl ? new ProxyAgent(input.proxyUrl) : undefined;
@@ -122,6 +122,8 @@ async function checkTwenty(input: CheckInput): Promise<CheckOutcome> {
       method: 'GET', headers: { authorization: `Bearer ${input.key}`, accept: 'application/json' }, body: '',
       ...(dispatcher ? { dispatcher } : {}), timeoutMs: CHECK_TIMEOUT_MS });
     if (answer.status === 401 || answer.status === 403) return 'refused';
+    // Only that message: another 400 is not the key's fault.
+    if (answer.status === 400 && answer.body.includes('"Unknown token error."')) return 'refused';
     if (answer.status === 200) {
       // Twenty answers `{"data":{"people":[...]}}`: any other JSON (a proxy's error page, `{}`) is not Twenty.
       try {
