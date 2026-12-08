@@ -383,9 +383,22 @@ describe("Setting several levels in one save", () => {
     fireEvent.change(screen.getByLabelText("Level of find_rate"), { target: { value: "changes-something" } });
     expect(screen.getByText(/Saving takes find_rate off Ada/)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Save levels (1)" }));
-    fireEvent.click(await screen.findByRole("button", { name: "Put back find_rate" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Put back find_rate for Ada" }));
     await vi.waitFor(() => expect(mocks.putBack).toHaveBeenCalledWith({ agent: "ada", name: "rates", tools: [expect.objectContaining({ tool: "find_rate", level: "private-lookup", shown: expect.objectContaining({ name: "find_rate", description: "find_rate text" }) })] }));
     await screen.findByText("Put back find_rate.");
+  });
+  it("keeps Put back, with the connection as it was, after the last tool left and the agent's section is gone", async () => {
+    const before = { name: "rates", url: "https://rates.example/mcp", description: "Rates", tools: { allow: ["find_rate"] } };
+    mocks.setLevel.mockResolvedValue({ ok: true, value: { removed: ["find_rate"], before } });
+    mocks.putBack.mockResolvedValue({ ok: true, value: { restored: ["find_rate"] } });
+    const view = render(<ConnectorAccess conn={conn} uses={[{ ...uses[0]!, readOnly: true, tools: [lookup("find_rate")] }]} allAgents={agents} canWiden keyLines={{}} />);
+    fireEvent.change(screen.getByLabelText("Level of find_rate"), { target: { value: "changes-something" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save levels (1)" }));
+    await screen.findByRole("button", { name: "Put back find_rate for Ada" });
+    // The page refreshes and the keeper no longer lists the connection for this agent.
+    view.rerender(<ConnectorAccess conn={conn} uses={[]} allAgents={agents} canWiden keyLines={{}} />);
+    fireEvent.click(screen.getByRole("button", { name: "Put back find_rate for Ada" }));
+    await vi.waitFor(() => expect(mocks.putBack).toHaveBeenCalledWith(expect.objectContaining({ agent: "ada", before })));
   });
 });
 

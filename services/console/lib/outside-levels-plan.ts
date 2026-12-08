@@ -25,12 +25,15 @@ export function sameAsAccepted(t: Tool, seen: SeenTool): boolean {
     && (a.readOnly === true) === (seen.readOnly === true) && a.openWorld === seen.openWorld);
 }
 
-/** After a token is replaced: the tools that keep their level and need no question, and the ones the owner must look at (new or changed). */
-export function splitForReplacement(agentTools: readonly Tool[], seen: readonly SeenTool[]): { unchanged: string[]; asks: string[] } {
+/**
+ * After a token is replaced: the tools that keep their level and need no question, and the ones the owner must look at (new or changed).
+ * A tool is folded only when it is unchanged for every selected agent that uses it; one changed agent makes it a question for all.
+ */
+export function splitForReplacement(perAgent: readonly (readonly Tool[])[], seen: readonly SeenTool[]): { unchanged: string[]; asks: string[] } {
   const unchanged: string[] = [], asks: string[] = [];
   for (const s of seen) {
-    const mine = agentTools.find(t => t.name === s.name);
-    (mine && sameAsAccepted(mine, s) ? unchanged : asks).push(s.name);
+    const holders = perAgent.map(tools => tools.find(t => t.name === s.name)).filter((t): t is Tool => !!t);
+    (holders.length > 0 && holders.every(t => sameAsAccepted(t, s)) ? unchanged : asks).push(s.name);
   }
   return { unchanged, asks };
 }
