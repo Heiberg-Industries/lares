@@ -21,7 +21,7 @@ import { boundText, DEFAULT_READ_LIMIT } from '@lares/agent-kit/bounded-text';
 import { requireBoundExactApproval } from '@lares/agent-kit/approval-execution';
 import { outsideApprovalAdapter } from '@lares/agent-kit/outside-approval';
 import { openRepair } from '@lares/agent-kit/repairs';
-import { outsideToolsInEffect, dangerGrantFor, levelGrantFor } from '@lares/agent-kit/outside-tools';
+import { outsideToolsInEffect, dangerGrantFor, levelGrantFor, outsideRunsOnReadOnly } from '@lares/agent-kit/outside-tools';
 import { entryConfigHash, toolPinHash, allowedTools, descriptionsHash, keptTools, pgPinStore } from '@lares/agent-kit/outside-pins';
 import { autonomyOf } from '@lares/agent-kit/manifest';
 import { outsidePayloadHash } from '@lares/agent-kit/outside-execution-receipts';
@@ -61,6 +61,20 @@ const FAILURE_CODES:ReadonlySet<string>=new Set([...VAULT_BROKER_REFUSAL_REASONS
 const OPERATIONS:ReadonlySet<unknown>=new Set(['challenge','request.admit','turn.open','turn.close','door.turn.open','door.turn.close','vault.read','vault.write','vault.scheduled','tracks.write','outside.tools','outside.approve','outside.execute','outside.run']);
 function failedOperation(line:string):string{
  try{const req=JSON.parse(line),kind=req?.input?.operation;if(!OPERATIONS.has(req?.op))return 'unknown';return req.op==='vault.read'&&(kind==='list'||kind==='read'||kind==='search')?`vault.read ${kind}`:req.op;}catch{return 'unknown';}
+}
+/** The execution guard for a call with a card (`outside.approve`, `outside.execute`): on an agent whose outside access is read-only, only a
+ *  confirmed lookup whose stored level pin matches the accepted description may run, and never while a changed description waits for review.
+ *  Read here from Keeper's own records, so neither the agent's read list nor an approved card can be enough. */
+async function requireReadOnlyLookup(db:{query:(sql:string,params:unknown[])=>Promise<{rows:any[]}>},agent:string,incarnation:string,call:{connectionName:string;toolName:string}):Promise<void>{
+ const rows=await db.query("SELECT applied_definition FROM agent_resources WHERE name=$1 AND ownership_token=$2::uuid AND applied_definition IS NOT NULL",[agent,incarnation]);
+ if(rows.rows.length!==1)throw new Error('grant');
+ let definition;try{definition=parseDefinition(rows.rows[0].applied_definition);}catch{throw new Error('grant');}
+ const entry=outsideToolsInEffect(definition).find(e=>e.name===call.connectionName);
+ if(!entry)return;
+ const pin=await db.query("SELECT seen_hash,pin_tools FROM outside_tool_pins WHERE agent=$1 AND tool=$2 FOR SHARE",[agent,call.connectionName]);
+ const row=pin.rows[0],pinned=row&&Array.isArray(row.pin_tools)?(row.pin_tools as Array<{name:string;description?:string;inputSchema?:unknown}>).find(t=>t.name===call.toolName):undefined;
+ const currentPin=row&&row.seen_hash===null&&pinned?toolPinHash(pinned as never):undefined;
+ if(!outsideRunsOnReadOnly(definition,entry,call.toolName,currentPin))throw new Error('grant');
 }
 export function createBoundedVaultBrokerServer(handler:(line:string,signal:AbortSignal)=>Promise<Record<string,unknown>>,state:SocketState,limit=CONSOLE_LIMIT,timeoutMs=2000){
  return createServer(socket=>{if(state.clients.size>=32||state.inFlight>=32){socket.destroy();return;}state.clients.add(socket);let handled=false,buffer=Buffer.alloc(0);const controller=new AbortController(),deadline=setTimeout(()=>{controller.abort();socket.destroy()},timeoutMs);socket.on('error',()=>{});socket.on('close',()=>{controller.abort();clearTimeout(deadline);state.clients.delete(socket)});socket.on('data',chunk=>{
@@ -356,6 +370,7 @@ export async function serveConsoleVaultBroker(pool:AuthorityPool,consoleSigningK
    if(op==='outside.approve'){
     if(!socketOptions.outsideCustody.approveExecution||outsideResumes.size>=MAX_LIVE)throw new Error('outside');
     const checked=await authorityTransaction(pool,async db=>{
+     await requireReadOnlyLookup(db,agent,incarnation,call);
      const approved=await requireBoundExactApproval(tuple,tool,call.input,{db,adapter});
      const binding=await requireConsoleSessionBinding(tuple,db);
      if(approved.target.kind!=='outside-call'||approved.target.id!==call.callId||approved.target.fingerprint!==payloadHash)throw new Error('approval');
@@ -389,6 +404,7 @@ export async function serveConsoleVaultBroker(pool:AuthorityPool,consoleSigningK
    // Hold only the ask/policy locks across custody. Holding the organisation source lock here
    // would deadlock custody's independent source transaction on its separate database role.
    return await authorityTransaction(pool,async db=>{
+    await requireReadOnlyLookup(db,agent,incarnation,call);
     const rows=await db.query(`SELECT original_authority FROM approval_asks WHERE call_id=$1 AND agent=$2 AND session_id=$3
       AND acting_member_id=$4 AND resolved_by_member_id=$4 AND tool=$5 AND payload_hash=$6
       AND outcome='approved' AND used_at IS NOT NULL FOR UPDATE`,

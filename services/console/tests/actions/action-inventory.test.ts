@@ -92,6 +92,9 @@ const OWNER_ACTIONS: Record<string, string> = {
   "members.setMemberRole": "members and roles: only the owner changes a role",
   "members.signOutMember": "members and roles",
   "outside-connect.connectSetDanger": "the danger zone",
+  "outside-connect.connectSetLevel": "a tool's level: only the owner confirms it",
+  "outside-connect.connectSetLevels": "several tool levels of one connector in one save: only the owner confirms them",
+  "outside-rooms.setOthersMayAsk": "who may ask the agent to use outside tools in a Slack channel: only the owner decides",
   "outside-connectors.removeConnector": "takes a connector from every agent and erases its held tokens",
 };
 
@@ -236,7 +239,7 @@ describe("console action inventory", () => {
     // An action follows the page it serves. These files are entirely the level named; a new action in one of them
     // at another level fails here until it is placed on purpose (the lists above then say why).
     const whole: Record<string, string> = {
-      "agent-access": "owner", inbox: "owner", autonomy: "owner", avatar: "owner", definition: "owner",
+      "agent-access": "owner", "outside-rooms": "owner", inbox: "owner", autonomy: "owner", avatar: "owner", definition: "owner",
       deadlines: "admin", "meeting-series": "admin", proactivity: "admin", signals: "admin", taste: "admin", voice: "admin", waiting: "admin",
       accounts: "member", "outside-discovery": "member", "private-metadata": "member",
     };

@@ -518,8 +518,12 @@ void main();"""
  wait_quiet('after start');memory('after_start')
  # Exercise the shipped ordinary-tool factory without a token mount or provider network call.
  outside_proof=root/'outside-tools.mts'
- outside_proof.write_text("import {existsSync} from 'node:fs';import {resolveOutsideTools} from '/app/packages/agent-kit/src/outside-connections.ts';\n"
-  "const tools=await resolveOutsideTools({name:'canary',grants:[{capability:'outside',scope:'read'}],autonomy:{outside:'gated'},outsideTools:[{name:'registry',url:'https://tools.example.org/mcp',description:'Fixture',token:true,trusted:false,tools:{allow:['lookup'],read:['lookup']}}]},{acceptedTools:async()=>[{name:'lookup',inputSchema:{type:'object'}}],executor:()=>async()=>({content:[]})});if(!tools?.registry__lookup||typeof tools.registry__lookup.execute!=='function'||existsSync('/run/secrets/outside-registry'))throw Error('Outside tool or custody boundary missing');console.log('outside-tool-without-token');\n")
+ outside_proof.write_text("import {existsSync} from 'node:fs';import {resolveOutsideTools} from '/app/packages/agent-kit/src/outside-connections.ts';import {toolPinHash} from '/app/packages/agent-kit/src/outside-pins.ts';\n"
+  "const accepted=[{name:'lookup',inputSchema:{type:'object'}}];const pin=toolPinHash(accepted[0]);\n"
+  "const def=(p)=>({name:'canary',grants:[{capability:'outside',scope:'read'}],autonomy:{outside:'gated'},outsideTools:[{name:'registry',url:'https://tools.example.org/mcp',description:'Fixture',token:true,tools:{allow:['lookup'],read:['lookup'],levels:[{tool:'lookup',level:'private-lookup',by:'fixture-owner',at:'2026-01-01T00:00:00.000Z',pin:p}]}}]});\n"
+  "const deps={acceptedTools:async()=>accepted,executor:()=>async()=>({content:[]})};\n"
+  "const tools=await resolveOutsideTools(def(pin),deps);if(!tools?.registry__lookup||typeof tools.registry__lookup.execute!=='function'||existsSync('/run/secrets/outside-registry'))throw Error('Outside tool or custody boundary missing');\n"
+  "const stale=await resolveOutsideTools(def('0'.repeat(64)),deps);if(stale?.registry__lookup)throw Error('A lookup whose pin does not match the description was offered on a read-only agent');console.log('outside-tool-without-token');\n")
  assert cmd('docker','exec',name+'-runtime','/app/services/chief-of-staff/node_modules/.bin/tsx','/probe/outside-tools.mts')=='outside-tool-without-token','Ordinary outside tool requires an agent token mount'
  # eve 1.0 client. A sent message comes back as a delivery whose result carries the reply text and a
  # per-request status (`completed` for a reply that ended the request). `state` is the session's

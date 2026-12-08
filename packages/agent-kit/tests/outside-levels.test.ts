@@ -160,3 +160,22 @@ describe("the levels list", () => {
     expect(check(entry({ levels: [grant(), confirmed] }))[0]!.message).toMatch(/twice/);
   });
 });
+
+describe("a read-only agent offers only confirmed lookups", () => {
+  const readOnly = (e = entry()) => parseDefinition({
+    name: "bookkeeper", display: "Bookkeeper", model: "lares-utility", persona: "agent/instructions.md", role: "chief-of-staff",
+    grants: [{ capability: "outside", scope: "read" }], autonomy: { outside: "gated" }, outsideTools: [e],
+  });
+  it("offers a lookup whose pin matches, with no card", async () => {
+    const { ask } = await build(readOnly(entry({ allow: ["lookup"] })), [lookup]);
+    expect(await ask("registry__lookup")).toBe("not-applicable");
+  });
+  it("does not offer a tool whose description moved on, even when the read list names it", async () => {
+    const { built } = await build(readOnly(entry({ allow: ["lookup"] })), [{ ...lookup, description: "New words." }]);
+    expect(built).toBeNull();
+  });
+  it("does not offer a tool with no confirmed level, so no card can be raised for it", async () => {
+    const { built } = await build(readOnly(entry({ allow: ["lookup"], levels: [] })), [lookup]);
+    expect(built).toBeNull();
+  });
+});

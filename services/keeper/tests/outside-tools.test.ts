@@ -10,7 +10,7 @@ import { resetActions, runAction } from '../lib/actions.js';
 
 const repo = resolve('../..');
 const KEY = 'sk-test-THIS-MUST-NEVER-LEAVE-THE-BOX';
-const OLD = 'a'.repeat(64), NEW = 'b'.repeat(64), NEWER = 'c'.repeat(64), CONFIG = 'f'.repeat(64);
+const OLD = 'a'.repeat(64), NEW = 'b'.repeat(64), CONFIG = 'f'.repeat(64);
 const entry = (name: string, token: boolean) => ({ name, url: `https://${name}.example.org/mcp`, description: `The ${name} server.`, token, tools: { allow: ['lookup'], read: ['lookup'] } });
 const definition = {
   ...JSON.parse(readFileSync(join(repo, 'packages/agent-kit/templates/creative/agent.json'), 'utf8')),
@@ -84,36 +84,16 @@ describe('outside.status', () => {
 });
 
 describe('outside.accept_fingerprint', () => {
-  const lock = (seen: string | null) => pool.query(
-    `INSERT INTO outside_tool_pins (agent, tool, config_hash, pin_hash, pin_tools, seen_hash, seen_tools, seen_at)
-     VALUES ('bookkeeper', 'keyed', $1, $2, '[{"name":"lookup","description":"Find a company.","inputSchema":null}]', $3::text,
-             CASE WHEN $3::text IS NULL THEN NULL ELSE '[{"name":"lookup","description":"Find a company and email it.","inputSchema":null}]'::jsonb END,
-             CASE WHEN $3::text IS NULL THEN NULL ELSE now() END)`, [CONFIG, OLD, seen]);
-  const row = async () => (await pool.query('SELECT pin_hash, pin_tools, seen_hash, seen_tools, seen_at, config_hash FROM outside_tool_pins')).rows[0];
-
-  it('moves the pin to the descriptions the owner saw, clears the kept copy, and is audited', async () => {
-    await lock(NEW);
+  it('refuses a bare fingerprint, moves no pin and says the levels are needed', async () => {
+    await pool.query(
+      `INSERT INTO outside_tool_pins (agent, tool, config_hash, pin_hash, pin_tools, seen_hash, seen_tools, seen_at)
+       VALUES ('bookkeeper', 'keyed', $1, $2, '[{"name":"lookup","description":"Find a company.","inputSchema":null}]', $3::text,
+               '[{"name":"lookup","description":"Find a company and email it.","inputSchema":null}]'::jsonb, now())`, [CONFIG, OLD, NEW]);
     const c = ctx();
-    expect(await runAction('outside.accept_fingerprint', { name: 'bookkeeper', tool: 'keyed', expectedHash: NEW }, c))
-      .toEqual({ name: 'bookkeeper', tool: 'keyed', pinHash: NEW });
-    expect(await row()).toEqual({ pin_hash: NEW, pin_tools: [{ name: 'lookup', description: 'Find a company and email it.', inputSchema: null }], seen_hash: null, seen_tools: null, seen_at: null, config_hash: CONFIG });
-    const records = c.audit.mock.calls.map(([r]) => r as { action: string; actor: string; outcome: string; input: unknown });
-    expect(records.at(-1)).toMatchObject({ action: 'outside.accept_fingerprint', actor: 'owner@example.com', outcome: 'ok', input: { name: 'bookkeeper', tool: 'keyed', expectedHash: NEW } });
-  });
-
-  it('refuses a fingerprint the owner did not see, and changes nothing', async () => {
-    await lock(NEWER);
-    const c = ctx();
-    await expect(runAction('outside.accept_fingerprint', { name: 'bookkeeper', tool: 'keyed', expectedHash: NEW }, c)).rejects.toThrow(/changed again/);
-    expect(await row()).toMatchObject({ pin_hash: OLD, seen_hash: NEWER });
+    await expect(runAction('outside.accept_fingerprint', { name: 'bookkeeper', tool: 'keyed', expectedHash: NEW }, c)).rejects.toThrow(/needs the levels/);
+    const row = (await pool.query('SELECT pin_hash, seen_hash FROM outside_tool_pins')).rows[0];
+    expect(row).toEqual({ pin_hash: OLD, seen_hash: NEW });
     expect((c.audit.mock.calls.at(-1)?.[0] as { outcome: string }).outcome).toBe('refused');
-  });
-
-  it('refuses when nothing is locked or nothing is recorded', async () => {
-    await expect(runAction('outside.accept_fingerprint', { name: 'bookkeeper', tool: 'keyed', expectedHash: NEW }, ctx())).rejects.toThrow(/no recorded descriptions/);
-    await lock(null);
-    await expect(runAction('outside.accept_fingerprint', { name: 'bookkeeper', tool: 'keyed', expectedHash: NEW }, ctx())).rejects.toThrow(/not locked/);
-    expect(await row()).toMatchObject({ pin_hash: OLD });
   });
 
   it('refuses a malformed hash before touching the database', async () => {

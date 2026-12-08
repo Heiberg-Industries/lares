@@ -2,11 +2,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 
-const mocks = vi.hoisted(() => ({ push: vi.fn(), refresh: vi.fn(), add: vi.fn(), setTools: vi.fn(), declare: vi.fn(), lookUp: vi.fn(), review: vi.fn(), removeDecl: vi.fn(), check: vi.fn(), toToken: vi.fn() }));
+const mocks = vi.hoisted(() => ({ push: vi.fn(), refresh: vi.fn(), add: vi.fn(), setTools: vi.fn(), declare: vi.fn(), lookUp: vi.fn(), review: vi.fn(), removeDecl: vi.fn(), check: vi.fn(), toToken: vi.fn(), setLevel: vi.fn() }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: mocks.push, refresh: mocks.refresh }) }));
 vi.mock("../app/actions/outside-connectors", () => ({ addConnector: mocks.add, checkConnector: mocks.check, renameConnector: vi.fn(), removeConnector: vi.fn(), removeFromAgent: mocks.removeDecl, switchConnectorToToken: mocks.toToken }));
 vi.mock("../app/actions/outside-connect", () => ({ connectSetTools: mocks.setTools, connectDeclare: mocks.declare, connectLookUpTools: mocks.lookUp, connectReviewAndStage: mocks.review, connectRemoveDeclaration: mocks.removeDecl,
-  connectActivateCredential: vi.fn(), connectApplyAgent: vi.fn() }));
+  connectActivateCredential: vi.fn(), connectApplyAgent: vi.fn(), connectSetLevel: vi.fn(), connectSetLevels: mocks.setLevel }));
 import { AddConnectorForm } from "../components/AddConnectorForm";
 import { ConnectorAccess } from "../components/ConnectorAccess";
 import { ConnectorActions } from "../components/ConnectorActions";
@@ -50,19 +50,21 @@ describe("Add", () => {
 
 describe("the connector page", () => {
   it("lists each agent's tools with kind, and saves them in one press", async () => {
-    mocks.setTools.mockResolvedValue({ ok: true, value: { conflicts: [] } });
+    mocks.setTools.mockResolvedValue({ ok: true, value: { conflicts: [], removed: [] } });
     render(<ConnectorAccess conn={conn} uses={uses} allAgents={agents} canWiden keyLines={{ ada: "Needs a key: yes. Key kept in Lares." }} />);
     expect(screen.getByText("Looks things up")).toBeTruthy();
-    expect(screen.getByText("Changes something")).toBeTruthy();
+    expect(screen.getAllByText("Changes something").length).toBeGreaterThan(0);
     expect(screen.getByText("Needs a key: yes. Key kept in Lares.")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Save tools" }));
     await vi.waitFor(() => expect(mocks.setTools).toHaveBeenCalled());
     expect(mocks.setTools.mock.calls[0]![0]).toMatchObject({ agent: "ada", name: "rates", tools: [
-      { name: "find_rate", allowed: true, kind: "read" }, { name: "set_rate", allowed: true, kind: "change" }] });
+      { name: "find_rate", allowed: true }, { name: "set_rate", allowed: true }] });
+    // The page sends only what is allowed; it never sends a kind or a read list.
+    expect(JSON.stringify(mocks.setTools.mock.calls[0]![0])).not.toContain("kind");
     await screen.findByText("Saved.");
   });
   it("offers Leave it out and Let Ada ask first when a tool that changes something meets read-only access, and asks again before widening", async () => {
-    mocks.setTools.mockResolvedValueOnce({ ok: true, value: { conflicts: ["set_rate"] } }).mockResolvedValueOnce({ ok: true, value: { conflicts: [] } });
+    mocks.setTools.mockResolvedValueOnce({ ok: true, value: { conflicts: ["set_rate"], removed: [] } }).mockResolvedValueOnce({ ok: true, value: { conflicts: [], removed: [] } });
     render(<ConnectorAccess conn={conn} uses={uses} allAgents={agents} canWiden keyLines={{}} />);
     fireEvent.click(screen.getByRole("button", { name: "Save tools" }));
     await screen.findByRole("button", { name: "Leave it out" });
@@ -72,7 +74,7 @@ describe("the connector page", () => {
     expect(mocks.setTools.mock.calls[1]![0]).toMatchObject({ widen: true });
   });
   it("hides the widen choice from anyone who is not the owner", async () => {
-    mocks.setTools.mockResolvedValue({ ok: true, value: { conflicts: ["set_rate"] } });
+    mocks.setTools.mockResolvedValue({ ok: true, value: { conflicts: ["set_rate"], removed: [] } });
     render(<ConnectorAccess conn={conn} uses={uses} allAgents={agents} canWiden={false} keyLines={{}} />);
     fireEvent.click(screen.getByRole("button", { name: "Save tools" }));
     await screen.findByRole("button", { name: "Leave it out" });
@@ -218,6 +220,109 @@ describe("the token flows", () => {
     fireEvent.click(screen.getByRole("button", { name: "Accept these descriptions and replace the token" }));
     await screen.findByText(/differently/);
     expect(mocks.review).toHaveBeenCalledWith(expect.objectContaining({ seen: tools }));
+  });
+});
+
+describe("Replace token confirms levels", () => {
+  it("fills in each level, and accepting writes them through the owner-only level action", async () => {
+    mocks.lookUp.mockResolvedValue(looked); mocks.review.mockResolvedValue({ ok: true, value: { staged: true } });
+    mocks.setLevel.mockResolvedValue({ ok: true, value: { removed: [] } });
+    const actions = await import("../app/actions/outside-connect") as unknown as { connectActivateCredential: ReturnType<typeof vi.fn>; connectApplyAgent: ReturnType<typeof vi.fn> };
+    actions.connectActivateCredential.mockResolvedValue({ ok: true, value: null }); actions.connectApplyAgent.mockResolvedValue({ ok: true, value: null });
+    render(<ConnectorAccess conn={conn} uses={uses} allAgents={agents} canWiden keyLines={{}} />);
+    fireEvent.click(screen.getByRole("button", { name: "Replace token" }));
+    fireEvent.change(screen.getByLabelText(/^New token/), { target: { value: "tok2" } });
+    fireEvent.click(screen.getByRole("button", { name: "Read the tools" }));
+    await screen.findByText("Finds a rate.");
+    const level = screen.getAllByLabelText("Level of find_rate").at(-1) as HTMLSelectElement; // the review's menu comes after the agent's own
+    expect(level.value).toBe("private-lookup"); // the server marks it read-only
+    fireEvent.click(screen.getByRole("button", { name: "Accept these descriptions and replace the token" }));
+    await vi.waitFor(() => expect(mocks.setLevel).toHaveBeenCalledWith({ agent: "ada", name: "rates", levels: [{ tool: "find_rate", level: "private-lookup" }] }));
+  });
+});
+
+describe("Replace token goes live last", () => {
+  it("saves the shown levels before the token is activated, so a failed level save never leaves the new token and description in use", async () => {
+    mocks.lookUp.mockResolvedValue(looked); mocks.review.mockResolvedValue({ ok: true, value: { staged: true } });
+    mocks.setLevel.mockResolvedValue({ ok: false, message: "The levels could not be changed.", retryable: false });
+    const actions = await import("../app/actions/outside-connect") as unknown as { connectActivateCredential: ReturnType<typeof vi.fn>; connectApplyAgent: ReturnType<typeof vi.fn> };
+    actions.connectActivateCredential.mockClear(); actions.connectActivateCredential.mockResolvedValue({ ok: true, value: null }); actions.connectApplyAgent.mockResolvedValue({ ok: true, value: null });
+    render(<ConnectorAccess conn={conn} uses={uses} allAgents={agents} canWiden keyLines={{}} />);
+    fireEvent.click(screen.getByRole("button", { name: "Replace token" }));
+    fireEvent.change(screen.getByLabelText(/^New token/), { target: { value: "tok2" } });
+    fireEvent.click(screen.getByRole("button", { name: "Read the tools" }));
+    await screen.findByText("Finds a rate.");
+    fireEvent.click(screen.getByRole("button", { name: "Accept these descriptions and replace the token" }));
+    await screen.findByText(/levels could not be changed/);
+    expect(mocks.setLevel).toHaveBeenCalled();
+    expect(actions.connectActivateCredential).not.toHaveBeenCalled();
+  });
+  it("on success the levels are saved first and the token is activated after", async () => {
+    mocks.lookUp.mockResolvedValue(looked); mocks.review.mockResolvedValue({ ok: true, value: { staged: true } });
+    const order: string[] = [];
+    mocks.setLevel.mockImplementation(async () => { order.push("levels"); return { ok: true, value: { removed: [] } }; });
+    const actions = await import("../app/actions/outside-connect") as unknown as { connectActivateCredential: ReturnType<typeof vi.fn>; connectApplyAgent: ReturnType<typeof vi.fn> };
+    actions.connectActivateCredential.mockImplementation(async () => { order.push("token"); return { ok: true, value: null }; }); actions.connectApplyAgent.mockResolvedValue({ ok: true, value: null });
+    render(<ConnectorAccess conn={conn} uses={uses} allAgents={agents} canWiden keyLines={{}} />);
+    fireEvent.click(screen.getByRole("button", { name: "Replace token" }));
+    fireEvent.change(screen.getByLabelText(/^New token/), { target: { value: "tok2" } });
+    fireEvent.click(screen.getByRole("button", { name: "Read the tools" }));
+    await screen.findByText("Finds a rate.");
+    fireEvent.click(screen.getByRole("button", { name: "Accept these descriptions and replace the token" }));
+    await vi.waitFor(() => expect(order).toEqual(["levels", "token"]));
+  });
+});
+
+describe("Replace token keeps confirmed levels", () => {
+  it("a Public lookup survives a routine token rotation, and a changed tool starts from the server mark", async () => {
+    mocks.lookUp.mockResolvedValue(looked); mocks.review.mockResolvedValue({ ok: true, value: { staged: true } });
+    mocks.setLevel.mockResolvedValue({ ok: true, value: { removed: [] } });
+    const actions = await import("../app/actions/outside-connect") as unknown as { connectActivateCredential: ReturnType<typeof vi.fn>; connectApplyAgent: ReturnType<typeof vi.fn> };
+    actions.connectActivateCredential.mockResolvedValue({ ok: true, value: null }); actions.connectApplyAgent.mockResolvedValue({ ok: true, value: null });
+    const confirmed = [{ name: "find_rate", kind: "read" as const, marked: true, level: { level: "public-lookup" as const, by: "o", at: "2026-12-01T00:00:00Z" },
+      accepted: { description: "Finds a rate.", inputSchema: { type: "object" }, readOnly: true as const } }];
+    render(<ConnectorAccess conn={conn} uses={[{ ...uses[0]!, tools: confirmed }]} allAgents={agents} canWiden keyLines={{}} />);
+    fireEvent.click(screen.getByRole("button", { name: "Replace token" }));
+    fireEvent.change(screen.getByLabelText(/^New token/), { target: { value: "tok2" } });
+    fireEvent.click(screen.getByRole("button", { name: "Read the tools" }));
+    await screen.findByText("Finds a rate.");
+    expect((screen.getAllByLabelText("Level of find_rate").at(-1) as HTMLSelectElement).value).toBe("public-lookup");
+    fireEvent.click(screen.getByRole("button", { name: "Accept these descriptions and replace the token" }));
+    await vi.waitFor(() => expect(mocks.setLevel).toHaveBeenCalledWith({ agent: "ada", name: "rates", levels: [{ tool: "find_rate", level: "public-lookup" }] }));
+  });
+});
+
+describe("Give access confirms levels in the same save as the access", () => {
+  it("sends the confirmed level with the shown description in the one save, and never in a separate level step", async () => {
+    mocks.declare.mockResolvedValue({ ok: true, value: { definitionHash: "h", accessRevision: 1, applied: true, previousTools: [], conflicts: [] } });
+    mocks.lookUp.mockResolvedValue(looked); mocks.review.mockResolvedValue({ ok: true, value: { staged: true } });
+    const actions = await import("../app/actions/outside-connect") as unknown as { connectActivateCredential: ReturnType<typeof vi.fn>; connectApplyAgent: ReturnType<typeof vi.fn> };
+    actions.connectActivateCredential.mockResolvedValue({ ok: true, value: null }); actions.connectApplyAgent.mockResolvedValue({ ok: true, value: null });
+    render(<ConnectorAccess conn={conn} uses={[]} allAgents={[agents[0]!]} canWiden keyLines={{}} />);
+    fireEvent.change(screen.getByLabelText(/^Token/), { target: { value: "tok" } });
+    fireEvent.click(screen.getByLabelText(/I allow Lares to send this token/));
+    fireEvent.click(screen.getByRole("button", { name: "Find tools" }));
+    await screen.findByText(/offers 1 tool/);
+    fireEvent.click(screen.getByRole("button", { name: "Give access" }));
+    await vi.waitFor(() => expect(actions.connectApplyAgent).toHaveBeenCalled());
+    const full = mocks.declare.mock.calls.map(c => c[0] as { provisional: boolean; levels?: { tool: string; level: string; shown: { name: string } }[] }).find(c => !c.provisional)!;
+    expect(full.levels).toEqual([expect.objectContaining({ tool: "find_rate", level: "private-lookup", shown: expect.objectContaining({ name: "find_rate" }) })]);
+    expect(mocks.setLevel).not.toHaveBeenCalled();
+  });
+});
+
+describe("a connector with no login", () => {
+  it("offers no lookup choice, saves the connector once, and never calls the level action", async () => {
+    mocks.declare.mockResolvedValue({ ok: true, value: { definitionHash: "h", accessRevision: 1, applied: true, previousTools: [], conflicts: [] } });
+    render(<ConnectorAccess conn={{ ...conn, authKind: "none" }} uses={[]} allAgents={[agents[0]!]} canWiden keyLines={{}} />);
+    fireEvent.change(screen.getByLabelText(/^Tools the agents may use/), { target: { value: "find_rate" } });
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+    await screen.findByText(/needs no login/);
+    expect(screen.queryByLabelText("Level of find_rate")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Give access" }));
+    await screen.findByText(/can now use 1 tool/);
+    expect(mocks.declare).toHaveBeenCalledTimes(1);
+    expect(mocks.setLevel).not.toHaveBeenCalled();
   });
 });
 

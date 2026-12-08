@@ -1227,46 +1227,43 @@ def door_turn(kind: str, work: pathlib.Path, fixture: pathlib.Path, settings_fil
 
 
 def outside_on_doors(work: pathlib.Path, fixture: pathlib.Path, door_values: dict, release: dict, deferred: list[str]) -> None:
-    """A new conversation on each chat door, after the outside tool was connected. Nobody has confirmed it as a lookup,
-    and a door cannot show the card it needs, so the model must not be offered it, nothing may reach the vendor's server,
-    and the stand-in's "no usable tool" answer is posted back. A hard failure names the first thing that went wrong."""
+    """A new conversation on each chat door, after the outside tool was connected. The connect screen showed the server's
+    read-only tool as a Private lookup and pressing Give access confirmed it, so in a private chat on each door the model
+    is offered it, it runs without a card, the vendor's server sees the call and the stand-in's tool answer is posted back.
+    A hard failure names the first thing that went wrong."""
     for kind in ("slack", "telegram"):
         chat = DOOR_CHAT[kind]
         reply_methods = ((lambda method: method.startswith("chat.")) if kind == "slack"
                          else (lambda method: method.startswith(("send", "edit")) and method != "sendChatAction"))
         since = len(fake_calls(fixture))
         vendor_before = len([call for call in fake_calls(fixture) if call["kind"] == "mcp" and call["method"] == "tools/call"])
-        audit_before = int(read_only_query("SELECT count(*) FROM keeper_audit WHERE action = 'outside.run'", release) or 0)
         status = send_door_message(kind, f"{OUTSIDE_PROMPT} ({kind} door)", work, fixture, door_values)
         deadline = time.monotonic() + 180
         posts: list[dict] = []
         while time.monotonic() < deadline:
             posts = [call for call in fake_calls(fixture)[since:] if call["kind"] == kind and reply_methods(call["method"])
-                     and call.get("channel", call.get("chat")) == chat and NO_TOOL_REPLY in str(call.get("text", ""))]
+                     and call.get("channel", call.get("chat")) == chat and OUTSIDE_REPLY in str(call.get("text", ""))]
             if posts:
                 break
             time.sleep(3)
         model_calls = [call for call in fake_calls(fixture)[since:] if call["kind"] == "model" and call.get("outsideTurn")]
         offered = sorted({name for call in model_calls for name in call["tools"] if "__lookup" in name})
         vendor_calls = len([call for call in fake_calls(fixture) if call["kind"] == "mcp" and call["method"] == "tools/call"]) - vendor_before
-        audit_after = int(read_only_query("SELECT count(*) FROM keeper_audit WHERE action = 'outside.run'", release) or 0)
         proof.setdefault("outsideOnDoors", {})[kind] = {"eventStatus": status, "modelCalls": len(model_calls), "toolsOfferedNamedLookup": offered,
-                                                         "vendorToolCalls": vendor_calls, "keeperRunTrusted": audit_after - audit_before, "replyPosted": bool(posts)}
+                                                         "vendorToolCalls": vendor_calls, "replyPosted": bool(posts)}
         save_proof()
         problems = []
         if not model_calls:
             problems.append(f"no model call was seen for the {kind} conversation")
-        if offered:
-            problems.append(f"the model was offered a tool that needs a card in the {kind} conversation: {offered}")
-        if vendor_calls:
-            problems.append(f"the vendor's server saw {vendor_calls} tools/call from the conversation")
-        if audit_after != audit_before:
-            problems.append("keeper recorded a run without a card")
+        if not offered:
+            problems.append(f"the model was not offered the confirmed Private lookup in the {kind} private chat")
+        if vendor_calls < 1:
+            problems.append(f"the vendor's server saw no tools/call from the {kind} private chat")
         if not posts:
-            problems.append(f"no reply containing {NO_TOOL_REPLY} was posted into {chat}")
+            problems.append(f"no reply containing {OUTSIDE_REPLY} was posted into {chat}")
         if problems:
-            raise RuntimeError(f"unconfirmed-outside-tool-in-a-{kind}-door-conversation failed: " + "; ".join(problems))
-        passed(f"unconfirmed-outside-tool-is-not-offered-in-a-{kind}-door-conversation")
+            raise RuntimeError(f"confirmed-private-lookup-in-a-{kind}-private-chat failed: " + "; ".join(problems))
+        passed(f"confirmed-private-lookup-runs-without-a-card-in-a-{kind}-private-chat")
 
 
 # --- mentions in a shared Slack channel -------------------------------------------------------------
@@ -2776,9 +2773,9 @@ def main(argv: list[str]) -> int:
             raise RuntimeError("the agent's call never reached the vendor's server")
         passed("one-outside-tool-call-succeeded")
 
-        # Connecting confirms nothing: the tool still asks first, and a chat door cannot show that card, so neither door
-        # may be offered it (ADR-0037). Nothing here is set from the host.
-        stage("the connected tool, not yet confirmed as a lookup, asked for in a Slack and a Telegram conversation")
+        # Pressing Give access on the connect screen confirmed the server's read-only tool as a Private lookup (ADR-0037), so a
+        # private chat on each door may run it without a card. Nothing here is set from the host.
+        stage("the connected Private lookup, asked for in a Slack and a Telegram private chat")
         outside_on_doors(work, fixture, door_values, release, deferred)
 
         stage("sudo lares doctor")
