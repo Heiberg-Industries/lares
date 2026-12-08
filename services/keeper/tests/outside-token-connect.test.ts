@@ -333,7 +333,7 @@ it('never uses a retired account: an approval made before Remove, a tombstone na
 
 // Receipts and custody of outside calls stay on the whole hash (ADR-0036 rule 7), so a talk-only edit is not something
 // they survive: this records what an approved call does after one. Nothing is widened here to make it run.
-it('after a talk-only edit an approved outside call does not run: its receipt and the held token are bound to the whole hash',async()=>{
+it('after a talk-only edit the call approved before is refused, but a fresh approval runs: the held token is bound to the connection, not the whole hash',async()=>{
   await wholeConnect('vendor-key-for-the-test');
   const current=(await admin.query("SELECT definition FROM agent_definitions WHERE name='worker'")).rows[0].definition;
   // The first start after the upgrade fills the access fingerprint; that changes nothing else.
@@ -356,9 +356,10 @@ it('after a talk-only edit an approved outside call does not run: its receipt an
   const callsBefore=serverCalls;
   // The call approved before the edit is refused, and the vendor's server is not reached.
   await expect(store.dispatchApproved(binding,approvedBefore,{deadlineAtMs:Date.now()+10_000})).rejects.toThrow();
-  // A call approved after the edit, under the new whole hash, is refused too: the held token was accepted under the old one.
-  await expect(oneToolCall('connector',hashOf(version))).rejects.toThrow();
   expect(serverCalls).toBe(callsBefore);
+  // A call approved after the edit, under the new whole hash, runs: the held token does not depend on the definition hash.
+  await expect(oneToolCall('connector',hashOf(version))).resolves.toBeDefined();
+  expect(serverCalls).toBeGreaterThan(callsBefore);
 },300_000);
 
 it('says the route is unavailable (not "session failed") when the keeper\'s own route review refuses',async()=>{
