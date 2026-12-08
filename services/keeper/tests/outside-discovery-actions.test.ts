@@ -4,7 +4,7 @@ import { registerPrivateMetadataActions } from '../lib/private-metadata.js';
 import { actionNames,resetActions,runAction } from '../lib/actions.js';
 import { OutsideCustodyRecoveryRequired,outsideDiscoveryRecovery,type OutsideCustodyStore } from '../lib/outside-custody.js';
 
-const methods=vi.hoisted(()=>({targets:vi.fn(),preview:vi.fn(),discover:vi.fn(),inspect:vi.fn(),review:vi.fn(),publish:vi.fn(),accept:vi.fn(),activation:vi.fn(),stage:vi.fn(),apply:vi.fn(),pending:vi.fn(),issue:vi.fn(),revoke:vi.fn(),validate:vi.fn()}));
+const methods=vi.hoisted(()=>({targets:vi.fn(),status:vi.fn(),preview:vi.fn(),discover:vi.fn(),inspect:vi.fn(),review:vi.fn(),publish:vi.fn(),accept:vi.fn(),activation:vi.fn(),stage:vi.fn(),apply:vi.fn(),pending:vi.fn(),issue:vi.fn(),revoke:vi.fn(),validate:vi.fn()}));
 const sessionToken='S'.repeat(43),accountId='00000000-0000-4000-8000-000000000001',requestId='00000000-0000-4000-8000-000000000002',claimOperationId='00000000-0000-4000-8000-000000000003';
 const base={sessionToken,consent:true,accountId,requestId,claimOperationId,agentName:'worker',connectionName:'connector',expectedGeneration:0,
   expectedCandidateRevision:null,expectedDefinitionHash:'a'.repeat(64),expectedAccessRevision:1,expectedDestinationHash:'b'.repeat(64),
@@ -14,12 +14,12 @@ beforeEach(()=>{vi.clearAllMocks();registerHumanOutsideDiscoveryActions({listHum
   previewHumanDiscovery:methods.preview,consentAndDiscover:methods.discover,inspectHumanDiscovery:methods.inspect,
   previewHumanDescriptorReview:methods.review,publishDiscoveredDescriptorReview:methods.publish,acceptPublishedDescriptorReview:methods.accept,
   previewExecutableActivation:methods.activation,stage:methods.stage,apply:methods.apply,inspectHumanPendingApply:methods.pending,
-  enrollPrivateMetadataDevice:methods.issue,revokePrivateMetadataDevice:methods.revoke} as unknown as OutsideCustodyStore);});
+  outsideStatus:methods.status,enrollPrivateMetadataDevice:methods.issue,revokePrivateMetadataDevice:methods.revoke} as unknown as OutsideCustodyStore);});
 afterEach(()=>resetActions());
 
 it('registers only private member discovery actions and strictly requires explicit consent',async()=>{
   expect(actionNames()).toEqual(['outside.candidate-apply','outside.candidate-apply-preview','outside.candidate-stage','outside.credential-remove','outside.discover','outside.discovery-inspect','outside.discovery-preview',
-    'outside.discovery-review-accept','outside.discovery-review-preview','outside.discovery-review-publish','outside.discovery-targets',
+    'outside.discovery-review-accept','outside.discovery-review-preview','outside.discovery-review-publish','outside.discovery-targets','outside.status',
     'private-metadata.device-issue','private-metadata.device-revoke','private-metadata.device-status','private-metadata.target-preview']);
   methods.discover.mockResolvedValue({protocolVersion:'2025-06-18',serverInfo:{name:'sample',version:'1'},tools:[]});
   await expect(runAction('outside.discover',{...base,consent:false},{actor:'derived-member',audit})).rejects.toThrow(/invalid input/);

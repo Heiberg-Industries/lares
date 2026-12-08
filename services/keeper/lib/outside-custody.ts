@@ -234,6 +234,42 @@ const denied = (): never => { throw new Error(REFUSED); };
 /** The one refusal the owner sees for a change that could not be confirmed. The message stays the same on purpose
  * (a detail could leak what was checked); the `code` names the check that fired and `cause` carries a database or
  * route error that was folded into it. The keeper log prints both through its scrubbed cause summary. */
+/** What a saved token is bound to (ADR-0037 amendment): owner, agent, connection name, server address and the scope
+ * accepted at connect. Levels, `read`, the definition hash and the access revision are never credential scope, so they
+ * are not compared. The accepted publication and each tool are checked separately at every run. Returns a refusal code,
+ * or null when the stored capture and the current one name the same binding. */
+export function outsideBindingRefusal(stored:import('@lares/agent-kit/grant-store').OutsideUseCapture,
+  current:import('@lares/agent-kit/grant-store').OutsideUseCapture):string|null{
+  if(stored.agent.ownerMemberId!==current.agent.ownerMemberId)return 'binding.owner';
+  if(stored.agent.name!==current.agent.name)return 'binding.agent';
+  if(stored.outside.connection.name!==current.outside.connection.name)return 'binding.connection';
+  if(stored.outside.connection.url!==current.outside.connection.url)return 'binding.address';
+  const rank=(scope:string)=>scope==='read'?0:1;
+  if(rank(current.outside.scope)>rank(stored.outside.scope))return 'binding.scope';
+  return null;
+}
+/** Large answers: read up to this much from the server, hand the model at most the second figure. */
+const CALL_RESPONSE_BYTES=1048576;
+const CALL_MODEL_BYTES=65536;
+export const OUTSIDE_SHORTENED_NOTE_PREFIX='[Answer shortened by Lares: ';
+export function shortenCallResult(record:Record<string,OutsideJson>):Record<string,OutsideJson>{
+  const total=Buffer.byteLength(canonicalJson(record));
+  if(total<=CALL_MODEL_BYTES)return record;
+  let budget=CALL_MODEL_BYTES-2048;const content:OutsideJson[]=[];
+  for(const item of record.content as OutsideJson[]){
+    if(item&&typeof item==='object'&&!Array.isArray(item)&&item.type==='text'&&typeof item.text==='string'){
+      const bytes=Buffer.from(item.text,'utf8');
+      if(bytes.length<=budget){content.push(item);budget-=bytes.length+64;continue;}
+      const cut=Math.max(0,budget);
+      content.push({...item,text:bytes.subarray(0,cut).toString('utf8').replace(/\uFFFD+$/,'')});budget=0;
+    }else if(budget>0&&Buffer.byteLength(canonicalJson(item))<=budget){content.push(item);budget-=Buffer.byteLength(canonicalJson(item));}
+  }
+  const left=total-Buffer.byteLength(canonicalJson({content}));
+  content.push({type:'text',text:`${OUTSIDE_SHORTENED_NOTE_PREFIX}the full answer was ${total} bytes; ${left} bytes were left out.]`});
+  const shortened:Record<string,OutsideJson>={content};
+  if(record.isError!==undefined)shortened.isError=record.isError;
+  return shortened;
+}
 export class OutsideRefusal extends Error {
   readonly code: string;
   /** The underlying error's class and its fixed code only (a Postgres SQLSTATE, or a keeper reason label) (e.g. "DatabaseError/42501"); never a message or a value. */
@@ -1580,7 +1616,8 @@ export class OutsideCustodyStore {
           touch();await assertCurrent();
           const bytes=Buffer.isBuffer(chunk)?chunk:Buffer.from(chunk);
           size+=bytes.length;totalResponseBytes+=bytes.length;
-          if(size>DISCOVERY_PROFILE.responseBytes||totalResponseBytes>DISCOVERY_PROFILE.totalResponseBytes)return requestDenied('exchange.12');
+          if(toolCall?(size>CALL_RESPONSE_BYTES||totalResponseBytes>CALL_RESPONSE_BYTES+DISCOVERY_PROFILE.totalResponseBytes):
+            (size>DISCOVERY_PROFILE.responseBytes||totalResponseBytes>DISCOVERY_PROFILE.totalResponseBytes))return requestDenied('exchange.12');
           chunks.push(bytes);
         }
         return Buffer.concat(chunks,size);
@@ -1679,8 +1716,9 @@ export class OutsideCustodyStore {
         // runtime responses or conversation history, including structured results.
         if(canonicalJson(record).includes(outsideBearer(credential)))return requestDenied('exchange.25');
         await assertCurrent();
-        return {content:record.content,...(record.isError===undefined?{}:{isError:record.isError}),
-          ...(record.structuredContent===undefined?{}:{structuredContent:record.structuredContent})};
+        const shortened=shortenCallResult(record);
+        return {content:shortened.content as OutsideJson[],...(shortened.isError===undefined?{}:{isError:shortened.isError as boolean}),
+          ...(shortened.structuredContent===undefined?{}:{structuredContent:shortened.structuredContent as Record<string,OutsideJson>})};
       }
       const tools:OutsideListedTool[]=[];const names=new Set<string>();const cursors=new Set<string>();let cursor:string|undefined;
       for(let page=0;page<DISCOVERY_PROFILE.maxPages;page++){
@@ -2376,6 +2414,32 @@ export class OutsideCustodyStore {
     return this.transition(binding,input,options);
   }
 
+  /** Does the saved token for this connection still match its binding? Needs no outside call and opens no secret.
+   * Owner only: a member who merely uses the agent gets a refusal, not a state. */
+  async outsideStatus(sessionToken:string,input:{agentName:string;connectionName:string},options:{deadlineAtMs:number}):
+    Promise<{state:'works'}|{state:'needs-attention';code:string}|{state:'not-set-up'}>{
+    if(!/^[a-z][a-z0-9-]{1,30}$/.test(input.agentName)||!/^[a-z][a-z0-9-]{1,30}$/.test(input.connectionName)||looksRetired(input.connectionName))return requestDenied('status.1');
+    return this.#inMainNamespace(options,()=>this.#withHumanSession(sessionToken,async(db,memberId)=>{
+      const current=await captureOutsideHumanUse(db,memberId,input.agentName,input.connectionName);
+      if(current.agent.ownerMemberId!==memberId)return requestDenied('status.2');
+      const heads=await db.query<Head>(`SELECT account_id,owner_member_id,resource_id,connection_name,generation::text,
+          active_revision::text,candidate_revision::text,consent_generation::text,state
+        FROM outside_custody_accounts WHERE owner_member_id=$1 AND resource_id=$2 AND connection_name=$3 FOR SHARE`,
+        [memberId,input.agentName,input.connectionName]);
+      const head=heads.rows[0];
+      if(!head||head.state!=='active'||head.active_revision===null)return {state:'not-set-up' as const};
+      const revision=await db.query<{policy_json:string;policy_hash:Buffer}>(`SELECT policy_json::text,policy_hash FROM outside_custody_revisions
+        WHERE account_id=$1 AND credential_revision=$2 AND revision_purpose='executable'`,[head.account_id,head.active_revision]);
+      const row=revision.rows[0];
+      if(!row||!Buffer.isBuffer(row.policy_hash))return {state:'needs-attention' as const,code:'binding.missing'};
+      let policy:z.infer<typeof executablePolicySchema>;
+      try{policy=executablePolicySchema.parse(JSON.parse(row.policy_json));}catch{return {state:'needs-attention' as const,code:'binding.unreadable'};}
+      if(createHash('sha256').update(canonicalJson(policy)).digest('hex')!==row.policy_hash.toString('hex'))return {state:'needs-attention' as const,code:'binding.unreadable'};
+      const refusal=outsideBindingRefusal(policy.capture as unknown as typeof current,current);
+      return refusal===null?{state:'works' as const}:{state:'needs-attention' as const,code:refusal};
+    },options));
+  }
+
   /** Erase held bearer revisions for the current custodian while retaining non-secret receipts.
    * The account generation is advanced past every erased revision so no later reconnect can reuse
    * an approval's credential revision number. */
@@ -2499,7 +2563,7 @@ export class OutsideCustodyStore {
     try{policy=executablePolicySchema.parse(JSON.parse(row.policy_json));}catch{return denied();}
     if(createHash('sha256').update(canonicalJson(policy)).digest('hex')!==row.policy_hash.toString('hex')||
         policy.ownerMemberId!==head.owner_member_id||policy.accountId!==input.accountId||policy.resourceId!==binding.agent||
-        policy.connectionName!==input.connectionName||canonicalJson(policy.capture)!==canonicalJson(current)||
+        policy.connectionName!==input.connectionName||outsideBindingRefusal(policy.capture as unknown as typeof current,current)!==null||
         number(row.generation)!==number(head.generation)||
         (number(row.consent_generation)!==number(head.consent_generation)&&
           !(head.candidate_revision!==null&&number(head.candidate_revision)>input.credentialRevision&&
