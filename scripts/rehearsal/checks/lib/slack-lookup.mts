@@ -38,12 +38,15 @@ async function call(token: string, method: string, body: Record<string, unknown>
 }
 
 /** Waits for a reply by the agent after `since` in `channel`; returns its text. */
-async function replyFrom(token: string, channel: string, agentId: string, since: string): Promise<string> {
+async function replyFrom(token: string, channel: string, agentId: string, since: string, inThread: boolean): Promise<string> {
   const stop = Date.now() + waitMs;
   while (Date.now() < stop) {
-    const hist = await call(token, 'conversations.history', { channel, oldest: since, limit: 50 });
+    // In a channel the agent answers in the thread of the question; a direct message has no thread.
+    const hist = inThread
+      ? await call(token, 'conversations.replies', { channel, ts: since, limit: 50 })
+      : await call(token, 'conversations.history', { channel, oldest: since, limit: 50 });
     if (!hist.ok) throw new CheckFailed(`Slack refused reading the conversation (${String(hist.error)})`);
-    const mine = (hist.messages as Array<Record<string, any>>).filter((m) => m.user === agentId || m.bot_id);
+    const mine = (hist.messages as Array<Record<string, any>>).filter((m) => m.ts !== since && (m.user === agentId || m.bot_id));
     if (mine.length > 0) return mine.map((m) => String(m.text ?? '')).join('\n');
     await new Promise((r) => setTimeout(r, 3000));
   }
@@ -75,7 +78,7 @@ await runCheck(async () => {
   const text = inChannel ? `<@${agentId}> ${prompt}` : prompt;
   const post = await call(person, 'chat.postMessage', { channel, text });
   if (!post.ok) throw new CheckFailed(`Slack refused the question (${String(post.error)})`);
-  const reply = await replyFrom(person, channel, agentId, String(post.ts));
+  const reply = await replyFrom(person, channel, agentId, String(post.ts), inChannel);
 
   const gaveRefusal = reply.includes(OUTSIDE_PRIVATE_IN_ROOM);
   if (isPrivate && inChannel) {

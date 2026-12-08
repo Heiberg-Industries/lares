@@ -28,7 +28,16 @@ beforeAll(async () => {
       }
       if (method === 'conversations.history') {
         const last = posted[posted.length - 1]!;
+        // Like Slack: a channel answer lives in the question's thread, not in the channel history.
+        if (last.channel === 'C1') return send({ ok: true, messages: [] });
         return send({ ok: true, messages: [{ user: 'UAGENT', text: answer(last.text, last.channel), ts: '2000.000' }] });
+      }
+      if (method === 'conversations.replies') {
+        const last = posted[posted.length - 1]!;
+        return send({ ok: true, messages: [
+          { user: 'UONE', text: last.text, ts: last.ts },
+          { user: 'UAGENT', text: answer(last.text, last.channel), ts: '2000.000' },
+        ] });
       }
       send({ ok: false, error: 'unknown_method' });
     });
