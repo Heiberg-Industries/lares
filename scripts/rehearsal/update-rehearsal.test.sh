@@ -8,6 +8,11 @@ trap 'rm -rf "$work"' EXIT
 fail=0
 ok() { echo "ok: $1"; }
 bad() { echo "FAIL: $1"; fail=1; }
+mkdir -p "$work/checks"
+for n in slack-public-lookup-channel slack-private-lookup-channel slack-public-lookup-dm slack-private-lookup-dm \
+         slack-second-person web-chat-approval-card connect-new-server level-change-after-keeper-restart; do
+  printf '#!/bin/sh\nexit 0\n' > "$work/checks/$n"; chmod +x "$work/checks/$n"
+done
 cat > "$work/good.conf" <<C
 # made-up values
 PREVIOUS_RELEASE=made-up-previous
@@ -34,4 +39,24 @@ out=$(bash "$here/update-rehearsal.sh" --config "$work/short.conf" --dry-run 2>&
 case "$out" in *"no CANDIDATE_RELEASE"*) ok "names the missing key" ;; *) bad "did not name the key" ;; esac
 bash "$here/update-rehearsal.sh" --dry-run >/dev/null 2>&1; [ $? -eq 2 ] && ok "no config refused" || bad "no config accepted"
 timeout 10 bash "$here/update-rehearsal.sh" --config >/dev/null 2>&1; [ $? -eq 2 ] && ok "--config without a file refused" || bad "--config without a file not refused"
+
+# A missing check file is found in the dry run.
+mv "$work/checks/slack-second-person" "$work/second.moved"
+out=$(bash "$here/update-rehearsal.sh" --config "$work/good.conf" --dry-run 2>&1); code=$?
+[ "$code" -ne 0 ] && ok "dry run fails when a check file is missing" || bad "dry run passed with a missing check"
+case "$out" in *"slack-second-person (NO executable"*) ok "names the missing check" ;; *) bad "did not name the missing check" ;; esac
+mv "$work/second.moved" "$work/checks/slack-second-person"
+# The real checks folder holds all eight, executable.
+for n in slack-public-lookup-channel slack-private-lookup-channel slack-public-lookup-dm slack-private-lookup-dm \
+         slack-second-person web-chat-approval-card connect-new-server level-change-after-keeper-restart; do
+  [ -x "$here/checks/$n" ] && ok "repo check $n is executable" || bad "repo check $n missing"
+done
+# --checks-only runs the checks with the config path in the environment, and reports each.
+printf '#!/bin/sh\n[ -f "$REHEARSAL_CONFIG" ] || exit 3\nexit 0\n' > "$work/checks/connect-new-server"
+printf '#!/bin/sh\necho "the reason it failed"\nexit 1\n' > "$work/checks/slack-second-person"
+out=$(bash "$here/update-rehearsal.sh" --config "$work/good.conf" --checks-only 2>&1); code=$?
+[ "$code" -eq 1 ] && ok "checks-only exits 1 when a check fails" || bad "checks-only exit $code"
+case "$out" in *"PASS  connect-new-server"*) ok "a passing check is reported (and got REHEARSAL_CONFIG)" ;; *) bad "pass not reported" ;; esac
+case "$out" in *"FAIL  slack-second-person: the reason it failed"*) ok "a failing check's reason is reported" ;; *) bad "reason not reported" ;; esac
+case "$out" in *"7 passed, 1 failed"*) ok "counts" ;; *) bad "counts wrong: $out" ;; esac
 exit $fail

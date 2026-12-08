@@ -3,7 +3,7 @@
 # server only. Run it before each test release is published (ADR-0021). Never run it on a server
 # that holds anyone's real data.
 #
-#   scripts/rehearsal/update-rehearsal.sh --config FILE [--dry-run]
+#   scripts/rehearsal/update-rehearsal.sh --config FILE [--dry-run | --checks-only]
 #
 # FILE lives on the throwaway server, never in this repository. It holds KEY=value lines:
 #   PREVIOUS_RELEASE   the previous release's name
@@ -20,6 +20,10 @@
 # Each check file is run with no arguments and passes when it exits 0. The files read their own
 # secrets and addresses from this server; nothing here knows them.
 #
+# The checks live in scripts/rehearsal/checks/ and read their own settings from the files FILE names
+# (see rehearsal.conf.example); the runner gives them the config path in REHEARSAL_CONFIG.
+# --checks-only skips the install, the agent, the update and the log saving and runs just the checks.
+#
 # --dry-run reads and validates FILE (the names only, never the values), prints every step it would
 # take and each check it would run, and touches nothing: no Docker, no network, no server commands.
 set -u
@@ -32,16 +36,18 @@ CHECKS=(
 )
 REQUIRED=(INSTALL_PREVIOUS_CMD CREATE_AGENT_CMD CONNECT_OUTSIDE_CMD PREVIOUS_RELEASE CANDIDATE_RELEASE SETTINGS_FILE OUTSIDE_SERVER_FILE CHECKS_DIR LOG_DIR)
 
-config=""; dry=0
+config=""; dry=0; only=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --config)
       [ $# -ge 2 ] && [ -n "$2" ] || { echo "rehearsal: --config needs a FILE after it" >&2; exit 2; }
       config="$2"; shift 2 ;;
     --dry-run) dry=1; shift ;;
+    --checks-only) only=1; shift ;;
     *) echo "unknown option: $1" >&2; exit 2 ;;
   esac
 done
+[ "$dry" -eq 0 ] || [ "$only" -eq 0 ] || { echo "rehearsal: use --dry-run or --checks-only, not both" >&2; exit 2; }
 [ -n "$config" ] && [ -f "$config" ] || { echo "rehearsal: give --config FILE, a file on this server (see the top of this script)" >&2; exit 2; }
 
 declare -A cfg=()
@@ -79,6 +85,8 @@ save_logs() {
 
 abort() { echo "rehearsal: stopped before the checks. Container logs are in ${cfg[LOG_DIR]}." >&2; exit 1; }
 
+export REHEARSAL_CONFIG="$(cd "$(dirname "$config")" && pwd)/$(basename "$config")"
+if [ "$only" -eq 0 ]; then
 step "save container logs before anything is replaced" save_logs || abort
 export PREVIOUS_RELEASE="${cfg[PREVIOUS_RELEASE]}" SETTINGS_FILE="${cfg[SETTINGS_FILE]}" OUTSIDE_SERVER_FILE="${cfg[OUTSIDE_SERVER_FILE]}"
 step "install the previous release fresh" bash -c "${cfg[INSTALL_PREVIOUS_CMD]}" || abort
@@ -86,15 +94,22 @@ step "create the test agent from the settings file" bash -c "${cfg[CREATE_AGENT_
 step "connect one outside server, confirm its levels, save the token" bash -c "${cfg[CONNECT_OUTSIDE_CMD]}" || abort
 step "save container logs before the update replaces them" save_logs || abort
 step "update to the candidate release" sudo lares update --release "${cfg[CANDIDATE_RELEASE]}" || abort
+else
+  mkdir -p "${cfg[LOG_DIR]}" || exit 1
+fi
 
 for check in "${CHECKS[@]}"; do
   file="${cfg[CHECKS_DIR]}/$check"
-  if [ "$dry" -eq 1 ]; then echo "would run check: $check"; continue; fi
+  if [ "$dry" -eq 1 ]; then
+    if [ -x "$file" ]; then echo "would run check: $check"; else echo "would run check: $check (NO executable file in the checks folder)"; record "$check" FAIL; fi
+    continue
+  fi
   if [ ! -x "$file" ]; then record "$check (no executable check file)" FAIL; continue; fi
-  if "$file" >"${cfg[LOG_DIR]}/check-$check.log" 2>&1; then record "$check" PASS; else record "$check" FAIL; fi
+  if "$file" >"${cfg[LOG_DIR]}/check-$check.log" 2>&1; then record "$check" PASS
+  else record "$check: $(head -n 1 "${cfg[LOG_DIR]}/check-$check.log" | cut -c1-200)" FAIL; fi
 done
 
-if [ "$dry" -eq 1 ]; then echo "dry run: nothing was run."; exit 0; fi
+if [ "$dry" -eq 1 ]; then echo "dry run: nothing was run."; [ "$fail" -eq 0 ]; exit; fi
 printf '%s\n' "${results[@]}"
 echo "$pass passed, $fail failed"
 [ "$fail" -eq 0 ]

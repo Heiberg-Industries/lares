@@ -111,7 +111,9 @@ an unmerged draft for weeks.
 - Do: run the scripted rehearsal (`scripts/rehearsal/update-rehearsal.sh`) from the previous release
   to the candidate on a throwaway server before each test release is published. Every check must
   pass; its server, addresses, keys and chat workspace are read from files on that server, never
-  from the repository.
+  from the repository. The rehearsal's checks are files in `scripts/rehearsal/checks/`; the Slack ones
+  post as real people and judge the reply, taking the Private-lookup sentence from the shared kit.
+  The checks that drive the console need a headless browser, which is not yet decided.
 - Don't: promise a way back by installing the previous release again after an update. Going back is
   restoring the backup taken before the update; the release notes say so when the new definition
   form is not readable by the old release.

@@ -1,0 +1,27 @@
+# Example config for scripts/rehearsal/update-rehearsal.sh. PLACEHOLDERS ONLY.
+# Copy it to the throwaway server, fill it in there, and never commit the filled-in copy.
+# Every path below is a file or folder ON THE SERVER. Each *_FILE holds one value, no quotes.
+#
+# --- the runner ---
+PREVIOUS_RELEASE=<previous release name>
+CANDIDATE_RELEASE=<candidate release record>
+INSTALL_PREVIOUS_CMD=/path/to/checkout/scripts/rehearsal/setup/install-previous.sh
+CREATE_AGENT_CMD=/path/to/checkout/scripts/rehearsal/setup/create-agent.sh
+CONNECT_OUTSIDE_CMD=/path/to/checkout/scripts/rehearsal/setup/connect-outside-server.sh
+CHECKS_DIR=/path/to/checkout/scripts/rehearsal/checks
+LOG_DIR=/path/to/rehearsal-logs
+# SETTINGS_FILE holds KEY=value lines; the create-agent step reads AGENT_DEFINITION_DIR from it.
+SETTINGS_FILE=/path/to/settings-file
+# OUTSIDE_SERVER_FILE: the outside server's address and test key, for the connect step.
+OUTSIDE_SERVER_FILE=/path/to/outside-server-file
+#
+# --- read by the Slack checks (lib/slack-lookup.mts) ---
+SLACK_BOT_TOKEN_FILE=/path/to/agent-bot-token
+SLACK_USER_TOKEN_FILE=/path/to/first-person-user-token
+SLACK_SECOND_USER_TOKEN_FILE=/path/to/second-person-user-token
+SLACK_CHANNEL_FILE=/path/to/test-channel-id
+PUBLIC_LOOKUP_PROMPT_FILE=/path/to/public-question
+PUBLIC_LOOKUP_EXPECT_FILE=/path/to/public-expected-text
+PRIVATE_LOOKUP_PROMPT_FILE=/path/to/private-question
+PRIVATE_LOOKUP_EXPECT_FILE=/path/to/private-expected-text
+# optional plain settings: REPLY_WAIT_SECONDS=120

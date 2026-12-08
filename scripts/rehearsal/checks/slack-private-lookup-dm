@@ -1,0 +1,4 @@
+#!/bin/bash
+# Rehearsal check: see lib/slack-lookup.mts. Passes when it exits 0.
+here=$(cd "$(dirname "$0")" && pwd)
+exec pnpm -C "$here/../../../packages/agent-kit" exec tsx "$here/lib/slack-lookup.mts" private-dm
