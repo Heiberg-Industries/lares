@@ -709,6 +709,13 @@ describe("runPeopleSync — the CRM changes", () => {
     expect(res.skipped).toEqual([]);
   });
 
+  it("a marked page is not matched by record id, even when a current person has the same id", async () => {
+    const marked = row({ pageId: "a-2", sourceId: "b-id-9", email: "gone@x.example", source: "TestCRM (previous CRM)" });
+    const w = world([person({ sourceId: "b-id-9", email: "other@x.example" })], [row({ pageId: "a-1", sourceId: "b-id-1" }), marked], []);
+    await runPeopleSync(OPTS, w.deps);
+    expect(w.updated.some((u) => u.pageId === "a-2")).toBe(false);
+  });
+
   it("changes nothing when even one old record id is still there: a moved CRM keeps its ids", async () => {
     const w = world([person({ sourceId: "a-id-1" })], sameLabel(), []);
     const res = await runPeopleSync(OPTS, w.deps);

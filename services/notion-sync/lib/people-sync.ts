@@ -578,8 +578,7 @@ export async function runPeopleSync(
   }
   const isPrevious = (row: PeopleRow): boolean =>
     row.sourceId !== "" && row.source !== "" &&
-    (!currentSources.has(baseSource(row.source)) ||
-      (row.source.endsWith(PREVIOUS_CRM_SUFFIX) && !sourceIds.has(row.sourceId)));
+    (!currentSources.has(baseSource(row.source)) || row.source.endsWith(PREVIOUS_CRM_SUFFIX));
   const bySourceId = new Map<string, PeopleRow>();
   const byEmail = new Map<string, PeopleRow>();
   const pagesPerEmail = new Map<string, string[]>();
