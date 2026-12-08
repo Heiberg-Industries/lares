@@ -171,9 +171,11 @@ One list of the services your agents read from or act in, with a search box. Eac
 custom connection** (marked MCP), adds a tool server from outside Lares. Only the owner connects or
 changes them.
 
-Readability and Karakeep are connected on their own pages with an address and a key (Karakeep is not
-on the tested path). A CRM cannot be connected from the console: the **Twenty CRM** row's button only
-opens its details. With no CRM connected, the CRM tools are not offered and the agent says so.
+Readability, Karakeep and **Twenty CRM** are connected on their own pages with an address and a key:
+press **Check**, then **Save** (Karakeep and the CRM are not on the tested path). The CRM page also
+asks **Which one**; Twenty is the only choice so far. Saving or disconnecting the CRM stops a People
+sync that reads it until you accept a new preview. With no CRM connected, the CRM tools are not
+offered and the agent says so.
 
 The **Notion** page is about the connection only: agents read and write the pages and databases you
 share with it. One sentence at the top says where things stand ("Notion is not connected yet",
