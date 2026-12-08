@@ -212,7 +212,7 @@ export function AgentDetail({
           {accessSettings}
           {mailboxSettings}
           {providerKeySettings}
-          <OutsideToolsSection agent={agent.name} tools={outsideTools.tools} inEffect={outsideTools.inEffect} evidence={outsideTools.evidence} dangerLive={outsideTools.dangerLive} applied={outsideTools.applied} />
+          <OutsideToolsSection agent={agent.name} tools={outsideTools.tools} inEffect={outsideTools.inEffect} evidence={outsideTools.evidence} dangerLive={outsideTools.dangerLive} applied={outsideTools.applied} canSetLevels={owner} />
           {!board.available ? (
             <Notice error>
               Access controls could not be loaded. Reload before changing

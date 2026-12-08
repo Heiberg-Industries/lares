@@ -48,13 +48,15 @@ Across all of them:
   stop an agent, apply a credential, connect a door). The console asks the keeper; nothing else
   gets control of Docker.
 - **Gateway.** A LiteLLM gateway on the same server. Agents name a purpose, the gateway maps it
-  to a model, and each agent has its own key and daily spend cap.
+  to a model, and each agent has its own key. Spending limits are monthly, per person and for the
+  whole installation.
 - **Vault.** Memory and knowledge as Markdown in Git, readable in any editor, with named areas an
   agent is or is not granted. Facts with a date or an owner live in Postgres, and each one can be
   exported.
-- **Doors.** The ways in: web chat in the console first, then Slack, Telegram and, for the chief
-  of staff, e-mail. Each is connected from the agent's page by pasting a credential and pressing
-  Connect.
+- **Doors.** The ways in: web chat in the console first, then Slack and Telegram, each connected
+  from the agent's page by pasting a credential and pressing Connect. A chief of staff can also work
+  on one of your own Google mailboxes, which you connect as an account and choose on the agent's
+  page.
 - **Runtime.** Agents run on [eve](https://github.com/vercel/eve), self-hosted. Caddy is the one
   public listener, and outbound traffic from agents goes through an allow-list proxy. Nothing
   phones home.
@@ -71,7 +73,7 @@ The tested path is:
 - an Anthropic API key (a consumer chat subscription does not include API access). In this release only Anthropic models are on the tested path; setting an OpenAI or other model by hand is not, and chat will be refused.
 - a Google OAuth client for signing in to the console; connecting Gmail and Calendar needs a
   second client with those scopes
-- Docker with Compose v2, Node.js 24 and pnpm 9.15.0 on the server
+- Docker with Compose v2, `curl` and `python3` on the server (no Node.js or pnpm)
 
 Images are built in CI and pulled by digest; nothing is built on your server. Other Linux
 distributions and macOS are best-effort: expected to work, not tried.
@@ -79,10 +81,10 @@ distributions and macOS are best-effort: expected to work, not tried.
 ## Installing
 
 There is one **tested path**: a fresh Ubuntu server and one installer that asks four questions
-(domain, e-mail, name and model key), tests the key with a real call, and offers to start fresh
-or restore from a backup. See
+(domain, e-mail, name and model key) and offers to start fresh or check a backup archive. It does
+not test the model key with a call. See
 [the tested install path](docs/decisions/0022-the-tested-install-path.md) for what that means.
-The installer is `services/box/ops/install.sh`.
+The installer is `services/box/ops/install.sh`, started by `get-lares.sh`.
 
 The step-by-step guide is [docs/install.md](docs/install.md). To have a coding agent such as
 Claude Code or Codex do the install for you, point it at

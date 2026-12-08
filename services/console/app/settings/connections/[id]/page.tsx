@@ -18,6 +18,8 @@ import { getGatewayStatusView } from "../../../../lib/gateway-status";
 import { listAgents } from "../../../../lib/agents";
 import { agentNames } from "../../../../lib/connection-words";
 import { gatewayAgents, integrationCard } from "../../../../lib/integrations-grid";
+import { SlackChannels } from "../../../../components/SlackChannels";
+import { channelsFor, type ChannelRow } from "../../../../lib/outside-rooms-view";
 import { IntegrationDetail } from "../../../../components/IntegrationDetail";
 import { NotionConnection } from "../../../../components/NotionConnection";
 import { NotionProposalsCard } from "../../../../components/NotionProposalsCard";
@@ -99,6 +101,18 @@ export default async function IntegrationPage({ params }: { params: Promise<{ id
     return { ...r, usedBy: agentNames(ids, agents) };
   });
   const form = hasConnectorForm && mayUse(member, "owner");
+  // Slack's channels: the owner's list, one switch each, from the keeper's own rows. Only the owner reads them.
+  let channels: ChannelRow[] | null | undefined;
+  if (card.id === "slack" && mayUse(member, "owner")) {
+    const token = (await cookies()).get("lares_session")?.value, address = await memberAuditAddress(member.id);
+    // Slack is a door, not a capability: the agents with an enabled Slack door are the ones that can be mentioned in a channel.
+    const slackAgents = agents.filter((a) => a.doors.some((d) => d.kind === "slack" && d.enabled)).map((a) => a.name);
+    if (!token || !address) channels = null;
+    else {
+      const per = await Promise.all(slackAgents.map((a) => channelsFor(a, "slack", token, address)));
+      channels = per.some((p) => p === null) ? null : per.flatMap((p) => p ?? []).sort((a, b) => (a.lastUsed < b.lastUsed ? 1 : -1));
+    }
+  }
   const connector = connectors?.kind === "status" ? connectors.connectors.find((c) => c.id === card.id) : undefined;
   return (
     <Page className="lares-stack">
@@ -108,6 +122,7 @@ export default async function IntegrationPage({ params }: { params: Promise<{ id
         {notion && <NotionExtras credential={credential} notion={notion} owner={mayUse(member, "owner")}
           names={Object.fromEntries([...agents.map((a) => [a.name, a.displayName] as const), ...(notion.agents ?? []).map((a) => [a.name, a.displayName] as const)])} />}
       </IntegrationDetail>
+      {channels !== undefined && <SlackChannels agents={Object.fromEntries(agents.map((a) => [a.name, a.displayName] as const))} rows={channels} />}
       {clipping && <ClippingCard initial={clipping} credential={credential} />}
       {card.id === "readability" && !clippingHere && <p className="lares-muted">Saving links from a Notion database is set up on the <Link href="/settings/connections/notion">Notion</Link> page, under Clipping.</p>}
     </Page>

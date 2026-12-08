@@ -12,6 +12,9 @@ import { withOwnerJob } from './owner-job.js';
 // resolver must not let that already-misconfigured turn run with its neutral compiled prompt.
 const ready = defineState<boolean>('lares.definition-model-ready', () => false);
 const gatewayAlias = defineState<string | null>('lares.session-gateway-alias', () => null);
+// The turn the alias was last read for. Only a conversation that asks to follow the definition per
+// turn (`followsDefinitionPerTurn`) ever compares it; every other conversation keeps its first pin.
+const gatewayAliasTurn = defineState<string | null>('lares.session-gateway-alias-turn', () => null);
 
 export const SESSION_MODEL_CONTEXT_WINDOW_TOKENS = 200_000;
 // Defined beside the doors' recogniser so the two cannot drift (`conversation-too-long.ts`).
@@ -109,7 +112,7 @@ export function modelStepCoordinates(ctx: Pick<DynamicModelContext, 'turn' | 'vi
 
 export interface DefinitionModelInput {
   /** One read of this agent's definition; returns the gateway alias to talk to. */
-  readonly resolveAlias: (sessionId: string | undefined, session: ModelInvocationSession | undefined) => Promise<string>;
+  readonly resolveAlias: (sessionId: string | undefined, session: ModelInvocationSession | undefined, reread?: boolean) => Promise<string>;
   /** Optional synchronous role-specific reservation before authority verification awaits.
    * This may only mark trusted framework coordinates locally; it must not grant authority. */
   readonly preparePurpose?: (event: unknown, session: ModelInvocationSession | undefined) => void;
@@ -121,10 +124,15 @@ export interface DefinitionModelInput {
    * started, whose model calls then run as owner jobs. Roles that do not pass it are unchanged. */
   readonly managedAuthority?: {
     readonly prepare: (event: unknown, session: ModelInvocationSession | undefined) => void;
-    readonly claim: (invocation: ModelInvocation) => Promise<'door' | 'owner-job' | 'none'>;
+    readonly claim: (invocation: ModelInvocation) => Promise<'door' | 'door-other' | 'owner-job' | 'none'>;
   };
   /** Builds the LiteLLM-backed provider for an alias. Never a bare id string. */
   readonly provider: (alias: string) => LanguageModel;
+  /** Synchronous. True for a conversation that follows the agent's current model: its definition is
+   * read again at the start of each turn, so a model change reaches its next message. The alias still
+   * holds for every call of one turn, which is the model name Keeper checked that turn under. Roles
+   * that do not pass it pin the alias at the conversation's first call, as before. */
+  readonly followsDefinitionPerTurn?: (session: ModelInvocationSession | undefined) => boolean;
 }
 
 /**
@@ -135,9 +143,12 @@ export interface DefinitionModelInput {
  * may call it again for the same call: once more in a fresh process that rebuilds its values
  * before the step runs, and twice in development. So:
  *
- *  - the definition is read ONCE per conversation. The alias is pinned in durable session state
- *    on the first call and every later call rebuilds the provider from the pin, so a definition's
- *    model change reaches the next conversation and never one already running. State, not
+ *  - the definition is read ONCE per conversation, unless the role passes `followsDefinitionPerTurn`
+ *    and it answers true (a Slack or Telegram conversation, or one a schedule started): then it is
+ *    read again at the first call of each turn. The alias is pinned in durable session state and every
+ *    other call rebuilds the provider from the pin, so within a turn the model never changes, and for
+ *    any other conversation (web chat) a model change reaches the next conversation and never one
+ *    already running. Keeper's check on the step's model name is untouched. State, not
  *    `ctx.memo`: a memo is discarded when the image changes, which would move a running
  *    conversation to the new model mid-thread;
  *  - a repeated run for the same coordinates shares one single-use claim (`model-invocation.ts`),
@@ -166,7 +177,20 @@ export function definitionModelResolver(input: DefinitionModelInput) {
     // instructions and before any request leaves (`guardDefinitionModel`).
     await verifyPrivateConsoleSession(authorityContext);
     const verifyAuthority = () => verifyPrivateConsoleModel(authorityContext);
-    if (gatewayAlias.get() === null) pinSessionGatewayAlias(await input.resolveAlias(authorityContext.session?.id, authorityContext.session));
+    const turnId = stepEvent.data.turnId;
+    // Decided before any await. A failure to decide keeps the pin, never widens it.
+    // A session saved before the turn marker existed has an alias but no marker: that alias may
+    // belong to a turn still running or paused, so adopt this turn under it and reread from the
+    // next turn on, never switch models in the middle of a turn.
+    if (gatewayAlias.get() !== null && gatewayAliasTurn.get() === null) gatewayAliasTurn.update(() => turnId);
+    const rereadForThisTurn = gatewayAlias.get() !== null && gatewayAliasTurn.get() !== turnId &&
+      input.followsDefinitionPerTurn?.(authorityContext.session) === true;
+    if (gatewayAlias.get() === null || rereadForThisTurn) {
+      // `reread` tells the role this is a later turn of a running conversation: read the saved
+      // definition as it is now, not the copy the conversation began with.
+      pinSessionGatewayAlias(await input.resolveAlias(authorityContext.session?.id, authorityContext.session, rereadForThisTurn));
+      gatewayAliasTurn.update(() => turnId);
+    }
     const invocation = captureModelInvocation(stepEvent, authorityContext.session, gatewayAlias.get()!);
     await input.claimPurpose?.(invocation);
     const route = await input.managedAuthority?.claim(invocation);

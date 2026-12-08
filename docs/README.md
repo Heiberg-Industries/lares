@@ -19,6 +19,24 @@ Start with `decisions/0015-…` (agents are definitions), `decisions/0017-the-va
 - [`0020-conversations.md`](decisions/0020-conversations.md) — One conversation record, kept twelve months by default, erasable per person
 - [`0021-releases-and-upgrades.md`](decisions/0021-releases-and-upgrades.md) — Dated monthly releases, a migration for every breaking change from the first public release, and eve bumped monthly
 - [`0022-the-tested-install-path.md`](decisions/0022-the-tested-install-path.md) — One tested install path, web chat first, and no promised support
+- [`0023-member-authority-and-audiences.md`](decisions/0023-member-authority-and-audiences.md) — Member authority and conversation audiences
+- [`0024-tracks.md`](decisions/0024-tracks.md) — Owner-defined Tracks, their homes and routing
+- [`0025-one-door-layer.md`](decisions/0025-one-door-layer.md) — One door-neutral layer; a door is an adapter
+- [`0026-who-pays-for-a-door-turn.md`](decisions/0026-who-pays-for-a-door-turn.md) — Who pays for a Slack or Telegram turn
+- [`0027-changing-a-started-agent.md`](decisions/0027-changing-a-started-agent.md) — Changing a started agent
+- [`0028-voices-brands-taught-skills.md`](decisions/0028-voices-brands-taught-skills.md) — Proposed: writing profiles, brands and taught skills
+- [`0029-danger-zone-for-changing-tools.md`](decisions/0029-danger-zone-for-changing-tools.md) — A per-tool danger zone for outside tools that change something
+- [`0030-three-console-levels.md`](decisions/0030-three-console-levels.md) — Three console levels: owner, admin and member
+- [`0031-status-of-background-work.md`](decisions/0031-status-of-background-work.md) — Background work says where it is
+- [`0032-one-chief-of-staff-with-helpers.md`](decisions/0032-one-chief-of-staff-with-helpers.md) — One chief of staff with skills and helpers is the default
+- [`0033-connector-settings.md`](decisions/0033-connector-settings.md) — One console form for connector keys and addresses
+- [`0034-models-per-job.md`](decisions/0034-models-per-job.md) — The owner chooses the model per job (not built yet)
+- [`0035-one-crm-connector.md`](decisions/0035-one-crm-connector.md) — One CRM contract, one adapter per CRM
+- [`0036-web-chats-survive-talk-edits.md`](decisions/0036-web-chats-survive-talk-edits.md) — Web chats survive an edit to how the agent talks
+- [`0037-outside-tools-in-channels.md`](decisions/0037-outside-tools-in-channels.md) — Outside tools at three levels, on every door
+- [`0038-one-crm-connector.md`](decisions/0038-one-crm-connector.md) — Contacts as a core concept and closing deals (not built yet)
+- [`0039-people-across-sources.md`](decisions/0039-people-across-sources.md) — People looked up across sources (not built yet)
+- [`0040-replacing-spending-keys-after-a-model-change.md`](decisions/0040-replacing-spending-keys-after-a-model-change.md) — Replacing spending keys after a model change
 
 Numbering has gaps; see [`decisions/README.md`](decisions/README.md).
 
@@ -31,6 +49,7 @@ Numbering has gaps; see [`decisions/README.md`](decisions/README.md).
 
 - [`using-the-console.md`](how-to/using-the-console.md) — A tour of the console's pages
 - [`erasing-a-person.md`](how-to/erasing-a-person.md) — Erase one person from an installation
+- [`tracing-with-langfuse.md`](how-to/tracing-with-langfuse.md) — Sending traces to your own Langfuse
 
 ## runbooks
 
@@ -49,7 +68,8 @@ Numbering has gaps; see [`decisions/README.md`](decisions/README.md).
 Maintainers publish a test release with one command: [`publishing-a-test-release.md`](publishing-a-test-release.md).
 
 Release notes say what changed, what breaks and how to upgrade. The newest published notes are
-[`rc.15-notes.md`](releases/rc.15-notes.md); earlier ones are
+[`rc.15-notes.md`](releases/rc.15-notes.md). The notes for rc.16, not yet cut, are
+[`rc.16-notes.md`](releases/rc.16-notes.md). Earlier ones are
 [rc.14](releases/rc.14-notes.md), [rc.12](releases/rc.12-notes.md), [rc.11](releases/rc.11-notes.md), [rc.10](releases/rc.10-notes.md), [rc.9](releases/rc.9-notes.md),
 [rc.8](releases/rc.8-notes.md), [rc.7](releases/rc.7-notes.md) and [rc.6](releases/rc.6-notes.md).
 

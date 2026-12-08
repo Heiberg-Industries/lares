@@ -1,7 +1,7 @@
 import { verifyPrivateConsoleSession, privateToolAllowed, privateOnlyTool, isPrivateConsoleContext, doorVaultReadTool, managedDoorToolHidden } from "@lares/agent-kit/private-console-surface";
 import { doorVaultRead, doorVaultRoute, onManagedDoor } from "@lares/agent-kit/door-vault-turn";
 import { DOOR_NOTE_READ_FAILED } from "@lares/agent-kit/door-vault-sentences";
-import { sharedRoomAllows, startedIn } from "@lares/agent-kit/shared-room";
+import { roomSpeakerOf, sharedRoomAllows, startedIn } from "@lares/agent-kit/shared-room";
 import { isExactApprovalContext } from "@lares/agent-kit/approval-execution";
 import { catalogueApprovalRequest, catalogueApprovalResponse, guardCatalogueExecution } from "../../lib/approvals.js";
 // The one seam that turns a definition into a toolset (ADR-0015 rule 4).
@@ -75,7 +75,7 @@ export default defineDynamic(async (ctx) => {
   const sharedRoom = startedIn(ctx) === "shared-room";
   // The claimed person in a private chat on a managed door may list, read and search private notes through Keeper.
   const doorNotes = doorVaultRoute(ctx) !== undefined;
-  const decided: CatalogueDecision = await ctx.memo(["catalogue", ctx.session.id, isExactApprovalContext(ctx), ...(sharedRoom ? ["shared-room"] : []), ...(doorNotes ? ["door-notes"] : [])], async () => {
+  const decided: CatalogueDecision = await ctx.memo(["catalogue", ctx.session.id, isExactApprovalContext(ctx), ...(sharedRoom ? ["shared-room", roomSpeakerOf(ctx)] : []), ...(doorNotes ? ["door-notes"] : [])], async () => {
     const privateSession = await verifyPrivateConsoleSession(ctx);
     const { loaded } = await thisAgent(ctx.session.id);
     // Decided once, here; the guard at execution asks again (ownership can change mid-conversation).
@@ -89,7 +89,7 @@ export default defineDynamic(async (ctx) => {
     }
     const names = withoutCrmTools(grantedToolNames(CATALOGUE, loaded.definition, { mailboxPolicy }), CATALOGUE).filter(name => privateSession
       ? privateToolAllowed("chief-of-staff", name, { callerIsOwner })
-      : (!privateOnlyTool(name) || (doorNotes && doorVaultReadTool(name))) && !managedDoorToolHidden(ctx, name) && (!sharedRoom || sharedRoomAllows(name)));
+      : (!privateOnlyTool(name) || (doorNotes && doorVaultReadTool(name))) && !managedDoorToolHidden(ctx, name) && (!sharedRoom || sharedRoomAllows(name, roomSpeakerOf(ctx))));
     return { names };
   });
   return Object.fromEntries(

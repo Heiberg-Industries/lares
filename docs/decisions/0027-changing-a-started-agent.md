@@ -86,10 +86,10 @@ alone, with those checks as the protection.
 still holds where no budget key pays. Where one does, a model change waits for Apply (§4 above), and
 so do doors, role and personal accounts.
 
-**Known limit:** where a key pays, a Slack or Telegram conversation that was already running when a
-model change is applied is refused afterwards (ADR-0026, Consequences). Only a new
-conversation uses the new model. This is a limit, not the intended end state, and a later release is
-planned to change it. Edits that are not a model change do not cause it.
+**Door conversations follow a model change:** where a key pays, a Slack or Telegram conversation that
+was already running when a model change is applied is answered on the new model from its next turn
+(ADR-0026). Only the model name is read again; the persona, tools and skills stay as the conversation
+began. A save that lands mid-turn refuses at most that one turn.
 
 **Known limit:** a save made while the spending-key store is busy does not stop an agent that has
 in fact lost its spending permission. The agent goes on running until a later check sees the loss.

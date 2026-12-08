@@ -129,7 +129,7 @@ describe("every action: who may call it", () => {
   const actions = inventory.actions;
   it("covers every action in every action file", () => {
     expect(actions.length).toBeGreaterThan(100);
-    expect(new Set(actions.map((a) => a.file)).size).toBe(19);
+    expect(new Set(actions.map((a) => a.file)).size).toBe(20);
   });
   for (const action of actions) {
     const [, name] = action.id.split(".");
@@ -240,6 +240,7 @@ describe("who did this is the person who did it", () => {
       ["delivery", "sendTestBrief", [{ name: "example", door: "slack" }]],
       ["outside-connectors", "removeConnector", ["00000000-0000-4000-8000-000000000000"]],
       ["outside-connect", "connectSetDanger", [{ agent: "example", name: "tool", tool: "t", on: true, typedName: "t" }]],
+      ["outside-rooms", "setOthersMayAsk", [{ agent: "example", room: "C0123", othersMayAsk: false }]],
     ] as const) {
       signIn("admin");
       const ended = await call(file, name, ...args);

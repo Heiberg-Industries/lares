@@ -30,9 +30,9 @@ website imported or published the corpus. The website importer remains separate 
 the same identity before it claims to use this corpus.
 
 This initial corpus contains only three public pages and does not complete the wider public-help
-coverage. It does not provide rc.13 update guidance, recovery and restore guidance, the full
+coverage. It does not provide release-by-release update guidance, recovery guidance beyond the install guide, the full
 connections and import walkthrough, or a submitted support intake path. The historical rc.12
-notes are not presented as rc.13 guidance. Those topics should be added only from accurate public
+notes are not presented as current guidance. Those topics should be added only from accurate public
 source pages once their behavior and release gates are settled.
 
 Unknown documentation questions are not recorded as support requests by this mechanism. No

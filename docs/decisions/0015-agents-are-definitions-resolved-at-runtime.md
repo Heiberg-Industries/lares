@@ -134,4 +134,4 @@ chat, so it uses the duties, personality and language that chat began with; a ne
 run starts begins on the saved definition. Switching language inside a conversation because someone
 asked is a different thing: it is not a saved change and does hold from the next message. ADR-0027
 rule 3 calls these parts "live at Save": that means they need no Apply, not that a running
-conversation sees them. Tools and model are unchanged, with ADR-0027's amendment for the model.
+conversation sees them. Tools are unchanged. The model is read again at the start of each turn of a Slack or Telegram conversation, and of a conversation a schedule started, where a spending key pays (ADR-0026, ADR-0027); web chat keeps the model it started with.

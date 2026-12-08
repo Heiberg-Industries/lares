@@ -1,7 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { suggestConnectionName, toolNamesOf, uniqueConnectionName } from "../lib/outside-connect-words";
+import { PENDING_OUTSIDE_TOOL } from "@lares/agent-kit/outside-tools";
+import { PENDING_TOOL, suggestConnectionName, toolNamesOf, uniqueConnectionName } from "../lib/outside-connect-words";
 
 describe("outside connect wording helpers", () => {
+  it("keeps the placeholder tool name equal to the kit's", () => {
+    expect(PENDING_TOOL).toBe(PENDING_OUTSIDE_TOOL);
+  });
+
   it("suggests a short name from the server address", () => {
     expect(suggestConnectionName("https://tools.example.org/api/mcp")).toBe("example");
     expect(suggestConnectionName("https://registry.fly.dev/mcp")).toBe("registry");
@@ -48,4 +53,11 @@ describe("discovery document read-only hint", () => {
     for (const openWorld of [true, false]) expect(parseOutsideDiscoveryDocument(doc({ openWorld }))?.tools[0]?.openWorld).toBe(openWorld);
     expect(parseOutsideDiscoveryDocument(doc({ openWorld: "no" }))).toBeUndefined();
   });
+});
+
+import { reservedLine } from "../lib/outside-connect-words";
+import { it as itReserved, expect as expectReserved } from "vitest";
+itReserved("a typed tool list never carries the reserved placeholder name", () => {
+  expectReserved(toolNamesOf("find_rate connect-pending, set_rate")).toEqual(["find_rate", "set_rate"]);
+  expectReserved(reservedLine).toMatch(/reserved name/);
 });

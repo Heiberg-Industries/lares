@@ -12,6 +12,9 @@ export interface DescribedTool {
   name: string;
   description: string;
   inputSchema: unknown;
+  /** What the server says about the tool's reach: it only looks things up (`readOnly`), and whether it reaches outside its own data (`openWorld`). Absent: the server said nothing. */
+  readOnly?: boolean;
+  openWorld?: boolean;
 }
 
 /** A tool whose descriptions stopped matching. `seenTools` null: too long to keep. `pinTools` null:
@@ -39,8 +42,9 @@ function described(value: unknown): DescribedTool[] | null {
   const out: DescribedTool[] = [];
   for (const t of value) {
     if (typeof t !== "object" || t === null || typeof (t as { name?: unknown }).name !== "string") return null;
-    const { name, description, inputSchema } = t as { name: string; description?: unknown; inputSchema?: unknown };
-    out.push({ name, description: typeof description === "string" ? description : "", inputSchema: inputSchema ?? null });
+    const { name, description, inputSchema, readOnly, openWorld } = t as { name: string; description?: unknown; inputSchema?: unknown; readOnly?: unknown; openWorld?: unknown };
+    out.push({ name, description: typeof description === "string" ? description : "", inputSchema: inputSchema ?? null,
+      ...(readOnly === true ? { readOnly: true } : {}), ...(typeof openWorld === "boolean" ? { openWorld } : {}) });
   }
   return out;
 }

@@ -9,6 +9,7 @@ import {fileURLToPath} from 'node:url';
 import {resolve} from 'node:path';
 import {Pool} from 'pg';
 import {definitionSchema,hashOf} from '../../../packages/agent-kit/src/definition.js';
+import {toolPinHash} from '../../../packages/agent-kit/src/outside-pins.js';
 import {PgGrantStore} from '../../../packages/agent-kit/src/grant-store.js';
 import {AgentLifecycle} from '../lib/lifecycle.js';
 import {OutsideRouteAcknowledgementError,ownedDocker} from '../lib/docker.js';
@@ -794,10 +795,13 @@ async function runConfigured():Promise<void>{
     const session=need('FIXTURE_SESSION_TOKEN'),editorSession=randomBytes(32).toString('base64url');
     const sessionHash=createHash('sha256').update(session).digest('hex');
     const template=JSON.parse(readFileSync(new URL('../../../packages/agent-kit/templates/chief-of-staff/definition.json',import.meta.url),'utf8')) as Record<string,unknown>;
+    // The two lookups the peer serves, confirmed as private lookups by the owner on exactly these descriptions: a read-only agent runs a tool only then.
+    const servedTools=[{name:'lookup_alpha',description:'Neutral lookup A',inputSchema:{type:'object',properties:{}}},{name:'lookup_beta',description:'Neutral lookup B',inputSchema:{type:'object',properties:{}}}];
     const definition=definitionSchema.parse({...template,name:agent,role:'chief-of-staff',channels:[],doors:[],
       grants:[{capability:'outside',scope:'read'},{capability:'vault',scope:'read',areas:['shared']}],autonomy:{outside:'gated'},skills:[],
       outsideTools:[{name:'fixture',url:'https://mcp.example.org/mcp?fixture=outside-proof-v1',description:'Neutral bounded CI lookup',token:true,
-        tools:{allow:['lookup_alpha','lookup_beta'],read:['lookup_alpha','lookup_beta']}}]});
+        tools:{allow:['lookup_alpha','lookup_beta'],read:['lookup_alpha','lookup_beta'],
+          levels:servedTools.map(t=>({tool:t.name,level:'private-lookup' as const,by:owner,at:'2026-01-01T00:00:00.000Z',pin:toolPinHash(t)}))}}]});
     const duties='',voice='',definitionHash=hashOf({definition,dutiesMd:duties,voiceMd:voice});
     await proof.query("INSERT INTO orgs(id,display_name) VALUES($1,'Outside proof organization')",[org]);
     await proof.query("INSERT INTO users(id,display_name,org_id,org_role,status) VALUES($1,'Fixture owner',$3,'owner','active'),($2,'Fixture editor',$3,'member','active')",[owner,editor,org]);
@@ -836,6 +840,9 @@ async function runConfigured():Promise<void>{
     partial.checks.push('reciprocal authenticated actors wait at the shared organisation gate before member and session locks');
     await proof.query("INSERT INTO agent_definitions(name,definition,duties,voice,hash,status) VALUES($1,$2::jsonb,$3,$4,$5,'valid')",
       [agent,JSON.stringify(definition),duties,voice,definitionHash]);
+    // The accepted descriptions the levels are bound to (what the keeper stores when the owner accepts them with their levels).
+    await proof.query("INSERT INTO outside_tool_pins(agent,tool,config_hash,pin_hash,pin_tools) VALUES($1,'fixture',$2,$3,$4::jsonb)",
+      [agent,'0'.repeat(64),'1'.repeat(64),JSON.stringify(servedTools)]);
     await proof.query("INSERT INTO agent_resources(name,address,workflow_database,ownership,ownership_token,runtime_control_token,state,applied_definition,pending) VALUES($1,$2::inet,$3,'owned',$4,$4,'ready',$5::jsonb,false)",
       [agent,need('FIXTURE_AGENT_IP'),'lares_'+randomUUID().replaceAll('-',''),incarnation,JSON.stringify(definition)]);
     const grants=new PgGrantStore(main);
