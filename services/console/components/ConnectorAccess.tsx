@@ -390,12 +390,25 @@ function ReplaceToken({ conn, agents, uses, canWiden }: { conn: Conn; agents: Ag
     const seenTool = tools.find(x => x.name === t.name);
     return !edited.includes(t.name) && seenTool && sameAsAccepted(t, seenTool) ? t.level!.level : levels[t.name] ?? "changes-something";
   };
-  const cameOff = useRef<{ agent: string; tool: string }[]>([]), befores = useRef<Record<string, Before>>({});
+  const befores = useRef<Record<string, Before>>({});
   const [putBackList, setPutBackList] = useState<{ agent: string; tools: { tool: string; level: "public-lookup" | "private-lookup"; shown: { name: string } }[] }[]>([]);
   const [putBackNote, setPutBackNote] = useState("");
   /** Per agent: tools the replacement takes off a read-only agent, because their level will be Changes something. Named before the owner accepts. */
   const losses = uses.filter(u => ticked.includes(u.agent) && u.readOnly).map(u => ({ agent: u.displayName, tools: u.tools.filter(t => t.level && levelOf(t) === "changes-something").map(t => t.name) })).filter(l => l.tools.length > 0);
   const split = splitForReplacement(ticked.map(a => uses.find(u => u.agent === a)?.tools ?? []), tools);
+  /** Only a tool that was a lookup before can be put back, bound to the description that agent had accepted. Adds to what is already offered. */
+  function publishCameOff(agent: string, removed: string[]) {
+    const add = removed.flatMap(tool => {
+      const t = uses.find(u => u.agent === agent)?.tools.find(x => x.name === tool);
+      return t?.level && t.level.level !== "changes-something" && t.accepted ? [{ tool, level: t.level.level, shown: { name: tool, ...t.accepted } }] : [];
+    });
+    if (add.length === 0) return;
+    setPutBackList(list => {
+      const mine = list.find(g => g.agent === agent)?.tools ?? [];
+      const merged = [...mine, ...add.filter(x => !mine.some(m => m.tool === x.tool))];
+      return list.some(g => g.agent === agent) ? list.map(g => g.agent === agent ? { agent, tools: merged } : g) : [...list, { agent, tools: merged }];
+    });
+  }
   async function putBackAll() {
     setBusy(true); setPutBackNote("");
     const results = await Promise.all(putBackList.map(g => connectPutBack({ agent: g.agent, name: conn.slug, tools: g.tools, ...(befores.current[g.agent] ? { before: befores.current[g.agent] } : {}) }).catch(() => ({ ok: false as const, message: "Lares could not confirm that. Reload the page." }))));
@@ -406,7 +419,7 @@ function ReplaceToken({ conn, agents, uses, canWiden }: { conn: Conn; agents: Ag
     router.refresh();
   }
   function replace() {
-    cameOff.current = []; befores.current = {}; setPutBackList([]); setPutBackNote("");
+    befores.current = {}; setPutBackList([]); setPutBackNote("");
     const steps: Plan = [];
     for (const agent of ticked) {
       let identity: ConnectIdentity | undefined, staged: OutsidePendingApplyDto | undefined;
@@ -421,7 +434,8 @@ function ReplaceToken({ conn, agents, uses, canWiden }: { conn: Conn; agents: Ag
       const toWrite = mine.filter(t => levelFor(t) !== "changes-something" || t.level);
       if (canWiden && toWrite.length > 0) steps.push({ label: `confirming what each tool does for ${agent}`, run: async (): Promise<ConnectStep<unknown>> => {
         const done = await connectSetLevels({ agent, name: conn.slug, levels: toWrite.map(t => ({ tool: t.name, level: levelFor(t) })) });
-        if (done.ok) { for (const gone of done.value.removed) cameOff.current.push({ agent, tool: gone }); if (done.value.before) befores.current[agent] = done.value.before; }
+        // Published as soon as the save lands, so a later failure in the chain still leaves "Put back" on screen.
+        if (done.ok) { if (done.value.before) befores.current[agent] = done.value.before; publishCameOff(agent, done.value.removed); }
         return done;
       } });
       // The token goes live LAST. If the levels above could not be saved, nothing was activated: no accepted description is in use and the
@@ -431,13 +445,6 @@ function ReplaceToken({ conn, agents, uses, canWiden }: { conn: Conn; agents: Ag
       );
     }
     chain.start(steps, () => {
-      // Only a tool that was a lookup before can be put back, bound to the description that agent had accepted.
-      const groups = new Map<string, { tool: string; level: "public-lookup" | "private-lookup"; shown: { name: string } }[]>();
-      for (const c of cameOff.current) {
-        const t = uses.find(u => u.agent === c.agent)?.tools.find(x => x.name === c.tool);
-        if (t?.level && t.level.level !== "changes-something" && t.accepted) groups.set(c.agent, [...(groups.get(c.agent) ?? []), { tool: c.tool, level: t.level.level, shown: { name: c.tool, ...t.accepted } }]);
-      }
-      setPutBackList([...groups].map(([agent, list]) => ({ agent, tools: list })));
       setToken(""); setDone(true); setPhase("closed"); setTools([]); router.refresh();
     });
   }
@@ -537,7 +544,7 @@ export function ConnectorAccess({ conn, uses, allAgents, canWiden, keyLines, kno
     </div>)}
     {undoNote && <Notice tone={undoNote.tone}>{undoNote.text}</Notice>}
     {uses.map(u => <div key={u.agent} className="lares-stack">
-      <AgentTools onTaken={(agent, item) => { setUndoNote(null); setUndo(m => ({ ...m, [agent]: item })); }} use={u} universe={universe} slug={conn.slug} canWiden={canWiden} read={new Set([...u.tools.map(t => t.name), ...(known[u.agent] ?? [])])} />
+      <AgentTools onTaken={(agent, item) => { setUndoNote(null); setUndo(m => { const had = m[agent]; return { ...m, [agent]: had ? { taken: [...had.taken, ...item.taken.filter(x => !had.taken.some(h => h.tool === x.tool))], before: had.before ?? item.before } : item }; }); }} use={u} universe={universe} slug={conn.slug} canWiden={canWiden} read={new Set([...u.tools.map(t => t.name), ...(known[u.agent] ?? [])])} />
       {u.needsKey && keyLines[u.agent] && <p className="lares-muted">{keyLines[u.agent]}</p>}
     </div>)}
     {conn.authKind === "token" && <ReplaceToken conn={conn} uses={uses} canWiden={canWiden} agents={allAgents.filter(a => uses.some(u => u.agent === a.name && u.needsKey))} />}
