@@ -1484,6 +1484,8 @@ def agent_refresh(installation: Installation, options: argparse.Namespace) -> in
         name = entry.get("name")
         if not isinstance(name, str):
             continue
+        if entry.get("status") == "retired":
+            continue
         if entry.get("status") != "valid":
             say(f"{name} was not moved to this release: its definition is {entry.get('status') or 'not readable'}, so the keeper cannot "
                 f"restart it. Fix it in the console or in its definition files, then run: sudo lares agent refresh")

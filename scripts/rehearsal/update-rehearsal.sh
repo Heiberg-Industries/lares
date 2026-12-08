@@ -68,9 +68,10 @@ step() { # name, command...
 }
 save_logs() {
   mkdir -p "${cfg[LOG_DIR]}" || return 1
-  local c
-  for c in $(docker ps -a --format '{{.Names}}' | grep '^lares-'); do
-    docker logs "$c" > "${cfg[LOG_DIR]}/$c.$(date +%Y%m%dT%H%M%S).log" 2>&1
+  local c names
+  names="$(docker ps -a --format '{{.Names}}')" || return 1
+  for c in $(printf '%s\n' "$names" | grep '^lares-' || true); do
+    docker logs "$c" > "${cfg[LOG_DIR]}/$c.$(date +%Y%m%dT%H%M%S).log" 2>&1 || return 1
   done
 }
 

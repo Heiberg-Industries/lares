@@ -917,6 +917,14 @@ class BudgetCommandTests(unittest.TestCase):
         self.assertIn("second is stopped, so it is not on this release: not running. Start it with: sudo lares agent start second", output)
         self.assertNotIn("first is stopped", output)
 
+    def test_agent_refresh_ignores_retired_agents(self) -> None:
+        self.keeper.answers["definition.list"] = ok([{"name": "first", "status": "valid", "hash": "a" * 64},
+                                                     {"name": "old", "status": "retired", "hash": None}])
+        self.keeper.answers["definition.refresh-image"] = ok({"moved": False, "state": "current", "reason": "already on this release"})
+        code, output = self.run_command("agent-refresh")
+        self.assertEqual(code, 0, output)
+        self.assertNotIn("old", output)
+
     def test_agent_refresh_succeeds_when_every_agent_is_current(self) -> None:
         self.keeper.answers["definition.list"] = ok([{"name": "first", "status": "valid", "hash": "a" * 64},
                                                      {"name": "second", "status": "valid", "hash": "b" * 64}])
