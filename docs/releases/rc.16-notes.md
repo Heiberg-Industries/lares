@@ -39,6 +39,8 @@ what is on main for rc.16 and follow rc.15 (`releases/2026-12-02-rc.15.json`).
 
 ### Behaves differently
 
+- If you change CRM, Notion People pages from the old one are kept and marked **(previous CRM)**. A
+  person in the new CRM with the same email takes the page over instead of getting a second one.
 - An edit to only how an agent talks keeps its open web chats and waiting cards, and the page says
   which will happen before you save.
 - A restart caused by a settings change saves the agent's log and waits up to two minutes for a reply

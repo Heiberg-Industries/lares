@@ -197,8 +197,9 @@ in them: they belong to a sync service a standard install does not run. Only the
 any of it.
 
 - **People sync**: meeting attendees and People records, once an hour. It is off until you switch
-  it on, run a preview that shows what it would do, and accept it. See "The Notion sync
-  (optional)" in the install guide.
+  it on, run a preview that shows what it would do, and accept it. If you change CRM, the old
+  People pages are kept and marked **(previous CRM)**, and a new person with the same email takes
+  the page over. See "The Notion sync (optional)" in the install guide.
 
 ## Outside tools
 

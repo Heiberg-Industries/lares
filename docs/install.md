@@ -760,6 +760,13 @@ The acceptance belongs to the exact settings you previewed. If you change the Me
 the People database, or the installation changes, the sync stops until you run and accept a new
 preview. **Switch off** stops it and forgets the acceptance. The card shows when it last ran.
 
+If you change CRM, People pages written from the old one are kept, and their **Source** gets
+**(previous CRM)** added. A person in the new CRM with the same email address takes the page over,
+so nobody is listed twice, and what you wrote on the page stays. Two people with one address, or one
+address on two old pages, are left alone and counted for you to look at. Another installation of the
+same CRM is recognised when it holds none of the record ids on your pages; that takes at least two
+such pages, and a new CRM with no people in it yet is reported as an error until it has one.
+
 Changing the Notion key (starting a new one, or stopping Notion, on the Notion page under **Settings → Connections**) stops the sync,
 moves the key and starts it again, the same way it restarts agents. A restored installation never
 starts syncing by itself: a restore removes the sync, switches it off and forgets the acceptance, so
