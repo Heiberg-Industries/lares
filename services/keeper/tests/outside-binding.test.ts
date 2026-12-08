@@ -41,4 +41,9 @@ describe('shortenCallResult', () => {
     expect(last.text.startsWith(OUTSIDE_SHORTENED_NOTE_PREFIX)).toBe(true);
     expect(last.text).toMatch(/bytes were left out/);
   });
+  it('keeps an answer full of escaped characters within 64 KB once serialized', () => {
+    const r = { content: [{ type: 'text', text: '\n'.repeat(100000), extra: 'kept' }] };
+    const out = shortenCallResult(r);
+    expect(Buffer.byteLength(JSON.stringify(out))).toBeLessThanOrEqual(65536);
+  });
 });

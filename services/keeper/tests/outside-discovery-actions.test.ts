@@ -18,8 +18,8 @@ beforeEach(()=>{vi.clearAllMocks();registerHumanOutsideDiscoveryActions({listHum
 afterEach(()=>resetActions());
 
 it('registers only private member discovery actions and strictly requires explicit consent',async()=>{
-  expect(actionNames()).toEqual(['outside.candidate-apply','outside.candidate-apply-preview','outside.candidate-stage','outside.credential-remove','outside.discover','outside.discovery-inspect','outside.discovery-preview',
-    'outside.discovery-review-accept','outside.discovery-review-preview','outside.discovery-review-publish','outside.discovery-targets','outside.status',
+  expect(actionNames()).toEqual(['outside.binding-status','outside.candidate-apply','outside.candidate-apply-preview','outside.candidate-stage','outside.credential-remove','outside.discover','outside.discovery-inspect','outside.discovery-preview',
+    'outside.discovery-review-accept','outside.discovery-review-preview','outside.discovery-review-publish','outside.discovery-targets',
     'private-metadata.device-issue','private-metadata.device-revoke','private-metadata.device-status','private-metadata.target-preview']);
   methods.discover.mockResolvedValue({protocolVersion:'2025-06-18',serverInfo:{name:'sample',version:'1'},tools:[]});
   await expect(runAction('outside.discover',{...base,consent:false},{actor:'derived-member',audit})).rejects.toThrow(/invalid input/);

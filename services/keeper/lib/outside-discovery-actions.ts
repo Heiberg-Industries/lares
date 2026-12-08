@@ -31,7 +31,7 @@ export function registerHumanOutsideDiscoveryActions(store:OutsideCustodyStore):
     connectionName:z.string().regex(NAME),expectedGeneration:z.number().int().positive().max(Number.MAX_SAFE_INTEGER)}),
     secretFields:['sessionToken'],run:input=>store.removeHumanCredential(input.sessionToken,{accountId:input.accountId,agentName:input.agentName,
       connectionName:input.connectionName,expectedGeneration:input.expectedGeneration,operationId:randomUUID()},deadline())});
-  registerWithPlainRefusals({name:'outside.status',input:z.strictObject({sessionToken,agentName:z.string().regex(NAME),connectionName:z.string().regex(NAME)}),
+  registerWithPlainRefusals({name:'outside.binding-status',input:z.strictObject({sessionToken,agentName:z.string().regex(NAME),connectionName:z.string().regex(NAME)}),
     secretFields:['sessionToken'],run:input=>store.outsideStatus(input.sessionToken,{agentName:input.agentName,connectionName:input.connectionName},deadline())});
   registerWithPlainRefusals({name:'outside.candidate-apply-preview',input:z.strictObject({sessionToken,agentName:z.string().regex(NAME),connectionName:z.string().regex(NAME)}),
     secretFields:['sessionToken'],run:input=>store.inspectHumanPendingApply(input.sessionToken,

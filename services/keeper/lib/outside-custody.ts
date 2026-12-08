@@ -255,20 +255,25 @@ export const OUTSIDE_SHORTENED_NOTE_PREFIX='[Answer shortened by Lares: ';
 export function shortenCallResult(record:Record<string,OutsideJson>):Record<string,OutsideJson>{
   const total=Buffer.byteLength(canonicalJson(record));
   if(total<=CALL_MODEL_BYTES)return record;
-  let budget=CALL_MODEL_BYTES-2048;const content:OutsideJson[]=[];
-  for(const item of record.content as OutsideJson[]){
-    if(item&&typeof item==='object'&&!Array.isArray(item)&&item.type==='text'&&typeof item.text==='string'){
-      const bytes=Buffer.from(item.text,'utf8');
-      if(bytes.length<=budget){content.push(item);budget-=bytes.length+64;continue;}
-      const cut=Math.max(0,budget);
-      content.push({...item,text:bytes.subarray(0,cut).toString('utf8').replace(/\uFFFD+$/,'')});budget=0;
-    }else if(budget>0&&Buffer.byteLength(canonicalJson(item))<=budget){content.push(item);budget-=Buffer.byteLength(canonicalJson(item));}
-  }
-  const left=total-Buffer.byteLength(canonicalJson({content}));
-  content.push({type:'text',text:`${OUTSIDE_SHORTENED_NOTE_PREFIX}the full answer was ${total} bytes; ${left} bytes were left out.]`});
-  const shortened:Record<string,OutsideJson>={content};
-  if(record.isError!==undefined)shortened.isError=record.isError;
-  return shortened;
+  const build=(textBudget:number):Record<string,OutsideJson>=>{
+    let budget=textBudget;const content:OutsideJson[]=[];
+    for(const item of record.content as OutsideJson[]){
+      if(item&&typeof item==='object'&&!Array.isArray(item)&&item.type==='text'&&typeof item.text==='string'){
+        const bytes=Buffer.from(item.text,'utf8');
+        const cut=Math.max(0,Math.min(bytes.length,budget));
+        content.push({...item,text:bytes.subarray(0,cut).toString('utf8').replace(/\uFFFD+$/,'')});budget-=cut;
+      }else if(budget>0&&Buffer.byteLength(canonicalJson(item))<=budget){content.push(item);budget-=Buffer.byteLength(canonicalJson(item));}
+    }
+    const left=total-Buffer.byteLength(canonicalJson({content}));
+    content.push({type:'text',text:`${OUTSIDE_SHORTENED_NOTE_PREFIX}the full answer was ${total} bytes; ${left} bytes were left out.]`});
+    const shortened:Record<string,OutsideJson>={content};
+    if(record.isError!==undefined)shortened.isError=record.isError;
+    return shortened;
+  };
+  /* The limit is on the serialized result (escaping, kept fields and the note count), so search for the largest text budget that fits. */
+  let lo=0,hi=CALL_MODEL_BYTES;
+  while(lo<hi){const mid=Math.ceil((lo+hi)/2);if(Buffer.byteLength(canonicalJson(build(mid)))<=CALL_MODEL_BYTES)lo=mid;else hi=mid-1;}
+  return build(lo);
 }
 export class OutsideRefusal extends Error {
   readonly code: string;

@@ -155,7 +155,7 @@ Still checked live at every run, unchanged: the member's grant, each tool in `al
 level, its place, its pin and spending. A new server address, a tool outside the accepted list, a changed description
 or a widening from read to write is refused with a named code until the owner accepts again.
 
-The `outside.status` keeper action (owner's console session only) tries the binding without any outside call and
+The `outside.binding-status` keeper action (owner's console session only) tries the binding without any outside call and
 returns `works`, `needs-attention` (with the refusal code) or `not-set-up`.
 
 A tool call's answer is read up to 1 MB from the server. The model receives at most 64 KB, with a fixed note saying the
