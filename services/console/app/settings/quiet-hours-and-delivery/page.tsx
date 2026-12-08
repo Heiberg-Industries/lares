@@ -136,10 +136,10 @@ export default async function ProactivityPage() {
           <CardTitle role="heading" aria-level={2}>When the agents speak</CardTitle>
           <CardDescription>
             Hours are on your clock (<span className="mono">{clock.tz}</span>). A change here is
-            picked up within about five minutes. A brief goes out only at the start of its hour, so a
-            change applies from the next full hour after that, never the one already on its way. Moving a brief&apos;s hour after today&apos;s has already gone out does not send a
-            second one. The hours in use are shown below, and a schedule you have not changed is
-            marked as default.
+            picked up within about five minutes. A brief can go out any time in the first 30 minutes
+            of its hour, once a day. Moving a brief&apos;s hour after today&apos;s has already gone
+            out does not send a second one. The hours in use are shown below, and a schedule you have
+            not changed is marked as default.
           </CardDescription>
         </CardHeader>
         <ScheduleHoursControl rows={scheduleHours.rows} unavailable={scheduleHours.unavailable} />

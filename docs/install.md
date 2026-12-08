@@ -19,7 +19,7 @@ this host and complete explicit model budget setup. Creating the first agent and
 happens afterwards in the console; [Using the console](how-to/using-the-console.md) is a tour of
 its pages.
 
-For rc.13, fresh installations use the included LiteLLM gateway for member-budget enforcement;
+Since rc.13, fresh installations use the included LiteLLM gateway for member-budget enforcement;
 there is no installer choice for an external LiteLLM. A repair keeps the saved gateway address, so
 an older external endpoint remains configured as before, but this release does not claim Keeper
 member-budget enforcement for that legacy setup.
@@ -323,12 +323,30 @@ These limits apply today:
 - If `lares agent start` stops while creating a person's key and cannot tell whether the key was
   made, it does not retry. That key stays blocked and cannot spend, but there is no clean-up command
   yet.
+- Deleting an agent switches off its spending keys. The person can start another agent, which
+  spends from the same monthly limit.
+
+**After a job's model changed.** Each spending key is tied to the set of models the reviewed
+spending policy names. If that set changes, no existing key can spend until you run this on the
+server:
+
+```bash
+sudo lares budget replace-keys
+```
+
+It asks first, switches the old keys off, makes new ones and starts again the agents that were
+running. Agents cannot use a model until it has finished. Limits and what was spent this month are
+unchanged; if the new policy would change limits or the price of a job whose model stayed, it refuses
+and changes nothing. If it is interrupted, run it again. Until it has finished, deleting an agent,
+removing a member and giving a new agent a key are refused. When every key already matches, it says
+so and changes nothing. There is no command for changing a job's model, and this guide does not
+describe editing the spending policy.
 
 To end the session, use **Sign out** at the bottom of the sidebar.
 
 To check the installation from the command line, run `lares doctor`, a read-only check that says in
 plain sentences what is wrong and what to type to fix it (settings, database, migrations, owner,
-backup record, open repairs, model provider key):
+backup record, open repairs, agent store permissions, model provider key):
 
 ```bash
 lares doctor
@@ -387,7 +405,8 @@ not stop the others, and the summary at the end says which were created and why 
 
 What to know first:
 
-- **The agent limit.** Before importing, raise the agent limit on **General** (the **Agents** card) to the
+- **The agent limit.** Before importing, raise the agent limit on **Settings → Advanced → Models and
+  keys** to the
   number of agents you will import (plus any this server already has). The command checks the
   limit for the whole batch before it creates anything; if the limit is too low it says which
   number to set and imports nothing.
@@ -513,16 +532,28 @@ reloads. A door you have not touched reads "Not set up".
 4. When the console shows the message to send, open a direct message with the app in Slack and
    send exactly that (for example `claim 0123...`; "Copy" puts it on your clipboard).
 
-To use the agent in a channel, invite the app to that channel and mention it there. In a channel
-it answers only the people it answers in a direct message (usually just you); everyone else in the
-channel can read its answers but cannot ask it anything. In a channel it answers from general
-knowledge and the public Lares pages. A chief of staff can also look up your contacts (when
-contacts are connected), deadlines and reminders there, read-only, and everyone in the channel can
-read what it finds; a creative agent has no such lookups. It is not given your mail, calendar,
-notes or what you asked it to remember. When you ask it for something it can only do in a direct
-message, it tells you to write to it there, and anything that needs your approval has to be asked
-for in a direct message, never in the channel. A private channel counts as a channel here too. A
-conversation in a channel is stored and learned from the same way a direct message is.
+To use the agent in a channel, invite the app to that channel and mention it there. The people it
+answers in a direct message (usually just you) can ask it there. In a channel it answers from general
+knowledge and the public Lares pages. A chief of staff also has public transport and outside tools
+set as Public lookup there, and you can ask it to look up your contacts (when contacts are
+connected), deadlines and reminders, read-only; everyone in the channel can read what it finds. It is
+not given your mail, calendar, notes or what you asked it to remember, and no Private lookup or tool
+that changes something runs in a channel. When you ask it for something it can only do in a direct
+message, it tells you to write to it there, and anything that needs your approval has to be asked for
+in a direct message, never in the channel. A private channel counts as a channel here too.
+
+**Other people in a channel.** Once you have mentioned a chief of staff in a channel, anyone else
+there can ask it too, by mentioning it. They never can in a direct message. **You pay for their
+turns**, within your monthly limit. They get general knowledge, the public Lares pages, public
+transport and Public lookups, and nothing of yours. A channel can include guests and people from
+other companies. Each channel has the switch **Others may ask here**, **on by default**: open
+**Settings → Connections → Slack**, **Channels**. Only the installation's owner sees and changes it. A
+channel shows by its id when no name is known. Switched off, other people get no answer in that
+channel. A creative agent never answers other people. Telegram groups get no outside tools.
+
+A conversation in a channel is stored. What you say there is learned from the same way a direct
+message is; what other people say there is never learned from. To export or erase what one of them
+said, see [erasing a person](how-to/erasing-a-person.md#someone-who-is-not-a-member).
 
 A Slack app you made before this was added does not hear mentions by itself. In the app's settings
 on Slack, add the bot permission `app_mentions:read` under OAuth & Permissions and the bot event
@@ -542,7 +573,8 @@ need a paid Slack plan. A manifest cannot carry the picture: upload it under Bas
 Display Information, App icon.
 
 **E-mail** (chief-of-staff agent). The agent works on one of your own Google mailboxes. It sorts
-new mail and writes reply drafts in Gmail; it never sends. With the same permission it reads your
+new mail and writes reply drafts in Gmail; it sends nothing unless you switch sending on (below).
+With the drafts permission it reads your
 Drive files when you send it a Docs link, and adds or changes calendar events, each one only after
 you approve it. It needs its own Google client, separate from the sign-in client from section 5.
 Set it up in your Google Cloud project first:
@@ -551,7 +583,8 @@ Set it up in your Google Cloud project first:
   **Google Calendar API** and the **Google Drive API**. Without them Google refuses the agent's
   calls even though the sign-in worked.
 - **List five scopes on the consent screen:** `gmail.readonly`, `gmail.compose` (drafts),
-  `calendar.readonly`, `calendar.events` (events you approve) and `drive.readonly`.
+  `calendar.readonly`, `calendar.events` (events you approve) and `drive.readonly`. To let an agent
+  send, also list `gmail.send`.
 - **Keep the agent connected.** A project of type External that is still in "Testing" makes Google
   expire the agent's access after 7 days, so the agent would stop each week. Use an Internal
   Workspace project, or an External project in production.
@@ -589,6 +622,12 @@ Then:
    disconnect or reconnect the account, or the agent changes owner, the agent stops using the
    mailbox and the tab says why; after a reconnect, press "Confirm" to let it carry on.
 
+**Sending (optional).** On the agent's Access tab, the **Sending** row has **Turn sending on**. It
+is off by default and only the agent's owner can change it. If Google has not given the permission to
+send, press **Reconnect to allow sending**; until then the agent only writes drafts. Every e-mail and
+every calendar invite gets its own approval card with the exact recipient and text. Choosing another
+account turns sending off again.
+
 E-mail triage tells you about new mail on a chat door; where those messages go is your choice (next
 subsection).
 
@@ -615,8 +654,12 @@ to web chat: Telegram is not connected"). A chief of staff made in the console s
 row on web chat; when you connect its first chat app, every row switches to that app first, then
 web chat, and the "Connect doors" section says so. A second app changes nothing; number it in the
 grid. An agent with nothing saved keeps its usual door, and falls back to web chat the same way. Quiet hours, do-not-disturb and daily limits apply to
-whichever door is used. Saving a brief hour or a routing that would put a brief inside the chosen
-door's quiet hours is refused, with the fix in the message.
+whichever door is used. Saving a brief hour or a routing, or switching a chat door on, is refused
+when it would put a brief inside the chosen door's quiet hours, with the fix in the message.
+
+A brief can go out any time in the first 30 minutes of its hour, once a day. With no Google account
+connected, or on an agent shared with someone else, no brief is sent and you get one plain message
+saying why, once.
 
 ### The web chat inbox and approvals
 
@@ -627,7 +670,9 @@ conversation. Sending mail or changing something outside the server goes through
 have deliberately let that agent act on its own for it. Web chat can approve on a fresh installation that has no other door yet: when no chat door
 or e-mail address has been connected, the signed-in owner (the administrator of the installation)
 may approve; once a door is connected, that door's strict rules apply. (Telegram's one-tap
-Approve and Reject buttons on proposals stay Telegram-only; Slack and web chat get the text.)
+Approve and Reject buttons on proposals stay Telegram-only; Slack and web chat get the text.) On
+Slack or Telegram, another person who taps an approval card is told that only the owner can answer
+it.
 
 ### Meetings and Notion
 
@@ -635,21 +680,22 @@ The meeting follow-up schedule reads your meeting notes from a Notion database a
 default. It needs Notion connected, a chief-of-staff agent allowed to use it, and your meetings
 database chosen:
 
-1. Connect Notion under **Integrations**, Notion (below).
+1. Connect Notion under **Settings → Connections**, Notion (below).
 2. On the same page, under **Which agents may use Notion**, switch on the chief-of-staff agent that
    writes your follow-ups.
 3. Under **Meetings**, in "Where your meeting notes come from", paste your meetings database's link
    from Notion (Share, then Copy link) and choose **Find database**. The chief of staff looks the
    link up in Notion within a minute and shows the database it found; choose **Use this database**.
 
-Only the installation's owner can choose it. Choosing restarts the agents that read it, so a
-conversation in progress is interrupted for a moment; an agent with other changes waiting is left
+Only the installation's owner can choose it. Choosing restarts the agents that read it; the keeper
+saves each agent's log first and waits up to two minutes for a reply to finish. An agent with other
+changes waiting is left
 alone and picks it up when you apply them. **Stop reading meeting notes** clears it. Until one is
 chosen, the follow-up schedule skips each pass and the Meetings page says why; nothing else is
 affected. The Meetings page also says how the follow-ups last went: when they last checked the
 notes, what was sent, what waits for your approval or for a summary, or why they did not run.
 
-**The Notion key itself.** On the Notion page under **Integrations**, under **1. Connect**, you paste the key and choose
+**The Notion key itself.** On the Notion page under **Settings → Connections**, under **1. Connect**, you paste the key and choose
 **Save and check**, then **Start using this key**. The installer makes the page ready for this on every run, so a new installation has
 the key field from the start, and an installation that was set up before this was possible gets it
 after the next `lares update`. If the page still says it is not ready to store a key, the earlier
@@ -697,10 +743,10 @@ and something does not work, say so; do not assume it was tried.
 The Notion sync keeps two things in Notion up to date once an hour: the **Attendees** of your
 meetings (read from the Google calendar) and your **People** records (read from the contacts
 connection). It is off on every new installation and it needs no file edits. You set it up in the
-console under **Integrations**, Notion, People sync:
+console under **Settings → Connections**, Notion, People sync:
 
 1. Choose the meetings database (on the **Meetings** page, above) and connect Notion (on the Notion
-   page under **Integrations**). Meeting attendees also need a connected Google calendar; People records need
+   page under **Settings → Connections**). Meeting attendees also need a connected Google calendar; People records need
    the contacts connection and a People database id, which you paste into the field there and
    Save. The card lists, in plain
    words, whatever is still missing.
@@ -714,7 +760,7 @@ The acceptance belongs to the exact settings you previewed. If you change the Me
 the People database, or the installation changes, the sync stops until you run and accept a new
 preview. **Switch off** stops it and forgets the acceptance. The card shows when it last ran.
 
-Changing the Notion key (starting a new one, or stopping Notion, on the Notion page under **Integrations**) stops the sync,
+Changing the Notion key (starting a new one, or stopping Notion, on the Notion page under **Settings → Connections**) stops the sync,
 moves the key and starts it again, the same way it restarts agents. A restored installation never
 starts syncing by itself: a restore removes the sync, switches it off and forgets the acceptance, so
 you run and accept a new preview. This release syncs only attendees and People records; pages and
@@ -722,16 +768,16 @@ transcripts between your Vault and Notion are not part of it yet.
 
 ### Business data and other agent settings
 
-A few chief-of-staff settings are set in the console under **General**, one block per area, not by
-editing `/etc/lares/keeper.json`:
+A few chief-of-staff settings are set in the console, one block per area, not by editing
+`/etc/lares/keeper.json`:
 
-| Block on General | What you set |
-| --- | --- |
-| Business data | CRM tracks, commercial brands, authority sender domains (each a short list; the form shows the shape) |
-| CRM | The name of the company field that holds the organisation number |
-| Digest | Whether saved articles are filed `shared` or `private`, and the Slack user or channel the digest goes to |
-| Telegram | Your Telegram bot's username |
-| Console address | The https address where you open the console |
+| Page | Block | What you set |
+| --- | --- | --- |
+| **Settings → Advanced → Business data and CRM** | Business data | CRM tracks, commercial brands, authority sender domains (each a short list; the form shows the shape) |
+| **Settings → Advanced → Business data and CRM** | CRM | The name of the company field that holds the organisation number |
+| **Settings → General** | Digest | Whether saved articles are filed `shared` or `private`, and the Slack user or channel the digest goes to |
+| **Settings → General** | Telegram | Your Telegram bot's username |
+| **Settings → General** | Console address | The https address where you open the console |
 
 Only the installation's owner can change them. A value that does not fit is refused with a sentence
 saying why. Saving restarts the agents that read it, as choosing the meetings database does; an empty
@@ -742,9 +788,37 @@ the page says which of the two you are looking at.
 
 ### Outside tools
 
-Tools the engine does not ship come in as outside tool servers listed in the agent's definition
-([ADR-0019](decisions/0019-integrations.md)). If a server needs a key, see
-[placing a token file](runbooks/outside-tool-tokens.md).
+Tools the engine does not ship come in as outside tool servers
+([ADR-0019](decisions/0019-integrations.md)). Add one under **Settings → Connections**, **Add a custom
+connection**: give a name and the server's address, then give agents access on its page. A server that
+needs a key asks for a token there; a server that only offers its own sign-in page cannot be used yet.
+See [outside tool tokens](runbooks/outside-tool-tokens.md).
+
+Each tool has one of three levels. A tool the server marks as read-only starts as a Private lookup,
+any other as Changes something; pressing **Give access** confirms what you see, and you change a
+level later in the tool's menu. Only the installation's owner sets levels. If the server changes a
+tool, its level is cleared until you review it again.
+
+| Level | Web chat | Your private Slack or Telegram chat | Slack channel |
+| --- | --- | --- | --- |
+| Public lookup | runs | runs | runs, for anyone who may ask there |
+| Private lookup | runs | runs | not offered |
+| Changes something | asks with a card | not offered | not offered |
+
+"Runs" has a limit: after the conversation has read text from outside, a lookup may ask first in web
+chat and be refused in a chat app. A tool you put in the connector page's **Danger zone** runs
+without asking in web chat and your private chats, never in a channel. Telegram groups get no outside
+tools.
+
+If you had switched a lookup to "run without asking" before three levels existed, it is carried over
+as a Private lookup. One whose description changed since then asks you to confirm it again.
+
+### The CRM
+
+The CRM tools are named `crm_*` and the capability is `crm`. With no CRM connected, they are not
+offered in a conversation and the agent says that none is connected. A CRM cannot be connected from
+the console, and connecting one is not on the tested path. Changes to CRM records can be approved by
+the installation's owner only.
 
 Optional: back up agent definitions to a private Git repository. It is off by default; see
 [definition backups](runbooks/definition-backups.md). It is not a server backup.
@@ -765,20 +839,20 @@ converting its existing writers is a separate step. No agent receives a mount of
 ### Connect optional services
 
 Some services are optional. You connect them from the console, under **Settings → Connections**,
-on the service's own card. Each one has an address and a key. Press **Check** first: for a new
+on the service's own page. Each one has an address and a key. Press **Check** first: for a new
 connection it tests the address and key with one harmless call. **Save** becomes available once the
-check passes with the values in the form. A saved key is never shown again; you can replace it. When
-you replace a saved key, Check only shows that the service can be reached. It cannot confirm the new
-key, and Save does not test it either. If you save a wrong key, the service refuses requests until you
-save the correct one. The Readability worker cannot be disconnected, because it cannot run without its
-key. Only the owner can change these settings.
+check passes with the values in the form. A saved key is never shown again; you can replace it. Only
+the owner can change these settings.
 
-Connectors on the console form so far:
+Connectors on the console form:
 
-- **Readability worker**: turns saved links into clean text for the digest. Connect it on its card
-  under Settings → Connections. The card appears only in a console built from a release that
-  includes this feature. The tested install path in this guide does not include it yet, so on that
-  path the card may not be there.
+- **Readability worker**: turns saved links into clean text for the digest. The tested install path
+  in this guide does not include it yet, so on that path its form may not be there. It loads its key only when it starts, so when you
+  replace a saved key, Check only shows that the service can be reached, and Save does not test the
+  new key either; if it is wrong, the service refuses requests until you save the correct one. It
+  cannot be disconnected, because it cannot run without its key.
+- **Karakeep** (not on the tested path, see above): Check tests the key you typed. It can be
+  disconnected.
 
 ## 9. Backups and the restore drill
 
@@ -925,7 +999,8 @@ Ubuntu server with the tools from section 1, plus `restic` (`apt-get install -y 
    Each agent's store in the snapshot is checked the same way: one written by this release is
    restored as it is; one written by the release before it is restored and then upgraded with the
    same steps `lares update` runs; anything else (a newer or unknown layout) is refused, changing
-   nothing. The agent stores are restored and upgraded first. If an upgrade fails, the restore
+   nothing. The agent stores are restored and upgraded first, and each store's permissions are
+   checked and, when they fail, repaired. If an upgrade fails, the restore
    stops before the main database, the Vault and the folders are replaced, the services stay
    stopped, and running the same restore command again starts the agent stores over from the
    backup. With `--snapshot latest`, the restore looks up the newest nightly snapshot once and
@@ -1013,6 +1088,10 @@ uses, and never an image no release names. It says how much disk space that free
 The repair step refreshes the installed backup programs, helpers and service units before new
 Vault stores are initialized. Existing backup settings and enabled timers are preserved; a
 missing destination still leaves backups off (section 9).
+
+An update from rc.12 or earlier is refused before anything changes: install fresh on a new server
+and bring agents and notes across with `lares agent import` and `lares vault import`
+([the steps](releases/rc.14-notes.md#moving-from-rc12-or-earlier)).
 
 **Rolling back.** To put the previous images back, run `lares rollback` (add `--dry-run` to see
 what it would do). It reads the record of the last update, shows what it would put back and what

@@ -16,8 +16,8 @@ export function keyLine(needsKey: boolean, keys: OutsideToolEvidence["keys"] | u
 
 /** Where a connection's tools work, in plain words. `all`: tools the agent may use; `danger`: of those, the ones that change something and run without asking. */
 export function whereToolsWork(all: number, danger = 0): string {
-  const changing = danger > 0 ? ` ${danger} of them change${danger === 1 ? "s" : ""} something and ${danger === 1 ? "runs" : "run"} without asking.` : "";
-  return `Where these tools work: web chat, all ${all}. A tool that changes something asks you first, in a private chat. Private lookups run without asking in private chats and web chat, never in a channel. Public lookups may also run in channels.${changing}`;
+  const changing = danger > 0 ? ` ${danger} of them change${danger === 1 ? "s" : ""} something and ${danger === 1 ? "runs" : "run"} without asking, also in private Slack and Telegram chats, never in a channel. After reading text from outside, ${danger === 1 ? "it asks" : "they ask"} first in web chat and ${danger === 1 ? "is" : "are"} refused in Slack and Telegram.` : "";
+  return `Where these tools work: web chat, all ${all}. A tool that changes something and needs your approval is approved in web chat and is not offered in Slack or Telegram chats. Private lookups run without asking in private chats and web chat, never in a channel. Public lookups may also run in channels.${changing}`;
 }
 
 /** The choice put to the owner when a tool changes something and the agent's outside access is read-only. */
@@ -50,7 +50,7 @@ export function canonicalText(value: unknown): string {
 export const LEVELS = [
   { level: "public-lookup", label: "Public lookup", line: "Anyone who can talk to the agent may see what this finds, in channels too." },
   { level: "private-lookup", label: "Private lookup", line: "Only you, in private chats and web chat. Never in a channel." },
-  { level: "changes-something", label: "Changes something", line: "Asks you with a card first, in a private chat." },
+  { level: "changes-something", label: "Changes something", line: "Asks you with a card first, in web chat. Not offered in Slack or Telegram chats." },
 ] as const;
 
 export function levelLabel(level: string | undefined | null): string {

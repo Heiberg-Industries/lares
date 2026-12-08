@@ -2,28 +2,24 @@
 
 ## The outside tools pages
 
-Open **Integrations**, then **Outside tools**. The owner uses three screens; there is no step list.
+Open **Settings**, then **Connections**. Each outside tool server is a row there.
 
-- **Directory** (`/settings/connections/outside-tools`): one row per connector with its state, tool count, the agents that use it and
-  the next action. **Add custom connector** starts a new one. Connections made before the directory existed appear here
-  by themselves the first time the page is opened; nothing is migrated.
-- **Add** (`/settings/connections/outside-tools/new`): Name, Server URL and Authentication (Automatic, or Token), then **Continue**.
-  Lares saves the connector, asks the server one unauthenticated question and says in one sentence what it found: no
-  login, a token, or a sign-in page. Choosing **Token** stands: the connector is a token connector even if the server
-  also offers a sign-in page (many servers accept an API key as well). A server found to use only a sign-in page is saved
-  but cannot be used yet; sign-in comes in a later release. Its page has **Use a token instead** for a server that also
-  takes a token. A failure shows one message and **Try again**, which continues with the saved connector.
+- **Add a custom connection** (marked MCP, `/settings/connections/outside-tools/new`): Name, Server URL and
+  Authentication (Automatic, or Token), then **Continue**. Lares saves the connector, asks the server one
+  unauthenticated question and says in one sentence what it found: no login, a token, or a sign-in page. Choosing
+  **Token** stands: the connector is a token connector even if the server also offers a sign-in page (many servers
+  accept an API key as well). A server found to use only a sign-in page is saved but cannot be used yet; sign-in comes
+  in a later release. Its page has **Use a token instead** for a server that also takes a token. A failure shows one
+  message and **Try again**, which continues with the saved connector.
 - **Connector page** (`/settings/connections/outside-tools/<id>`):
-  - **Who can use it**: each agent's tools as a list with the kind (looks things up, or changes something) and a
-    **Run without asking** switch, saved with **Save tools**. A tool that changes something always asks, unless the
-    owner put it in the **Danger zone** at the bottom of the page (see "The danger zone" below).
+  - **Who can use it**: each agent's tools, each with its level in a menu (see "Three levels, per tool" below).
   - **Give an agent access**: choose the agents, paste the token once, **Find tools**, choose the tools, **Give access**.
     The token is sent to each chosen agent's own locked store in that one action. An agent whose outside access is
     read-only and a tool that changes something: the page offers **Leave it out** (everything else is saved) or
     **Let <agent> ask first** (a second confirmation, owner only).
   - **Replace token**, **Rename** (the label only; agents and tokens are untouched), **Check it works** (asks the
     server again what it is; it sends no token) and **Remove** (see below).
-  - A reserved empty place at the bottom of the page is for the danger zone, which comes in a later change.
+  - **Danger zone** at the bottom (see "The danger zone" below).
 
 **Remove** takes the connector off every agent, erases the token Lares holds for each of them, and retires the directory
 row, so the name can be used again. Running agents restart, which ends their open conversations. The page says so once
@@ -106,39 +102,26 @@ is uncertain, the page checks the current exact custody revision and asks you to
 trying again; it does not blindly repeat the request. Custody revocation, provider-side key revocation
 and channel-specific approval verification remain separate operations.
 
-## Run without asking, per tool
+## Three levels, per tool
 
-Every outside tool call asks for approval unless you switched that one tool to **Run without asking**.
-Only a tool that only looks things up can be switched on; a tool that changes something always asks, and
-the console refuses to save it as switched on. On the connector page the switch starts on only for
-tools the server itself marks as read-only; you can change any switch before giving access, and later under **Who can use it**. Switching a tool on records who did it and when.
+Each tool has one level (ADR-0037). It replaces the earlier **Run without asking** switch for lookups.
 
-A switched-on tool still asks when the agent has just read someone else's words in the same
-conversation, and a result from any outside tool, including one you switched on, counts as someone
-else's words for the rest of that turn. The switch is tied to the tool description you saw. If the server changes that
-description, the tool asks again until you switch it on again, and the connection is paused until you
-have reviewed the new description. Each run under the switch is written to the Keeper audit log
-(who switched it on, when, the tool, the conversation) without the tool's arguments.
+| Level | Web chat | Private chat on Slack or Telegram | Shared Slack channel |
+| --- | --- | --- | --- |
+| **Public lookup** | runs | runs | runs, for anyone who may ask there |
+| **Private lookup** | runs | runs | not offered |
+| **Changes something** | asks with a card | not offered | not offered |
 
-Changing a switch after connecting edits the agent's definition, like any other definition change.
-
-### Who can switch it on, and what is recorded
-
-- Only a member who could approve that agent's outside calls (use access to the agent) can switch a tool on. Editing access
-  alone is not enough, and the keeper refuses it on every way of saving a definition. A save through the raw definition
-  editor, which has no signed-in member behind it, is accepted only from the host or the installation administrator.
-- The fingerprint of the description a switch is tied to is always taken by the keeper from the description the agent has
-  stored (`outside_tool_pins`), never from what a page or a file says. A tool the agent has not yet read from the server
-  cannot be switched on: ask the agent for a look-up once, then switch it on. The connector page switches on the lookups you chose as part of **Give access**.
-- Switching a tool OFF needs no approver rights; anyone who can edit the agent's connections can do it, and an explicit empty list switches everything off.
-- A save that says nothing about the switches (a reconnect, or an edit elsewhere) keeps the ones whose description is unchanged and ends the others; the connector page says which were ended.
-- The record holds who and when. "Who" is the signed-in member's email address (the keeper's audit address), not a member id.
-- Until a switch is applied, each save of the definition records the time again; once applied, a switch that did not change
-  keeps its original who and when. A switch whose tool description changed counts as new and is recorded again.
-- Switches are not part of the definition's identity hash, so switching a lookup on or off does not force the stored token to
-  be reviewed and sent again.
-- Each run is written to the audit log as started, then finished or failed. If the closing write fails, the keeper logs it
-  loudly and opens a repair, so a run never stays "started" unnoticed.
+- Levels are confirmed when the owner presses **Give access** (or **Accept these descriptions and replace the token**).
+  A tool the server marks read-only is filled in as a Private lookup, any other as Changes something. Later, each tool's
+  menu on the connector page changes its level.
+- Only the installation's designated owner can set a level. A read-only agent runs only confirmed lookups.
+- A lookup still asks in web chat, and is refused in a chat app, when the conversation has just read someone else's
+  words. Some lookups may follow another lookup on the same connection (ADR-0037, chaining).
+- A level is tied to the tool description the owner saw. If the server changes the description, the level is cleared
+  until the owner confirms it again.
+- An earlier "run without asking" choice is carried over as a Private lookup when the keeper starts, if the description
+  still matches; otherwise the tool is confirmed again. Nothing is carried over as a Public lookup.
 
 ## The danger zone: a tool that changes something may run without asking
 
@@ -152,11 +135,10 @@ decided in ADR-0029: the red **Danger zone** at the bottom of the connector page
   organisation, a member, an agent, a card answer, a definition import or a definition an agent wrote cannot. Whatever a
   saved or imported definition says for it is thrown away by the keeper. It also needs an agent whose outside access is
   not read-only, and a tool the agent may already use.
-- It is tied to the description the agent has stored for the tool, like a lookup's switch. If the description or the input
-  shape changes, it is off again by itself, the tool asks first again, and the page says so in the same words as for a
-  lookup. There is no expiry otherwise.
+- It is tied to the description the agent has stored for the tool, like a lookup's level. If the description or the input
+  shape changes, it is off again by itself, the tool asks first again, and the page says so. There is no expiry otherwise.
 - Every switch on and off is written to the keeper audit log (`outside.danger.set`): who, when, the connector, the tool and
-  the description fingerprint it was bound to. Every run under it is audited like a lookup's, marked as coming from the danger zone.
+  the description fingerprint it was bound to. Every run under it is audited, marked as coming from the danger zone.
 - A tool in the danger zone carries the red badge **Runs without asking: changes something** on the connector page, the
   agent's page and the outside tools list. The connector's summary line counts these separately from lookups.
 - In a private chat on a chat door (Slack, Telegram) the tool is offered and runs without a card, for the claimed owner

@@ -1,9 +1,11 @@
 # ADR 0037 — Outside tools in channels and on every door, at three levels
 
 **Date:** 2026-12-02
-**Status:** Accepted 2026-12-02; revised 2026-12-03 after the owner's ruling on the review threads (starting levels; no Private lookups in rooms; a read-only hint needs the owner's confirmation; chaining on the same connection only); revised 3 December 2026 again: Private lookup results chain on the same connection too, but only to another Private lookup that is not open-world; build pending; amended 5 December 2026: the owner confirms levels once, on the connect screen
+**Status:** Accepted 2026-12-02; revised 2026-12-03 after the owner's ruling on the review threads (starting levels; no Private lookups in rooms; a read-only hint needs the owner's confirmation; chaining on the same connection only); revised 3 December 2026 again: Private lookup results chain on the same connection too, but only to another Private lookup that is not open-world; build pending (see the note of 8 December 2026 below); amended 5 December 2026: the owner confirms levels once, on the connect screen
 **Supersedes:** —
 **Amends / reconciles:** ADR-0019 (a lookup's "run without asking" switch is replaced by three levels), ADR-0025 (a shared room may start a turn; room and sender identity travel with the door's verified identity), ADR-0026 (the owner pays for a turn another person starts in a shared room). ADR-0029 (the danger zone) is unchanged.
+
+*Note, 8 December 2026: the levels, rooms, others asking in a Slack room and the console controls are built. Not built: cards for Changes something in a private door chat (section 6), Telegram rooms and room display names.*
 
 ## In plain language
 
@@ -96,6 +98,8 @@ Built: the table is `outside_rooms` (box SQL 046). Keeper writes "seen" when the
 Built: the admission rule is `room-admission.ts` (the Slack adapter passes facts only, and only a managed runtime that has a payer admits anyone off the allow-list). The model route is `door-other`; Keeper's `door.open` takes it as door, workspace, room and speaker with no claim, checks the room row and its switch at every step, and charges the designated owner. The room list splits into what anyone may use (`SHARED_ROOM_ANYONE`) and what only the claimed person may use (`SHARED_ROOM_CLAIMED_ONLY`). Such turns are stored under the key `room-other:<door>:<workspace id>:<platform id>`, carry the origin `third_party`, and are never read by the dream cycle. The audit records carry the same three ids. `export-person --room-speaker` and `erase-person --room-speaker` (`<door>:<workspace>:<id>`) export and erase them without the member register. Only the chief of staff answers other people in a room. The creative role stays private: someone off the allow-list who mentions it in a room starts nothing, as before. Not built yet: the room's display name (it needs `conversations.info` and the `channels:read` and `groups:read` permissions). The live probe `slack-room-mention.live.mts` is committed and reads the message back through the Slack API; capturing the signed webhook delivery itself is still to do, and neither has been run.
 
 ### 6. Cards for Changes something reuse the door's exact card
+
+*Not built, 8 December 2026: a tool that needs a card is not offered in a private door chat; it is approved in web chat.*
 
 1. A Changes something tool asked for in a room is refused, and the agent says "ask me in a direct message". The owner can then ask in a direct message, where a card is shown.
 2. In a private door chat, the card is the same exact card email drafts and note saves already use (ADR-0025). Keeper's approve and execute steps accept a door reservation in place of the console session. Every other check is unchanged.

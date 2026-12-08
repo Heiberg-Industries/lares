@@ -7,7 +7,7 @@ import type { ChannelRow } from "../lib/outside-rooms-view";
 
 const day = (iso: string) => `${iso.slice(0, 10)} ${iso.slice(11, 16)} UTC`;
 
-/** The channels the agent was mentioned in, with one switch each: may others there ask it to use outside tools. Owner only; the page does not render this for anyone else. */
+/** The channels the agent was mentioned in, with one switch each: may others there ask it anything. Owner only; the page does not render this for anyone else. */
 export function SlackChannels({ agents, rows }: { agents: Record<string, string>; rows: ChannelRow[] | null }) {
   const [list, setList] = useState(rows ?? []);
   const [error, setError] = useState(""), [busy, setBusy] = useState("");
@@ -20,7 +20,7 @@ export function SlackChannels({ agents, rows }: { agents: Record<string, string>
   }
   return <section className="lares-stack" aria-label="Channels">
     <h2 className="lares-section-title">Channels</h2>
-    <p className="lares-muted">The channels the agent was mentioned in. Switch off Others may ask here to keep outside tools for you alone in that channel.</p>
+    <p className="lares-muted">The channels where you have mentioned an agent. With Others may ask here on, other people there can ask a chief of staff by mentioning it, and you pay. Switch it off and other people get no answer in that channel. A creative agent never answers other people.</p>
     {rows === null && <Notice tone="needs-you">The channels could not be read. Reload the page to try again.</Notice>}
     {rows !== null && list.length === 0 && <p className="lares-muted">The agent has not been mentioned in a channel yet.</p>}
     {error && <Notice tone="error">{error}</Notice>}

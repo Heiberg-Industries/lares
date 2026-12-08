@@ -2,7 +2,27 @@
 
 The history starts at the first public release, v0.1.0. Earlier work is not recorded here.
 
-## Unreleased
+## Unreleased: rc.16 (not yet cut)
+
+- **Other people in a shared Slack channel may now ask a chief of staff, and you pay.** Once you have mentioned it in a channel, anyone there can ask it by mentioning it, never in a direct message. They get general knowledge, the public Lares pages, public transport and Public lookups. Each channel has the switch **Others may ask here** (Settings, Connections, Slack), on by default; switched off, they get no answer there. What they say is stored and never learned from. A creative agent does not answer others. `export-person` and `erase-person` take `--room-speaker <door:workspace:id>` for such a person. This replaces the rule in the channel entry further down.
+
+- **Outside tools have three levels: Public lookup, Private lookup and Changes something.** The "run without asking" switch for lookups is gone. An earlier choice is carried over as a Private lookup when the tool's description is unchanged. You confirm levels when giving access and change them on the connector page. Public lookups may answer in Slack channels. A tool that needs approval is approved in web chat and is not offered in Slack or Telegram chats.
+
+- You can let an agent send email and calendar invites: a switch on its mailbox, off by default, with an approval card for every send and invite. One new database file (`043_agent_mailbox_send.sql`).
+
+- The console has a new Home page (a message box, Waiting for you, Alerts), new settings pages (Models and keys, with the agent limit; Business data and CRM, now owner only; General; Account; Profile) and one Connections list with Connect on each row. Readability and Karakeep can be connected from the console; Karakeep is not on the tested path.
+
+- One list of languages for briefs, drafts, writing style and the agent form: English, Norwegian, Swedish, Danish, Finnish, German, French and Spanish. Database file `045_voice_exemplar_languages.sql` renames stored `no` to `nb`.
+
+- An edit to only how an agent talks keeps its open web chats and waiting cards, and the page says which will happen before you save. Approval cards made before the update are refused. After such an edit, an approved outside-tool call is refused until its token is connected again. Database file `044_access_hash.sql`.
+
+- A restart caused by a settings change saves the agent's log and waits up to two minutes for a reply to finish. Slack, Telegram and scheduled conversations use a changed model from their next turn.
+
+- One person can run several agents on one monthly limit, and the page says why Create is off at the agent limit. The first chat says the language change and the "created" and backup notices in plain words.
+
+- Fixes: deleting an agent switches off its spending keys; a brief that cannot be sent is explained once and a missed minute is caught up; the "answered" mark survives a crash on Slack and Telegram; someone else who taps an approval card is told only the owner can answer; the Notion page no longer shows an old failure; clearer test-brief and "(switched off)" wording; an update with unchanged keeper settings no longer fails the doctor's release check; restore and `lares doctor` check agent store permissions; a server too old to update gets a plain refusal; firewall and proxy rules no longer miss an agent changed during a rebuild; the keeper can check addresses without outside custody.
+
+- Published security fixes: undici, Squid 7.8 on Alpine 3.25.0, minimatch and React. See [the rc.16 notes](docs/releases/rc.16-notes.md).
 
 - **The CRM is named by its role, not its product (ships together with the data change of the same release).** The six CRM tools are now `crm_lookup`, `crm_get_person`, `crm_company_for_person`, `crm_note`, `crm_comm_state` and `crm_do_not_contact`, and the capability is `crm`. The two opportunity tools are gone: adding or moving an item in a CRM workflow goes through `track_add_item` and `track_move_item` with the home `crm`, on the same approval card. Every CRM home gets the owner-only approval rule, whichever CRM is connected. There are no aliases: old definitions are rewritten by the keeper at start-up, and any CRM approval card still waiting when you update expires.
 
@@ -13,6 +33,10 @@ The history starts at the first public release, v0.1.0. Earlier work is not reco
 - When a job's model changes (for example Utility moves to another model), every agent's spending keys can now be moved onto the new model set with **`sudo lares budget replace-keys`**, instead of a reinstall. It switches the old keys off, makes new ones and starts again the agents that were running; agents cannot use a model until it finishes. The installation's limit, each person's limit, what was spent this month and the prices of every job whose model stayed are unchanged; if the new spending policy changed any of them, the command refuses and changes nothing. Running it again after an interruption continues from where it stopped. Until it finishes, deleting an agent, removing a member and giving a new agent a key are refused with a message saying to finish it first. See docs/decisions/0040-replacing-spending-keys-after-a-model-change.md.
 
 - The chief of staff is now told which chat doors this installation really has (Slack, Telegram, web chat), where it used to be told "Web chat and Telegram are how I talk" even on Slack. The console's Slack app manifest now asks for the bot permissions `files:read` and `files:write` (files a person sends; long replies sent as a snippet). **If you already have a Slack app, add both under OAuth & Permissions and install the app to your workspace again.** A new app made from the console's manifest has them already.
+
+## rc.15 and earlier
+
+These entries were never split by release and describe things as they were at the time. rc.16 changes several of them, among them who may ask in a Slack channel, the console's menu and page addresses (old addresses now forward to the new ones), and where Notion is set up (now under Settings, Connections).
 
 - Switching an agent on or off for Notion, starting a new Notion key, or stopping Notion no longer hangs when an agent is involved. Until now the keeper stopped the agent and then waited for ever on a lock it held itself, so the agent stayed stopped, the Notion page said "A change to the key stopped half-way", the keeper log said nothing and other agent changes were refused. When such a change fails, the keeper log now has one line with the agent, the change and the reason. A change that stopped half-way is finished on the server with **`sudo lares notion recover`**: it puts the key and the agents switched on for it back as they were before the change, starts the agents it stopped and prints which. It also works after `lares update`. See docs/install.md, "Meetings and Notion".
 

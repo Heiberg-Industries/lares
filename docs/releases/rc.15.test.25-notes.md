@@ -45,7 +45,7 @@ Commit titles from b33f33becf77b9a0e537e1e1b33e8cc580b5d532 to a14b8a5fe84421a6d
 - **Web chat fix:** the owner is no longer offered the draft-email, change-recipients and open-link tools in web chat, which web chat could not approve. Slack and Telegram are unchanged.
 - No database files and no setting changes since test.24. Everything else is as in test.24.
 
-Model prices were last checked on 18 November 2026, the date in the price table. They were compared with the providers' pages again on 30 November 2026 and nothing had changed.
+Model prices were last checked on 18 November 2026, the date in the price table. They were compared with the providers' pages again on 30 November 2026 and nothing had changed. After this release, on 8 December 2026, they were compared again and still matched; the date in the price table moved to that day for the next release.
 
 ## Security scan
 

@@ -27,7 +27,7 @@
 
 ## Consequences
 
-- `lares models set` (the command that changes a job's model) rewrites the reviewed policy, restarts the gateway, then runs this step.
+- `lares models set` (the command that changes a job's model) rewrites the reviewed policy, restarts the gateway, then runs this step. *Note, 8 December 2026: `lares models set` does not exist; it belongs to ADR-0034, which is not built.*
 - A key switched off this way stays in the key store as a record (its secret is deleted). The key store holds at most 128 records, so very many model changes on a large installation will one day need the existing record limit raised or old records compacted. That is a later change.
 - While a replacement waits for keys, agents cannot be deleted, members cannot be removed or erased and new agents cannot get a key (rule 9). Run `sudo lares budget replace-keys` to the end first; it is normally a matter of minutes.
 - A person whose only agent was deleted can start a new agent: its key joins their open account. Before, the deleted agent's switched-off key blocked every new key for that person.
