@@ -58,7 +58,7 @@ it('keeps the accepted catalogue and the private-conversation verdict for the wh
  await dyn(resolver,context,store);const reads=()=>fake.broker.mock.calls.filter(([op])=>op==='outside.tools').length;
  expect(reads()).toBe(1);await dyn(resolver,context,store);expect(reads()).toBe(1);
  fake.broker.mockRejectedValue(Error('metadata unavailable'));
- expect(await dyn(resolver,{...context,session:{...context.session,id:'other-session'}},store)).toBeNull();
+ expect(await dyn(resolver,{...context,session:{...context.session,id:'other-session'}},store).then(t=>Object.keys(t??{}))).toEqual(['registry__unavailable']);
  fake.broker.mockImplementation(async op=>op==='outside.tools'?{tools:[{name:'lookup',inputSchema:{type:'object',properties:{}}}]}:{});
  expect(Object.keys(await dyn(resolver,{...context,session:{...context.session,id:'other-session'}},store))).toEqual(['registry__lookup']);
 });
@@ -108,7 +108,7 @@ it('offers no direct connection in either role and no outside tools on native or
  expect(await dyn(chiefConnections)).toBeNull();
  fake.privateSession.mockResolvedValue(false);expect(await dyn(resolver)).toBeNull();
  fake.privateSession.mockResolvedValue(true);fake.broker.mockRejectedValue(Error('metadata unavailable'));
- expect(await dyn(resolver,{...context,session:{...context.session,id:'fresh'}})).toBeNull();expect(fake.execute).not.toHaveBeenCalled();
+ expect(await dyn(resolver,{...context,session:{...context.session,id:'fresh'}}).then(t=>Object.keys(t??{}))).toEqual(['registry__unavailable']);expect(fake.execute).not.toHaveBeenCalled();
 });
 
 /** A chat door (Slack, Telegram): the claimed person in a private chat is offered the lookups, through the door's claim;
@@ -163,11 +163,16 @@ describe('outside tools on a chat door',()=>{
  it('in a room, offers neither a Private lookup nor a tool that changes something, but both still in a private chat',async()=>{
   const entry={...definition.outsideTools[0]!,tools:{allow:['lookup'],read:['lookup'],levels:[{...confirmed[0]!,level:'private-lookup' as const}]}};
   fake.definition.mockResolvedValue({loaded:{definition:{...definition,grants:[{capability:'outside',scope:'write-with-confirm'}],outsideTools:[entry]},dutiesMd:'',voiceMd:'',hash:'a'.repeat(64)}});
-  expect(await dyn(resolver,doorCtx(door(person,'C0ROOM')))).toBeNull();
-  expect(await dyn(resolver,doorCtx(door('U0STRANGER','C0ROOM')))).toBeNull();
+  // Withheld, not hidden: the model gets the kit's sentence for the place, and nothing reaches Keeper to run.
+  const mineRoom=await dyn(resolver,doorCtx(door(person,'C0ROOM'))),theirsRoom=await dyn(resolver,doorCtx(door('U0STRANGER','C0ROOM')));
+  expect(await mineRoom['registry__lookup'].execute({},{})).toMatch(/private.*direct message/);
+  expect(await theirsRoom['registry__lookup'].execute({},{})).toBe('That is not available here.');
+  expect(fake.execute).not.toHaveBeenCalled();
   expect(Object.keys(await dyn(resolver,doorCtx(door(person,'D0DIRECT'))))).toEqual(['registry__lookup']);
   await withTrust(false);
-  expect(await dyn(resolver,doorCtx(door(person,'C0ROOM')))).toBeNull();
+  const off=await dyn(resolver,doorCtx(door(person,'C0ROOM')));
+  expect(await off['registry__lookup'].execute({},{})).toMatch(/changes something.*direct message/);
+  expect(fake.execute).not.toHaveBeenCalled();
  });
  it('offers nothing in a room of a door that does not say which room it is (the memo of another place is never reused)',async()=>{
   await withTrust(true);

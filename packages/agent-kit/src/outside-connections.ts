@@ -6,6 +6,7 @@ import type { ApprovalContext, ApprovalResponseContext, ApprovalResponseDecision
 import type { AgentDefinition, OutsideToolDeclaration } from "./definition.js";
 import { registerOutsideConnections, withCardTitle } from "./approval-summary.js";
 import { outsideToolsInEffect, outsideLevelOf, isDangerRun, outsidePlacement, outsideRunsOnReadOnly, OUTSIDE_DOOR_NEEDS_CARD, type OutsidePlace } from "./outside-tools.js";
+import { OUTSIDE_CHANGES_IN_ROOM, OUTSIDE_CONNECTION_UNAVAILABLE, OUTSIDE_NOT_AVAILABLE_HERE, OUTSIDE_PRIVATE_IN_ROOM, TELEGRAM_OUTSIDE_REFUSAL } from "./refusals.js";
 import { toolPinHash } from "./outside-pins.js";
 import { asksAfterUntrustedText, asksAfterUntrustedTextUnlessPublicOnly } from "./tainted-approval.js";
 import { isApprovalRecheck } from "./approval-execution.js";
@@ -30,8 +31,7 @@ export const OUTSIDE_TELEGRAM_APPROVALS_PROVEN = false;
 /** eve's authenticator string for a Telegram session (`defaultTelegramAuth`). */
 const TELEGRAM_AUTHENTICATOR = "telegram-webhook";
 
-export const TELEGRAM_OUTSIDE_REFUSAL =
-  "Approving a change to an outside tool is not available from Telegram yet. Ask for it again in Slack, where the approval card works, and nothing was done here.";
+export { TELEGRAM_OUTSIDE_REFUSAL };
 
 function sessionIsTelegram(ctx: unknown): boolean {
   const auth = (ctx as { session?: { auth?: { current?: unknown; initiator?: unknown } } } | null | undefined)?.session?.auth;
@@ -250,6 +250,13 @@ function markTrusted(connection:string,isPublic:boolean,run:(input:unknown,ctx:T
   };
 }
 
+/** A tool that does nothing but give the model one fixed sentence. It never reaches Keeper and never asks. */
+function stubTool(description:string,sentence:string,inputSchema:unknown={type:'object',properties:{}}):ReturnType<typeof defineTool>{
+  return defineTool({description,inputSchema:inputSchema as never,
+    approval:withCardTitle({request:async ()=>'not-applicable' as const,response:()=>({status:'rejected' as const,reason:'this tool is not available here'})}),
+    execute:async ()=>sentence as unknown} as never);
+}
+
 /** Ordinary Eve tools using the accepted catalog. The Keeper independently requires an exact,
  * current, unused receipt on execution. An Eve approval card alone never grants that authority.
  *
@@ -263,7 +270,11 @@ export async function resolveOutsideTools(definition:OutsideDefinitionView,deps:
     // `eve` and the `eve__` prefix are eve's own; a tool or connection under that name is refused.
     if(entry.name==='eve'||entry.name.startsWith('eve__'))continue;
     let accepted:AcceptedOutsideTool[];
-    try{accepted=await deps.acceptedTools(entry.name);}catch{continue;}
+    try{accepted=await deps.acceptedTools(entry.name);}catch{
+      // Never left out in silence: the model is told, with the kit sentence, so it does not invent a reason.
+      tools[`${entry.name}__unavailable`]=stubTool(OUTSIDE_CONNECTION_UNAVAILABLE,OUTSIDE_CONNECTION_UNAVAILABLE);
+      continue;
+    }
     registerOutsideConnections([entry.name]);
     const pins:Record<string,string>={};
     for(const tool of accepted)pins[tool.name]=toolPinHash(tool);
@@ -275,7 +286,14 @@ export async function resolveOutsideTools(definition:OutsideDefinitionView,deps:
       const danger=isDangerRun(entry,tool.name,pins[tool.name]);
       const place=deps.place??'web-chat';
       const placement=outsidePlacement(place,level,danger);
-      if(placement==='not-offered')continue;
+      if(placement==='not-offered'){
+        // In a room the model is told the tool is withheld and why (ADR-0037 section 4.4), with the kit's sentence: it never invents a reason.
+        // A colleague only ever hears "not available here"; the owner is told it is private or to use a direct message.
+        const owner=place==='room-claimed';
+        const sentence=!owner?OUTSIDE_NOT_AVAILABLE_HERE:level==='private-lookup'?OUTSIDE_PRIVATE_IN_ROOM:OUTSIDE_CHANGES_IN_ROOM;
+        if(place==='room-claimed'||place==='room-other')tools[`${entry.name}__${tool.name}`]=stubTool(owner?tool.description??'':OUTSIDE_NOT_AVAILABLE_HERE,sentence,tool.inputSchema);
+        continue;
+      }
       const isLookup=level!=='changes-something';
       const mark=(run:(input:unknown,ctx:ToolContext)=>Promise<unknown>)=>isLookup?markTrusted(entry.name,level==='public-lookup',run):run;
       // A chat door has no card the engine can bind to an outside call yet: what would need a card there (a tool that
