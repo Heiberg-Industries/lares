@@ -1,7 +1,7 @@
 # ADR 0035 — One CRM connector: a contract in its own package, one adapter per CRM
 
 **Date:** 2026-12-02
-**Status:** Accepted (first step built: the contract package and the Twenty adapter)
+**Status:** Accepted (first step built: the contract package and the Twenty adapter). Note, 8 December 2026: the renaming to `crm` and the behaviour with no CRM connected are built too, so point 6 below describes the first step only
 **Amends / reconciles:** ADR-0019 (integrations: typed core concepts), ADR-0024 (Tracks). Tracks replaced `crm` as a core concept; "CRM" here means the connector that supplies the pipelines and the contacts.
 
 ## In plain language

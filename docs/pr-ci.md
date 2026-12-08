@@ -1,8 +1,8 @@
 # Pull request CI
 
-The `tests` workflow runs on pull requests targeting `main`, in the merge queue (`merge_group`), on pushes to `main`, and on manual dispatch. It uses read-only repository permissions, no live credentials, and disposable hosted runners. It does not build or publish images or deploy anything. PR runs test GitHub's proposed merge commit.
+The `tests` workflow runs on pull requests targeting `main`, in the merge queue (`merge_group`), on pushes to `main`, and on manual dispatch. It uses read-only repository permissions, no live credentials, and disposable hosted runners. It does not publish images or deploy anything; on some changes it builds images to check them (see below). PR runs test GitHub's proposed merge commit.
 
-The single **CI passed** status from GitHub Actions is the required check. It passes only when the complete configured test matrix and the workspace typecheck both succeed; failed, cancelled and skipped dependencies do not pass. The merge queue needs the `merge_group` trigger to produce that status on its temporary branch.
+The single **CI passed** status from GitHub Actions is the required check. It passes only when the complete configured test matrix and the workspace typecheck both succeed; failed, cancelled and skipped dependencies do not pass, apart from the two intended skips described below. The merge queue needs the `merge_group` trigger to produce that status on its temporary branch.
 
 **Docs-only fast lane.** A `changes` job lists the files a pull request (or a merge-queue entry) changes. When every one is a Markdown file under `docs/`, the test matrix and the workspace typecheck are skipped on purpose. The name check, the name-guard's own test and the four box tests that read documents (`docs tests`) still run, and **CI passed** accepts the skipped jobs only in that case. A push, a manual run, 300 or more changed files, or any error in the listing means a full run.
 
