@@ -37,7 +37,7 @@ async function call(token: string, method: string, body: Record<string, unknown>
   return (await res.json()) as Record<string, any>;
 }
 
-/** Waits for a reply by the agent after `since` in `channel`; returns its text. */
+/** Waits for a reply by the agent under test (its own user id, never any other bot) after `since` in `channel`; returns its text. */
 async function replyFrom(token: string, channel: string, agentId: string, since: string, inThread: boolean): Promise<string> {
   const stop = Date.now() + waitMs;
   while (Date.now() < stop) {
@@ -46,7 +46,7 @@ async function replyFrom(token: string, channel: string, agentId: string, since:
       ? await call(token, 'conversations.replies', { channel, ts: since, limit: 50 })
       : await call(token, 'conversations.history', { channel, oldest: since, limit: 50 });
     if (!hist.ok) throw new CheckFailed(`Slack refused reading the conversation (${String(hist.error)})`);
-    const mine = (hist.messages as Array<Record<string, any>>).filter((m) => m.ts !== since && (m.user === agentId || m.bot_id));
+    const mine = (hist.messages as Array<Record<string, any>>).filter((m) => m.ts !== since && m.user === agentId);
     if (mine.length > 0) return mine.map((m) => String(m.text ?? '')).join('\n');
     await new Promise((r) => setTimeout(r, 3000));
   }

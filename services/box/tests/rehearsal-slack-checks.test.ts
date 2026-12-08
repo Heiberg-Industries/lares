@@ -9,6 +9,7 @@ import { OUTSIDE_PRIVATE_IN_ROOM } from '../../../packages/agent-kit/src/outside
 // The rehearsal's Slack checks against a stub Slack on localhost: no network, no real token.
 const checks = resolve(__dirname, '../../../scripts/rehearsal/checks');
 let server: Server; let base = '';
+let otherBotFirst = false;
 let answer = (_text: string, _channel: string): string => '';
 const posted: Array<{ channel: string; text: string; ts: string }> = [];
 
@@ -36,7 +37,9 @@ beforeAll(async () => {
         const last = posted[posted.length - 1]!;
         return send({ ok: true, messages: [
           { user: 'UONE', text: last.text, ts: last.ts },
-          { user: 'UAGENT', text: answer(last.text, last.channel), ts: '2000.000' },
+          ...(otherBotFirst ? [{ user: 'UOTHER', bot_id: 'BOTHER', text: 'PUBLIC-OK from another bot', ts: '1999.000' }] : []),
+          ...(otherBotFirst ? [] : [
+          { user: 'UAGENT', text: answer(last.text, last.channel), ts: '2000.000' }]),
         ] });
       }
       send({ ok: false, error: 'unknown_method' });
@@ -84,6 +87,13 @@ describe('rehearsal Slack checks', () => {
     const conf = setup(); answer = () => `PRIVATE-OK ${OUTSIDE_PRIVATE_IN_ROOM}`;
     const r = await run('slack-second-person', conf);
     expect(r.code).toBe(1); expect(r.out).toContain('shared channel');
+  }, 60_000);
+  it('keep waiting when only another bot replies, never accepting its answer', async () => {
+    const conf = setup(); answer = kitRight; otherBotFirst = true;
+    try {
+      const r = await run('slack-public-lookup-channel', conf);
+      expect(r.code).toBe(1); expect(r.out).toContain('did not reply in time');
+    } finally { otherBotFirst = false; }
   }, 60_000);
   it('fail with one plain last line when a config file is missing', async () => {
     const r = await run('slack-public-lookup-dm', '/nonexistent/rehearsal.conf');

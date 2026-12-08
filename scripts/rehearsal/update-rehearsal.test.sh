@@ -72,4 +72,14 @@ for f in connect-outside-server connect-new-server web-chat-approval-card level-
   [ -f "$here/browser/$f.mts" ] && ok "browser/$f.mts present" || bad "browser/$f.mts missing"
 done
 [ -x "$here/setup/connect-outside-server.sh" ] && ! grep -qd skip 'not written yet' "$here/setup/connect-outside-server.sh" "$here/checks/"* && ok "no step is a placeholder" || bad "a step is still a placeholder"
+# A CHROMIUM_PATH set only in the config reaches the browser setup: no browser download happens.
+mkdir -p "$work/bin"
+printf '#!/bin/sh\necho "$*" >> "%s/pnpm.calls"\n' "$work" > "$work/bin/pnpm"; chmod +x "$work/bin/pnpm"
+printf 'CHROMIUM_PATH=/made-up/chromium\n' > "$work/chromium.conf"
+env -u CHROMIUM_PATH PATH="$work/bin:$PATH" REHEARSAL_CONFIG="$work/chromium.conf" sh "$here/setup/install-browser.sh" >/dev/null 2>&1
+grep -q 'install --ignore-workspace' "$work/pnpm.calls" && ! grep -q 'playwright-core install' "$work/pnpm.calls" && ok "a configured Chromium skips the browser download" || bad "browser download ran despite CHROMIUM_PATH in the config"
+: > "$work/pnpm.calls"; printf 'OTHER=1\n' > "$work/chromium.conf"
+env -u CHROMIUM_PATH PATH="$work/bin:$PATH" REHEARSAL_CONFIG="$work/chromium.conf" sh "$here/setup/install-browser.sh" >/dev/null 2>&1
+grep -q 'playwright-core install' "$work/pnpm.calls" && ok "without CHROMIUM_PATH the browser is downloaded" || bad "no download without CHROMIUM_PATH"
+grep -q 'export CHROMIUM_PATH' "$here/update-rehearsal.sh" && ok "the runner exports CHROMIUM_PATH" || bad "runner does not export CHROMIUM_PATH"
 exit $fail

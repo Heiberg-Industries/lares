@@ -88,6 +88,8 @@ save_logs() {
 
 abort() { echo "rehearsal: stopped before the checks. Container logs are in ${cfg[LOG_DIR]}." >&2; exit 1; }
 
+# A Chromium named in the config must reach the browser setup, so no download happens.
+[ -z "${cfg[CHROMIUM_PATH]:-}" ] || export CHROMIUM_PATH="${cfg[CHROMIUM_PATH]}"
 export REHEARSAL_CONFIG="$(cd "$(dirname "$config")" && pwd)/$(basename "$config")"
 if [ "$only" -eq 0 ]; then
 step "save container logs before anything is replaced" save_logs || abort
