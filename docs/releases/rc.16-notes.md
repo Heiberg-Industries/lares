@@ -116,8 +116,8 @@ no file numbered `010`.
 - A creative agent does not answer other people in a channel.
 - After a talk-only edit, an approved outside-tool call is refused until the tool's token is connected
   again.
-- Twenty is the only CRM that can be connected from the console, and the connection has not been
-  tried against a real Twenty.
+- Twenty is the only CRM that can be connected from the console. The key check was tried against a
+  real Twenty; connecting one from start to finish was not.
 - Saving or disconnecting the CRM stops a People sync that reads it, until you run and accept a new
   preview.
 - After a change of CRM, waiting suggestions that point at records in the old one are not marked as
