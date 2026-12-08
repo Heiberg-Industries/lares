@@ -43,6 +43,10 @@ APPROVAL_PROMPT_FILE=/path/to/approval-question
 # OUTSIDE_SERVER_FILE (above) holds three KEY=value lines: NAME=, URL=, TOKEN=
 # NEW_SERVER_FILE holds the same three lines for a second server, used by the connect-new-server check
 NEW_SERVER_FILE=/path/to/new-server-file
+# The tool the Public lookup check asks about; the connect step sets it to Public lookup (required)
+PUBLIC_LOOKUP_TOOL_FILE=/path/to/public-tool-name
+# The tool the Private lookup check asks about (optional; read-only tools are Private lookup by default)
+# PRIVATE_LOOKUP_TOOL_FILE=/path/to/private-tool-name
 # A tool of the outside server whose level the level-change check changes
 OUTSIDE_TOOL_FILE=/path/to/tool-name
 # plain setting: the keeper's container name

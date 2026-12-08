@@ -61,8 +61,19 @@ export async function withConsole(body: (s: Session) => Promise<void>): Promise<
   try { await body(s); } finally { await s.browser.close().catch(() => undefined); }
 }
 
+/** Adopt the agent under the signed-in owner (a freshly imported agent has no owner, and connecting is refused until it has one). */
+export async function adoptAgent(s: Session, agentName: string): Promise<void> {
+  await visit(s, `/settings/personality/${encodeURIComponent(agentName)}`);
+  const adopt = s.page.getByRole('button', { name: 'Adopt under my identity' });
+  if (!(await adopt.isVisible({ timeout: 15_000 }).catch(() => false))) return; // already adopted
+  await adopt.click();
+  await s.page.getByText('Agent access saved.').waitFor({ timeout: 30_000 })
+    .catch(() => { throw new CheckFailed('adopting the agent did not finish (the session may not be the installation owner\'s)'); });
+}
+
 /** Add a custom connector (name, address, token) and give access to one agent. Works on the previous release's console. */
-export async function connectServer(s: Session, server: { name: string; url: string; token: string }, agentDisplayName?: string): Promise<void> {
+export async function connectServer(s: Session, server: { name: string; url: string; token: string }, agentDisplayName?: string,
+  levels: Record<string, 'public-lookup' | 'private-lookup' | 'changes-something'> = {}): Promise<void> {
   const { page } = s;
   await visit(s, '/settings/connections/outside-tools/new');
   await page.getByLabel('Name', { exact: true }).fill(server.name);
@@ -80,6 +91,12 @@ export async function connectServer(s: Session, server: { name: string; url: str
   await access.getByRole('button', { name: 'Find tools' }).click();
   await access.getByRole('button', { name: 'Give access' }).waitFor({ timeout: 90_000 })
     .catch(() => { throw new CheckFailed('the console did not list the server\'s tools (the key may be wrong)'); });
+  // Choose the level of each named tool before accepting; the console defaults read-only tools to Private lookup.
+  for (const [tool, level] of Object.entries(levels)) {
+    const menu = access.getByLabel(`Level of ${tool}`, { exact: true });
+    await menu.waitFor({ timeout: 10_000 }).catch(() => { throw new CheckFailed(`the console shows no level menu for the tool ${tool}`); });
+    await menu.selectOption(level);
+  }
   await access.getByRole('button', { name: 'Give access' }).click();
   // Optional "let it ask first" question, then the finished sentence.
   const done = access.getByText(/^Done\./);

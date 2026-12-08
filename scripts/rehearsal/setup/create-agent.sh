@@ -7,4 +7,5 @@ set -eu
 : "${SETTINGS_FILE:?the runner sets SETTINGS_FILE}"
 dir=$(sed -n 's/^AGENT_DEFINITION_DIR=//p' "$SETTINGS_FILE" | head -n 1)
 [ -n "$dir" ] && [ -d "$dir" ] || { echo "create-agent: the settings file has no AGENT_DEFINITION_DIR that is a folder" >&2; exit 2; }
+# The imported agent has no owner yet; the connect step (browser/connect-outside-server.mts) adopts it before connecting.
 sudo lares agent import "$dir" --yes
