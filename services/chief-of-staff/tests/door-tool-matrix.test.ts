@@ -565,8 +565,9 @@ beforeAll(() => {
   vi.stubEnv("LARES_TELEGRAM_PRINCIPAL", TELEGRAM_OWNER);
   vi.stubEnv("LARES_TELEGRAM_CLAIM_REVISION", "5c1ac4e0-0000-4000-8000-000000000002");
   // A CRM is connected for the whole matrix: the table lists the CRM tools a connected installation is offered.
-  vi.stubEnv("TWENTY_BASE_URL", "https://crm.example.test");
-  vi.stubEnv("TWENTY_KEY", "test-key");
+  vi.stubEnv("CRM_BASE_URL", "https://crm.example.test");
+  vi.stubEnv("CRM_KIND", "twenty");
+  vi.stubEnv("CRM_KEY", "test-key");
   fake.definition = parseDefinition(JSON.parse(readFileSync(new URL("../agent.json", import.meta.url), "utf8")));
   // No permissions-board row: each capability's level is the definition's own.
   setBoardDeps({ explicitLevel: async () => null, record: async () => {}, now: () => Date.now() });

@@ -99,7 +99,7 @@ describe('key-bound egress before the first console save', () => {
 describe('direct egress for a private starting address', () => {
   const direct = async (effective: unknown, saved?: unknown) => {
     const lifecycle = Object.values(lifecycleModule).find(v => typeof v === 'function' && 'startingDirectEndpoints' in (v as { prototype: object }).prototype) as { prototype: Record<string, () => Promise<unknown>> };
-    const self = { connectors: { saved: () => saved, effective: async () => effective } };
+    const self = { connectors: { saved: () => saved, effective: async (id: string) => id === 'karakeep' ? effective : null } };
     return lifecycle.prototype.startingDirectEndpoints!.call(self);
   };
   it('opens the address and port of a private starting value', async () =>
@@ -131,5 +131,60 @@ describe('the Karakeep key mount for the default agent (ADR-0033)', () => {
     const karakeep = CONNECTORS.find(c => c.id === 'karakeep')!;
     const self = { render: async () => ({ agents: [{ name: 'chief', role: 'chief-of-staff', bindings: base }, { name: 'art', role: 'creative' }] }), rows: async () => [], appliedBindingHolds: () => false };
     expect(await proto().consumersOf!.call(self, karakeep)).toEqual(['chief']);
+  });
+});
+
+describe('the CRM connector (Twenty first)', () => {
+  const crm = CONNECTORS.find(c => c.id === 'crm')!;
+  const run = (status: number, body: string, choice: string | null = 'twenty') => crm.check({ address: 'https://crm.example.com', key: 'k', kind: 'public', ...(choice ? { choice } : {}), send: async () => ({ status, body }) });
+  it('is declared with neutral names, the crm capability and one choice', () => {
+    expect(crm).toMatchObject({ addressEnv: 'CRM_BASE_URL', keyFile: 'crm-key', consumers: { capability: 'crm', keyBinding: 'CRM_KEY_FILE' }, choices: [{ id: 'twenty', label: 'Twenty' }], restartsSync: true, disconnectable: true });
+  });
+  it('maps Twenty answers', async () => {
+    expect(await run(200, '{"data":{"people":[]}}')).toBe('ok');
+    expect(await run(200, '{}')).toBe('unexpected');
+    expect(await run(200, '[]')).toBe('unexpected');
+    expect(await run(200, '{"error":"bad gateway"}')).toBe('unexpected');
+    expect(await run(200, '{"data":{"people":[{"id":"a","name":{"firstName":"A"')).toBe('ok');
+    expect(await run(401, '{"messages":["no"]}')).toBe('refused');
+    expect(await run(403, '')).toBe('refused');
+    // A damaged copy of a real key, as a real Twenty answered it.
+    expect(await run(400, '{"statusCode":400,"messages":["Unknown token error."],"error":"INVALID_INPUT"}')).toBe('refused');
+    expect(await run(400, '{"statusCode":400,"messages":["limit is invalid"],"error":"INVALID_INPUT"}')).toBe('unexpected');
+    expect(await run(400, 'html')).toBe('unexpected');
+    expect(await run(200, '<html>')).toBe('unexpected');
+    expect(await run(500, '')).toBe('unexpected');
+    expect(await crm.check({ address: 'https://crm.example.com', key: 'k', kind: 'public', choice: 'twenty', send: async () => { throw new Error('down'); } })).toBe('unreachable');
+  });
+  it('knows no other CRM yet, so an unknown or missing choice is not a pass', async () => {
+    expect(await run(200, '{}', 'pipedrive')).toBe('unexpected');
+    expect(await run(200, '{}', null)).toBe('unexpected');
+  });
+  it('makes one one-row read of a standard object with the key as a bearer token and nothing else', async () => {
+    const seen: { url: string; method?: string; headers: Record<string, string>; body: string }[] = [];
+    await crm.check({ address: 'http://10.0.0.5:3000', key: 'secret-key', kind: 'private', choice: 'twenty', send: async (url, init) => { seen.push({ url, method: init.method, headers: init.headers, body: init.body }); return { status: 200, body: '{}' }; } });
+    expect(seen).toEqual([{ url: 'http://10.0.0.5:3000/rest/people?limit=1', method: 'GET', headers: { authorization: 'Bearer secret-key', accept: 'application/json' }, body: '' }]);
+  });
+});
+
+describe('the CRM key mount (capability holders only)', () => {
+  type Fn = (...a: unknown[]) => unknown;
+  const proto = () => (Object.values(lifecycleModule).find(v => typeof v === 'function' && 'withConsoleKeyMounts' in (v as { prototype: object }).prototype) as { prototype: Record<string, Fn> }).prototype;
+  const base = { role: 'chief-of-staff', environment: {}, mounts: [], secrets: {} } as never;
+  const holder = { grants: [{ capability: 'crm', scope: 'read' }] };
+  const mount = (definition: unknown, saved: unknown) =>
+    proto().withConsoleKeyMounts!.call({ connectors: { saved: (id: string) => id === 'crm' ? saved : undefined }, paths: { secretsDir: '/srv/secrets' } }, 'chief-of-staff', base, definition) as { secrets: Record<string, string> };
+  it('mounts the key in an agent that holds the crm capability once a CRM is saved from the console', () => {
+    expect(mount(holder, { address: { address: 'https://crm.example.com' }, choice: 'twenty' }).secrets).toEqual({ CRM_KEY_FILE: '/srv/secrets/crm-key' });
+  });
+  it('mounts nothing for an agent without the capability, with scope none, or before a save', () => {
+    expect(mount({ grants: [] }, { address: { address: 'x' } }).secrets).toEqual({});
+    expect(mount({ grants: [{ capability: 'crm', scope: 'none' }] }, { address: { address: 'x' } }).secrets).toEqual({});
+    expect(mount(holder, undefined).secrets).toEqual({});
+  });
+  it('takes the mount away on Disconnect', () => {
+    const bound = { ...(base as object), secrets: { CRM_KEY_FILE: '/x' } } as never;
+    const result = proto().withConsoleKeyMounts!.call({ connectors: { saved: () => ({ address: null }) }, paths: { secretsDir: '/srv/secrets' } }, 'chief-of-staff', bound, holder) as { secrets: Record<string, string> };
+    expect(result.secrets).toEqual({});
   });
 });

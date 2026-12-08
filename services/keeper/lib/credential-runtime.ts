@@ -65,7 +65,7 @@ export class OwnedCredentialRuntime implements CredentialRuntime {
     return runtime;
   }
   async snapshot(record: CredentialRecord, recovery = false) {
-    const consumers = await credentialConsumers(this.pool, this.config, inventoryGrants(record));
+    const consumers = await credentialConsumers(this.pool, this.config, inventoryGrants(record), this.sync?.crmConnection);
     if (consumers.some(c => c.category === 'managed-service' ? !this.sync : c.category !== 'owned-agent' || !c.incarnation)) throw new KeeperRefusedError('Review unsupported credential consumers on the host');
     if (!this.docker.credentialMounts) throw new KeeperRefusedError('Actual credential mount inventory unavailable');
     const mounts = await this.docker.credentialMounts(join(this.config.secretsDir, 'notion-token'));

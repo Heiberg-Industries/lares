@@ -11,7 +11,9 @@ import { outsideHttpsHosts, outsideToolsInEffect } from '@lares/agent-kit/outsid
 import { connectorRouteHosts } from './outside-connectors.js';
 import { CAPABILITY_DOCS } from '@lares/agent-kit/persona';
 import { generateEgress, KEEPER_CHECK_ALLOW } from './egress.js';
-import { CONNECTORS, type ClassifiedAddress, type ConnectorDeclaration } from './connectors.js';
+import { CONNECTORS, connectorById, type ClassifiedAddress, type ConnectorDeclaration } from './connectors.js';
+/** The environment name each connector with a choice hands its choice to the agents under. */
+const CHOICE_ENV: Record<string, string> = { crm: 'CRM_KIND' };
 import type { ConnectorSettings } from './connector-settings.js';
 import { renderAgentsCompose, nextAddress, DOOR_FILES, ROLE_DOORS, type AgentContainer } from './compose-agents.js';
 import { AgentNotHealthyError, NoOwnedContainerError, type DockerBoundary } from './docker.js';
@@ -124,12 +126,26 @@ export class AgentLifecycle {
             const entry = this.connectors?.saved(c.id);
             if (!entry) continue;
             delete all[c.addressEnv]; delete publicOnly[c.addressEnv];
+            if (c.choices) delete all[CHOICE_ENV[c.id]!];
             if (!entry.address) continue;
             all[c.addressEnv] = entry.address.address;
+            if (c.choices) all[CHOICE_ENV[c.id]!] = entry.choice ?? c.choices[0]!.id;
             if (entry.address.kind === 'public') publicOnly[c.addressEnv] = entry.address.address;
             else if (entry.address.ip) direct.push({ ip: entry.address.ip, port: entry.address.port });
         }
+        // Before the first console save the installation's own address stands for the first choice (the CRM that existed
+        // before the choice did), so an older installation keeps working with no change to its files.
+        for (const c of CONNECTORS) if (c.choices && !this.connectors?.saved(c.id) && all[c.addressEnv]) all[CHOICE_ENV[c.id]!] = c.choices[0]!.id;
         return { all, publicOnly, direct };
+    }
+    /** The CRM the owner saved from the console, for the People sync: undefined until one is saved (the installation's
+     * own files apply), null once disconnected. */
+    crmConnection(): { kind: string; baseUrl: string; keyFile: string; revision: string } | null | undefined {
+        const c = connectorById('crm');
+        const entry = c ? this.connectors?.saved(c.id) : undefined;
+        if (!c || !entry) return undefined;
+        if (!entry.address) return null;
+        return { kind: entry.choice ?? c.choices![0]!.id, baseUrl: entry.address.address, keyFile: join(this.paths.secretsDir, c.keyFile), revision: entry.changedAt };
     }
     /** Names of the agents that hold a capability: the consumers of a connector. Both the definition the agent
      * runs on now (applied) and one still waiting to be applied count, so a running consumer is never missed. */
@@ -141,7 +157,15 @@ export class AgentLifecycle {
     }
     /** The consumers of a connector: agents holding its capability, or agents whose runtime binding mounts its key file. */
     async consumersOf(connector: ConnectorDeclaration): Promise<string[]> {
-        if ('capability' in connector.consumers) return this.agentsHolding(connector.consumers.capability);
+        if ('capability' in connector.consumers) {
+            const holders = await this.agentsHolding(connector.consumers.capability);
+            const mounted = connector.consumers.keyBinding;
+            if (!mounted) return holders;
+            // An agent without the capability whose own installation binding mounts the key has it until the first
+            // console save takes it away, so the change has to reach that agent too.
+            const bound = new Set((await this.rows()).filter(r => this.appliedBindingHolds(r, mounted)).map(r => String(r.name)));
+            return (await this.render()).agents.map(a => a.name).filter(n => holders.includes(n) || bound.has(n));
+        }
         const key = connector.consumers.keyBinding;
         const { agents } = await this.render();
         const rows = await this.rows();
@@ -157,15 +181,20 @@ export class AgentLifecycle {
      * and Disconnect takes the mount away again. Installation config is never edited: the mount is added to what the
      * keeper runs. A connector never saved from the console keeps whatever the installation's own binding says, and a
      * role with no installation binding is left as it is (a binding is never invented). */
-    private withConsoleKeyMounts(role: string, binding: RuntimeBindings | undefined): RuntimeBindings | undefined {
+    private withConsoleKeyMounts(role: string, binding: RuntimeBindings | undefined, definition?: AgentDefinition): RuntimeBindings | undefined {
         if (!binding) return binding;
         let secrets = binding.secrets;
         for (const c of CONNECTORS) {
-            if (!('keyBinding' in c.consumers) || !c.consumers.roles.includes(role)) continue;
+            if (!c.consumers.keyBinding) continue;
+            // A capability connector mounts its key only in agents that hold the capability; a role connector in every agent of its roles.
+            const capability = 'capability' in c.consumers ? c.consumers.capability : undefined;
+            if (capability === undefined && !(c.consumers as { roles: readonly string[] }).roles.includes(role)) continue;
             const entry = this.connectors?.saved(c.id);
             if (!entry) continue;
             const key = c.consumers.keyBinding;
-            if (!entry.address) { const { [key]: _gone, ...rest } = secrets; secrets = rest; }
+            // Once saved from the console, an agent without the capability loses even a key its own binding named.
+            const entitled = capability === undefined || (definition?.grants?.some(g => g.capability === capability && g.scope !== 'none') ?? false);
+            if (!entry.address || !entitled) { const { [key]: _gone, ...rest } = secrets; secrets = rest; }
             else secrets = { ...secrets, [key]: join(this.paths.secretsDir, c.keyFile) };
         }
         return secrets === binding.secrets ? binding : { ...binding, secrets };
@@ -173,7 +202,7 @@ export class AgentLifecycle {
     /** True when an agent that is not retired has the key in the compose file the keeper starts agents from: that
      * file carries each agent's applied setup, so a role change still waiting to be applied does not count. */
     async hasMountedConsumer(connector: ConnectorDeclaration): Promise<boolean> {
-        if (!('keyBinding' in connector.consumers)) return true;
+        if (!connector.consumers.keyBinding) return true;
         const key = connector.consumers.keyBinding;
         let file: { services?: Record<string, { environment?: Record<string, string> }> } | null;
         try { file = parse(readFileSync(this.config.composeFile, 'utf8')); }
@@ -193,7 +222,7 @@ export class AgentLifecycle {
     keyBoundEndpoints(agent: AgentContainer): string[] {
         const publicOnly = this.connectorEndpoints().publicOnly;
         return CONNECTORS.flatMap(c => {
-            if (!('keyBinding' in c.consumers) || !agent.bindings?.secrets[c.consumers.keyBinding]) return [];
+            if (!c.consumers.keyBinding || !agent.bindings?.secrets[c.consumers.keyBinding]) return [];
             // Before the first console save the installation's own starting value is the address in use, so its host
             // needs the same proxy rule; a saved entry (even a disconnected one) always replaces it.
             const start = this.connectors?.saved(c.id) ? undefined : this.startingValue(c.addressEnv);
@@ -212,6 +241,16 @@ export class AgentLifecycle {
         }
         return out;
     }
+    /** The key file an installation's own bindings give a connector (the same names it used before the neutral ones). */
+    startingKeyFile(connector: ConnectorDeclaration): string | undefined {
+        const key = connector.consumers.keyBinding;
+        if (!key) return undefined;
+        for (const b of [...Object.values(this.config.bindings ?? {}), ...Object.values(this.config.defaultBindings ?? {})]) {
+            const v = (b.secrets as Record<string, string | undefined>)[key];
+            if (v) return v;
+        }
+        return undefined;
+    }
     /** The value an installation's own files give a connector's address before the first console save. */
     startingValue(env: ConnectorDeclaration['addressEnv']): string | undefined {
         const c = this.config;
@@ -227,11 +266,19 @@ export class AgentLifecycle {
      * restart survives. Rejects when the log could not be saved. No container: nothing to keep. */
     private async keepContainerLog(name: string, reason: string): Promise<void> {
         if (!this.docker.logs) return;
+        await this.keepLogText(name, reason, await this.docker.logs(name));
+    }
+    /** The same for a managed service (the People sync): its log is kept before a connector change removes it. */
+    async saveManagedServiceLog(service: string, reason: string): Promise<void> {
+        if (!this.docker.serviceLogs) return;
+        const log = await this.docker.serviceLogs(service);
+        if (log !== '') await this.keepLogText(service, reason, log);
+    }
+    private async keepLogText(name: string, reason: string, log: string): Promise<void> {
         const dir = join(this.stateDir, 'consumer-logs');
         mkdirSync(dir, { recursive: true, mode: 0o700 });
         if (lstatSync(dir).isSymbolicLink()) throw new Error('the consumer log folder is a symbolic link');
         const stamp = new Date().toISOString().replace(/[:.]/g, '-');
-        const log = await this.docker.logs(name);
         const fd = openSync(join(dir, `${name}-before-${reason}-${stamp}-${randomUUID()}.log`), fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_EXCL | fsConstants.O_NOFOLLOW, 0o600);
         try { writeFileSync(fd, log); fsyncSync(fd); } finally { closeSync(fd); }
     }
@@ -562,7 +609,7 @@ export class AgentLifecycle {
             if (notionRevision)
                 binding = { ...binding, secrets: { ...binding.secrets, NOTION_TOKEN_FILE: join(this.paths.secretsDir, INTEGRATION_SECRET_FILES.NOTION_TOKEN_FILE) } };
         }
-        binding = this.withConsoleKeyMounts(role, binding);
+        binding = this.withConsoleKeyMounts(role, binding, d);
         const personalGoogle = personalGoogleEnabled(d) ? personalGoogleConfig(r.google) : undefined;
         const personalMicrosoft = personalMicrosoftEnabled(d) ? r.microsoft : undefined;
         const managedRevision = binding?.secrets.NOTION_TOKEN_FILE ? notionRevision : undefined;

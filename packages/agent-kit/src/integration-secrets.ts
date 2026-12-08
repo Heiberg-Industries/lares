@@ -18,7 +18,7 @@
 /** Environment variable → secret file name, for every integration credential an agent
  *  definition may ask the keeper to mount. */
 export const INTEGRATION_SECRET_FILES = {
-  TWENTY_KEY_FILE: "twenty-key",   // twenty:shared
+  CRM_KEY_FILE: "crm-key",   // twenty:shared
   READABILITY_TOKEN_FILE: "readability-token",   // readability:shared
   NOTION_TOKEN_FILE: "notion-token",   // notion:shared
   KARAKEEP_API_KEY_FILE: "karakeep-api-key",   // karakeep:shared

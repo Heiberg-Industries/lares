@@ -31,7 +31,8 @@ what is on main for rc.16 and follow rc.15 (`releases/2026-12-02-rc.15.json`).
 - New or rearranged settings pages: Models and keys (agent keys and the agent limit), Business data
   and CRM (owner only), General, Account and Profile.
 - One **Connections** list with Connect on each row and **Add a custom connection**.
-- Connect **Readability** and **Karakeep** from the console. Karakeep is not on the tested path.
+- Connect **Readability**, **Karakeep** and a CRM (**Twenty**) from the console. Karakeep and the CRM
+  are not on the tested path.
 - Public lookups work in Slack channels.
 - `sudo lares budget replace-keys` moves spending keys onto a changed model set.
 - Briefs, drafts, writing style and the agent form share one list of languages: English, Norwegian,
@@ -72,6 +73,12 @@ what is on main for rc.16 and follow rc.15 (`releases/2026-12-02-rc.15.json`).
 
 - **CRM names.** There are no aliases. Definitions are rewritten when the keeper starts, stored names
   are rewritten by database file 047, and CRM approval cards still waiting at the update expire.
+- **CRM setting names.** `TWENTY_BASE_URL`, `TWENTY_KEY_FILE` and `TWENTY_KEY` are now `CRM_BASE_URL`,
+  `CRM_KEY_FILE` and `CRM_KEY`. An older `keeper.json` is still read, with one log line for each old
+  name. Names you set by hand elsewhere (a compose file of your own) must be changed, and need
+  `CRM_KIND=twenty` too.
+- **Saving a CRM in the console takes its key away from agents without the `crm` capability**, also
+  where your own installation file had given it to them.
 - **Approval cards made before the update are refused.** Ask again.
 - **"Run without asking" for lookups is replaced** by the three levels above.
 - **Others may ask is on by default** in each channel from the first time you mention a chief of staff
@@ -111,7 +118,12 @@ no file numbered `010`.
 - A creative agent does not answer other people in a channel.
 - After a talk-only edit, an approved outside-tool call is refused until the tool's token is connected
   again.
-- A CRM cannot be connected from the console.
+- Twenty is the only CRM that can be connected from the console. The key check was tried against a
+  real Twenty; connecting one from start to finish was not.
+- Saving or disconnecting the CRM stops a People sync that reads it, until you run and accept a new
+  preview.
+- After a change of CRM, waiting suggestions that point at records in the old one are not marked as
+  out of date.
 - The live probes for a Slack room mention and for Karakeep have not been run.
 - The Notion sync cannot tell another installation of the same CRM from one where every person on
   your People pages has been deleted. In both cases the pages are marked as from a previous CRM, and

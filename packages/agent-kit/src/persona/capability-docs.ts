@@ -103,7 +103,7 @@ export interface CapabilityDoc {
   /** Egress only, never persona text. Existing Google suffix breadth is intentional. */
   hosts?: readonly string[];
   /** Installation supplies this client's endpoint; no engine installation defaults. */
-  endpoint?: "READABILITY_URL" | "TWENTY_BASE_URL";
+  endpoint?: "READABILITY_URL" | "CRM_BASE_URL";
   /** Other named services this capability's tools call out to WITHOUT the capability being
    * identified with them — the distinction this file's header already draws
    *  between `places` (identity: Google Places) and the Entur/MET/Open-Meteo backends its own
@@ -559,7 +559,7 @@ export const CAPABILITY_DOCS: Record<string, CapabilityDoc> = {
   crm: {
     capability: "crm",
     hosts: [],
-    endpoint: "TWENTY_BASE_URL",
+    endpoint: "CRM_BASE_URL",
     kind: "core",
     // item 2, same shape as `gmail` above. The write sentence names five specific tools
     // and used to render for a `read`-scoped installation that ships none of them; the two read

@@ -12,6 +12,8 @@ export const STATE_FILE = 'connectors.json';
 const entrySchema = z.strictObject({
   /** null: disconnected on purpose; the starting value from keeper.json no longer applies. */
   address: z.strictObject({ kind: z.enum(['public', 'private']), address: z.string(), host: z.string(), port: z.number().int(), ip: z.string().optional() }).nullable(),
+  /** Which service, for a connector with a choice (the CRM row). Saved and put back with the address and key. */
+  choice: z.string().max(40).optional(),
   changedAt: z.string(), changedBy: z.string().max(200),
 });
 const stateSchema = z.strictObject({ version: z.literal(1), connectors: z.record(z.string(), entrySchema) });
@@ -23,6 +25,8 @@ export type RowState = 'connected' | 'not-connected' | 'restarting' | 'put-back'
 export interface ConnectorStatus {
   id: string; label: string; state: RowState;
   address: string | null; addressKind: 'public' | 'private' | null; hasKey: boolean; disconnectable: boolean;
+  /** The saved choice and the choices on offer; empty for a connector with no choice. */
+  choice: string | null; choices: { id: string; label: string }[];
   changedAt: string | null; changedBy: string | null;
   /** One plain line for put-back / not-working. */
   note?: string;
@@ -47,6 +51,8 @@ export interface ConnectorDeps {
   secretsDir: string;
   /** The starting address from keeper.json, until the first console save. */
   startingAddress(id: string): string | undefined;
+  /** The key file an installation's own bindings give a connector before its first console save (read only when the saved key file does not exist). */
+  startingKeyFile?(id: string): string | undefined;
   resolve(name: string): Promise<string | undefined>;
   proxyUrl?: string;
   /** Opens the keeper's way to a candidate address for one Check, and ALWAYS closes it again (finally). */
@@ -67,6 +73,8 @@ export interface ConnectorDeps {
    * starts on a half-applied setting while a change is unfinished. Rejects when any consumer could not be changed:
    * a change is refused before anything is written if the hold fails; letting them start again is best effort. */
   holdConsumers?(connector: ConnectorDeclaration, hold: boolean): Promise<void>;
+  /** Runs once the change is durably marked as applied (never on a put-back). */
+  afterCommit?(connector: ConnectorDeclaration): Promise<void>;
   now?(): Date;
   /** Test seam for a Check. */
   check?: ConnectorDeclaration['check'];
@@ -141,7 +149,13 @@ export class ConnectorSettings {
 
   private readKey(c: ConnectorDeclaration): string | null {
     try { return readFileSync(this.keyPath(c), 'utf8').replace(/\r?\n$/, '') || null; }
-    catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null; throw error; }
+    catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+      // An upgraded installation's key may still sit where its own bindings put it, until the first save moves it here.
+      const start = this.deps.startingKeyFile?.(c.id);
+      if (!start) return null;
+      try { return readFileSync(start, 'utf8').replace(/\r?\n$/, '') || null; } catch { return null; }
+    }
   }
   /** Replaces the key file in one rename; keeps the existing owner and mode. `null` removes it. */
   private writeKey(c: ConnectorDeclaration, key: string | null) {
@@ -173,8 +187,9 @@ export class ConnectorSettings {
       const addressKind = entry ? entry.address?.kind ?? null : null;
       let hasKey = false;
       try { hasKey = this.readKey(c) !== null; } catch { /* reported as no key */ }
+      const choice = entry ? entry.choice ?? null : start && c.choices ? c.choices[0]!.id : null;
       return { id: c.id, label: c.label, state: row?.state ?? (address && hasKey ? 'connected' : 'not-connected'),
-        address, addressKind, hasKey, disconnectable: c.disconnectable, changedAt: entry?.changedAt ?? null, changedBy: entry ? actorNames(c.id) : null,
+        address, addressKind, hasKey, disconnectable: c.disconnectable, choice, choices: [...(c.choices ?? [])], changedAt: entry?.changedAt ?? null, changedBy: entry ? actorNames(c.id) : null,
         ...(row?.note ? { note: row.note } : {}) } satisfies ConnectorStatus;
     });
   }
@@ -184,7 +199,7 @@ export class ConnectorSettings {
     const rows = this.status(actorNames);
     return Promise.all(rows.map(async row => {
       const c = connectorById(row.id);
-      if (row.state !== 'connected' || !c || !('keyBinding' in c.consumers) || !this.deps.hasMountedConsumer) return row;
+      if (row.state !== 'connected' || !c || !c.consumers.keyBinding || !this.deps.hasMountedConsumer) return row;
       const mounted = await this.deps.hasMountedConsumer(c).catch(() => false);
       return mounted ? row : { ...row, state: 'not-connected' as const, note: 'No agent has this key yet, so nothing uses it.' };
     }));
@@ -197,9 +212,10 @@ export class ConnectorSettings {
   }
 
   /** Validation and one harmless call with the candidate values. Changes nothing but the temporary check route. */
-  async check(id: string, input: { address: string; key?: string }): Promise<CheckAnswer> {
+  async check(id: string, input: { address: string; key?: string; choice?: string }): Promise<CheckAnswer> {
     const c = this.connector(id);
     this.refuseIfPutBackPending(c);
+    if (c.choices && !c.choices.some(x => x.id === input.choice)) return { result: 'invalid', message: 'Choose which service this is.' };
     let target: ClassifiedAddress;
     try { target = await classifyAddress(input.address, this.deps.resolve); }
     catch (error) { if (error instanceof AddressRefused) return { result: 'invalid', message: error.message }; throw error; }
@@ -210,7 +226,7 @@ export class ConnectorSettings {
     const run = this.deps.check ?? c.check;
     let outcome: CheckOutcome;
     try {
-      outcome = await this.deps.withCheckRoute(target, () => run({ address: target.address, key, kind: target.kind, ...(this.deps.proxyUrl ? { proxyUrl: this.deps.proxyUrl } : {}) }));
+      outcome = await this.deps.withCheckRoute(target, () => run({ address: target.address, key, kind: target.kind, ...(input.choice ? { choice: input.choice } : {}), ...(this.deps.proxyUrl ? { proxyUrl: this.deps.proxyUrl } : {}) }));
     } catch { outcome = 'unreachable'; }
     // The worker loads its accepted key only when it starts, so while it still runs on the old key it must
     // refuse a genuine replacement. Reaching it and being refused is then all a Check can show; the keeper
@@ -222,7 +238,7 @@ export class ConnectorSettings {
 
   /** Validates and Checks, then applies in the background so the console is not left waiting through restarts.
    * Resolves when the change has been ACCEPTED (the row now reads "Restarting"); `settled(id)` resolves when it is done. */
-  async save(id: string, input: { address: string; key?: string }, actor: string): Promise<{ state: 'restarting'; private: boolean }> {
+  async save(id: string, input: { address: string; key?: string; choice?: string }, actor: string): Promise<{ state: 'restarting'; private: boolean }> {
     const c = this.connector(id);
     this.refuseIfPutBackPending(c);
     if (this.anyBusy()) throw new KeeperRefusedError('Another connector change is still in progress.');
@@ -234,7 +250,7 @@ export class ConnectorSettings {
       if (answer.result !== 'ok') throw new KeeperRefusedError(answer.message);
       const target = await classifyAddress(input.address, this.deps.resolve);
       await this.holdBeforeChange(c);
-      const done = this.apply(c, { address: target, key: input.key ?? null }, actor, 'saved').finally(() => { this.busy.delete(id); this.locked = false; });
+      const done = this.apply(c, { address: target, key: input.key ?? null, ...(input.choice ? { choice: input.choice } : {}) }, actor, 'saved').finally(() => { this.busy.delete(id); this.locked = false; });
       this.busy.set(id, done);
       return { state: 'restarting', private: target.kind === 'private' };
     } catch (error) { if (!this.busy.has(id)) this.locked = false; throw error; }
@@ -349,6 +365,7 @@ export class ConnectorSettings {
       const c = this.connector(j.id);
       if (j.phase === 'committed') {
         // The change had fully applied; only the journal was left. Nothing is put back.
+        try { await this.deps.afterCommit?.(c); } catch { /* the acceptance stays; the owner sees the sync off or asks for a fresh preview */ }
         this.clearJournal(); await this.releaseConsumers(c);
         this.log(`keeper: connector ${j.id}: a finished change left its journal; removed, nothing put back`);
         this.locked = false;
@@ -417,7 +434,7 @@ export class ConnectorSettings {
     }
   }
 
-  private async apply(c: ConnectorDeclaration, next: { address: ClassifiedAddress | null; key: string | null; disconnect?: boolean }, actor: string, word: string): Promise<ConnectorOutcome> {
+  private async apply(c: ConnectorDeclaration, next: { address: ClassifiedAddress | null; key: string | null; choice?: string; disconnect?: boolean }, actor: string, word: string): Promise<ConnectorOutcome> {
     this.rows.set(c.id, { state: 'restarting' });
     // A save of a connector startup left "Not working" is a repair: its previous values are not known to be good.
     const repairing = this.heldAtStart.has(c.id) || existsSync(this.notWorkingPath(c.id));
@@ -429,8 +446,11 @@ export class ConnectorSettings {
       // The consumers were kept from starting by themselves before the change was accepted (holdBeforeChange).
       this.writeJournal(c.id, previousKey, before);
       if (next.key !== null) this.writeKey(c, next.key);
+      // First save on an upgraded installation with only the address changed: the key moves to its own place now,
+      // because once the saved entry exists the consumers mount that file, not the one the old bindings named.
+      else if (!next.disconnect && previousKey !== null && !existsSync(this.keyPath(c))) this.writeKey(c, previousKey);
       if (next.disconnect) this.writeKey(c, null);
-      const state: State = { version: 1, connectors: { ...before.connectors, [c.id]: { address: next.address, changedAt: (this.deps.now?.() ?? new Date()).toISOString(), changedBy: actor } } };
+      const state: State = { version: 1, connectors: { ...before.connectors, [c.id]: { address: next.address, ...(next.choice ? { choice: next.choice } : {}), changedAt: (this.deps.now?.() ?? new Date()).toISOString(), changedBy: actor } } };
       this.writeState(state);
       await this.deps.reseal();
       const { failed } = await this.deps.restartConsumers(c);
@@ -439,6 +459,8 @@ export class ConnectorSettings {
       // restartConsumers kept each consumer from starting by itself again right after its restart.
       // Durable "fully applied" mark first: a stop before the journal is removed must not roll this back.
       this.writeJournal(c.id, previousKey, before, 'committed');
+      try { await this.deps.afterCommit?.(c); }
+      catch (error) { this.log(`keeper: connector ${c.id}: the after-change step did not finish (${(error as Error).name})`); }
       this.clearJournal(); await this.releaseConsumers(c);
       this.heldAtStart.delete(c.id);
       // The change worked, so a "Not working" left by startup recovery no longer applies. If the mark cannot be

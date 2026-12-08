@@ -69,8 +69,8 @@
       "id": "twenty",
       "label": "Twenty CRM (API key)",
       "custody": "host",
-      "configEnv": { "baseUrl": { "env": "TWENTY_BASE_URL", "default": "" } },
-      "instances": [{ "id": "shared", "secrets": ["twenty-key"], "secretEnv": { "twenty-key": "TWENTY_KEY_FILE" } }]
+      "configEnv": { "baseUrl": { "env": "CRM_BASE_URL", "default": "" } },
+      "instances": [{ "id": "shared", "secrets": ["crm-key"], "secretEnv": { "crm-key": "CRM_KEY_FILE" } }]
     },
     {
       "id": "readability",

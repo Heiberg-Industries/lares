@@ -4,6 +4,7 @@ import { Field, Notice } from '@lares/ui/patterns';
 import { Button } from '@lares/ui/primitives/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@lares/ui/primitives/card';
 import { Input } from '@lares/ui/primitives/input';
+import { Select } from '@lares/ui/primitives/select';
 import { checkAnswer, connectorStatusSchema, type ConnectorStatus } from '../lib/connector-schema';
 
 const messages: Record<string, string> = {
@@ -27,12 +28,14 @@ const when = (iso: string) => iso.slice(0, 10);
 export function ConnectorForm({ connector, initial, privateNote }: { connector: ConnectorStatus; initial: ConnectorStatus; privateNote: string }) {
   const [status, setStatus] = useState(initial);
   const [address, setAddress] = useState(initial.address ?? '');
+  // The service on offer (the CRM row: which CRM). Only the choices the engine has an adapter for are listed.
+  const [choice, setChoice] = useState(initial.choice ?? initial.choices[0]?.id ?? '');
   const [checked, setChecked] = useState<string | null>(null);
   const [isPrivate, setIsPrivate] = useState(initial.addressKind === 'private');
   const [busy, setBusy] = useState(false), [message, setMessage] = useState(''), [failed, setFailed] = useState(false);
   const [replacing, setReplacing] = useState(!initial.hasKey);
   const field = useRef<HTMLInputElement>(null);
-  const stamp = (key: string) => JSON.stringify([address.trim(), key]);
+  const stamp = (key: string) => JSON.stringify([address.trim(), key, choice]);
 
   async function post(body: object) {
     const result = await fetch('/api/connectors', { method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
@@ -55,7 +58,7 @@ export function ConnectorForm({ connector, initial, privateNote }: { connector: 
     if (busy) return; setBusy(true); setMessage(''); setChecked(null);
     try {
       const key = field.current?.value ?? '';
-      const { ok, json } = await post({ operation: 'check', id: connector.id, address: address.trim(), ...(key ? { key } : {}) });
+      const { ok, json } = await post({ operation: 'check', id: connector.id, address: address.trim(), ...(key ? { key } : {}), ...(choice ? { choice } : {}) });
       const answer = checkAnswer.safeParse(json.check);
       if (!ok || !answer.success) { setFailed(true); setMessage(json.message ?? messages[json.code ?? ''] ?? messages['outcome-unknown']!); return; }
       setIsPrivate(answer.data.private === true); setFailed(answer.data.result !== 'ok'); setMessage(answer.data.message);
@@ -68,7 +71,7 @@ export function ConnectorForm({ connector, initial, privateNote }: { connector: 
     const key = field.current?.value ?? '';
     if (busy || checked !== stamp(key)) return; setBusy(true); setMessage('');
     try {
-      const { ok, json } = await post({ operation: 'save', id: connector.id, address: address.trim(), ...(key ? { key } : {}) });
+      const { ok, json } = await post({ operation: 'save', id: connector.id, address: address.trim(), ...(key ? { key } : {}), ...(choice ? { choice } : {}) });
       if (!ok || json.ok !== true) { setFailed(true); setMessage(json.message ?? messages[json.code ?? ''] ?? messages['outcome-unknown']!); return; }
       if (field.current) field.current.value = '';
       setChecked(null); setReplacing(false); setFailed(false); setMessage('');
@@ -94,6 +97,11 @@ export function ConnectorForm({ connector, initial, privateNote }: { connector: 
     <CardContent className="lares-stack">
       <p>{STATE_TEXT[status.state]}{status.changedAt && status.changedBy ? ` Last changed ${when(status.changedAt)} by ${status.changedBy}.` : ''}</p>
       <form onSubmit={save} className="lares-stack" autoComplete="off">
+        {status.choices.length > 0 && <Field label="Which one">
+          <Select value={choice} onChange={e => { setChoice(e.target.value); setChecked(null); }} disabled={busy || restarting}>
+            {status.choices.map(c => <option key={c.id} value={c.id}>{c.label}</option>)}
+          </Select>
+        </Field>}
         <Field label="Address">
           <Input value={address} onChange={e => { setAddress(e.target.value); setChecked(null); }} disabled={busy || restarting} maxLength={200} inputMode="url" />
         </Field>

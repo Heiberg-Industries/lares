@@ -177,7 +177,7 @@ export function secretsForRefs(refs: readonly string[]): string[] {
 }
 
 /** Connection-level configEnv for the referenced connections, keyed by config key. Two connections
- *  reusing the same generic key name ("baseUrl": twenty → TWENTY_BASE_URL, readability → READABILITY_URL) is
+ *  reusing the same generic key name ("baseUrl": twenty → CRM_BASE_URL, readability → READABILITY_URL) is
  *  expected, not an error — the FIRST ref's definition wins. A capability that actually needs both
  *  values re-declares its own capability-local keys for each one
  *  (twentyBaseUrl, readabilityUrl); this merged, generically-named key is dead weight for it, never

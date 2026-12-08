@@ -31,7 +31,7 @@ import { lookup } from "node:dns/promises";
 import { ConnectorSettings } from "../lib/connector-settings.js";
 import { registerConnectorActions } from "../lib/connector-actions.js";
 import { CONNECTORS } from "../lib/connectors.js";
-import { NotionSyncService, registerSyncActions } from "../lib/sync-service.js";
+import { NOTION_SYNC_SERVICE, NotionSyncService, registerSyncActions } from "../lib/sync-service.js";
 import { keeperFinancialPool, keeperOutsideCustodyPool, keeperPool, loadKeeperConfig } from "../lib/config.js";
 import { loadBoundOutsideCustodyKey, OutsideCustodyStore } from "../lib/outside-custody.js";
 import { registerHumanOutsideDiscoveryActions } from "../lib/outside-discovery-actions.js";
@@ -153,7 +153,8 @@ async function main(): Promise<void> {
     // of the shared Notion key while it is allowed to run. Never started here: see NotionSyncService.apply.
     const sync = lifecycle && docker && config.lifecycle?.services ? new NotionSyncService({ pool, config, docker,
         credentialRevision: async () => { if (!managed) return null; const record = await credentialStore.read(); return record.effectiveRevision === undefined ? record.activeRevision : record.effectiveRevision; },
-        reseal: () => lifecycle.resealNow(), takenAddresses: () => lifecycle.takenAddresses() }) : undefined;
+        reseal: () => lifecycle.resealNow(), takenAddresses: () => lifecycle.takenAddresses(),
+        crm: () => lifecycle.crmConnection() }) : undefined;
     if (sync) lifecycle!.setManagedServices(sync);
     const context = { actor: "host", audit: auditor(pool) };
         // Native custody is opened and verified before the journal or any action can mutate
@@ -240,7 +241,7 @@ async function main(): Promise<void> {
         // The key check leaves from the keeper's own address; before each test, make sure the proxy lets it.
         const notionTester = notionCredentialTester(config.lifecycle?.runtime.proxyUrl);
         const keeperNotionTester = lifecycle ? { ready: notionTester.ready, test: notionTester.test, prepare: () => lifecycle!.prepareKeeperChecks() } : notionTester;
-        registerCredentialActions(new Credentials(config.credentials, credentialStore, credentialFiles, grants => credentialConsumers(pool, config, grants), keeperNotionTester,
+        registerCredentialActions(new Credentials(config.credentials, credentialStore, credentialFiles, grants => credentialConsumers(pool, config, grants, sync?.crmConnection), keeperNotionTester,
             managed && lifecycle && docker ? new CredentialActivation(credentialFiles, new OwnedCredentialRuntime(pool, config, lifecycle, docker, sync)) : undefined,
             names => deletedAgents(pool, names)));
         if (sync) registerSyncActions({ pool, service: sync, administrator: config.credentials?.administrator, namespaceGuard });
@@ -265,14 +266,34 @@ async function main(): Promise<void> {
                 } } : {}) });
         if (lifecycle) {
             const settings = connectorSettings = new ConnectorSettings({ stateDir: lifecycle.stateDir, secretsDir: config.secretsDir,
+                startingKeyFile: id => { const c = CONNECTORS.find(x => x.id === id); return c ? lifecycle.startingKeyFile(c) : undefined; },
                 startingAddress: id => { const c = CONNECTORS.find(x => x.id === id); return c ? lifecycle.startingValue(c.addressEnv) : undefined; },
                 resolve: async name => (await lookup(name, { family: 4 })).address, proxyUrl: config.lifecycle?.runtime.proxyUrl,
                 withCheckRoute: (target, run) => lifecycle.withCheckRoute(target, run), reseal: () => lifecycle.resealNow(),
-                restartConsumers: connector => lifecycle.restartConnectorConsumers(connector),
+                restartConsumers: async connector => {
+                    const result = await lifecycle.restartConnectorConsumers(connector);
+                    // The People sync reads the CRM too: it is brought in line with what was just saved (it stops when the
+                    // settings it was accepted for have changed, and stays off until the owner accepts a fresh preview).
+                    // A failed agent restart leaves the sync untouched: applying the candidate would drop its accepted preview, which the put-back could not restore.
+                    if (connector.restartsSync && sync && result.failed.length === 0 && await sync.usesCrm()) {
+                        try { await sync.apply('console', { start: true, keepAcceptance: true }); } catch { result.failed.push('notion-sync'); }
+                        // Starting it again recreated its container with Docker's own restart policy: held again until the change settles.
+                        if (await sync.consumesCrm()) { try { await docker!.setServiceAutoRestart?.(NOTION_SYNC_SERVICE, false); } catch { result.failed.push('notion-sync'); } }
+                    }
+                    return result;
+                },
                 stopConsumers: connector => lifecycle.stopConnectorConsumers(connector),
-                hasMountedConsumer: connector => lifecycle.hasMountedConsumer(connector),
-                saveConsumerLogs: connector => lifecycle.saveConnectorConsumerLogs(connector),
-                holdConsumers: (connector, hold) => lifecycle.holdConnectorConsumers(connector, hold) });
+                hasMountedConsumer: async connector => (await lifecycle.hasMountedConsumer(connector)) || (Boolean(connector.restartsSync) && sync !== undefined && await sync.consumesCrm()),
+                saveConsumerLogs: async connector => {
+                    await lifecycle.saveConnectorConsumerLogs(connector);
+                    if (connector.restartsSync && sync && await sync.usesCrm()) await lifecycle.saveManagedServiceLog(NOTION_SYNC_SERVICE, `${connector.id}-change`);
+                },
+                afterCommit: async connector => { if (connector.restartsSync && sync) await sync.forgetAcceptanceAfterChange('console'); },
+                holdConsumers: async (connector, hold) => {
+                    await lifecycle.holdConnectorConsumers(connector, hold);
+                    // The People sync is a consumer too: Docker must not start it by itself on half-applied settings after a reboot.
+                    if (connector.restartsSync && sync && docker?.setServiceAutoRestart && await sync.usesCrm()) await docker.setServiceAutoRestart(NOTION_SYNC_SERVICE, !hold);
+                } });
             lifecycle.attachConnectors(settings);
             registerConnectorActions({ pool, settings, designatedOwnerId: config.designatedOwnerId });
         }
@@ -330,7 +351,8 @@ async function main(): Promise<void> {
         });
         // The sync is only ever STOPPED here, never started: a keeper that has just come up (perhaps on a restored
         // copy) must not begin syncing by itself. A service still allowed to run is left as the host's Docker keeps it.
-        void sync?.apply("keeper", { start: false }).catch(() => console.error("keeper: could not check the Notion sync at startup; check it in the console"));
+        // After connector recovery: before it, the sync could read candidate settings and forget an acceptance a put-back restores.
+        void reconciled.then(ok => ok ? sync?.apply("keeper", { start: false }) : undefined).catch(() => console.error("keeper: could not check the Notion sync at startup; check it in the console"));
     }
     catch {
         // Cleanup is best-effort but keeps the ownership order: stop listeners, drain

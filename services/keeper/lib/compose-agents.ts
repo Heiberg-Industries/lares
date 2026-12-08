@@ -101,7 +101,7 @@ export function renderAgentsCompose(agents: readonly AgentContainer[], opts: Com
         Object.assign(environment, bindings?.environment);
         if (bindings?.secrets.LANGFUSE_KEY_FILE) environment.LANGFUSE_PROXY_URL = r.proxyUrl;
         for (const [key, value] of Object.entries(r.endpoints ?? {})) {
-            if (!['READABILITY_URL', 'TWENTY_BASE_URL', 'KARAKEEP_URL'].includes(key))
+            if (!['READABILITY_URL', 'CRM_BASE_URL', 'CRM_KIND', 'KARAKEEP_URL'].includes(key))
                 throw new Error('Unsupported endpoint');
             environment[key] = value;
         }

@@ -23,12 +23,18 @@ export class CrmNotConnectedError extends CrmUnavailableError {
   }
 }
 
+/** The CRMs this engine has an adapter for, as the console's choice names them. */
+export const CRM_IDS: readonly CrmId[] = ["twenty"];
+
 export function connectedCrmId(
   env: NodeJS.ProcessEnv = process.env,
   fileExists: (path: string) => boolean = existsSync,
 ): CrmId | null {
+  // The kind is the owner's choice (saved with the address and key). An unknown or empty one is no CRM.
+  const kind = env["CRM_KIND"]?.trim().toLowerCase();
+  if (!kind || !(CRM_IDS as readonly string[]).includes(kind)) return null;
   // The key is a file the box mounts; a key given directly in the environment (as the sync service accepts) counts too.
-  const hasKey = Boolean(env["TWENTY_KEY"]?.trim()) || fileExists(env["TWENTY_KEY_FILE"] ?? "/run/secrets/twenty-key");
-  if (env["TWENTY_BASE_URL"]?.trim() && hasKey) return "twenty";
+  const hasKey = Boolean(env["CRM_KEY"]?.trim()) || fileExists(env["CRM_KEY_FILE"] ?? "/run/secrets/crm-key");
+  if (env["CRM_BASE_URL"]?.trim() && hasKey) return kind as CrmId;
   return null;
 }

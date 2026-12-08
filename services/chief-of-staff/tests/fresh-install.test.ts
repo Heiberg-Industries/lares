@@ -82,7 +82,7 @@ describe("what is connected", () => {
   it("moves each service to the connected list when its real signal is there", async () => {
     const state = await readConnections({
       google: async () => true,
-      env: { TWENTY_BASE_URL: "https://crm.example.invalid", NOTION_TOKEN_FILE: "/x", VAULT_PATH: "/v" },
+      env: { CRM_KIND: "twenty", CRM_BASE_URL: "https://crm.example.invalid", NOTION_TOKEN_FILE: "/x", VAULT_PATH: "/v" },
       fileExists: () => true,
       slackUsers: () => ["U1"],
     });
@@ -105,7 +105,7 @@ describe("what is connected", () => {
   });
 
   it("a CRM address without its key counts as not connected", async () => {
-    const state = await readConnections({ ...none, env: { TWENTY_BASE_URL: "https://crm.example.invalid" } });
+    const state = await readConnections({ ...none, env: { CRM_KIND: "twenty", CRM_BASE_URL: "https://crm.example.invalid" } });
     expect(state.crm).toBe(false);
   });
 

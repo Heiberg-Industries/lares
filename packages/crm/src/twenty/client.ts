@@ -20,7 +20,7 @@ import {
   CrmUnavailableError,
 } from "../errors.js";
 
-const DEFAULT_KEY_FILE = "/run/secrets/twenty-key";
+const DEFAULT_KEY_FILE = "/run/secrets/crm-key";
 
 // Callers like meeting_followup_send run this AFTER the mail has
 // already gone out, sequentially over several recipients — a hung Twenty must not be able to
@@ -42,7 +42,7 @@ function requestTimeoutMs(): number {
 /** Read on every call, never at module scope — `eve build` has no secrets (matches
  *  `agent/channels/slack.ts`'s `readSecret`). */
 function readApiKey(): string {
-  const path = process.env["TWENTY_KEY_FILE"] ?? DEFAULT_KEY_FILE;
+  const path = process.env["CRM_KEY_FILE"] ?? DEFAULT_KEY_FILE;
   let value: string;
   try {
     value = readFileSync(path, "utf8").trim();
@@ -56,7 +56,7 @@ function readApiKey(): string {
 }
 
 function restBase(): string {
-  const url = process.env["TWENTY_BASE_URL"];
+  const url = process.env["CRM_BASE_URL"];
   if (!url) throw new CrmNotConnectedError();
   return `${url.replace(/\/+$/, "")}/rest`;
 }

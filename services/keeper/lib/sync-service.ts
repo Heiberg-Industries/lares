@@ -67,7 +67,8 @@ export interface SyncPlanInput {
     /** The meetings database an older installation file names (a console value wins over it). */
     meetingsFallback?: string;
     google?: { principal?: string; tokenKeyFile?: string; clients: Record<string, { clientIdFile: string; clientSecretFile: string }> };
-    crm?: { baseUrl?: string; keyFile?: string };
+    /** `revision` changes with every console save, so a new key at the same address is a new connection too. */
+    crm?: { baseUrl?: string; keyFile?: string; revision?: string };
     /** An older hand-run sync is listed under the installation's own egress consumers with this service's name. */
     legacySync?: boolean;
     /** A live agent already has this service's name. */
@@ -77,7 +78,7 @@ export interface SyncPlanInput {
 type SyncConfigInput = Pick<KeeperConfig, 'credentials'> & { lifecycle?: {
     maintenanceAdmission?: { installationId: string };
     runtime?: { google?: SyncPlanInput['google'] };
-    egress?: { endpoints?: { TWENTY_BASE_URL?: string } };
+    egress?: { endpoints?: { CRM_BASE_URL?: string } };
     defaultBindings?: Partial<Record<string, { environment: Record<string, string | undefined>; secrets: Record<string, string | undefined> }>>;
 } };
 
@@ -87,16 +88,22 @@ export function syncPlanInput(config: SyncConfigInput): SyncPlanInput {
         installationId: l?.maintenanceAdmission?.installationId, ownerEmail: config.credentials?.administrator,
         meetingsFallback: chief?.environment.NOTION_MEETINGS_DATA_SOURCE_ID,
         google: l?.runtime?.google,
-        crm: { baseUrl: l?.egress?.endpoints?.TWENTY_BASE_URL, keyFile: chief?.secrets.TWENTY_KEY_FILE },
+        crm: { baseUrl: l?.egress?.endpoints?.CRM_BASE_URL, keyFile: chief?.secrets.CRM_KEY_FILE },
         legacySync: (l?.egress as { legacyConsumers?: { name: string }[] } | undefined)?.legacyConsumers?.some(c => c.name === NOTION_SYNC_NAME) === true,
     };
 }
 
 /** The plan input plus the one fact that lives in the database: whether a live agent has the service's name. */
-async function planInputFor(pool: Pool, config: SyncConfigInput): Promise<SyncPlanInput> {
+async function planInputFor(pool: Pool, config: SyncConfigInput, crm?: () => CrmConnection | null | undefined): Promise<SyncPlanInput> {
     const named = await pool.query("SELECT 1 FROM agent_definitions WHERE name=$1 AND status<>'retired'", [NOTION_SYNC_NAME]);
-    return { ...syncPlanInput(config), agentNamedSync: named.rows.length > 0 };
+    const input = syncPlanInput(config);
+    // The CRM connected from the console replaces the installation file's starting value; disconnected (null) means none.
+    const live = crm?.();
+    if (live !== undefined) input.crm = live ? { baseUrl: live.baseUrl, keyFile: live.keyFile, revision: live.revision } : {};
+    return { ...input, agentNamedSync: named.rows.length > 0 };
 }
+/** The CRM connection the owner saved from the console: what the People sync reads. */
+export interface CrmConnection { kind: string; baseUrl: string; keyFile: string; revision?: string }
 
 export interface NotionSyncPlan {
     passes: SyncPass[];
@@ -144,7 +151,9 @@ export function planNotionSync(s: NotionSyncSettings, input: SyncPlanInput): Not
         ...(passes.includes('people') ? { people: { dataSourceId: s.people } } : {}),
     };
     const hash = createHash('sha256').update(canonical({ config, installation: input.installationId ?? '', orgs: passes.includes('attendees') ? orgs : [],
-        principal: passes.includes('attendees') ? input.google?.principal ?? '' : '', crm: passes.includes('people') ? input.crm?.baseUrl ?? '' : '' })).digest('hex');
+        principal: passes.includes('attendees') ? input.google?.principal ?? '' : '', crm: passes.includes('people') ? input.crm?.baseUrl ?? '' : '',
+        // Left out until a console save, so an installation's existing acceptance survives the update.
+        ...(passes.includes('people') && input.crm?.revision ? { crmRevision: input.crm.revision } : {}) })).digest('hex');
     return { passes, problems, config, hash, orgs,
         hosts: ['api.notion.com', ...(passes.includes('attendees') ? ['.googleapis.com'] : [])],
         endpoints: passes.includes('people') && input.crm?.baseUrl ? [input.crm.baseUrl] : [] };
@@ -156,9 +165,9 @@ export function syncInEffect(s: NotionSyncSettings, plan: NotionSyncPlan): boole
 }
 
 /** True when the credential inventory has to list the service as a consumer of the shared key. */
-export async function notionSyncRequested(pool: Pool, config: SyncConfigInput): Promise<boolean> {
+export async function notionSyncRequested(pool: Pool, config: SyncConfigInput, crm?: () => CrmConnection | null | undefined): Promise<boolean> {
     const settings = await readNotionSyncSettings(pool);
-    return syncInEffect(settings, planNotionSync(settings, await planInputFor(pool, config)));
+    return syncInEffect(settings, planNotionSync(settings, await planInputFor(pool, config, crm)));
 }
 
 // ---- running it ---------------------------------------------------------------------------------
@@ -209,15 +218,28 @@ export interface NotionSyncServiceOptions {
     /** Every address already taken on the fleet network. */
     takenAddresses: () => Promise<string[]>;
     now?: () => Date;
+    /** The CRM saved from the console: undefined until one is saved (the installation file's value applies), null once disconnected. */
+    crm?: () => CrmConnection | null | undefined;
 }
 
 export class NotionSyncService implements ManagedServices {
     constructor(private o: NotionSyncServiceOptions) {}
+    /** The CRM saved from the console, for the credential inventory (same view the plan uses). */
+    crmConnection = (): CrmConnection | null | undefined => this.o.crm?.();
+    /** True while the People sync is switched on with a complete configuration: it then reads the CRM with its key. */
+    async consumesCrm(): Promise<boolean> {
+        try { const { settings, plan } = await this.current(); return settings.enabled && plan.hash !== null && plan.passes.includes('people'); } catch { return false; }
+    }
+    /** True when a People database is chosen: a CRM change then concerns the sync, connected or not. Without one
+     * the sync only reads calendars and Notion, and a CRM change leaves it alone. */
+    async usesCrm(): Promise<boolean> {
+        return (await readNotionSyncSettings(this.o.pool)).people !== null;
+    }
     private get lifecycle() { return this.o.config.lifecycle; }
     private get servicesFile(): string | undefined { return this.lifecycle?.services?.composeFile; }
     private async current() {
         const settings = await readNotionSyncSettings(this.o.pool);
-        const plan = planNotionSync(settings, await planInputFor(this.o.pool, this.o.config));
+        const plan = planNotionSync(settings, await planInputFor(this.o.pool, this.o.config, this.o.crm));
         return { settings, plan, inEffect: syncInEffect(settings, plan) };
     }
     async egress(): Promise<ManagedEgress[]> {
@@ -267,10 +289,16 @@ export class NotionSyncService implements ManagedServices {
                 secrets.push({ file: client.clientIdFile, target: `google-client-id-${org}` }, { file: client.clientSecretFile, target: `google-client-secret-${org}` });
             }
         }
-        if (plan.passes.includes('people') && l.egress.endpoints.TWENTY_BASE_URL && chief?.secrets.TWENTY_KEY_FILE) {
-            environment.TWENTY_BASE_URL = l.egress.endpoints.TWENTY_BASE_URL;
-            environment.TWENTY_KEY_FILE = '/run/secrets/twenty-key';
-            secrets.push({ file: chief.secrets.TWENTY_KEY_FILE, target: 'twenty-key' });
+        if (plan.passes.includes('people')) {
+            const live = this.o.crm?.();
+            const baseUrl = live === undefined ? l.egress.endpoints.CRM_BASE_URL : live?.baseUrl;
+            const keyFile = live === undefined ? chief?.secrets.CRM_KEY_FILE : live?.keyFile;
+            if (baseUrl && keyFile) {
+                environment.CRM_KIND = live?.kind ?? 'twenty';
+                environment.CRM_BASE_URL = baseUrl;
+                environment.CRM_KEY_FILE = '/run/secrets/crm-key';
+                secrets.push({ file: keyFile, target: 'crm-key' });
+            }
         }
         return { configFile, spec: { service: NOTION_SYNC_SERVICE, image: l.services.notionSyncImage, command: COMMAND, address, environment, secrets,
             files: [{ source: configFile, target: CONFIG_IN_CONTAINER }],
@@ -286,18 +314,22 @@ export class NotionSyncService implements ManagedServices {
     }
     /** Brings the service in line with the gate. `start: false` (the keeper's own startup) only ever STOPS: a
      * keeper that has just come up, perhaps after a restore, never starts the sync by itself. */
-    async apply(actor: string, opts: { start: boolean }): Promise<'running' | 'off'> {
+    async apply(actor: string, opts: { start: boolean; keepAcceptance?: boolean }): Promise<'running' | 'off'> {
         if (!this.o.docker.serviceUp || !this.servicesFile) return 'off';
         const { settings, plan, inEffect } = await this.current();
         const revision = await this.o.credentialRevision();
         // An acceptance for settings that are no longer the current ones is forgotten, not parked: changing a
         // setting and changing it back must not quietly bring an old acceptance to life.
-        if (settings.ack !== null && settings.ack !== plan.hash) await writeSetting(this.o.pool, 'sync.notion.preview_ack', '', actor);
+        // It is forgotten only after the stop and the firewall change have worked: a failure before then leaves the
+        // acceptance as it was, so a connector change that is put back finds the sync still accepted.
+        // `keepAcceptance` (a connector change still in progress) never forgets it: a put-back after a stop mid-change must find it intact.
+        const stale = !opts.keepAcceptance && settings.ack !== null && settings.ack !== plan.hash;
         const want = inEffect && typeof revision === 'string';
         if (!want) {
             const touched = settings.enabled || settings.address !== null;
             await this.stopService();
             if (touched && opts.start) await this.o.reseal();
+            if (stale) await writeSetting(this.o.pool, 'sync.notion.preview_ack', '', actor);
             return 'off';
         }
         if (!opts.start) {
@@ -315,6 +347,14 @@ export class NotionSyncService implements ManagedServices {
         await this.o.reseal();
         await this.o.docker.serviceUp(this.servicesFile, NOTION_SYNC_SERVICE);
         return 'running';
+    }
+    /** A CRM change has been committed: the acceptance kept for a possible put-back is forgotten, so even the same
+     * settings coming back later need a fresh preview. A sync that was running on it is stopped. */
+    async forgetAcceptanceAfterChange(actor: string): Promise<void> {
+        const { settings } = await this.current();
+        if (settings.people === null || settings.ack === null) return;
+        await writeSetting(this.o.pool, 'sync.notion.preview_ack', '', actor);
+        await this.apply(actor, { start: true });
     }
     /** Credential activation: stop before the key file moves. */
     async quiesce(): Promise<void> { await this.stopService(); }

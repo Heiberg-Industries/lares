@@ -987,8 +987,8 @@ export async function syncPeopleOnce(opts: { dryRun: boolean }): Promise<PeopleS
   }
   const notion = makeNotionClient({ token: readSecret("NOTION_TOKEN"), version: cfg.notionVersion });
   const source = makeCrmPeopleSource({
-    baseUrl: requireEnv("TWENTY_BASE_URL"),
-    apiKey: readSecret("TWENTY_KEY"),
+    baseUrl: requireEnv("CRM_BASE_URL"),
+    apiKey: readSecret("CRM_KEY"),
   });
 
   return await runPeopleSync(

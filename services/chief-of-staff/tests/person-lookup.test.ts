@@ -467,12 +467,13 @@ describe("eveSagaPersonWiring() against real client test doubles, and person_loo
       twentyRequests,
     ));
     twentyServer = ts;
-    process.env["TWENTY_BASE_URL"] = `http://127.0.0.1:${tp}`;
+    process.env["CRM_BASE_URL"] = `http://127.0.0.1:${tp}`;
+    process.env["CRM_KIND"] = "twenty";
 
     // Secret files (Twenty key, Google token-enc-key + client id/secret)
     testKeyHex = randomBytes(32).toString("hex");
     writeFileSync(join(workDir, "twenty-key"), "test-twenty-key\n");
-    process.env["TWENTY_KEY_FILE"] = join(workDir, "twenty-key");
+    process.env["CRM_KEY_FILE"] = join(workDir, "twenty-key");
     writeFileSync(join(workDir, "token-enc-key"), testKeyHex);
     process.env["TOKEN_ENC_KEY_FILE"] = join(workDir, "token-enc-key");
     writeFileSync(join(workDir, "client-id"), "test-client-id");
@@ -515,7 +516,7 @@ describe("eveSagaPersonWiring() against real client test doubles, and person_loo
     forgetChosenMailbox();
     rmSync(workDir, { recursive: true, force: true });
     for (const key of [
-      "TWENTY_BASE_URL", "TWENTY_KEY_FILE",
+      "CRM_BASE_URL", "CRM_KEY_FILE",
       "TOKEN_ENC_KEY_FILE", "GOOGLE_CLIENT_ID_ACME_FILE", "GOOGLE_CLIENT_SECRET_ACME_FILE",
       "VAULT_PATH", "ATLAS_PATH",
     ]) delete process.env[key];

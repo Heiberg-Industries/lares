@@ -30,12 +30,13 @@ function listen(handler: (req: IncomingMessage, res: ServerResponse) => void): P
 beforeEach(() => {
   keyDir = mkdtempSync(join(tmpdir(), "twenty-key-"));
   writeFileSync(join(keyDir, "twenty-key"), "test-api-key\n");
-  process.env["TWENTY_KEY_FILE"] = join(keyDir, "twenty-key");
+  process.env["CRM_KEY_FILE"] = join(keyDir, "twenty-key");
 });
 
 afterEach(async () => {
-  delete process.env["TWENTY_BASE_URL"];
-  delete process.env["TWENTY_KEY_FILE"];
+  delete process.env["CRM_BASE_URL"];
+  delete process.env["CRM_KIND"];
+  delete process.env["CRM_KEY_FILE"];
   delete process.env["TWENTY_REQUEST_TIMEOUT_MS"];
   rmSync(keyDir, { recursive: true, force: true });
   if (server) {
@@ -54,7 +55,8 @@ describe("twentyGet", () => {
       res.writeHead(200, { "content-type": "application/json" });
       res.end(JSON.stringify({ data: { people: [{ id: "abc" }] } }));
     });
-    process.env["TWENTY_BASE_URL"] = `http://127.0.0.1:${port}`;
+    process.env["CRM_BASE_URL"] = `http://127.0.0.1:${port}`;
+    process.env["CRM_KIND"] = "twenty";
 
     const body = await twentyGet<{ data: { people: { id: string }[] } }>("/people/abc");
 
@@ -68,7 +70,8 @@ describe("twentyGet", () => {
       res.writeHead(404, { "content-type": "application/json" });
       res.end(JSON.stringify({ error: "no such record" }));
     });
-    process.env["TWENTY_BASE_URL"] = `http://127.0.0.1:${port}`;
+    process.env["CRM_BASE_URL"] = `http://127.0.0.1:${port}`;
+    process.env["CRM_KIND"] = "twenty";
 
     await expect(twentyGet("/people/nope")).rejects.toThrow(CrmNotFoundError);
   });
@@ -79,7 +82,8 @@ describe("twentyGet", () => {
     const port = await listen((_req, res) => res.end());
     await new Promise<void>((resolve) => server!.close(() => resolve()));
     server = undefined;
-    process.env["TWENTY_BASE_URL"] = `http://127.0.0.1:${port}`;
+    process.env["CRM_BASE_URL"] = `http://127.0.0.1:${port}`;
+    process.env["CRM_KIND"] = "twenty";
 
     await expect(twentyGet("/people")).rejects.toThrow(CrmUnavailableError);
   });
@@ -89,18 +93,19 @@ describe("twentyGet", () => {
       res.writeHead(503, { "content-type": "application/json" });
       res.end(JSON.stringify({ error: "down for maintenance" }));
     });
-    process.env["TWENTY_BASE_URL"] = `http://127.0.0.1:${port}`;
+    process.env["CRM_BASE_URL"] = `http://127.0.0.1:${port}`;
+    process.env["CRM_KIND"] = "twenty";
 
     await expect(twentyGet("/people")).rejects.toThrow(CrmUnavailableError);
   });
 
-  it("throws CrmUnavailableError when TWENTY_BASE_URL is unset", async () => {
+  it("throws CrmUnavailableError when CRM_BASE_URL is unset", async () => {
     await expect(twentyGet("/people")).rejects.toThrow(CrmUnavailableError);
   });
 
   it("throws CrmUnavailableError when the key file isn't readable", async () => {
-    process.env["TWENTY_KEY_FILE"] = join(keyDir, "does-not-exist");
-    process.env["TWENTY_BASE_URL"] = "http://127.0.0.1:1"; // never reached
+    process.env["CRM_KEY_FILE"] = join(keyDir, "does-not-exist");
+    process.env["CRM_BASE_URL"] = "http://127.0.0.1:1"; // never reached
     await expect(twentyGet("/people")).rejects.toThrow(CrmUnavailableError);
   });
 });
@@ -117,7 +122,8 @@ describe("twentyPost", () => {
         res.end(JSON.stringify({ data: { note: { id: "note_1" } } }));
       });
     });
-    process.env["TWENTY_BASE_URL"] = `http://127.0.0.1:${port}`;
+    process.env["CRM_BASE_URL"] = `http://127.0.0.1:${port}`;
+    process.env["CRM_KIND"] = "twenty";
 
     const result = await twentyPost<{ data: { note: { id: string } } }>("/notes", {
       title: "hi",
@@ -142,7 +148,8 @@ describe("twentyPatch", () => {
         res.end(JSON.stringify({ data: { opportunity: { id: "opp_1", stage: "won" } } }));
       });
     });
-    process.env["TWENTY_BASE_URL"] = `http://127.0.0.1:${port}`;
+    process.env["CRM_BASE_URL"] = `http://127.0.0.1:${port}`;
+    process.env["CRM_KIND"] = "twenty";
 
     const result = await twentyPatch<{ data: { opportunity: { stage: string } } }>("/opportunities/opp_1", {
       stage: "won",
@@ -163,7 +170,8 @@ describe("request timeout", () => {
     const port = await listen(() => {
       // Never calls res.end() or res.writeHead() — the request hangs until aborted.
     });
-    process.env["TWENTY_BASE_URL"] = `http://127.0.0.1:${port}`;
+    process.env["CRM_BASE_URL"] = `http://127.0.0.1:${port}`;
+    process.env["CRM_KIND"] = "twenty";
     process.env["TWENTY_REQUEST_TIMEOUT_MS"] = "50";
 
     await expect(twentyGet("/people")).rejects.toThrow(CrmUnavailableError);
@@ -183,7 +191,8 @@ describe("429 rate limit", () => {
       res.writeHead(200, { "content-type": "application/json" });
       res.end(JSON.stringify({ ok: true }));
     });
-    process.env["TWENTY_BASE_URL"] = `http://127.0.0.1:${port}`;
+    process.env["CRM_BASE_URL"] = `http://127.0.0.1:${port}`;
+    process.env["CRM_KIND"] = "twenty";
 
     await expect(twentyGet("/people/abc")).resolves.toEqual({ ok: true });
     expect(calls).toBe(2);
@@ -194,7 +203,8 @@ describe("429 rate limit", () => {
     setTwentySleep(async () => {});
     let calls = 0;
     const port = await listen((_req, res) => { calls += 1; res.writeHead(429); res.end("limited"); });
-    process.env["TWENTY_BASE_URL"] = `http://127.0.0.1:${port}`;
+    process.env["CRM_BASE_URL"] = `http://127.0.0.1:${port}`;
+    process.env["CRM_KIND"] = "twenty";
 
     const err = await twentyGet("/people/abc").catch((e) => e);
     expect(err).toBeInstanceOf(CrmRateLimitedError);

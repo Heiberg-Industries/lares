@@ -139,7 +139,7 @@ export const READ_INDIRECTLY: Readonly<Record<string, string>> = {
   CONSOLE_SESSION_SECRET_FILE: "readSecret's own *_FILE half, in services/console/lib/console-oidc.ts and services/console/lib/account-oauth-state.ts",
   SIGNAL_ADMIN_TOKEN: "readSecret in services/console/lib/signals.ts",
   SIGNAL_READ_TOKEN: "readSecret in services/console/lib/signals.ts",
-  TWENTY_KEY: "readSecret in services/notion-sync/lib/cli.ts",
+  CRM_KEY: "readSecret in services/notion-sync/lib/cli.ts",
   NOTION_SYNC_PRINCIPAL: "readSecret in services/notion-sync/lib/cli.ts",
   SLACK_BOT_TOKEN_FILE: "readSecret in packages/agent-kit/src/slack-door.ts",
   SLACK_SIGNING_SECRET_FILE: "readSecret in packages/agent-kit/src/slack-door.ts",

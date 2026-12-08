@@ -12,7 +12,7 @@ The history starts at the first public release, v0.1.0. Earlier work is not reco
 
 - You can let an agent send email and calendar invites: a switch on its mailbox, off by default, with an approval card for every send and invite. One new database file (`043_agent_mailbox_send.sql`).
 
-- The console has a new Home page (a message box, Waiting for you, Alerts), new settings pages (Models and keys, with the agent limit; Business data and CRM, now owner only; General; Account; Profile) and one Connections list with Connect on each row. Readability and Karakeep can be connected from the console; Karakeep is not on the tested path.
+- The console has a new Home page (a message box, Waiting for you, Alerts), new settings pages (Models and keys, with the agent limit; Business data and CRM, now owner only; General; Account; Profile) and one Connections list with Connect on each row. Readability, Karakeep and a CRM (Twenty) can be connected from the console; Karakeep and the CRM are not on the tested path. The CRM settings `TWENTY_BASE_URL`, `TWENTY_KEY_FILE` and `TWENTY_KEY` are now `CRM_BASE_URL`, `CRM_KEY_FILE` and `CRM_KEY`, with `CRM_KIND`; an older `keeper.json` is still read, hand-set names elsewhere must be changed. Saving a CRM takes its key away from agents without the `crm` capability, and saving or disconnecting stops a People sync that reads it until you accept a new preview.
 
 - One list of languages for briefs, drafts, writing style and the agent form: English, Norwegian, Swedish, Danish, Finnish, German, French and Spanish. Database file `045_voice_exemplar_languages.sql` renames stored `no` to `nb`.
 

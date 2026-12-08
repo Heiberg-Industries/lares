@@ -826,9 +826,14 @@ as a Private lookup. One whose description changed since then asks you to confir
 ### The CRM
 
 The CRM tools are named `crm_*` and the capability is `crm`. With no CRM connected, they are not
-offered in a conversation and the agent says that none is connected. A CRM cannot be connected from
-the console, and connecting one is not on the tested path. Changes to CRM records can be approved by
-the installation's owner only.
+offered in a conversation and the agent says that none is connected. Changes to CRM records can be
+approved by the installation's owner only.
+
+To connect one, open **Settings → Connections**, **Twenty CRM**. Choose Twenty (the only CRM offered
+so far), give its address and a key, press **Check**, then **Save**. Only the installation's owner can
+do this. Agents with the `crm` capability get the key and restart; agents without it get nothing.
+**Disconnect** takes it away again. Saving or disconnecting stops a People sync that reads the CRM
+until you run and accept a new preview. Connecting a CRM is not on the tested path.
 
 Optional: back up agent definitions to a private Git repository. It is off by default; see
 [definition backups](runbooks/definition-backups.md). It is not a server backup.

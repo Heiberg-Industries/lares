@@ -116,3 +116,13 @@ the list of five connectors does not change. This amends items 3 and 18 for thos
 - Removal is the same journaled transaction as Disconnect (item 18): owner only, logged, and the
   previous value comes back if it fails.
 - The main AI key is unchanged. It can only be replaced.
+
+## Amendment 2026-12-07 — Twenty is the first CRM on the form
+
+The CRM row is built (Twenty only; the choice list is where the next CRM is added).
+
+- **Neutral names.** The agents and the People sync read `CRM_KIND`, `CRM_BASE_URL` and `CRM_KEY_FILE` (and `CRM_KEY` in the sync service), never a CRM's own names. The key file on the server is `crm-key`. An older `keeper.json` that still uses `TWENTY_BASE_URL` or `TWENTY_KEY_FILE` loads as the neutral names, with one log line each; the file on the server is not edited and the key file path it names is kept.
+- **The choice.** `CRM_KIND` is the saved choice. Before the first console save, an installation's own address stands for the first choice. Unset or unknown means no CRM is connected.
+- **Check.** Twenty: `GET /rest/people?limit=1` with the key as a bearer token (a one-row read of a standard object; the row is never kept). A wrong key is refused, a web page is "unexpected". Its live probe is `services/keeper/tests/live/twenty.live.mts`.
+- **Consumers.** Agents holding the `crm` capability get the key file mounted when the CRM is saved from the console (an agent without the capability gets nothing, and loses a key its own installation file had given it), and the managed People sync reads the saved CRM too. Every save, also of the key alone, changes what the sync was accepted for, so the sync stops and needs a fresh preview and acceptance before it runs again. A sync with no People database does not read the CRM and is left alone.
+- **Egress.** The CRM's host is open only while that CRM is connected, for the agents that hold the capability. A private address uses the single address and port entry.

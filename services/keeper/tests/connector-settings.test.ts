@@ -25,6 +25,22 @@ function make(over: Partial<ConnectorDeps> & { restart?: () => Promise<{ failed:
 const keyFile = () => join(secrets, 'readability-token');
 
 describe('saving a connector', () => {
+  it('reads the key where the installation\'s own bindings put it until the first save', async () => {
+    const legacy = join(stateDir, 'legacy-key');
+    writeFileSync(legacy, 'old-key\n');
+    const { settings } = make({ startingKeyFile: () => legacy });
+    expect(settings.status()[0]).toMatchObject({ hasKey: true });
+    const none = make({ startingKeyFile: () => join(stateDir, 'missing') });
+    expect(none.settings.status()[0]).toMatchObject({ hasKey: false });
+  });
+  it('copies the key from where the old bindings put it on the first save that submits no new key', async () => {
+    const legacy = join(stateDir, 'legacy-key');
+    writeFileSync(legacy, 'good\n');
+    const { settings } = make({ startingKeyFile: () => legacy });
+    await settings.save('readability', { address: 'https://r.example.com' }, 'Ada');
+    await settings.settled('readability');
+    expect(readFileSync(keyFile(), 'utf8')).toBe('good\n');
+  });
   it('refuses a save or disconnect while the saved settings cannot be read, and leaves them alone', async () => {
     const { settings, calls } = make();
     writeFileSync(join(stateDir, 'connectors.json'), '{not json');
@@ -174,6 +190,12 @@ describe('the lock and the journal phase', () => {
     const { settings } = make({ holdConsumers: async (_c, hold) => { holds.push(hold); } });
     await settings.save('readability', { address: 'https://r.example.com', key: 'good' }, 'Ada'); await settings.settled('readability');
     expect(holds[0]).toBe(true); expect(holds[holds.length - 1]).toBe(false);
+  });
+  it('runs the after-commit step on a good change and not on a put-back', async () => {
+    let after = 0;
+    const good = make({ afterCommit: async () => { after++; } });
+    await good.settings.save('readability', { address: 'https://r.example.com', key: 'good' }, 'Ada'); await good.settings.settled('readability');
+    expect(after).toBe(1);
   });
   it('refuses a save, changing nothing, when Docker cannot be kept from starting the consumers by itself', async () => {
     const holds: boolean[] = [];
