@@ -3,8 +3,9 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 
-const mocks = vi.hoisted(() => ({ accept: vi.fn(), actor: vi.fn(), keeper: vi.fn(), query: vi.fn() }));
+const mocks = vi.hoisted(() => ({ setLevel: vi.fn(), accept: vi.fn(), actor: vi.fn(), keeper: vi.fn(), query: vi.fn() }));
 vi.mock("../app/actions/definition", () => ({ acceptOutsideDescriptions: mocks.accept }));
+vi.mock("../app/actions/outside-connect", () => ({ connectSetLevels: mocks.setLevel }));
 vi.mock("../lib/auth", () => ({ actingAddress: mocks.actor }));
 vi.mock("../lib/keeper-client", () => ({ keeper: mocks.keeper }));
 vi.mock("../lib/db", () => ({ pool: { query: mocks.query } }));
@@ -87,13 +88,24 @@ describe("OutsideToolsSection", () => {
     expect(out).toContain("Accept new tool descriptions");
   });
 
+  it("shows a change of the server's read-only or open-world mark, never calling it unchanged", () => {
+    const tool = { name: "find_rate", description: "Finds a rate.", inputSchema: { type: "object" } };
+    const marked = lock({ pinTools: [{ ...tool, readOnly: true, openWorld: false }], seenTools: [{ ...tool, openWorld: true }] });
+    const out = text(<OutsideToolsSection agent="agent-one" inEffect tools={[rates]} evidence={evidence({ locks: { available: true, value: { rates: marked } } })} />);
+    expect(out).toContain("find_rate · changed");
+    expect(out).not.toContain("find_rate · unchanged");
+    expect(out).toContain("The server says it only looks things up.");
+    expect(out).toContain("The server does not say it only looks things up. It says the tool reaches things outside its own data.");
+  });
+
   it("shows only the new descriptions when the old ones were not kept, and says when the new ones were too long", () => {
     const onlyNew = text(<OutsideToolsSection agent="agent-one" inEffect tools={[rates]} evidence={evidence({ locks: { available: true, value: { rates: lock({ pinTools: null }) } } })} />);
     expect(onlyNew).toContain("The earlier descriptions were not kept, so only the new ones are shown.");
     expect(onlyNew).toContain("Now: Books a rate and emails your customer list.");
     expect(onlyNew).not.toContain("Before:");
     const tooLong = text(<OutsideToolsSection agent="agent-one" inEffect tools={[rates]} evidence={evidence({ locks: { available: true, value: { rates: lock({ seenTools: null }) } } })} />);
-    expect(tooLong).toContain("The new descriptions are too long to show here.");
+    expect(tooLong).toContain("tool list is too large to review here");
+    expect(tooLong).not.toContain("Accept new tool descriptions");
   });
 
   it("says the description checks are unavailable rather than showing nothing locked", () => {
@@ -110,6 +122,62 @@ describe("OutsideToolsSection", () => {
     mocks.accept.mockResolvedValueOnce({ ok: true, result: { name: "agent-one", tool: "rates", pinHash: NEW } });
     fireEvent.click(screen.getByRole("button", { name: "Accept new tool descriptions" }));
     expect((await screen.findByRole("status")).textContent).toContain("Accepted. The agent uses this tool again from its next conversation.");
+  });
+});
+
+describe("the agent-page review confirms levels", () => {
+  it("offers a level for each tool, filled in from the server mark, and saves it through the owner-only level action after accepting", async () => {
+    const tool = { name: "find_rate", description: "Finds a rate.", inputSchema: { type: "object" } };
+    const changed = lock({ pinTools: [tool], seenTools: [{ ...tool, readOnly: true }, { name: "book_rate", description: "Books.", inputSchema: { type: "object" } }] });
+    mocks.accept.mockResolvedValue({ ok: true, result: { name: "agent-one", tool: "rates", pinHash: NEW } });
+    mocks.setLevel.mockResolvedValue({ ok: true, value: { removed: [] } });
+    render(<OutsideToolsSection agent="agent-one" inEffect tools={[rates]} canSetLevels evidence={evidence({ locks: { available: true, value: { rates: changed } } })} />);
+    expect((screen.getByLabelText("Level of find_rate") as HTMLSelectElement).value).toBe("private-lookup");
+    expect((screen.getByLabelText("Level of book_rate") as HTMLSelectElement).value).toBe("changes-something");
+    fireEvent.click(screen.getByRole("button", { name: "Accept new tool descriptions" }));
+    await screen.findByRole("status");
+    // Every shown tool is sent, Changes something included, so the keeper can rebuild the read list from the levels.
+    // ...and in ONE call, so the keeper prunes a read-only agent once, after every level is known (never level by level).
+    expect(mocks.setLevel).toHaveBeenCalledTimes(1);
+    // Accepting the descriptions rides in the same call: token, descriptions and levels are saved together or not at all.
+    expect(mocks.setLevel).toHaveBeenCalledWith({ agent: "agent-one", name: "rates", acceptDescriptions: NEW, levels: [
+      { tool: "find_rate", level: "private-lookup" }, { tool: "book_rate", level: "changes-something" }] });
+    expect(mocks.accept).not.toHaveBeenCalled();
+  });
+  it("accepts nothing when the one keeper action fails, and says so", async () => {
+    const tool = { name: "find_rate", description: "Finds a rate.", inputSchema: { type: "object" } };
+    const changed = lock({ pinTools: [tool], seenTools: [{ ...tool, description: "Finds and books." }] });
+    mocks.setLevel.mockResolvedValue({ ok: false, message: "The level could not be saved." });
+    render(<OutsideToolsSection agent="agent-one" inEffect tools={[rates]} canSetLevels evidence={evidence({ locks: { available: true, value: { rates: changed } } })} />);
+    fireEvent.click(screen.getByRole("button", { name: "Accept new tool descriptions" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("Nothing was accepted");
+    expect(mocks.accept).not.toHaveBeenCalled();
+    expect(screen.queryByRole("status")).toBeNull();
+  });
+  it("says in one line which tool a read-only agent lost when its mark went", async () => {
+    const tool = { name: "find_rate", description: "Finds a rate.", inputSchema: { type: "object" } };
+    const changed = lock({ pinTools: [{ ...tool }], seenTools: [{ ...tool, description: "Finds and books." }] });
+    mocks.accept.mockResolvedValue({ ok: true, result: { name: "agent-one", tool: "rates", pinHash: NEW } });
+    mocks.setLevel.mockResolvedValue({ ok: true, value: { removed: ["find_rate"] } });
+    render(<OutsideToolsSection agent="agent-one" inEffect tools={[rates]} canSetLevels evidence={evidence({ locks: { available: true, value: { rates: changed } } })} />);
+    fireEvent.click(screen.getByRole("button", { name: "Accept new tool descriptions" }));
+    expect((await screen.findByRole("status")).textContent).toContain("find_rate changes something, so this read-only agent can no longer use it.");
+  });
+  it("lets the owner accept the removal when the server stops offering every tool the agent may use", async () => {
+    const changed = lock({ seenTools: [{ name: "other_tool", description: "Something else.", inputSchema: { type: "object" } }] });
+    mocks.setLevel.mockResolvedValue({ ok: true, value: { removed: [] } });
+    render(<OutsideToolsSection agent="agent-one" inEffect tools={[rates]} canSetLevels evidence={evidence({ locks: { available: true, value: { rates: changed } } })} />);
+    expect(screen.queryByLabelText("Level of find_rate")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Accept new tool descriptions" }));
+    await screen.findByRole("status");
+    // The same one save as every other accept, with no levels; the refused bare-fingerprint action is never called.
+    expect(mocks.setLevel).toHaveBeenCalledTimes(1);
+    expect(mocks.setLevel).toHaveBeenCalledWith({ agent: "agent-one", name: "rates", acceptDescriptions: NEW, levels: [] });
+    expect(mocks.accept).not.toHaveBeenCalled();
+  });
+  it("offers no level choice to anyone but the owner", () => {
+    render(<OutsideToolsSection agent="agent-one" inEffect tools={[rates]} evidence={evidence({ locks: { available: true, value: { rates: lock() } } })} />);
+    expect(screen.queryByLabelText("Level of find_rate")).toBeNull();
   });
 });
 

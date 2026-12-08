@@ -3,16 +3,23 @@
 import { toolPinHash, type ListedTool } from "@lares/agent-kit/outside-pins";
 import { pool } from "./db";
 
+export type ToolLevel = "public-lookup" | "private-lookup" | "changes-something";
+
 export interface AgentUse {
   agent: string;
   displayName: string;
   needsKey: boolean;
   /** `danger`: the designated owner let this tool, which changes something, run without asking (`on`), or did and the tool's description changed since,
    *  so it is switched off again (`changed`). */
-  tools: { name: string; kind: "read" | "change"; danger?: "on" | "changed" | null }[];
+  tools: { name: string; /** What the server claimed (its read-only mark); used when saving an agent's read subset. */ kind: "read" | "change";
+    /** What the tool is now, from the owner's confirmed level (none, or a stale one, means it changes something); used by the danger zone. */ changes?: boolean; marked?: boolean; danger?: "on" | "changed" | null;
+    /** The level the owner confirmed (`levels` in the definition), with who and when. Absent: nothing confirmed, so the tool changes something. */
+    level?: { level: ToolLevel; by: string; at: string } | null;
+    /** The description the agent has accepted for this tool, so a token replacement can tell whether the server still says the same. */
+    accepted?: { description?: string; inputSchema?: unknown; readOnly?: boolean; openWorld?: boolean } }[];
 }
 
-type Declared = { name?: unknown; token?: unknown; tools?: { allow?: unknown; read?: unknown; trusted?: unknown; danger?: unknown } };
+type Declared = { name?: unknown; token?: unknown; tools?: { allow?: unknown; read?: unknown; trusted?: unknown; danger?: unknown; levels?: unknown } };
 const strings = (v: unknown): string[] => Array.isArray(v) ? v.filter((t): t is string => typeof t === "string") : [];
 
 /** connector name -> the agents that have it. `null` when the definitions could not be read. The placeholder tool is never shown. */
@@ -25,26 +32,42 @@ export async function agentUsesByConnector(): Promise<Record<string, AgentUse[]>
     // A danger-zone permission is bound to the description the owner typed the name against. If the stored description now hashes
     // differently (or is gone), the runtime has already stopped it, and the page says so instead of showing a live red badge.
     const pins = new Map<string, Map<string, string>>();
-    const wanted = rows.filter(r => Array.isArray(r.definition.outsideTools) && (r.definition.outsideTools as Declared[]).some(s => Array.isArray(s?.tools?.danger) && s.tools.danger.length > 0)).map(r => r.name);
+    // The server's marks come from the description the agent has accepted (the pin), so they follow a reviewed change; the definition's `read` list is only the fallback.
+    const pinMarks = new Map<string, Map<string, boolean>>();
+    const pinTools = new Map<string, Map<string, ListedTool>>();
+    const wanted = rows.map(r => r.name);
     if (wanted.length > 0) {
       const found = await pool.query<{ agent: string; tool: string; pin_tools: unknown }>("SELECT agent, tool, pin_tools FROM outside_tool_pins WHERE agent = ANY($1::text[]) AND seen_hash IS NULL", [wanted]);
       for (const p of found.rows) {
-        const byName = new Map<string, string>();
-        if (Array.isArray(p.pin_tools)) for (const t of p.pin_tools as ListedTool[]) if (typeof t?.name === "string") byName.set(t.name, toolPinHash(t));
-        pins.set(`${p.agent}\u0000${p.tool}`, byName);
+        const byName = new Map<string, string>(), marks = new Map<string, boolean>(), listed = new Map<string, ListedTool>();
+        if (Array.isArray(p.pin_tools)) for (const t of p.pin_tools as ListedTool[]) if (typeof t?.name === "string") { byName.set(t.name, toolPinHash(t)); marks.set(t.name, t.readOnly === true); listed.set(t.name, t); }
+        pinTools.set(`${p.agent}\u0000${p.tool}`, listed);
+        pins.set(`${p.agent}\u0000${p.tool}`, byName); pinMarks.set(`${p.agent}\u0000${p.tool}`, marks);
       }
     }
     for (const r of rows) {
       const list = Array.isArray(r.definition.outsideTools) ? r.definition.outsideTools as Declared[] : [];
       for (const s of list) {
         if (typeof s?.name !== "string") continue;
-        const read = new Set(strings(s.tools?.read));
+        const marked = new Set(strings(s.tools?.read));
         const dangerPins = new Map<string, string>(Array.isArray(s.tools?.danger) ? (s.tools.danger as { tool?: unknown; pin?: unknown }[]).flatMap(t => typeof t?.tool === "string" && typeof t?.pin === "string" ? [[t.tool, t.pin] as [string, string]] : []) : []);
+        const confirmed = new Map<string, { level: ToolLevel; by: string; at: string }>();
         const now = pins.get(`${r.name}\u0000${s.name}`);
+        // A confirmed level counts only while the tool still hashes to the description it was confirmed against, as the runtime checks.
+        if (Array.isArray(s.tools?.levels)) for (const g of s.tools.levels as { tool?: unknown; level?: unknown; by?: unknown; at?: unknown; pin?: unknown }[])
+          if (typeof g?.tool === "string" && (g.level === "public-lookup" || g.level === "private-lookup") && typeof g.by === "string" && typeof g.at === "string"
+            && typeof g.pin === "string" && now?.get(g.tool) === g.pin) confirmed.set(g.tool, { level: g.level, by: g.by, at: g.at });
+        const fresh = pinMarks.get(`${r.name}\u0000${s.name}`);
         const tools = strings(s.tools?.allow).filter(t => t !== "connect-pending").map(name => {
-          const kind = read.has(name) ? "read" as const : "change" as const, bound = dangerPins.get(name);
-          const danger = kind === "change" && bound !== undefined ? (now?.get(name) === bound ? "on" as const : "changed" as const) : null;
-          return { name, kind, danger };
+          const isMarked = fresh?.has(name) ? fresh.get(name) === true : marked.has(name);
+          const level = confirmed.get(name) ?? null;
+          // What the tool is now comes from the owner's confirmed level (none means it changes something), never from the server's own read-only mark.
+          const changes = !level, bound = dangerPins.get(name);
+          const danger = changes && bound !== undefined ? (now?.get(name) === bound ? "on" as const : "changed" as const) : null;
+          const acc = pinTools.get(`${r.name}\u0000${s.name}`)?.get(name);
+          const accepted = acc ? { ...(typeof acc.description === "string" ? { description: acc.description } : {}), inputSchema: acc.inputSchema,
+            ...(acc.readOnly === true ? { readOnly: true } : {}), ...(typeof acc.openWorld === "boolean" ? { openWorld: acc.openWorld } : {}) } : undefined;
+          return { name, kind: isMarked ? "read" as const : "change" as const, changes, danger, level, marked: isMarked, ...(accepted ? { accepted } : {}) };
         });
         (out[s.name] ??= []).push({ agent: r.name, displayName: typeof r.definition.display === "string" ? r.definition.display : r.name, needsKey: s.token === true, tools });
       }

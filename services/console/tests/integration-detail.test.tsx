@@ -51,7 +51,7 @@ beforeEach(() => {
   rows = catalogue.map(id => row(id));
   m.rows.mockImplementation(async () => rows);
   m.board.mockResolvedValue([board("crm"), board("vault", { action: "private", actionLabel: "Private notes" }), board("gmail"), board("deadline", { scope: "read", controllable: false })]);
-  m.gateway.mockResolvedValue({ kind: "keeper-unavailable" }); m.agents.mockResolvedValue([{ name: "assistant", displayName: "Assistant" }]);
+  m.gateway.mockResolvedValue({ kind: "keeper-unavailable" }); m.agents.mockResolvedValue([{ name: "assistant", displayName: "Assistant", doors: [] }]);
   m.credential.mockResolvedValue({ kind: "unavailable" }); m.inUse.mockResolvedValue(false);
   m.clipping.mockResolvedValue({ kind: "unavailable" });
   m.sync.mockResolvedValue({ lastRunAt: "2026-10-08T10:00:00Z", synced: 7, needsYou: 0, retrying: 0, unmatched: 0 });

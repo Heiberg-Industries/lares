@@ -5,7 +5,7 @@ import type { ApprovalContext, ApprovalResponseContext, ApprovalResponseDecision
 
 import type { AgentDefinition, OutsideToolDeclaration } from "./definition.js";
 import { registerOutsideConnections, withCardTitle } from "./approval-summary.js";
-import { outsideToolsInEffect, outsideLevelOf, isDangerRun, outsidePlacement, OUTSIDE_DOOR_NEEDS_CARD, type OutsidePlace } from "./outside-tools.js";
+import { outsideToolsInEffect, outsideLevelOf, isDangerRun, outsidePlacement, outsideRunsOnReadOnly, OUTSIDE_DOOR_NEEDS_CARD, type OutsidePlace } from "./outside-tools.js";
 import { toolPinHash } from "./outside-pins.js";
 import { asksAfterUntrustedText, asksAfterUntrustedTextUnlessPublicOnly } from "./tainted-approval.js";
 import { isApprovalRecheck } from "./approval-execution.js";
@@ -270,6 +270,8 @@ export async function resolveOutsideTools(definition:OutsideDefinitionView,deps:
     for(const tool of accepted){
       const level=outsideLevelOf(entry,tool.name,pins[tool.name]);
       if(level===undefined)continue;
+      // A read-only agent never offers a tool that is not a confirmed lookup on its current description: no card, whatever its read list says.
+      if(!outsideRunsOnReadOnly(definition,entry,tool.name,pins[tool.name]))continue;
       const danger=isDangerRun(entry,tool.name,pins[tool.name]);
       const place=deps.place??'web-chat';
       const placement=outsidePlacement(place,level,danger);

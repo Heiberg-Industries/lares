@@ -77,7 +77,7 @@ describe("the count and the summary words", () => {
   it("counts a tool that runs without asking and changes something, and not one that was switched off", () => {
     const uses = [use([{ name: "find_rate", kind: "read" }, { name: "set_rate", kind: "change", danger: "on" }, { name: "drop_rate", kind: "change", danger: "changed" }])];
     expect(dangerCount(uses)).toBe(1);
-    expect(whereToolsWork(3, 1)).toBe("Where these tools work: web chat, all 3. Each one asks you first until it is confirmed as a lookup, which this page cannot do yet. Private chats on Slack and Telegram cannot show that question, so they get only tools that run without asking. 1 of them changes something and runs without asking.");
-    expect(whereToolsWork(3)).toBe("Where these tools work: web chat, all 3. Each one asks you first until it is confirmed as a lookup, which this page cannot do yet. Private chats on Slack and Telegram cannot show that question, so they get only tools that run without asking.");
+    expect(whereToolsWork(3, 1)).toBe("Where these tools work: web chat, all 3. A tool that changes something and needs your approval is approved in web chat and is not offered in Slack or Telegram chats. Private lookups run without asking in private chats and web chat, never in a channel. Public lookups may also run in channels. 1 of them changes something and runs without asking, also in private Slack and Telegram chats, never in a channel. After reading text from outside, it asks first in web chat and is refused in Slack and Telegram.");
+    expect(whereToolsWork(3)).toBe("Where these tools work: web chat, all 3. A tool that changes something and needs your approval is approved in web chat and is not offered in Slack or Telegram chats. Private lookups run without asking in private chats and web chat, never in a channel. Public lookups may also run in channels.");
   });
 });

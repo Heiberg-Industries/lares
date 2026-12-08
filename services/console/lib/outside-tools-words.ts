@@ -16,8 +16,8 @@ export function keyLine(needsKey: boolean, keys: OutsideToolEvidence["keys"] | u
 
 /** Where a connection's tools work, in plain words. `all`: tools the agent may use; `danger`: of those, the ones that change something and run without asking. */
 export function whereToolsWork(all: number, danger = 0): string {
-  const changing = danger > 0 ? ` ${danger} of them change${danger === 1 ? "s" : ""} something and ${danger === 1 ? "runs" : "run"} without asking.` : "";
-  return `Where these tools work: web chat, all ${all}. Each one asks you first until it is confirmed as a lookup, which this page cannot do yet. Private chats on Slack and Telegram cannot show that question, so they get only tools that run without asking.${changing}`;
+  const changing = danger > 0 ? ` ${danger} of them change${danger === 1 ? "s" : ""} something and ${danger === 1 ? "runs" : "run"} without asking, also in private Slack and Telegram chats, never in a channel. After reading text from outside, ${danger === 1 ? "it asks" : "they ask"} first in web chat and ${danger === 1 ? "is" : "are"} refused in Slack and Telegram.` : "";
+  return `Where these tools work: web chat, all ${all}. A tool that changes something and needs your approval is approved in web chat and is not offered in Slack or Telegram chats. Private lookups run without asking in private chats and web chat, never in a channel. Public lookups may also run in channels.${changing}`;
 }
 
 /** The choice put to the owner when a tool changes something and the agent's outside access is read-only. */
@@ -35,3 +35,36 @@ export const DANGER_CHANGED_WORDS = "Run without asking was switched off for thi
 export function dangerCount(uses: readonly AgentUse[]): number {
   return uses.reduce((n, u) => n + u.tools.filter(t => t.danger === "on").length, 0);
 }
+
+/** The three levels, in the order the menu shows them, each with the one line the owner reads. */
+/** Text of a JSON value with object keys sorted, so two descriptions that differ only in key order compare equal (as the fingerprint does). */
+export function canonicalText(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(canonicalText).join(",")}]`;
+  if (value !== null && typeof value === "object") {
+    const rec = value as Record<string, unknown>;
+    return `{${Object.keys(rec).sort().filter((k) => rec[k] !== undefined).map((k) => `${JSON.stringify(k)}:${canonicalText(rec[k])}`).join(",")}}`;
+  }
+  return JSON.stringify(value) ?? "null";
+}
+
+export const LEVELS = [
+  { level: "public-lookup", label: "Public lookup", line: "Anyone who can talk to the agent may see what this finds, in channels too." },
+  { level: "private-lookup", label: "Private lookup", line: "Only you, in private chats and web chat. Never in a channel." },
+  { level: "changes-something", label: "Changes something", line: "Asks you with a card first, in web chat. Not offered in Slack or Telegram chats." },
+] as const;
+
+export function levelLabel(level: string | undefined | null): string {
+  return LEVELS.find(l => l.level === level)?.label ?? "Changes something";
+}
+
+/** "Changed 5 Dec 2026 by <person>" under a tool's level menu. Nothing when no level was ever confirmed. */
+export function levelChangedLine(level: { by: string; at: string } | null | undefined): string | null {
+  if (!level) return null;
+  const when = new Date(level.at);
+  const date = Number.isNaN(when.getTime()) ? level.at : when.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
+  return `Changed ${date} by ${level.by}`;
+}
+
+/** Shown before an owner makes a tool a lookup when its server did not say the tool is read-only. */
+export const UNMARKED_TOOL_WARNING = "The server did not say whether this tool changes anything. Check before you accept.";
+export const NO_TOKEN_LEVEL_LINE = "This server needs no login, so Lares cannot read its tools yet. Every tool starts as Changes something and asks you first. After the agent has talked to the server once, set lookups on this connector's page.";

@@ -113,8 +113,9 @@ An in-memory state store is for local development only. It forgets everything on
   `door-channels.ts`). Add your door's kind there. If the kind is not yet allowed in the
   `agent_door_connections` table, that is a migration, and a migration needs the manual
   image-probe run described in `AGENTS.md`.
-- [ ] **Allow-list.** The door admits only people on its allow-list. An empty or unreadable
-  list admits nobody. The check is one shared function in the kit
+- [ ] **Allow-list.** The door admits people on its allow-list. An empty or unreadable
+  list admits nobody from it. The one exception is a mention in a shared room by someone else, which
+  the kit's `room-admission.ts` decides (ADR-0037); a door passes it facts only. The check is one shared function in the kit
   (`packages/agent-kit/src/principals.ts`); a door calls it and must not carry its own copy.
 - [ ] **The shared contract test passes.** It runs your adapter against a fake platform and
   checks the rules in ADR-0025. You do not write rule tests of your own.

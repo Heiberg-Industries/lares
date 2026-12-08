@@ -4,8 +4,9 @@ This page describes the tested path: what happens when you ask Lares to erase a 
 of your installation, and — just as important — what erasing does **not** reach. There
 is no promise of support here, only what has been built and checked.
 
-"Erasing a person" only applies to someone who is a **member of this installation** —
-someone listed in the people register. If you name anyone else (a contact, a client, a
+"Erasing a person" applies to a **member of this installation** — someone listed in the
+people register — and, separately, to [someone who is not a member but spoke in a shared
+room](#someone-who-is-not-a-member). If you name anyone else (a contact, a client, a
 name that only appears in a note about them), the command refuses and does nothing. This
 is not a way to delete a note about a third party; it is a way to remove a member and
 everything the system holds about them, on their own request.
@@ -119,6 +120,23 @@ prints the exact command for that, for you to run after reviewing the result.
 This can only be run from a command line — there is no button for it anywhere, in any
 chat or console. That is deliberate: erasing a person is significant enough that it
 should never happen by accident from a casual message.
+
+## Someone who is not a member
+
+A person who is not a member can ask a chief of staff in a shared Slack channel (see the install
+guide, section 8). What they said can be exported and erased by naming them as
+`<door>:<workspace>:<id>`, for example `slack:T0WORKSPACE:U0PERSON` (the platform, its workspace id
+and the person's own id):
+
+- `export-person --room-speaker <door:workspace:id>` with `--out <dir>` and
+  `--operator-password-file <path>`.
+- `erase-person --room-speaker <door:workspace:id>` with `--operator-password-file <path>`; it is a
+  dry run until you add `--apply`.
+
+Run them in the same kind of one-off container as under [Running it](#running-it). Neither takes a
+person's name or `--vault`. A conversation of theirs that is still open is saved when its turn ends,
+so run the erase again afterwards. They reach the conversation entries kept under that
+person, and their identity in the spending and audit records; amounts and audit evidence are kept.
 
 ## Rewriting history, if you must
 

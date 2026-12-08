@@ -2,12 +2,21 @@
 
 The console is the web page at your installation's domain. Sign in with your explicitly linked
 Google or configured Microsoft 365 work identity. This is a tour of the owner screens, in the order
-of the menu on the left. Installing is in [`install.md`](../install.md).
+of the menus. Installing is in [`install.md`](../install.md).
 
-Every page is in the menu, its title is its menu words, and its address is those words:
-**Reviews** is `/reviews`. A few more items are greyed out in the menu with a "Coming" tag; they are
-not built yet. Under your name at the foot of the menu are **Your membership**, **Appearance** and
-**Sign out**.
+The menu on the left holds **Home**, **Chat**, **Reviews** and **Activity** (with the tabs
+**Permission checks** and **Alerts**). At the foot are your name with a gear that opens
+**Settings**, **Appearance** and **Sign out**. Settings has its own menu:
+
+- **You**: Profile, Your accounts, Account.
+- **Your agent**: Personality, Writing style, Memory, Knowledge, and under "What it does"
+  Deadlines and Meetings.
+- **Connections**.
+- **Business**: General, Members, Brands.
+- **Advanced** (folded until you click it): Models and keys, Business data and CRM, Quiet hours and
+  delivery, Alert routing, Backups, Updates.
+
+Knowledge and Brands are greyed out with a "Coming" tag; they are not built yet.
 
 ## Signing in and out
 
@@ -16,8 +25,8 @@ account**. Microsoft requires the owner to configure an organisational tenant an
 Sign-in requests identity only; it does not connect a mailbox or calendar. Email/password and
 email-link sign-in remain unavailable.
 
-**Sign out**, under your name, revokes the current server session before returning to the sign-in
-page. **Sign out everywhere** on **Your membership** revokes all your sessions. An unavailable
+**Sign out**, at the foot of the menu, revokes the current server session before returning to the sign-in
+page. **Sign out everywhere** on **Account** revokes all your sessions. An unavailable
 membership store refuses access and reports an unavailable state; it does not pretend you are
 signed out. First sign-in on a fresh installation uses the discovery and fresh-callback steps in
 the [install guide](../install.md#6-first-start-and-checking-it-worked). Existing installations do
@@ -25,11 +34,11 @@ not use this first-owner bootstrap; recovery needs separate review. The old emai
 not admission authority. See
 [member admission](../member-authority.md#first-owner-setup-on-fresh-installations).
 
-## Overview
+## Home
 
-A quiet overview: the failed workflows of your agents (under **Alerts**), your agents, and the
-latest permission checks, with a link to each full page. Approval requests are not listed here; a
-card points to **Reviews**.
+Your agent with a "What's on your mind?" box that starts a chat, **Waiting for you** (approvals an
+agent is waiting for, with a link to **Reviews**), **Alerts** (work that failed, with a link to all
+alerts) and three greyed "Coming soon" tiles.
 
 ## Reviews
 
@@ -55,15 +64,16 @@ meeting follow-up to send) arrives as the facts plus a Reply. The approval card 
 that chat, and in **Reviews**. Meeting follow-ups routed to web chat are never sent
 automatically for this reason.
 
-## Agents
+## Personality
 
-The list of agents, and **Create agent** (pick a role, name it, write its duties and personality,
-choose what it may touch; the keeper saves the definition and starts it). A fresh installation
-starts with a limit of 1 as a conservative setting, not a measurement of this server’s capacity.
-The **Agents** card on **General** shows a separate rough RAM estimate: about 2.5 GiB for Lares,
-2 GiB kept free, and 1.5 GiB per agent. Only the installation owner can change the limit; review
-that estimate first. If you cannot change it, ask the installation owner to review the **Agents**
-card on **General**.
+This is where your agents are. With one agent it opens that agent's page directly; with more it
+shows the list. **Create agent** is on the list (pick a role, name it, write its duties and
+personality, choose what it may touch; the keeper saves the definition and starts it). A fresh
+installation starts with a limit of 1 agent as a conservative setting, not a measurement of this
+server’s capacity. The limit is on **Settings → Advanced → Models and keys**, with a separate rough
+RAM estimate: about 2.5 GiB for Lares, 2 GiB kept free, and 1.5 GiB per agent. Only the installation
+owner can change it; review that estimate first. Several agents of one person share that person's
+one monthly spending limit.
 
 An agent's page has four tabs and two buttons, **Chat** and **Edit agent**:
 
@@ -71,11 +81,15 @@ An agent's page has four tabs and two buttons, **Chat** and **Edit agent**:
 - **Access**: what it may touch, grouped as reads, acts without asking, and you decide. Locked
   outside-tool descriptions are accepted here
   ([`outside-tool-tokens.md`](../runbooks/outside-tool-tokens.md)). For a chief of staff it also
-  holds **Mailbox**: which of your Google accounts it sorts mail and writes reply drafts in
-  (drafts only, it never sends). Choose the account under "Works on"; only the agent's owner can.
-  If you disconnect or reconnect the account, the line says "Mailbox paused" and why; press
-  **Confirm** after a reconnect, or choose again. Connect the account first on **Your accounts**
-  (or with **Connect Google** on this line), using "Read mailbox and calendar, and write drafts".
+  holds **Mailbox**: which of your Google accounts it sorts mail and writes reply drafts in.
+  Choose the account under "Works on"; only the agent's owner can. If you disconnect or reconnect
+  the account, the line says "Mailbox paused" and why; press **Confirm** after a reconnect, or
+  choose again. Connect the account first on **Your accounts** (or with **Connect Google** on this
+  line), using the permission that starts with "Read mailbox, calendar and Drive files, write
+  drafts". Below it, the **Sending** row lets the agent's owner send e-mail and calendar invites:
+  **Turn sending on** (off by default), then **Reconnect to allow sending** if Google has not given
+  that permission yet. Every e-mail and every invite still gets its own approval card with the exact
+  recipient and text. Choosing another account turns sending off again.
 - **Schedules**: the recurring work it does, each with a sentence saying what it does and when,
   and **Where messages go** (below).
 - **Activity**: recent permission checks for this agent.
@@ -86,8 +100,13 @@ the chief of staff, the e-mail door
 doors and credentials reach the running agent when you press **Apply connection changes**; that
 restarts the agent for about a minute. So does a change of role, personal accounts or, where
 spending is set up, model. Every other change needs no restart. Instructions, personality, language and outside tools reach the agent at its next conversation; schedules and where messages go, the next time a schedule runs. The description is a label; the agent does not read it. Saving a
-change ends the agent's open web-chat conversations, and any approval waiting in them; the page says
-so before you save. Start a new conversation afterwards.
+that changes what the agent may use ends its open web chats, and any approval waiting in them. A
+change only to how it talks (name shown, description, language, duties, personality, schedules,
+where messages go) keeps them. For a running agent the page says which before you save. One limit:
+after such a change, an approved outside-tool call is refused until that tool's token is connected
+again. A restart saves the agent's log first and waits up to two minutes for a reply to finish. A
+Slack or Telegram conversation uses a changed model from its next turn; a web chat keeps the model
+it started with.
 
 For a chief of staff, each door that reads "Connected" has **Send a test brief to Slack** (or
 Telegram): the agent writes this morning's brief now and sends it there, starting with "Test brief",
@@ -106,7 +125,7 @@ brief, evening brief, weekly summary, nudges, deadlines, proposals, email triage
 follow-up, outreach replies, track routing, digest, reminders) and one column per door (web chat,
 Slack, Telegram). Number the doors 1st, 2nd and 3rd for each row. The message tries them in that
 order, skipping any door that is not connected, and **web chat is always the last resort**, so
-nothing is dropped. A door that is not connected is labelled "(not connected)". Rows you have not
+nothing is dropped. A door that is switched off is labelled "(switched off)". Rows you have not
 saved are filled in with what happens today and marked "today"; **Save** writes every row, and it
 applies the next time that message is sent. A chief of staff made in the console starts with every
 row on web chat and switches to its first connected chat app by itself ("Briefs and other messages now go to
@@ -124,6 +143,18 @@ mail** runs the learning again. **Learn settings** limits how far back it reads 
 messages it checks, and an example e-mail can be unticked to exclude it from style matching (it
 stays stored). A new proposal from learning is shown for you to accept.
 
+## Slack channels
+
+Mention a chief of staff in a Slack channel it was invited to. Once you have mentioned it there,
+anyone else in that channel can ask it too, by mentioning it, and you pay for those answers within
+your monthly limit. They get general knowledge, the public Lares pages, public transport and outside
+tools set as Public lookup. What they say is stored and never learned from. A creative agent never
+answers other people. On **Settings → Connections → Slack**, **Channels** lists where you have
+mentioned an agent (by channel id when no name is known), each with **Others may ask here**, on by
+default. Switched off, other people get no answer in that channel. Only the installation's owner
+sees the list. Details and how to export or erase such a person are in the
+[install guide](../install.md#8-doors-outside-tools-and-integrations).
+
 ## Your accounts
 
 The Google and Microsoft work accounts you connected, each with the agents that use it. Connect
@@ -133,12 +164,16 @@ that agent's page. Older mailbox connections from an earlier way of connecting m
 for the owner, who can remove them. Details:
 [`services/console/docs/integrations-and-accounts.md`](../../services/console/docs/integrations-and-accounts.md).
 
-## Integrations
+## Connections
 
-The services shared by the whole installation, in two lists, **Enabled** and **Available**, with a
-search box. Only the owner turns them on or changes them. Each opens a page with which agents use
-it, when it was last used, where its key is kept, test buttons and what each agent may do with it
-(acts on its own, asks first, never).
+One list of the services your agents read from or act in, with a search box. Each row shows
+**Connect**, **Connected** or a status word, and its name opens its details. The last row, **Add a
+custom connection** (marked MCP), adds a tool server from outside Lares. Only the owner connects or
+changes them.
+
+Readability and Karakeep are connected on their own pages with an address and a key (Karakeep is not
+on the tested path). A CRM cannot be connected from the console: the **Twenty CRM** row's button only
+opens its details. With no CRM connected, the CRM tools are not offered and the agent says so.
 
 The **Notion** page is about the connection only: agents read and write the pages and databases you
 share with it. One sentence at the top says where things stand ("Notion is not connected yet",
@@ -167,10 +202,22 @@ any of it.
 
 ## Outside tools
 
-Tools from servers outside Lares. Each row shows its status, how many tools it offers and which
-agents use it; open one to choose which agents may use it. **Add custom connector** takes a name
-and the server's address, then shows what Lares found there. See
-[`outside-tool-tokens.md`](../runbooks/outside-tool-tokens.md).
+Tools from servers outside Lares appear in **Connections**. To add one, choose **Add a custom
+connection**, give it a name and the server's address, then give agents access on its page. Each
+tool has a level, confirmed when you press **Give access** and changed later in the tool's menu, by
+the installation's owner only:
+
+- **Public lookup**: runs without asking, in web chat, private chats and Slack channels. Anyone who
+  can talk to the agent may see what it finds.
+- **Private lookup**: runs without asking in web chat and your private chats. Never in a channel.
+- **Changes something**: asks you with a card in web chat. It is not offered in Slack or Telegram
+  chats or in channels, unless you let it run without asking in the connector page's **Danger zone**;
+  then it also runs in your private Slack and Telegram chats.
+
+A tool still asks, or is refused in a chat app, when the conversation has just read text from
+outside; some lookups may follow another lookup on the same connection. Telegram groups get no
+outside tools. If a server changes a tool's description, its level is cleared until you review it
+again. See [`outside-tool-tokens.md`](../runbooks/outside-tool-tokens.md).
 
 ## Deadlines
 
@@ -190,7 +237,7 @@ Two sections.
    version the one source is a Notion meetings database. Paste the database's link from Notion
    (Share, then Copy link) and choose **Find database**: the chief of staff looks it up in Notion
    and shows what it found, and **Use this database** saves it. Saving restarts the agents that read
-   it. Owner only. Connections are made in **Integrations**, never here: the page links there.
+   it. Owner only. Connections are made in **Connections**, never here: the page links there.
    See the install guide, "Meetings and Notion".
 2. **Follow-ups.** A line that says how the follow-ups last went: when they last checked the notes,
    what was sent, what waits for your approval or for a meeting summary, or why they did not run.
@@ -198,7 +245,7 @@ Two sections.
    first. Revoking a series does not delete its history; it goes back to needing your approval. You
    switch a series on by asking the agent.
 
-## Saved preferences
+## Memory
 
 Places, music and preferences your agents can draw on, stored on this installation. The console
 writes them and agents read them; nothing syncs by itself. Import a Google Maps list (the CSV from
@@ -206,12 +253,16 @@ Google Takeout) or paste a list; importing the same list again updates its entri
 places" fills in city and country from coordinates (offline), sets a list's country and checks pins
 against their source links.
 
-## Permission checks
+## Activity
+
+Two tabs.
+
+### Permission checks
 
 The decisions made about what your agents may do, newest first, with a filter by agent name. It
 records permission decisions, not completed work; that is in the original conversation.
 
-## Alerts
+### Alerts
 
 Recent alerts, events and reports from your services, filterable by severity, kind, state and
 project. A button leads to **Alert routing**.
@@ -223,10 +274,11 @@ existing owner can create one-use invitations, revoke an open invitation, remove
 access or sign out their sessions. Deliver invitation links privately.
 
 There are three levels. The **owner** is the person who set up the installation and sees every
-page. An **admin** sees the agents and can use the shared pages (connections, tools, activity,
-quiet hours and delivery, alert routing), but cannot create or edit an agent, set up an agent's
-chat app, answer an approval, let a tool run without asking, or open **Members**, **Backups** or
-**General**. A **member** sees only **Chat**, **Your accounts** and **Your membership**. The owner
+page. An **admin** sees the agents and can use the shared pages (connections, activity, quiet hours
+and delivery, alert routing), but cannot create or edit an agent, set up an agent's chat app, answer
+an approval, let a tool run without asking, or open **General**, **Members**, **Models and keys**,
+**Business data and CRM**, **Backups** or **Updates**. A **member** sees only **Chat**, **Your
+accounts** and **Account**. The owner
 switches a person between Admin and Member on this page, and can also invite someone directly as
 an admin. People invited with limited access, or as an owner, have no such choice. A change takes
 effect the next time that person opens a page. Giving a second person the
@@ -234,17 +286,29 @@ owner role does not make them the owner here: they use the console as a member.
 
 ## General
 
-Settings shared by the whole installation: the **time zone** (read-only here), **Models**
-(read-only: the gateway's address and whether it answers, and for each purpose which agents use it;
-it never makes a paid request), the **agent limit** and the **agent settings**.
+**Business name**, **Logo** and **Language** are listed as "Not available yet". The **time zone** is
+shown read-only. Below are two blocks of agent settings, **Digest** (where saved articles are filed,
+Slack target) and **Telegram** (bot username), and the **Console address**.
 
-The agent settings are the chief-of-staff values that used to be typed into the server's
-configuration file, one block per area: **Business data** (CRM tracks, commercial brands, authority
-sender domains), **CRM** (organisation number field), **Digest** (where saved articles are filed,
-Slack target), **Telegram** (bot username) and **Console address**. A list setting is edited as one
-box per value, with Add and Remove. Only the installation owner can change them; saving restarts
-the agents that read the value, and each setting says whether it was saved here or still comes
-from the installation file. See the install guide, "Business data and other agent settings".
+## Models and keys
+
+Under Advanced, owner only. **Models** is read-only: the gateway's address, whether it answers and,
+for each job, which model serves it and which agents use it; it never makes a paid request. **Agent
+keys** says for each agent whether it uses its own key or the installation's; the installation's key
+is replaced on the server with `lares provider-key set`. **Limits** holds the agent limit.
+
+## Business data and CRM
+
+Under Advanced, owner only. **Business data** (CRM tracks, commercial brands, authority sender
+domains) and **CRM** (organisation number field). A list setting is edited as one box per value, with
+Add and Remove. Saving restarts the agents that read the value, and each setting says whether it was
+saved here or still comes from the installation file. See the install guide, "Business data and other
+agent settings". Changes to CRM records can be approved by the installation owner only.
+
+## Profile and Updates
+
+**Profile** lists your name, what the agent calls you, and the agent's name and picture; all are "Not
+available yet" there. **Updates** says "Coming soon".
 
 ## Quiet hours and delivery
 
@@ -256,11 +320,14 @@ The one gate every unprompted message passes
 - **Quiet hours**, per door, on your clock (the installer takes it from the server's time zone).
   The default is 21:00 to 07:00. The window can move but must stay at least 8 hours long. A
   reminder you set yourself still arrives inside quiet hours; anything the world caused waits until
-  the window ends. This card also sets the language of the briefs.
+  the window ends. This card also sets the language of the briefs. Briefs, drafts and the agent form
+  offer English, Norwegian, Swedish, Danish, Finnish, German, French and Spanish. Writing-style
+  notes exist for English and Norwegian only.
 - **When the agents speak**: the hour of each brief and similar schedule, with a sentence about
-  each. A change is picked up within about five minutes and applies from the next full hour. A
-  brief goes out only at the start of its hour. Moving a brief's hour after today's has gone out
-  does not send a second one.
+  each. A change is picked up within about five minutes. A brief can go out any time in the first 30
+  minutes of its hour, once a day. Moving a brief's hour after today's has gone out does not send a
+  second one. With no Google account connected, or on an agent shared with someone else, no brief is
+  sent and you get one plain message saying why, once.
 - **Brief hours cannot sit inside quiet hours.** Saving a brief hour, a door's quiet hours or a
   routing is refused when a brief would fall inside the quiet window of the door it goes to,
   because it would be held back every day. The page says which brief, which hour and which window,
@@ -286,8 +353,8 @@ rehearsed within the last 45 days), **Unproven** (verified, but no restore ever 
 test. It runs nothing itself. Switching backups on is
 [`lares backups`](../install.md#9-backups-and-the-restore-drill).
 
-## Under your name
+## Account
 
-**Your membership** shows your role, what it gives you and the **Sign out** and **Sign out
-everywhere** buttons. **Appearance** switches the console between light, dark and following your
-device. **Sign out** ends this session.
+**Account** shows who you are signed in as, your role, and the **Sign out** and **Sign out
+everywhere** buttons. **Appearance**, at the foot of the menu, switches the console between light,
+dark and following your device.

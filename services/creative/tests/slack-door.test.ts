@@ -67,6 +67,21 @@ afterEach(() => {
   }
 });
 
+describe("someone off the allow-list in a room", () => {
+  it("starts nothing, even where a payer exists: Creative does not admit room speakers", async () => {
+    process.env["LARES_MODEL_PURPOSE_RUNTIME_SOCKET"] = "/nonexistent/model.sock";
+    try {
+      const mod = await freshModule();
+      const stranger = message({ channelId: "C0ROOM", author: { userId: "U0STRANGER", isBot: false }, raw: { channel_type: "channel" } });
+      const ctx = {} as never;
+      expect(await mod.slackDoorConfig.onAppMention(ctx, stranger)).toBeNull();
+      expect(mod.admitSlackMessage(ctx, stranger, { mention: false })).toBeNull();
+    } finally {
+      delete process.env["LARES_MODEL_PURPOSE_RUNTIME_SOCKET"];
+    }
+  });
+});
+
 describe("credentials are read lazily, never at import", () => {
   it("imports and constructs the channel with NO secret files present at all", async () => {
     // This is what `eve build` does. Both env vars point at files that do not exist, so a

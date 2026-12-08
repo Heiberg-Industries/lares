@@ -443,7 +443,8 @@ field outside a fixed list):
 
 Model prices were last checked on 18 November 2026, the date in the price table. They were compared with
 the providers' pages again on 30 November 2026: every price in the suggested table matched and nothing had
-changed.
+changed. After rc.15, on 8 December 2026, they were compared again and still matched; the date in the price
+table moved to that day for the next release.
 
 ## How it was published
 

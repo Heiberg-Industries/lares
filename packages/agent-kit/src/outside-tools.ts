@@ -10,6 +10,8 @@ import { isIP } from "node:net";
 import type { AgentDefinition, OutsideToolDeclaration } from "./definition.js";
 
 export const OUTSIDE_CAPABILITY = "outside";
+/** The placeholder tool a connection carries while the server is first asked what it offers. It never runs; the keeper counts it as a lookup. */
+export const PENDING_OUTSIDE_TOOL = "connect-pending";
 
 /** How the keeper names an outside tool's token file under the secrets directory. */
 export function outsideSecretName(agentName: string, toolName: string): string {
@@ -91,6 +93,18 @@ export function outsideLevelOf(entry: Pick<OutsideToolDeclaration, "tools">, bar
   if (!entry.tools.allow.includes(bareTool)) return undefined;
   const grant = levelGrantFor(entry, bareTool);
   return grant !== undefined && currentPin !== undefined && grant.pin === currentPin ? grant.level : "changes-something";
+}
+
+/** What a read-only agent is told when a tool is not a confirmed lookup. */
+export const OUTSIDE_READ_ONLY_REFUSAL = "This agent may only look things up, and this tool is not a confirmed lookup, so it cannot run.";
+
+/** The one execution guard (ADR-0037). On an agent whose outside access is read-only, a tool runs only if it is a confirmed lookup whose
+ *  stored level pin matches the tool's current description: card or no card, and whatever the agent's read list says. The runtime and
+ *  Keeper both call this, so a mismatched read list can never be enough. An agent that is not read-only is not held by it. */
+export function outsideRunsOnReadOnly(d: Pick<AgentDefinition, "grants">, entry: Pick<OutsideToolDeclaration, "tools">, bareTool: string, currentPin: string | undefined): boolean {
+  if (d.grants.find((g) => g.capability === OUTSIDE_CAPABILITY)?.scope !== "read") return true;
+  const level = outsideLevelOf(entry, bareTool, currentPin);
+  return level !== undefined && level !== "changes-something";
 }
 
 /** The owner's recorded danger-zone permission for one tool: only a tool in `allow` with no entry in `levels` can have it. */

@@ -213,7 +213,7 @@ agent changes owner; the Access tab says why. This replaces the older e-mail doo
 
 **How it is checked.** The agent names the door, the claim it speaks under and the conversation, as it does for a door's private notes, and never a member. Keeper takes the member from its own configuration, rechecks that the applied claim is still this one and its holder is still the active owner, then applies the same trust rules as in web chat: the applied definition, the per-tool switch, the description the owner saw, the ratchet level and the spending authority. Keeper's custody role cannot read the door tables, so the claim is checked in the broker before custody is asked.
 
-**Shaped for later.** Which surface may be offered which tool is one function (`outsideToolOfferedOn`). A shared channel, with a per-tool "allowed here" setting, is a new case there and in Keeper's claim check; it is not built.
+**Shaped for later.** Which surface may be offered which tool is one function (`outsideToolOfferedOn`). A shared channel, with a per-tool "allowed here" setting, is a new case there and in Keeper's claim check; it is not built. *Note, 8 December 2026: shared channels were built under ADR-0037, and `outsideToolOfferedOn` no longer exists.*
 
 ## Addendum: the installation keeps one directory of outside connectors, and its saved records open the outside route
 
@@ -254,6 +254,8 @@ ADR-0038 adds contacts to rule 5's list of typed core concepts: mailbox, calenda
 ## Amendment 2 Dec 2026 — three levels replace "run without asking" for lookups
 
 ADR-0037 replaces the "run without asking" switch for lookups with three levels per outside tool: Public lookup, Private lookup and Changes something. Public lookups may answer in shared rooms; Private lookups answer in private chats and web chat, and never in a shared room. Every tool starts as approval-required, also one the server marks read-only: the hint only suggests Private lookup, and the tool skips approval only after the owner confirms it on the connector page. A change to the tool's pin drops the confirmation. A lookup chains without a card only on the same connection, from Public to Public or from Private to a Private lookup that is not open-world. The `trusted` list is retired and replaced by `levels`. The rule that a changing tool always asks, and ADR-0029's danger zone, are unchanged.
+
+*Note, 8 December 2026: the owner confirms levels when giving access (the connect screen); the connector page changes them later (ADR-0037, amended 5 December 2026).*
 
 ## Amendment 2 Dec 2026 — a context source is an integration kind
 
