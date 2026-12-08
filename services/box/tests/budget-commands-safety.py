@@ -901,13 +901,27 @@ class BudgetCommandTests(unittest.TestCase):
         self.assertEqual([r["input"]["name"] for r in self.keeper.requests if r["action"] == "definition.refresh-image"], ["first", "second"])
         self.assertIn("first restarted on this release", output)
         self.assertIn("second stays on the previous software: has changes waiting to be applied", output)
-        self.assertNotIn("broken", output)
+        self.assertIn("broken was not moved to this release: its definition is invalid", output)
+        self.assertIn("finish with: sudo lares agent refresh", output)
 
-    def test_agent_refresh_succeeds_when_every_agent_is_current_or_stopped(self) -> None:
+    def test_agent_refresh_fails_and_names_an_agent_that_is_not_valid_or_is_stopped(self) -> None:
+        self.keeper.answers["definition.list"] = ok([{"name": "first", "status": "valid", "hash": "a" * 64},
+                                                     {"name": "second", "status": "valid", "hash": "b" * 64},
+                                                     {"name": "odd", "status": "unvalidated", "hash": None}])
+        answers = {"first": ok({"moved": False, "state": "current", "reason": "already on this release"}),
+                   "second": ok({"moved": False, "state": "stopped", "reason": "not running"})}
+        self.keeper.answers["definition.refresh-image"] = lambda request: answers[request["input"]["name"]]
+        code, output = self.run_command("agent-refresh")
+        self.assertNotEqual(code, 0, output)
+        self.assertIn("odd was not moved to this release: its definition is unvalidated", output)
+        self.assertIn("second is stopped, so it is not on this release: not running. Start it with: sudo lares agent start second", output)
+        self.assertNotIn("first is stopped", output)
+
+    def test_agent_refresh_succeeds_when_every_agent_is_current(self) -> None:
         self.keeper.answers["definition.list"] = ok([{"name": "first", "status": "valid", "hash": "a" * 64},
                                                      {"name": "second", "status": "valid", "hash": "b" * 64}])
         answers = {"first": ok({"moved": False, "state": "current", "reason": "already on this release"}),
-                   "second": ok({"moved": False, "state": "stopped", "reason": "not running"})}
+                   "second": ok({"moved": False, "state": "current", "reason": "already on this release"})}
         self.keeper.answers["definition.refresh-image"] = lambda request: answers[request["input"]["name"]]
         code, output = self.run_command("agent-refresh")
         self.assertEqual(code, 0, output)

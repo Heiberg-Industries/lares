@@ -23,6 +23,14 @@ what is on main for rc.16 and follow rc.15 (`releases/2026-12-02-rc.15.json`).
 - **Slack apps made earlier need `files:read` and `files:write`.**
 - **Security updates:** see the dependency version check below.
 
+- **Going back to rc.15 after updating is not supported.** rc.15 rejects the new agent definition form
+  (the three outside-tool levels), so an agent started on rc.15 from an rc.16 definition will not run.
+  The backup taken before the update is the way back.
+- **An update now says when an agent is left behind.** `lares update` and `lares agent refresh` name
+  every agent that was not moved to the new release (a definition that is not valid, an agent that is
+  stopped, one the keeper refused) and why. The update ends with an error until each one runs the new
+  release, and prints the one command to finish: `sudo lares agent refresh`.
+
 ### New
 
 - You can let an agent **send e-mail and calendar invites**, off until you switch it on, with an

@@ -105,6 +105,16 @@ an unmerged draft for weeks.
   never mid-turn.
 - Do: re-verify the exact telemetry-disable variable name and value against eve's own docs at the
   time of each bump — do not carry the name forward from memory or from this ADR.
+- Do: an update moves every agent onto the new release or fails. `lares agent refresh` names each
+  agent it skips or leaves stopped, with the reason, and exits with an error until none is left; the
+  update then ends with an error and the one command that finishes it. A silent skip is a defect.
+- Do: run the scripted rehearsal (`scripts/rehearsal/update-rehearsal.sh`) from the previous release
+  to the candidate on a throwaway server before each test release is published. Every check must
+  pass; its server, addresses, keys and chat workspace are read from files on that server, never
+  from the repository.
+- Don't: promise a way back by installing the previous release again after an update. Going back is
+  restoring the backup taken before the update; the release notes say so when the new definition
+  form is not readable by the old release.
 - Don't: bump eve as a side effect of an unrelated change.
 - Don't: promise the release cadence, or any migration guarantee, before the first public
   release.

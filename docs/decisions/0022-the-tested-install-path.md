@@ -211,6 +211,9 @@ has tried it; treat a Mac as a place to experiment, not a server.
 - Do: say "tested path" in every place the docs or console currently would have said "supported".
 - Do: finish the installer at the first-agent setup page when no agent runtime exists yet, and say
   plainly that the conversation is not ready.
+- Do: count the update from the previous release as part of the tested path: the scripted
+  rehearsal (`scripts/rehearsal/update-rehearsal.sh`) installs the previous release, updates to the
+  candidate and checks the result before a test release is published.
 - Don't: print `/chat`, probe agent health, or say "say hello" until an agent has been created,
   reconciled, given a registered gateway key and proved reachable through web chat.
 - Don't: build web-chat-first console UI before confirming, against the actually-pinned eve

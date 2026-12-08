@@ -1,0 +1,97 @@
+#!/bin/bash
+# Scripted rehearsal of an update from the previous release to a candidate release, for a THROWAWAY
+# server only. Run it before each test release is published (ADR-0021). Never run it on a server
+# that holds anyone's real data.
+#
+#   scripts/rehearsal/update-rehearsal.sh --config FILE [--dry-run]
+#
+# FILE lives on the throwaway server, never in this repository. It holds KEY=value lines:
+#   PREVIOUS_RELEASE   the previous release's name
+#   INSTALL_PREVIOUS_CMD  command that installs the previous release fresh (for example the
+#                      get-lares.sh run for that release); it may read PREVIOUS_RELEASE
+#   CREATE_AGENT_CMD   command that creates the test agent from SETTINGS_FILE
+#   CONNECT_OUTSIDE_CMD  command that connects one real outside server with the test key from
+#                      OUTSIDE_SERVER_FILE, confirms its levels and saves the token
+#   CANDIDATE_RELEASE  release record to update to
+#   SETTINGS_FILE      settings file for the test agent (on this server)
+#   OUTSIDE_SERVER_FILE  file with the outside server's address and test key (on this server)
+#   CHECKS_DIR         folder of executable live checks (on this server), one file per check below
+#   LOG_DIR            where container logs are saved before anything is replaced
+# Each check file is run with no arguments and passes when it exits 0. The files read their own
+# secrets and addresses from this server; nothing here knows them.
+#
+# --dry-run reads and validates FILE (the names only, never the values), prints every step it would
+# take and each check it would run, and touches nothing: no Docker, no network, no server commands.
+set -u
+
+CHECKS=(
+  slack-public-lookup-channel slack-private-lookup-channel
+  slack-public-lookup-dm slack-private-lookup-dm
+  slack-second-person web-chat-approval-card connect-new-server
+  level-change-after-keeper-restart
+)
+REQUIRED=(INSTALL_PREVIOUS_CMD CREATE_AGENT_CMD CONNECT_OUTSIDE_CMD PREVIOUS_RELEASE CANDIDATE_RELEASE SETTINGS_FILE OUTSIDE_SERVER_FILE CHECKS_DIR LOG_DIR)
+
+config=""; dry=0
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --config) config="${2:-}"; shift 2 ;;
+    --dry-run) dry=1; shift ;;
+    *) echo "unknown option: $1" >&2; exit 2 ;;
+  esac
+done
+[ -n "$config" ] && [ -f "$config" ] || { echo "rehearsal: give --config FILE, a file on this server (see the top of this script)" >&2; exit 2; }
+
+declare -A cfg=()
+while IFS= read -r line || [ -n "$line" ]; do
+  case "$line" in ''|'#'*) continue ;; esac
+  key=${line%%=*}; value=${line#*=}
+  [[ "$key" =~ ^[A-Z_]+$ ]] || { echo "rehearsal: unreadable line in the config (keys are CAPITAL_LETTERS)" >&2; exit 2; }
+  cfg[$key]=$value
+done < "$config"
+missing=0
+for key in "${REQUIRED[@]}"; do
+  [ -n "${cfg[$key]:-}" ] || { echo "rehearsal: the config has no $key" >&2; missing=1; }
+done
+[ "$missing" -eq 0 ] || exit 2
+
+pass=0; fail=0; results=()
+record() { # name status
+  results+=("$2  $1"); if [ "$2" = PASS ]; then pass=$((pass+1)); else fail=$((fail+1)); fi
+}
+step() { # name, command...
+  local name=$1; shift
+  if [ "$dry" -eq 1 ]; then echo "would run: $name"; return 0; fi
+  echo "== $name"
+  if "$@"; then return 0; fi
+  echo "rehearsal: step failed: $name" >&2; return 1
+}
+save_logs() {
+  mkdir -p "${cfg[LOG_DIR]}" || return 1
+  local c
+  for c in $(docker ps -a --format '{{.Names}}' | grep '^lares-'); do
+    docker logs "$c" > "${cfg[LOG_DIR]}/$c.$(date +%Y%m%dT%H%M%S).log" 2>&1
+  done
+}
+
+abort() { echo "rehearsal: stopped before the checks. Container logs are in ${cfg[LOG_DIR]}." >&2; exit 1; }
+
+step "save container logs before anything is replaced" save_logs || abort
+export PREVIOUS_RELEASE="${cfg[PREVIOUS_RELEASE]}" SETTINGS_FILE="${cfg[SETTINGS_FILE]}" OUTSIDE_SERVER_FILE="${cfg[OUTSIDE_SERVER_FILE]}"
+step "install the previous release fresh" bash -c "${cfg[INSTALL_PREVIOUS_CMD]}" || abort
+step "create the test agent from the settings file" bash -c "${cfg[CREATE_AGENT_CMD]}" || abort
+step "connect one outside server, confirm its levels, save the token" bash -c "${cfg[CONNECT_OUTSIDE_CMD]}" || abort
+step "save container logs before the update replaces them" save_logs || abort
+step "update to the candidate release" sudo lares update --release "${cfg[CANDIDATE_RELEASE]}" || abort
+
+for check in "${CHECKS[@]}"; do
+  file="${cfg[CHECKS_DIR]}/$check"
+  if [ "$dry" -eq 1 ]; then echo "would run check: $check"; continue; fi
+  if [ ! -x "$file" ]; then record "$check (no executable check file)" FAIL; continue; fi
+  if "$file" >"${cfg[LOG_DIR]}/check-$check.log" 2>&1; then record "$check" PASS; else record "$check" FAIL; fi
+done
+
+if [ "$dry" -eq 1 ]; then echo "dry run: nothing was run."; exit 0; fi
+printf '%s\n' "${results[@]}"
+echo "$pass passed, $fail failed"
+[ "$fail" -eq 0 ]

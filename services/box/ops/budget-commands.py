@@ -1482,7 +1482,12 @@ def agent_refresh(installation: Installation, options: argparse.Namespace) -> in
             installation.at(WORKFLOW_STEP_FILE).unlink()
     for entry in installation.host_action("definition.list", {}):
         name = entry.get("name")
-        if entry.get("status") != "valid" or not isinstance(name, str):
+        if not isinstance(name, str):
+            continue
+        if entry.get("status") != "valid":
+            say(f"{name} was not moved to this release: its definition is {entry.get('status') or 'not readable'}, so the keeper cannot "
+                f"restart it. Fix it in the console or in its definition files, then run: sudo lares agent refresh")
+            left += 1
             continue
         try:
             result = installation.host_action("definition.refresh-image", {"name": name}, RECONCILE_TIMEOUT_SECONDS) or {}
@@ -1513,13 +1518,19 @@ def agent_refresh(installation: Installation, options: argparse.Namespace) -> in
                 say(f"{name} did not come back up: {result.get('reason') or 'it did not report healthy in time'}. "
                     f"Start it with: sudo lares agent start {name}")
                 left += 1
-        elif result.get("state") in ("current", "stopped"):
+        elif result.get("state") == "current":
             say(f"{name}: {result.get('reason')}.")
+        elif result.get("state") == "stopped":
+            say(f"{name} is stopped, so it is not on this release: {result.get('reason') or 'it is not running'}. "
+                f"Start it with: sudo lares agent start {name}")
+            left += 1
         else:
             say(f"{name} stays on the previous software: {result.get('reason') or 'the keeper did not say why'}.")
             left += 1
     if recovery_waiting:
         say("A Notion key change is waiting to be finished. Run sudo lares notion recover, then sudo lares agent refresh.")
+    if left:
+        say("Not every agent runs this release yet. Once each one named above is fixed, finish with: sudo lares agent refresh")
     return 0 if left == 0 else EX_REFUSED
 
 
