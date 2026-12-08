@@ -744,4 +744,15 @@ describe("runPeopleSync — the CRM changes", () => {
     expect(res.markedPrevious).toBe(1);
     expect(res.updated).toBe(1);
   });
+
+  it("counts a record that holds the address only as an extra one: no takeover", async () => {
+    const w = world(
+      [person({ sourceId: "a" }), person({ sourceId: "b", email: "", otherEmails: ["alex@partner.example"] })],
+      [oldRow()],
+      [],
+    );
+    const res = await runPeopleSync(OPTS, w.deps);
+    expect(res.takenOver).toBe(0);
+    expect(res.skipped).toHaveLength(1);
+  });
 });

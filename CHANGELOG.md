@@ -4,7 +4,7 @@ The history starts at the first public release, v0.1.0. Earlier work is not reco
 
 ## Unreleased: rc.16 (not yet cut)
 
-- If you change CRM, Notion People pages from the old one are kept and marked **(previous CRM)**, and a person in the new CRM with the same email takes the page over instead of getting a second one. Another installation of the same CRM is recognised when it holds none of the record ids on at least two of your pages.
+- If you change CRM, Notion People pages from the old one are kept and marked **(previous CRM)**, and a person in the new CRM with the same email takes the page over instead of getting a second one. Another installation of the same CRM is recognised when it holds none of the record ids on at least two of your pages. The same applies if every person on those pages has been deleted from your CRM.
 
 - **Other people in a shared Slack channel may now ask a chief of staff, and you pay.** Once you have mentioned it in a channel, anyone there can ask it by mentioning it, never in a direct message. They get general knowledge, the public Lares pages, public transport and Public lookups. Each channel has the switch **Others may ask here** (Settings, Connections, Slack), on by default; switched off, they get no answer there. What they say is stored and never learned from. A creative agent does not answer others. `export-person` and `erase-person` take `--room-speaker <door:workspace:id>` for such a person. This replaces the rule in the channel entry further down.
 

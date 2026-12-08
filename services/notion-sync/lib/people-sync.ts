@@ -648,8 +648,9 @@ export async function runPeopleSync(
     return [...pages.values()];
   };
   const claimantsOfPrevious = new Map<string, Set<string>>();
+  // Every record counts as a claimant, also one with no primary address: it cannot take
+  // a page over itself, but its extra address makes the page's owner uncertain.
   for (const person of source) {
-    if (person.email === "") continue;
     for (const row of previousCandidates(person)) {
       const set = claimantsOfPrevious.get(row.pageId) ?? new Set<string>();
       set.add(person.sourceId);

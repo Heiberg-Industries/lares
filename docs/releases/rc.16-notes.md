@@ -113,6 +113,10 @@ no file numbered `010`.
   again.
 - A CRM cannot be connected from the console.
 - The live probes for a Slack room mention and for Karakeep have not been run.
+- The Notion sync cannot tell another installation of the same CRM from one where every person on
+  your People pages has been deleted. In both cases the pages are marked as from a previous CRM, and
+  a new person with one of their addresses takes that page over: its name is replaced and what you
+  wrote on it stays.
 
 ## Dependency version check
 
