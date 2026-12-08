@@ -67,7 +67,8 @@ export interface SyncPlanInput {
     /** The meetings database an older installation file names (a console value wins over it). */
     meetingsFallback?: string;
     google?: { principal?: string; tokenKeyFile?: string; clients: Record<string, { clientIdFile: string; clientSecretFile: string }> };
-    crm?: { baseUrl?: string; keyFile?: string };
+    /** `revision` changes with every console save, so a new key at the same address is a new connection too. */
+    crm?: { baseUrl?: string; keyFile?: string; revision?: string };
     /** An older hand-run sync is listed under the installation's own egress consumers with this service's name. */
     legacySync?: boolean;
     /** A live agent already has this service's name. */
@@ -98,11 +99,11 @@ async function planInputFor(pool: Pool, config: SyncConfigInput, crm?: () => Crm
     const input = syncPlanInput(config);
     // The CRM connected from the console replaces the installation file's starting value; disconnected (null) means none.
     const live = crm?.();
-    if (live !== undefined) input.crm = live ? { baseUrl: live.baseUrl, keyFile: live.keyFile } : {};
+    if (live !== undefined) input.crm = live ? { baseUrl: live.baseUrl, keyFile: live.keyFile, revision: live.revision } : {};
     return { ...input, agentNamedSync: named.rows.length > 0 };
 }
 /** The CRM connection the owner saved from the console: what the People sync reads. */
-export interface CrmConnection { kind: string; baseUrl: string; keyFile: string }
+export interface CrmConnection { kind: string; baseUrl: string; keyFile: string; revision?: string }
 
 export interface NotionSyncPlan {
     passes: SyncPass[];
@@ -150,7 +151,9 @@ export function planNotionSync(s: NotionSyncSettings, input: SyncPlanInput): Not
         ...(passes.includes('people') ? { people: { dataSourceId: s.people } } : {}),
     };
     const hash = createHash('sha256').update(canonical({ config, installation: input.installationId ?? '', orgs: passes.includes('attendees') ? orgs : [],
-        principal: passes.includes('attendees') ? input.google?.principal ?? '' : '', crm: passes.includes('people') ? input.crm?.baseUrl ?? '' : '' })).digest('hex');
+        principal: passes.includes('attendees') ? input.google?.principal ?? '' : '', crm: passes.includes('people') ? input.crm?.baseUrl ?? '' : '',
+        // Left out until a console save, so an installation's existing acceptance survives the update.
+        ...(passes.includes('people') && input.crm?.revision ? { crmRevision: input.crm.revision } : {}) })).digest('hex');
     return { passes, problems, config, hash, orgs,
         hosts: ['api.notion.com', ...(passes.includes('attendees') ? ['.googleapis.com'] : [])],
         endpoints: passes.includes('people') && input.crm?.baseUrl ? [input.crm.baseUrl] : [] };
@@ -226,6 +229,11 @@ export class NotionSyncService implements ManagedServices {
     /** True while the People sync is switched on with a complete configuration: it then reads the CRM with its key. */
     async consumesCrm(): Promise<boolean> {
         try { const { settings, plan } = await this.current(); return settings.enabled && plan.hash !== null && plan.passes.includes('people'); } catch { return false; }
+    }
+    /** True when a People database is chosen: a CRM change then concerns the sync, connected or not. Without one
+     * the sync only reads calendars and Notion, and a CRM change leaves it alone. */
+    async usesCrm(): Promise<boolean> {
+        return (await readNotionSyncSettings(this.o.pool)).people !== null;
     }
     private get lifecycle() { return this.o.config.lifecycle; }
     private get servicesFile(): string | undefined { return this.lifecycle?.services?.composeFile; }
@@ -344,7 +352,7 @@ export class NotionSyncService implements ManagedServices {
      * settings coming back later need a fresh preview. A sync that was running on it is stopped. */
     async forgetAcceptanceAfterChange(actor: string): Promise<void> {
         const { settings } = await this.current();
-        if (settings.ack === null) return;
+        if (settings.people === null || settings.ack === null) return;
         await writeSetting(this.o.pool, 'sync.notion.preview_ack', '', actor);
         await this.apply(actor, { start: true });
     }

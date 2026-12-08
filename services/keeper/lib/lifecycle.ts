@@ -140,12 +140,12 @@ export class AgentLifecycle {
     }
     /** The CRM the owner saved from the console, for the People sync: undefined until one is saved (the installation's
      * own files apply), null once disconnected. */
-    crmConnection(): { kind: string; baseUrl: string; keyFile: string } | null | undefined {
+    crmConnection(): { kind: string; baseUrl: string; keyFile: string; revision: string } | null | undefined {
         const c = connectorById('crm');
         const entry = c ? this.connectors?.saved(c.id) : undefined;
         if (!c || !entry) return undefined;
         if (!entry.address) return null;
-        return { kind: entry.choice ?? c.choices![0]!.id, baseUrl: entry.address.address, keyFile: join(this.paths.secretsDir, c.keyFile) };
+        return { kind: entry.choice ?? c.choices![0]!.id, baseUrl: entry.address.address, keyFile: join(this.paths.secretsDir, c.keyFile), revision: entry.changedAt };
     }
     /** Names of the agents that hold a capability: the consumers of a connector. Both the definition the agent
      * runs on now (applied) and one still waiting to be applied count, so a running consumer is never missed. */
@@ -157,7 +157,15 @@ export class AgentLifecycle {
     }
     /** The consumers of a connector: agents holding its capability, or agents whose runtime binding mounts its key file. */
     async consumersOf(connector: ConnectorDeclaration): Promise<string[]> {
-        if ('capability' in connector.consumers) return this.agentsHolding(connector.consumers.capability);
+        if ('capability' in connector.consumers) {
+            const holders = await this.agentsHolding(connector.consumers.capability);
+            const mounted = connector.consumers.keyBinding;
+            if (!mounted) return holders;
+            // An agent without the capability whose own installation binding mounts the key has it until the first
+            // console save takes it away, so the change has to reach that agent too.
+            const bound = new Set((await this.rows()).filter(r => this.appliedBindingHolds(r, mounted)).map(r => String(r.name)));
+            return (await this.render()).agents.map(a => a.name).filter(n => holders.includes(n) || bound.has(n));
+        }
         const key = connector.consumers.keyBinding;
         const { agents } = await this.render();
         const rows = await this.rows();
@@ -179,12 +187,14 @@ export class AgentLifecycle {
         for (const c of CONNECTORS) {
             if (!c.consumers.keyBinding) continue;
             // A capability connector mounts its key only in agents that hold the capability; a role connector in every agent of its roles.
-            if ('capability' in c.consumers) { if (!definition?.grants?.some(g => g.capability === (c.consumers as { capability: string }).capability && g.scope !== 'none')) continue; }
-            else if (!c.consumers.roles.includes(role)) continue;
+            const capability = 'capability' in c.consumers ? c.consumers.capability : undefined;
+            if (capability === undefined && !(c.consumers as { roles: readonly string[] }).roles.includes(role)) continue;
             const entry = this.connectors?.saved(c.id);
             if (!entry) continue;
             const key = c.consumers.keyBinding;
-            if (!entry.address) { const { [key]: _gone, ...rest } = secrets; secrets = rest; }
+            // Once saved from the console, an agent without the capability loses even a key its own binding named.
+            const entitled = capability === undefined || (definition?.grants?.some(g => g.capability === capability && g.scope !== 'none') ?? false);
+            if (!entry.address || !entitled) { const { [key]: _gone, ...rest } = secrets; secrets = rest; }
             else secrets = { ...secrets, [key]: join(this.paths.secretsDir, c.keyFile) };
         }
         return secrets === binding.secrets ? binding : { ...binding, secrets };

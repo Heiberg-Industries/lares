@@ -275,7 +275,7 @@ async function main(): Promise<void> {
                     // The People sync reads the CRM too: it is brought in line with what was just saved (it stops when the
                     // settings it was accepted for have changed, and stays off until the owner accepts a fresh preview).
                     // A failed agent restart leaves the sync untouched: applying the candidate would drop its accepted preview, which the put-back could not restore.
-                    if (connector.restartsSync && sync && result.failed.length === 0) {
+                    if (connector.restartsSync && sync && result.failed.length === 0 && await sync.usesCrm()) {
                         try { await sync.apply('console', { start: true, keepAcceptance: true }); } catch { result.failed.push('notion-sync'); }
                         // Starting it again recreated its container with Docker's own restart policy: held again until the change settles.
                         if (await sync.consumesCrm()) { try { await docker!.setServiceAutoRestart?.(NOTION_SYNC_SERVICE, false); } catch { result.failed.push('notion-sync'); } }
@@ -286,13 +286,13 @@ async function main(): Promise<void> {
                 hasMountedConsumer: async connector => (await lifecycle.hasMountedConsumer(connector)) || (Boolean(connector.restartsSync) && sync !== undefined && await sync.consumesCrm()),
                 saveConsumerLogs: async connector => {
                     await lifecycle.saveConnectorConsumerLogs(connector);
-                    if (connector.restartsSync && sync && await sync.consumesCrm()) await lifecycle.saveManagedServiceLog(NOTION_SYNC_SERVICE, `${connector.id}-change`);
+                    if (connector.restartsSync && sync && await sync.usesCrm()) await lifecycle.saveManagedServiceLog(NOTION_SYNC_SERVICE, `${connector.id}-change`);
                 },
                 afterCommit: async connector => { if (connector.restartsSync && sync) await sync.forgetAcceptanceAfterChange('console'); },
                 holdConsumers: async (connector, hold) => {
                     await lifecycle.holdConnectorConsumers(connector, hold);
                     // The People sync is a consumer too: Docker must not start it by itself on half-applied settings after a reboot.
-                    if (connector.restartsSync && sync && docker?.setServiceAutoRestart && (hold || await sync.consumesCrm())) await docker.setServiceAutoRestart(NOTION_SYNC_SERVICE, !hold);
+                    if (connector.restartsSync && sync && docker?.setServiceAutoRestart && await sync.usesCrm()) await docker.setServiceAutoRestart(NOTION_SYNC_SERVICE, !hold);
                 } });
             lifecycle.attachConnectors(settings);
             registerConnectorActions({ pool, settings, designatedOwnerId: config.designatedOwnerId });

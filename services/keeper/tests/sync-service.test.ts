@@ -66,6 +66,12 @@ describe('planNotionSync', () => {
     expect(agent.hash).toBeNull();
     expect(agent.problems[0]).toMatch(/agent named notion-sync/);
   });
+  it('treats a CRM saved again, with only its key changed, as new settings: the old preview no longer counts', () => {
+    const saved = (revision: string) => planNotionSync(settings(), input({ crm: { baseUrl: 'https://crm.example.org', keyFile: '/srv/secrets/crm-key', revision } }));
+    expect(saved('2026-01-02T00:00:00.000Z').hash).not.toBe(saved('2026-01-03T00:00:00.000Z').hash);
+    const without = (revision: string) => planNotionSync(settings({ people: null }), input({ crm: { revision } }));
+    expect(without('a').hash).toBe(without('b').hash);
+  });
   it('is in effect only when switched on AND the accepted hash is the current one', () => {
     const plan = planNotionSync(settings(), input());
     expect(syncInEffect(settings(), plan)).toBe(false);
@@ -177,6 +183,13 @@ describe('NotionSyncService', () => {
     await make().forgetAcceptanceAfterChange('owner');
     expect(state.rows.get('sync.notion.preview_ack')).toBe('');
     expect(calls).not.toContain('up:lares-notion-sync');
+  });
+  it('leaves a sync with no People database alone when the CRM changes', async () => {
+    set('sync.notion.people_data_source', '');
+    set('sync.notion.enabled', true); set('sync.notion.preview_ack', 'e'.repeat(64));
+    await make().forgetAcceptanceAfterChange('owner');
+    expect(state.rows.get('sync.notion.preview_ack')).toBe('e'.repeat(64));
+    expect(calls).toEqual([]);
   });
   it('starts nothing without an applied Notion key', async () => {
     set('sync.notion.enabled', true); set('sync.notion.preview_ack', await currentHash()); revision = null;

@@ -1934,11 +1934,12 @@ it('does not call Karakeep connected when no running agent mounts its key',async
 
 // A fresh install with no CRM: connecting Twenty from the console gives the agent that holds the crm capability its key,
 // its address and its kind, opens its way out and restarts it; Disconnect takes all three back (and closes the host again).
-async function crmInstall(){
+async function crmInstall(options:{grant?:boolean;ownKey?:string}={}){
  const chief:any={...JSON.parse(readFileSync(join(repo,'packages/agent-kit/templates/chief-of-staff/agent.json'),'utf8')),name:'bookkeeper',role:'chief-of-staff',doors:[]};
+ if(options.grant===false)chief.grants=chief.grants.filter((g:any)=>g.capability!=='crm');
  await pool.query('UPDATE agent_definitions SET definition=$1::jsonb WHERE name=$2',[JSON.stringify(chief),'bookkeeper']);
  writeFileSync(config.runtime.passwordFile,'synthetic-db');writeFileSync(config.runtime.gatewayKeys.bookkeeper!,'synthetic-gateway');
- config.defaultBindings={'chief-of-staff':{role:'chief-of-staff',environment:{},mounts:[],secrets:{}}};
+ config.defaultBindings={'chief-of-staff':{role:'chief-of-staff',environment:{},mounts:[],secrets:options.ownKey?{CRM_KEY_FILE:options.ownKey}:{}}};
  const l=lifecycle();
  const settings=new ConnectorSettings({stateDir:l.stateDir,secretsDir:join(root,'secrets'),startingAddress:()=>undefined,resolve:async()=>undefined,
   newKeyFile:{uid:process.getuid!(),gid:process.getgid!(),mode:0o600},check:async()=>'ok',log:()=>{},
@@ -1989,4 +1990,15 @@ it('puts the agent back with no CRM when its restart fails',async()=>{
  expect(proxy()).not.toContain('crm.example.com');
  expect(settings.saved('crm')).toBeUndefined();
  expect(await row()).toMatchObject({state:'put-back'});
+});
+it('takes an older installation key away from an agent without the crm capability when a CRM is saved',async()=>{
+ const ownKey=join(root,'secrets','older-crm-key');
+ writeFileSync(ownKey,'synthetic-older-key');
+ const {l,service,proxy,save}=await crmInstall({grant:false,ownKey});
+ expect(service().environment.CRM_KEY_FILE).toBeDefined();
+ expect(await l.consumersOf(connectorById('crm')!)).toEqual(['bookkeeper']);
+ expect(await save()).toBe('ok');
+ expect(service().environment.CRM_KEY_FILE).toBeUndefined();
+ expect(events).toContain('start:bookkeeper');
+ expect(proxy()).not.toContain('crm.example.com');
 });
