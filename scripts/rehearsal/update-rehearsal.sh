@@ -35,7 +35,9 @@ REQUIRED=(INSTALL_PREVIOUS_CMD CREATE_AGENT_CMD CONNECT_OUTSIDE_CMD PREVIOUS_REL
 config=""; dry=0
 while [ $# -gt 0 ]; do
   case "$1" in
-    --config) config="${2:-}"; shift 2 ;;
+    --config)
+      [ $# -ge 2 ] && [ -n "$2" ] || { echo "rehearsal: --config needs a FILE after it" >&2; exit 2; }
+      config="$2"; shift 2 ;;
     --dry-run) dry=1; shift ;;
     *) echo "unknown option: $1" >&2; exit 2 ;;
   esac

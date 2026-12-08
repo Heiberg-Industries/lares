@@ -33,4 +33,5 @@ out=$(bash "$here/update-rehearsal.sh" --config "$work/short.conf" --dry-run 2>&
 [ "$code" -eq 2 ] && ok "missing key refused" || bad "missing key exit $code"
 case "$out" in *"no CANDIDATE_RELEASE"*) ok "names the missing key" ;; *) bad "did not name the key" ;; esac
 bash "$here/update-rehearsal.sh" --dry-run >/dev/null 2>&1; [ $? -eq 2 ] && ok "no config refused" || bad "no config accepted"
+timeout 10 bash "$here/update-rehearsal.sh" --config >/dev/null 2>&1; [ $? -eq 2 ] && ok "--config without a file refused" || bad "--config without a file not refused"
 exit $fail
