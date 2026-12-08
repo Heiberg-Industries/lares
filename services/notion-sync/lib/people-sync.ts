@@ -543,10 +543,43 @@ export async function runPeopleSync(
   // another system's id space and may collide with a new one by accident. It is
   // matched separately, by email only (see `previousCandidates`), and still seeds
   // the address bindings below, so history keeps resolving to it.
+  //
+  // ANOTHER INSTALLATION OF THE SAME CRM writes the same `Source` label, so the label
+  // cannot tell the two apart. The record ids can: a CRM that only moved keeps them,
+  // a different one holds none of them. So when the CRM answers with people and not one
+  // of the ids it supposedly wrote is among them, those rows are from a previous CRM.
+  // One row is not enough evidence: a single deleted person must not read as a switch.
   const currentSources = new Set(source.map((p) => p.source));
   if (knownSource !== undefined) currentSources.add(knownSource);
+  const sourceIds = new Set(source.map((p) => p.sourceId));
+  const ofThisLabel = peopleRows.filter((row) =>
+    row.sourceId !== "" && currentSources.has(baseSource(row.source)));
+  const preMarked: string[] = [];
+  if (source.length > 0 && ofThisLabel.length >= 2 && ofThisLabel.every((row) => !sourceIds.has(row.sourceId))) {
+    // Marked BEFORE anything else is written: the first takeover or create puts a new id
+    // in Notion, and an unmarked old row could then never be recognised again. So a
+    // failed mark stops the pass, and the next tick sees the same evidence.
+    for (const [index, row] of peopleRows.entries()) {
+      if (!ofThisLabel.includes(row) || row.source.endsWith(PREVIOUS_CRM_SUFFIX)) continue;
+      const marked = `${row.source}${PREVIOUS_CRM_SUFFIX}`;
+      if (!opts.dryRun) {
+        try {
+          await deps.updatePerson(row.pageId, { source: marked });
+        } catch (err) {
+          throw new Error(
+            `notion-sync: people: could not mark People row ${row.pageId} as from the previous CRM, ` +
+            `so nothing else was written: ${message(err)}`,
+          );
+        }
+      }
+      peopleRows[index] = { ...row, source: marked };
+      preMarked.push(row.pageId);
+    }
+  }
   const isPrevious = (row: PeopleRow): boolean =>
-    row.sourceId !== "" && row.source !== "" && !currentSources.has(baseSource(row.source));
+    row.sourceId !== "" && row.source !== "" &&
+    (!currentSources.has(baseSource(row.source)) ||
+      (row.source.endsWith(PREVIOUS_CRM_SUFFIX) && !sourceIds.has(row.sourceId)));
   const bySourceId = new Map<string, PeopleRow>();
   const byEmail = new Map<string, PeopleRow>();
   const pagesPerEmail = new Map<string, string[]>();
@@ -810,6 +843,9 @@ export async function runPeopleSync(
   // A People row nobody in the source answers for. Counted, never touched — the
   // never-delete posture with nothing else attached to it.
   const unsourced = peopleRows.filter((row) => !recognised.has(row.pageId)).length;
+
+  // Marked above and still not taken over; a taken-over page is counted once, as that.
+  markedPrevious += preMarked.filter((pageId) => !claimed.has(pageId)).length;
 
   // Rows from a previous CRM that nobody took over are marked once, then left alone.
   // Only the `Source` label is written; page content and every other property stay.

@@ -676,4 +676,65 @@ describe("runPeopleSync — the CRM changes", () => {
     expect(res.takenOver).toBe(1);
     expect(res.markedPrevious).toBe(1);
   });
+
+  // Two installations of the same CRM write the same Source label; only the record ids differ.
+  const sameLabel = (): PeopleRow[] => [
+    row({ pageId: "a-1", sourceId: "a-id-1" }),
+    row({ pageId: "a-2", sourceId: "a-id-2", email: "gone@x.example" }),
+  ];
+
+  it("another installation of the same CRM: marks every old page first, then takes over by email", async () => {
+    const w = world([person({ sourceId: "b-id-1" })], sameLabel(), [meeting()]);
+    const res = await runPeopleSync(OPTS, w.deps);
+    expect(w.created).toEqual([]);
+    expect(w.updated).toEqual([
+      { pageId: "a-1", props: { source: "TestCRM (previous CRM)" } },
+      { pageId: "a-2", props: { source: "TestCRM (previous CRM)" } },
+      { pageId: "a-1", props: { source: "TestCRM", sourceId: "b-id-1" } },
+    ]);
+    expect(res.takenOver).toBe(1);
+    expect(res.markedPrevious).toBe(1);
+    expect(res.skipped).toEqual([]);
+  });
+
+  it("keeps a marked page of the same label as previous on later ticks", async () => {
+    const marked = row({ pageId: "a-2", sourceId: "a-id-2", email: "gone@x.example", source: "TestCRM (previous CRM)" });
+    const w = world(
+      [person({ sourceId: "b-id-1" }), person({ sourceId: "b-id-9", email: "gone@x.example" })],
+      [row({ pageId: "a-1", sourceId: "b-id-1" }), marked],
+      [],
+    );
+    const res = await runPeopleSync(OPTS, w.deps);
+    expect(res.takenOver).toBe(1);
+    expect(res.skipped).toEqual([]);
+  });
+
+  it("changes nothing when even one old record id is still there: a moved CRM keeps its ids", async () => {
+    const w = world([person({ sourceId: "a-id-1" })], sameLabel(), []);
+    const res = await runPeopleSync(OPTS, w.deps);
+    expect(w.updated).toEqual([]);
+    expect(res.markedPrevious).toBe(0);
+  });
+
+  it("writes nothing else when an old page could not be marked, so the next tick sees the switch again", async () => {
+    const w = world([person({ sourceId: "b-id-1" })], sameLabel(), [meeting()], { update: "a-2" });
+    await expect(runPeopleSync(OPTS, w.deps)).rejects.toThrow(/could not mark/);
+    expect(w.updated.map((u) => u.pageId)).toEqual(["a-1"]);
+    expect(w.created).toEqual([]);
+
+    const [first, second] = sameLabel();
+    const again = world([person({ sourceId: "b-id-1" })], [{ ...first!, source: "TestCRM (previous CRM)" }, second!], []);
+    const res = await runPeopleSync(OPTS, again.deps);
+    expect(res.takenOver).toBe(1);
+    expect(res.markedPrevious).toBe(1);
+  });
+
+  it("dry-run reports another installation of the same CRM without writing", async () => {
+    const w = world([person({ sourceId: "b-id-1" })], sameLabel(), []);
+    const res = await runPeopleSync({ ...OPTS, dryRun: true }, w.deps);
+    expect(w.updated).toEqual([]);
+    expect(res.takenOver).toBe(1);
+    expect(res.markedPrevious).toBe(1);
+    expect(res.updated).toBe(1);
+  });
 });
