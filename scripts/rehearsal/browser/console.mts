@@ -75,7 +75,7 @@ export async function connectServer(s: Session, server: { name: string; url: str
   await access.waitFor({ timeout: 30_000 }).catch(() => { throw new CheckFailed('the new server\'s page has no "Give agents access" section'); });
   if (agentDisplayName) await access.getByLabel(agentDisplayName, { exact: true }).check();
   else await access.getByRole('checkbox').first().check();
-  await access.getByLabel('Token', { exact: true }).fill(server.token);
+  await access.getByLabel(/^Token/).fill(server.token);
   await access.getByLabel(/I allow Lares to send this token/).check();
   await access.getByRole('button', { name: 'Find tools' }).click();
   await access.getByRole('button', { name: 'Give access' }).waitFor({ timeout: 90_000 })

@@ -18,6 +18,14 @@ await runCheck(() => withConsole(async s => {
   const approve = card.getByRole('button').first();
   if (await approve.isDisabled()) throw new CheckFailed('the approval card has no usable button');
   await approve.click();
-  await page.getByText(/You approved this/).first().waitFor({ timeout: wait })
-    .catch(() => { throw new CheckFailed('approving the card did not take effect'); });
+  // The card's last sentence tells the outcome; "carrying it out" is still pending, so wait past it.
+  const done = page.getByText(/You approved this, and it ran\./).first();
+  const bad = page.getByText(/This was approved, and (it failed|then refused|stopped before)/).first();
+  const deadline = Date.now() + wait;
+  while (Date.now() < deadline) {
+    if (await done.isVisible().catch(() => false)) return;
+    if (await bad.isVisible().catch(() => false)) throw new CheckFailed(`the approved action did not succeed: ${((await bad.textContent()) ?? '').trim().slice(0, 100)}`);
+    await page.waitForTimeout(1_000);
+  }
+  throw new CheckFailed('approving the card did not lead to a finished action');
 }));
