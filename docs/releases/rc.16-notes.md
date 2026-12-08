@@ -39,6 +39,8 @@ what is on main for rc.16 and follow rc.15 (`releases/2026-12-02-rc.15.json`).
 
 ### Behaves differently
 
+- If you change CRM, Notion People pages from the old one are kept and marked **(previous CRM)**. A
+  person in the new CRM with the same email takes the page over instead of getting a second one.
 - An edit to only how an agent talks keeps its open web chats and waiting cards, and the page says
   which will happen before you save.
 - A restart caused by a settings change saves the agent's log and waits up to two minutes for a reply
@@ -111,6 +113,10 @@ no file numbered `010`.
   again.
 - A CRM cannot be connected from the console.
 - The live probes for a Slack room mention and for Karakeep have not been run.
+- The Notion sync cannot tell another installation of the same CRM from one where every person on
+  your People pages has been deleted. In both cases the pages are marked as from a previous CRM, and
+  a new person with one of their addresses takes that page over: its name is replaced and what you
+  wrote on it stays.
 
 ## Dependency version check
 

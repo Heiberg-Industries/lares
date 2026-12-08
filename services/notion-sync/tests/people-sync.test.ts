@@ -575,3 +575,204 @@ describe("runPeopleSync — alias and reassignment guards", () => {
     expect(res.meetingsSkipped[0]?.reason).toContain("at Notion's inline cap (25)");
   });
 });
+
+describe("runPeopleSync — the CRM changes", () => {
+  const OLD = "OldCRM";
+  const oldRow = (over: Partial<PeopleRow> = {}): PeopleRow =>
+    row({ pageId: "old-1", source: OLD, sourceId: "old-id-1", ...over });
+
+  it("matches a new-CRM person to the old page by email and takes it over, with no double", async () => {
+    const w = world([person()], [oldRow()], [meeting()]);
+    const res = await runPeopleSync(OPTS, w.deps);
+    expect(w.created).toEqual([]);
+    expect(w.updated).toEqual([
+      { pageId: "old-1", props: { source: "TestCRM", sourceId: "crm-1" } },
+    ]);
+    expect(res.takenOver).toBe(1);
+    expect(res.markedPrevious).toBe(0);
+    expect(w.relations[0]?.people).toEqual(["old-1"]);
+  });
+
+  it("marks old pages when the newly connected CRM is still empty", async () => {
+    const w = world([], [oldRow()], [meeting()]);
+    w.deps.connectedSource = "TestCRM";
+    const res = await runPeopleSync(OPTS, w.deps);
+    expect(w.updated).toEqual([{ pageId: "old-1", props: { source: `${OLD} (previous CRM)` } }]);
+    expect(res.markedPrevious).toBe(1);
+  });
+
+  it("still refuses an empty source when the connected CRM wrote the rows", async () => {
+    const w = world([], [oldRow({ source: "TestCRM" })], [meeting()]);
+    w.deps.connectedSource = "TestCRM";
+    await expect(runPeopleSync(OPTS, w.deps)).rejects.toThrow(/returned 0 people/);
+  });
+
+  it("does not count a takeover whose update failed", async () => {
+    const w = world([person()], [oldRow()], [meeting()], { update: "old-1" });
+    const res = await runPeopleSync(OPTS, w.deps);
+    expect(res.takenOver).toBe(0);
+    expect(res.errored).toBeGreaterThan(0);
+  });
+
+  it("matches on an additional email too", async () => {
+    const w = world(
+      [person({ email: "new@partner.example", otherEmails: ["alex@partner.example"] })],
+      [oldRow()],
+      [],
+    );
+    await runPeopleSync(OPTS, w.deps);
+    expect(w.created).toEqual([]);
+    expect(w.updated.map((u) => u.pageId)).toEqual(["old-1"]);
+  });
+
+  it("marks an old page nobody took over, once, and writes nothing else to it", async () => {
+    const stray = oldRow({ pageId: "old-2", email: "gone@x.example", sourceId: "old-id-2" });
+    const w = world([person()], [oldRow(), stray], [meeting()]);
+    const res = await runPeopleSync(OPTS, w.deps);
+    expect(w.updated.filter((u) => u.pageId === "old-2")).toEqual([
+      { pageId: "old-2", props: { source: `${OLD} (previous CRM)` } },
+    ]);
+    expect(res.markedPrevious).toBe(1);
+
+    const marked = { ...stray, source: `${OLD} (previous CRM)` };
+    const again = world([person()], [marked], []);
+    const res2 = await runPeopleSync(OPTS, again.deps);
+    expect(again.updated.filter((u) => u.pageId === "old-2")).toEqual([]);
+    expect(res2.markedPrevious).toBe(0);
+  });
+
+  it("does not take over a marked page on a Source ID collision, only on email", async () => {
+    const w = world([person({ sourceId: "old-id-1", email: "other@x.example" })], [oldRow()], [
+      meeting({ attendees: "Other <other@x.example>" }),
+    ]);
+    await runPeopleSync(OPTS, w.deps);
+    expect(w.created).toHaveLength(1);
+  });
+
+  it("two new people with one email: no merge, both reported", async () => {
+    const w = world(
+      [person({ sourceId: "a" }), person({ sourceId: "b", name: "Alex Two" })],
+      [oldRow()],
+      [],
+    );
+    const res = await runPeopleSync(OPTS, w.deps);
+    expect(w.updated.filter((u) => u.pageId === "old-1" && u.props.sourceId)).toEqual([]);
+    expect(res.skipped).toHaveLength(2);
+    expect(res.takenOver).toBe(0);
+  });
+
+  it("one email on two old pages: no merge, reported", async () => {
+    const w = world([person()], [oldRow(), oldRow({ pageId: "old-2", sourceId: "old-id-2" })], []);
+    const res = await runPeopleSync(OPTS, w.deps);
+    expect(res.skipped).toHaveLength(1);
+    expect(res.takenOver).toBe(0);
+    expect(w.created).toEqual([]);
+  });
+
+  it("dry-run writes nothing", async () => {
+    const w = world([person()], [oldRow(), oldRow({ pageId: "old-2", email: "z@x.example", sourceId: "o2" })], []);
+    const res = await runPeopleSync({ ...OPTS, dryRun: true }, w.deps);
+    expect(w.updated).toEqual([]);
+    expect(res.takenOver).toBe(1);
+    expect(res.markedPrevious).toBe(1);
+  });
+
+  // Two installations of the same CRM write the same Source label; only the record ids differ.
+  const sameLabel = (): PeopleRow[] => [
+    row({ pageId: "a-1", sourceId: "a-id-1" }),
+    row({ pageId: "a-2", sourceId: "a-id-2", email: "gone@x.example" }),
+  ];
+
+  it("another installation of the same CRM: marks every old page first, then takes over by email", async () => {
+    const w = world([person({ sourceId: "b-id-1" })], sameLabel(), [meeting()]);
+    const res = await runPeopleSync(OPTS, w.deps);
+    expect(w.created).toEqual([]);
+    expect(w.updated).toEqual([
+      { pageId: "a-1", props: { source: "TestCRM (previous CRM)" } },
+      { pageId: "a-2", props: { source: "TestCRM (previous CRM)" } },
+      { pageId: "a-1", props: { source: "TestCRM", sourceId: "b-id-1" } },
+    ]);
+    expect(res.takenOver).toBe(1);
+    expect(res.markedPrevious).toBe(1);
+    expect(res.skipped).toEqual([]);
+  });
+
+  it("keeps a marked page of the same label as previous on later ticks", async () => {
+    const marked = row({ pageId: "a-2", sourceId: "a-id-2", email: "gone@x.example", source: "TestCRM (previous CRM)" });
+    const w = world(
+      [person({ sourceId: "b-id-1" }), person({ sourceId: "b-id-9", email: "gone@x.example" })],
+      [row({ pageId: "a-1", sourceId: "b-id-1" }), marked],
+      [],
+    );
+    const res = await runPeopleSync(OPTS, w.deps);
+    expect(res.takenOver).toBe(1);
+    expect(res.skipped).toEqual([]);
+  });
+
+  it("a marked page is not matched by record id, even when a current person has the same id", async () => {
+    const marked = row({ pageId: "a-2", sourceId: "b-id-9", email: "gone@x.example", source: "TestCRM (previous CRM)" });
+    const w = world([person({ sourceId: "b-id-9", email: "other@x.example" })], [row({ pageId: "a-1", sourceId: "b-id-1" }), marked], []);
+    await runPeopleSync(OPTS, w.deps);
+    expect(w.updated.some((u) => u.pageId === "a-2")).toBe(false);
+  });
+
+  it("changes nothing when even one old record id is still there: a moved CRM keeps its ids", async () => {
+    const w = world([person({ sourceId: "a-id-1" })], sameLabel(), []);
+    const res = await runPeopleSync(OPTS, w.deps);
+    expect(w.updated).toEqual([]);
+    expect(res.markedPrevious).toBe(0);
+  });
+
+  it("switching back: a marked page from the CRM now connected again does not hide the switch", async () => {
+    const kept = row({ pageId: "a-old", sourceId: "a-id-9", email: "kept@x.example", source: "TestCRM (previous CRM)" });
+    const fromB = [
+      row({ pageId: "b-1", sourceId: "b-id-1" }),
+      row({ pageId: "b-2", sourceId: "b-id-2", email: "gone@x.example" }),
+    ];
+    const w = world(
+      [person({ sourceId: "a-id-1" }), person({ sourceId: "a-id-9", email: "kept@x.example" })],
+      [kept, ...fromB],
+      [],
+    );
+    const res = await runPeopleSync(OPTS, w.deps);
+    expect(w.updated.slice(0, 2)).toEqual([
+      { pageId: "b-1", props: { source: "TestCRM (previous CRM)" } },
+      { pageId: "b-2", props: { source: "TestCRM (previous CRM)" } },
+    ]);
+    expect(w.created).toEqual([]);
+    expect(res.takenOver).toBe(2);
+  });
+
+  it("writes nothing else when an old page could not be marked, so the next tick sees the switch again", async () => {
+    const w = world([person({ sourceId: "b-id-1" })], sameLabel(), [meeting()], { update: "a-2" });
+    await expect(runPeopleSync(OPTS, w.deps)).rejects.toThrow(/could not mark/);
+    expect(w.updated.map((u) => u.pageId)).toEqual(["a-1"]);
+    expect(w.created).toEqual([]);
+
+    const [first, second] = sameLabel();
+    const again = world([person({ sourceId: "b-id-1" })], [{ ...first!, source: "TestCRM (previous CRM)" }, second!], []);
+    const res = await runPeopleSync(OPTS, again.deps);
+    expect(res.takenOver).toBe(1);
+    expect(res.markedPrevious).toBe(1);
+  });
+
+  it("dry-run reports another installation of the same CRM without writing", async () => {
+    const w = world([person({ sourceId: "b-id-1" })], sameLabel(), []);
+    const res = await runPeopleSync({ ...OPTS, dryRun: true }, w.deps);
+    expect(w.updated).toEqual([]);
+    expect(res.takenOver).toBe(1);
+    expect(res.markedPrevious).toBe(1);
+    expect(res.updated).toBe(1);
+  });
+
+  it("counts a record that holds the address only as an extra one: no takeover", async () => {
+    const w = world(
+      [person({ sourceId: "a" }), person({ sourceId: "b", email: "", otherEmails: ["alex@partner.example"] })],
+      [oldRow()],
+      [],
+    );
+    const res = await runPeopleSync(OPTS, w.deps);
+    expect(res.takenOver).toBe(0);
+    expect(res.skipped).toHaveLength(1);
+  });
+});

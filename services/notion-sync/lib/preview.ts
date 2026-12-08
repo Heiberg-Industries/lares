@@ -38,7 +38,7 @@ export function attendeePreview(r: AttendeeSyncResult): PassPreview {
 export function peoplePreview(r: PeopleSyncResult): PassPreview {
   return {
     create: r.created,
-    adoptPatch: r.updated + r.relationsUpdated,
+    adoptPatch: r.updated + r.relationsUpdated + r.markedPrevious,
     skip: r.unchanged + r.notNeeded + r.noEmail + r.relationsUnchanged,
     conflict: r.skipped.length + r.contestedAddresses.length + r.duplicates.length + r.errored,
   };

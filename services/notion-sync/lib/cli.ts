@@ -38,7 +38,7 @@ import { runArchiveExcluded, type ArchiveExcludedResult } from "./archive-exclud
 import { runTranscriptSync, type TranscriptSyncResult } from "./transcript-sync.js";
 import { runNotionBornSync, type NotionBornSyncResult } from "./notion-born-sync.js";
 import { runPeopleSync, type PeopleSyncResult } from "./people-sync.js";
-import { makeCrmPeopleSource } from "@lares/crm/read-only";
+import { makeCrmPeopleSource, TWENTY_SOURCE } from "@lares/crm/read-only";
 import { connectedCrmId, NO_CRM_CONNECTED } from "@lares/crm";
 import { runAdoptionReport, type AdoptionReportResult } from "./adoption-report.js";
 import { parseNotionPage, assertPullSafe, normalizeForFidelity } from "./translate-pull.js";
@@ -1005,6 +1005,7 @@ export async function syncPeopleOnce(opts: { dryRun: boolean }): Promise<PeopleS
     },
     {
       listSourcePeople: source.listPeople,
+      connectedSource: TWENTY_SOURCE,
       queryPeople: () => notion.queryPeople(people.dataSourceId),
       queryMeetings: () => notion.queryMeetings(cfg.meetingsDataSourceId),
       createPerson: (props) => notion.createPersonPage(people.dataSourceId, props),
