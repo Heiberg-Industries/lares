@@ -188,7 +188,11 @@
       "act": "admin",
       "guards": ["requireAction", "requirePage"],
       "source": "derived",
-      "actions": ["outside-connect.connectApplicationStates", "outside-connectors.listConnectors"],
+      "actions": [
+        "outside-connect.connectApplicationStates",
+        "outside-connect.connectBindingStatuses",
+        "outside-connectors.listConnectors"
+      ],
       "routes": []
     },
     {
@@ -244,9 +248,9 @@
         "outside-connect.connectApplyAgent",
         "outside-connect.connectDeclare",
         "outside-connect.connectLookUpTools",
+        "outside-connect.connectPutBack",
         "outside-connect.connectReviewAndStage",
         "outside-connect.connectSetDanger",
-        "outside-connect.connectSetLevel",
         "outside-connect.connectSetLevels",
         "outside-connect.connectSetTools",
         "outside-connectors.checkConnector",
@@ -1077,6 +1081,16 @@
       "see": "admin"
     },
     {
+      "id": "outside-connect.connectBindingStatuses",
+      "kind": "action",
+      "file": "app/actions/outside-connect.ts",
+      "act": "admin",
+      "guards": ["requireAction"],
+      "source": "derived",
+      "usedBy": ["/settings/connections"],
+      "see": "admin"
+    },
+    {
       "id": "outside-connect.connectDeclare",
       "kind": "action",
       "file": "app/actions/outside-connect.ts",
@@ -1101,6 +1115,16 @@
       "kind": "action",
       "file": "app/actions/outside-connect.ts",
       "act": "admin",
+      "guards": ["requireAction"],
+      "source": "derived",
+      "usedBy": ["/settings/connections/outside-tools/[id]"],
+      "see": "admin"
+    },
+    {
+      "id": "outside-connect.connectPutBack",
+      "kind": "action",
+      "file": "app/actions/outside-connect.ts",
+      "act": "owner",
       "guards": ["requireAction"],
       "source": "derived",
       "usedBy": ["/settings/connections/outside-tools/[id]"],
@@ -1143,8 +1167,8 @@
       "act": "owner",
       "guards": ["requireAction"],
       "source": "derived",
-      "usedBy": ["/settings/connections/outside-tools/[id]"],
-      "see": "admin"
+      "usedBy": [],
+      "see": "none"
     },
     {
       "id": "outside-connect.connectSetLevels",

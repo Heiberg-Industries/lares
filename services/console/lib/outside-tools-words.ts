@@ -68,3 +68,18 @@ export function levelChangedLine(level: { by: string; at: string } | null | unde
 /** Shown before an owner makes a tool a lookup when its server did not say the tool is read-only. */
 export const UNMARKED_TOOL_WARNING = "The server did not say whether this tool changes anything. Check before you accept.";
 export const NO_TOKEN_LEVEL_LINE = "This server needs no login, so Lares cannot read its tools yet. Every tool starts as Changes something and asks you first. After the agent has talked to the server once, set lookups on this connector's page.";
+
+/** Said before Save: these tools stop being lookups, and the agent's outside access is read-only, so the save takes them off it. */
+export function losesToolsLine(agent: string, tools: readonly string[]): string {
+  return `Saving takes ${tools.join(", ")} off ${agent}: ${tools.length === 1 ? "it" : "they"} will change something, and ${agent}'s outside access is read-only. You can put ${tools.length === 1 ? "it" : "them"} back after saving.`;
+}
+
+/** Folded line for the tools a replaced token leaves exactly as they were. */
+export const unchangedLine = (n: number): string => `${n} unchanged`;
+
+/** The words on an outside server's card, from what the keeper says about its saved token. Never "Connected" from the agent list alone. */
+export const SERVER_STATUS = {
+  works: { label: "Works", tone: "success" },
+  "needs-attention": { label: "Needs attention", tone: "warning" },
+  "not-set-up": { label: "Allowed, not set up", tone: "neutral" },
+} as const;
