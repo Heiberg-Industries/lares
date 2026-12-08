@@ -244,10 +244,9 @@ describe("/settings/quiet-hours-and-delivery — when the agents speak", () => {
 
     // The owner's clock (this view's is America/New_York).
     expect(html).toMatch(/When the agents speak[\s\S]*America\/New_York/);
-    // Picked up within about five minutes, and a brief goes out only at the start of its hour.
+    // Picked up within about five minutes, and a brief can go out in the first 30 minutes of its hour.
     expect(html).toMatch(/within about five minutes/);
-    expect(html).toMatch(/only at the start of its hour/);
-    expect(html).toMatch(/next full hour/);
+    expect(html).toMatch(/first 30 minutes\s+of its hour, once a day/);
     // Moving an hour after today's brief already sent does not send a second one.
     expect(html).toMatch(/does not send a second one/);
   });
