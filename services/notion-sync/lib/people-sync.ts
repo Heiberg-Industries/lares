@@ -552,8 +552,11 @@ export async function runPeopleSync(
   const currentSources = new Set(source.map((p) => p.source));
   if (knownSource !== undefined) currentSources.add(knownSource);
   const sourceIds = new Set(source.map((p) => p.sourceId));
+  // A marked page whose id the connected CRM does return says nothing about the unmarked
+  // ones: it is what switching back to an earlier installation leaves behind.
   const ofThisLabel = peopleRows.filter((row) =>
-    row.sourceId !== "" && currentSources.has(baseSource(row.source)));
+    row.sourceId !== "" && currentSources.has(baseSource(row.source)) &&
+    !(row.source.endsWith(PREVIOUS_CRM_SUFFIX) && sourceIds.has(row.sourceId)));
   const preMarked: string[] = [];
   if (source.length > 0 && ofThisLabel.length >= 2 && ofThisLabel.every((row) => !sourceIds.has(row.sourceId))) {
     // Marked BEFORE anything else is written: the first takeover or create puts a new id

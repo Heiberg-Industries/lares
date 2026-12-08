@@ -723,6 +723,26 @@ describe("runPeopleSync — the CRM changes", () => {
     expect(res.markedPrevious).toBe(0);
   });
 
+  it("switching back: a marked page from the CRM now connected again does not hide the switch", async () => {
+    const kept = row({ pageId: "a-old", sourceId: "a-id-9", email: "kept@x.example", source: "TestCRM (previous CRM)" });
+    const fromB = [
+      row({ pageId: "b-1", sourceId: "b-id-1" }),
+      row({ pageId: "b-2", sourceId: "b-id-2", email: "gone@x.example" }),
+    ];
+    const w = world(
+      [person({ sourceId: "a-id-1" }), person({ sourceId: "a-id-9", email: "kept@x.example" })],
+      [kept, ...fromB],
+      [],
+    );
+    const res = await runPeopleSync(OPTS, w.deps);
+    expect(w.updated.slice(0, 2)).toEqual([
+      { pageId: "b-1", props: { source: "TestCRM (previous CRM)" } },
+      { pageId: "b-2", props: { source: "TestCRM (previous CRM)" } },
+    ]);
+    expect(w.created).toEqual([]);
+    expect(res.takenOver).toBe(2);
+  });
+
   it("writes nothing else when an old page could not be marked, so the next tick sees the switch again", async () => {
     const w = world([person({ sourceId: "b-id-1" })], sameLabel(), [meeting()], { update: "a-2" });
     await expect(runPeopleSync(OPTS, w.deps)).rejects.toThrow(/could not mark/);
