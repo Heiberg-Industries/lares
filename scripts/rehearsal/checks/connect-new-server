@@ -1,6 +1,4 @@
 #!/bin/bash
-# Rehearsal check: connecting a new server is done in the console and needs a headless browser. The repository has
-# none, and adding one is a new dependency the owner has to approve first. Until then this check
-# fails, so a rehearsal can never pass without it.
-echo "not written yet: connecting a new server needs a headless browser (a new dependency), waiting for the owner's decision"
-exit 1
+# Rehearsal check: see browser/connect-new-server.mts. Passes when it exits 0. Needs the browser packages (setup/install-browser.sh).
+here=$(cd "$(dirname "$0")" && pwd)
+exec pnpm -C "$here/../browser" exec tsx "$here/../browser/connect-new-server.mts"

@@ -1,0 +1,11 @@
+{
+  "name": "lares-rehearsal-browser",
+  "private": true,
+  "type": "module",
+  "description": "Headless-browser steps of the update rehearsal. Installed on the throwaway server only; not part of the workspace, so no image or installation ever gets it.",
+  "devDependencies": {
+    "playwright-core": "1.63.0",
+    "tsx": "4.23.15"
+  },
+  "license": "AGPL-3.0-only"
+}

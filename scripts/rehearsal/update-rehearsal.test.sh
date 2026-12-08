@@ -18,6 +18,8 @@ cat > "$work/good.conf" <<C
 PREVIOUS_RELEASE=made-up-previous
 INSTALL_PREVIOUS_CMD=made-up-install
 CREATE_AGENT_CMD=made-up-create
+INSTALL_BROWSER_CMD=made-up-browser
+BACKUP_ARGS=made-up-backup-args
 CONNECT_OUTSIDE_CMD=made-up-connect
 CANDIDATE_RELEASE=made-up-candidate
 SETTINGS_FILE=/made-up/settings
@@ -27,7 +29,7 @@ LOG_DIR=$work/logs
 C
 out=$(bash "$here/update-rehearsal.sh" --config "$work/good.conf" --dry-run 2>&1); code=$?
 [ "$code" -eq 0 ] && ok "dry run exits 0" || bad "dry run exits $code"
-for want in "would run: update to the candidate release" "would run check: slack-second-person" \
+for want in "would run: install the headless browser" "would run: take and verify a backup" "would run: update to the candidate release" "would run check: slack-second-person" \
             "would run check: web-chat-approval-card" "would run check: level-change-after-keeper-restart" "dry run: nothing was run."; do
   case "$out" in *"$want"*) ok "prints: $want" ;; *) bad "missing: $want" ;; esac
 done
@@ -59,4 +61,15 @@ out=$(bash "$here/update-rehearsal.sh" --config "$work/good.conf" --checks-only 
 case "$out" in *"PASS  connect-new-server"*) ok "a passing check is reported (and got REHEARSAL_CONFIG)" ;; *) bad "pass not reported" ;; esac
 case "$out" in *"FAIL  slack-second-person: the reason it failed"*) ok "a failing check's reason is reported" ;; *) bad "reason not reported" ;; esac
 case "$out" in *"7 passed, 1 failed"*) ok "counts" ;; *) bad "counts wrong: $out" ;; esac
+# The backup step comes before the update, and the update has no override flag.
+dryout=$(bash "$here/update-rehearsal.sh" --config "$work/good.conf" --dry-run 2>&1)
+bk=$(printf '%s\n' "$dryout" | grep -n 'take and verify a backup' | cut -d: -f1); up=$(printf '%s\n' "$dryout" | grep -n 'update to the candidate' | cut -d: -f1)
+[ -n "$bk" ] && [ -n "$up" ] && [ "$bk" -lt "$up" ] && ok "the backup step comes before the update" || bad "backup step not before the update"
+grep -q 'even-though-the-backup-is-unproven' "$here/update-rehearsal.sh" && bad "the rehearsal uses the backup override flag" || ok "no override flag"
+# The browser steps and their files exist: wrappers executable, pinned package and lockfile present.
+[ -f "$here/browser/pnpm-lock.yaml" ] && grep -q '"playwright-core": "1.63.0"' "$here/browser/package.json" && ok "browser package pinned with a lockfile" || bad "browser package not pinned"
+for f in connect-outside-server connect-new-server web-chat-approval-card level-change-after-keeper-restart console; do
+  [ -f "$here/browser/$f.mts" ] && ok "browser/$f.mts present" || bad "browser/$f.mts missing"
+done
+[ -x "$here/setup/connect-outside-server.sh" ] && ! grep -qd skip 'not written yet' "$here/setup/connect-outside-server.sh" "$here/checks/"* && ok "no step is a placeholder" || bad "a step is still a placeholder"
 exit $fail

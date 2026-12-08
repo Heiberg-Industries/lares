@@ -10,6 +10,9 @@
 #   INSTALL_PREVIOUS_CMD  command that installs the previous release fresh (for example the
 #                      get-lares.sh run for that release); it may read PREVIOUS_RELEASE
 #   CREATE_AGENT_CMD   command that creates the test agent from SETTINGS_FILE
+#   INSTALL_BROWSER_CMD  command that puts the headless browser on this server (setup/install-browser.sh)
+#   BACKUP_ARGS        the options for `lares backups` (where backups go); the rehearsal takes and verifies a
+#                      backup with the normal command before updating, because the update refuses without one
 #   CONNECT_OUTSIDE_CMD  command that connects one real outside server with the test key from
 #                      OUTSIDE_SERVER_FILE, confirms its levels and saves the token
 #   CANDIDATE_RELEASE  release record to update to
@@ -34,7 +37,7 @@ CHECKS=(
   slack-second-person web-chat-approval-card connect-new-server
   level-change-after-keeper-restart
 )
-REQUIRED=(INSTALL_PREVIOUS_CMD CREATE_AGENT_CMD CONNECT_OUTSIDE_CMD PREVIOUS_RELEASE CANDIDATE_RELEASE SETTINGS_FILE OUTSIDE_SERVER_FILE CHECKS_DIR LOG_DIR)
+REQUIRED=(INSTALL_BROWSER_CMD BACKUP_ARGS INSTALL_PREVIOUS_CMD CREATE_AGENT_CMD CONNECT_OUTSIDE_CMD PREVIOUS_RELEASE CANDIDATE_RELEASE SETTINGS_FILE OUTSIDE_SERVER_FILE CHECKS_DIR LOG_DIR)
 
 config=""; dry=0; only=0
 while [ $# -gt 0 ]; do
@@ -89,9 +92,13 @@ export REHEARSAL_CONFIG="$(cd "$(dirname "$config")" && pwd)/$(basename "$config
 if [ "$only" -eq 0 ]; then
 step "save container logs before anything is replaced" save_logs || abort
 export PREVIOUS_RELEASE="${cfg[PREVIOUS_RELEASE]}" SETTINGS_FILE="${cfg[SETTINGS_FILE]}" OUTSIDE_SERVER_FILE="${cfg[OUTSIDE_SERVER_FILE]}"
+step "install the headless browser (rehearsal tooling only)" bash -c "${cfg[INSTALL_BROWSER_CMD]}" || abort
 step "install the previous release fresh" bash -c "${cfg[INSTALL_PREVIOUS_CMD]}" || abort
 step "create the test agent from the settings file" bash -c "${cfg[CREATE_AGENT_CMD]}" || abort
 step "connect one outside server, confirm its levels, save the token" bash -c "${cfg[CONNECT_OUTSIDE_CMD]}" || abort
+# The update refuses without a verified backup, so take and verify one the normal way first. No override flag.
+# shellcheck disable=SC2086
+step "take and verify a backup (lares backups)" sudo lares backups --yes ${cfg[BACKUP_ARGS]} || abort
 step "save container logs before the update replaces them" save_logs || abort
 step "update to the candidate release" sudo lares update --release "${cfg[CANDIDATE_RELEASE]}" || abort
 else

@@ -25,3 +25,25 @@ PUBLIC_LOOKUP_EXPECT_FILE=/path/to/public-expected-text
 PRIVATE_LOOKUP_PROMPT_FILE=/path/to/private-question
 PRIVATE_LOOKUP_EXPECT_FILE=/path/to/private-expected-text
 # optional plain settings: REPLY_WAIT_SECONDS=120
+#
+# --- the headless-browser steps (browser/*.mts) and the backup ---
+INSTALL_BROWSER_CMD=/path/to/checkout/scripts/rehearsal/setup/install-browser.sh
+# Options for `lares backups` (where the throwaway server's backups go). The update refuses without a verified backup.
+BACKUP_ARGS=<options for lares backups>
+# optional plain setting: an installed Chromium to use instead of the downloaded one
+# CHROMIUM_PATH=/path/to/chromium
+CONSOLE_URL_FILE=/path/to/console-address
+# An owner's console session value (the lares_session cookie) kept on this server. The console signs in through an
+# outside provider, which a script cannot do.
+CONSOLE_SESSION_FILE=/path/to/console-session-value
+AGENT_NAME_FILE=/path/to/agent-short-name
+AGENT_DISPLAY_NAME_FILE=/path/to/agent-display-name
+# Message that makes the agent use a tool that changes something, so an approval card appears in web chat
+APPROVAL_PROMPT_FILE=/path/to/approval-question
+# OUTSIDE_SERVER_FILE (above) holds three KEY=value lines: NAME=, URL=, TOKEN=
+# NEW_SERVER_FILE holds the same three lines for a second server, used by the connect-new-server check
+NEW_SERVER_FILE=/path/to/new-server-file
+# A tool of the outside server whose level the level-change check changes
+OUTSIDE_TOOL_FILE=/path/to/tool-name
+# plain setting: the keeper's container name
+KEEPER_CONTAINER=<keeper container name>
