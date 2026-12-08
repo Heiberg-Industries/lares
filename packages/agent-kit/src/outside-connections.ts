@@ -136,6 +136,12 @@ export const CONNECTION_SEARCH_TOOL = "eve__search";
  * carries the server's own words too. Nothing is exempt, and a definition with no connections in effect
  * taints nothing.
  */
+/** True when a tool result is exactly one of the kit's fixed refusal sentences: text this process wrote, not outside text. */
+export function isLocalRefusalResult(output: unknown): boolean {
+  return typeof output === "string" && LOCAL_REFUSAL_SENTENCES.has(output);
+}
+const LOCAL_REFUSAL_SENTENCES: ReadonlySet<string> = new Set([OUTSIDE_NOT_AVAILABLE_HERE, OUTSIDE_PRIVATE_IN_ROOM, OUTSIDE_CHANGES_IN_ROOM, OUTSIDE_CONNECTION_UNAVAILABLE]);
+
 export function outsideResultTaint(toolName: string, definition: OutsideDefinitionView): Taint | undefined {
   const entries = outsideToolsInEffect(definition);
   if (entries.length === 0) return undefined;
@@ -291,7 +297,7 @@ export async function resolveOutsideTools(definition:OutsideDefinitionView,deps:
         // A colleague only ever hears "not available here"; the owner is told it is private or to use a direct message.
         const owner=place==='room-claimed';
         const sentence=!owner?OUTSIDE_NOT_AVAILABLE_HERE:level==='private-lookup'?OUTSIDE_PRIVATE_IN_ROOM:OUTSIDE_CHANGES_IN_ROOM;
-        if(place==='room-claimed'||place==='room-other')tools[`${entry.name}__${tool.name}`]=stubTool(owner?tool.description??'':OUTSIDE_NOT_AVAILABLE_HERE,sentence,tool.inputSchema);
+        if(place==='room-claimed'||place==='room-other')tools[`${entry.name}__${tool.name}`]=stubTool(owner?tool.description??'':OUTSIDE_NOT_AVAILABLE_HERE,sentence);
         continue;
       }
       const isLookup=level!=='changes-something';

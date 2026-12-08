@@ -55,6 +55,7 @@ import { defineHook, type HookContext, type HookEvent } from "eve/hooks";
 import { clearTurn, taintTurn, turnKeyFrom, type Taint } from "@lares/agent-kit/origin-taint";
 import {
   CONNECTION_SEARCH_TOOL,
+  isLocalRefusalResult,
   outsideProblems,
   outsideProblemWording,
   outsideConnectionOf,
@@ -132,6 +133,8 @@ export function makeOriginTaint(deps: OriginTaintDeps = {}) {
       const w = outsideProblemWording(definition.name, p);
       await signal(`outside-tool:${key}`, w.summary, w.detail);
     }
+    // A refusal stub's fixed kit sentence is our own text, not outside text: explaining a withheld tool must not taint the turn.
+    if (isLocalRefusalResult(data?.output)) return { taint: undefined };
     return { taint: outsideResultTaint(toolName, definition), connection: outsideConnectionOf(toolName, definition) };
   }
 

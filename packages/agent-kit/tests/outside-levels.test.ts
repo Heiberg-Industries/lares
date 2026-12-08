@@ -207,6 +207,7 @@ describe("what a room is told when a tool is withheld (one list of sentences)", 
     expect(await run(b.built!, "registry__lookup")).toBe("That is not available here.");
     expect(await run(b.built!, "registry__create_note")).toBe("That is not available here.");
     expect((b.built!["registry__lookup"] as unknown as { description: string }).description).toBe("That is not available here.");
+    expect((b.built!["registry__lookup"] as unknown as { inputSchema: unknown }).inputSchema).toEqual({ type: "object", properties: {} });
     expect(b.ran).toEqual([]);
   });
 
