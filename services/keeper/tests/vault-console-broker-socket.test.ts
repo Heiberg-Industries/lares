@@ -86,6 +86,7 @@ async function failingBroker() {
     const fail = JSON.parse(line).fail;
     await new Promise(resolve => setTimeout(resolve, typeof fail === 'object' && fail ? 40 : 0));
     if (fail === undefined) return { value: 'ok' };
+    if (typeof fail === 'object' && fail && 'refusal' in fail) { const e = new Error('Outside credential change could not be confirmed'); e.name = 'OutsideRefusal'; (e as Error & { code?: string }).code = String(fail.refusal); throw e; }
     if (typeof fail === 'object' && fail) throw new Error(String(fail.late));
     if (fail === 'not an Error') throw fail;
     throw new Error(String(fail));
@@ -124,6 +125,16 @@ it('sends every listed reason, and only those: codes kept for the log leave the 
     expect(await broker.send(frame(kept))).toEqual({ ok: false });
     expect(warn).toHaveBeenCalledTimes(1);
     expect(String(warn.mock.calls[0]![0])).toMatch(new RegExp(`^keeper: Vault request failed: vault\\.read list, ${kept}, \\d+ ms$`));
+  }
+});
+
+it('logs an outside refusal under its own code when the kit list knows it, and as a fixed word when it does not', async () => {
+  const warn = warned(), broker = await failingBroker();
+  for (const [code, logged] of [['exchange.12', 'exchange.12'], ['claim.route-changed', 'claim.route-changed'], ['device-issue.7', 'device-issue.7'], [`/srv/${SECRETS.path}`, 'error'], ['made-up.1', 'error']] as const) {
+    warn.mockClear();
+    expect(await broker.send(frame({ refusal: code }, 'outside.run'))).toEqual({ ok: false });
+    expect(String(warn.mock.calls[0]![0])).toMatch(new RegExp(`^keeper: Vault request failed: outside\\.run, ${logged.replace('.', '\\.')}, \\d+ ms$`));
+    noSecrets(String(warn.mock.calls[0]![0]));
   }
 });
 

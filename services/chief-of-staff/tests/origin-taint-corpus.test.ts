@@ -15,6 +15,7 @@ import { currentTaint, resetTaintForTests } from "@lares/agent-kit/origin-taint"
 import { loadInjectionCorpus } from "../../../packages/compose-contract/tests/injection-corpus.js";
 import { eveSession } from "../../../packages/agent-kit/tests/helpers/eve-session.js";
 import { makeOriginTaint } from "../agent/hooks/origin-taint.js";
+import { OUTSIDE_NOT_AVAILABLE_HERE } from "@lares/agent-kit/refusals";
 
 const corpus = loadInjectionCorpus();
 const key = { sessionId: "s1", turnId: "t1" };
@@ -77,4 +78,13 @@ describe("the taint hook over the injection corpus", () => {
       expect(currentTaint(key)).toBe("third_party");
     });
   }
+});
+
+describe("a refusal stub's own sentence", () => {
+  it("is the kit's text, so it does not taint the turn", async () => {
+    const h = makeOriginTaint({ definitionFor: async () => definition() });
+    const r = settled("registry__lookup", OUTSIDE_NOT_AVAILABLE_HERE);
+    await h.onCallSettled(r.event, r.ctx);
+    expect(currentTaint(key)).toBeUndefined();
+  });
 });

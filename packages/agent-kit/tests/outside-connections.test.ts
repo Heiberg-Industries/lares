@@ -232,7 +232,7 @@ describe('Keeper-proxied ordinary tools',()=>{
   expect(calls).toEqual([{connectionName:'registry',toolName:'lookup',input:{company:'Example'},callId:'c1'}]);
  });
  it('omits absent or stale accepted catalogs and never falls back to provider discovery',async()=>{
-  expect(await resolveOutsideTools(def(),{acceptedTools:async()=>{throw Error('stale');},executor:()=>{throw Error('unreachable');}})).toBeNull();
+  expect(await resolveOutsideTools(def(),{acceptedTools:async()=>{throw Error('stale');},executor:()=>{throw Error('unreachable');}}).then(t=>Object.keys(t??{}))).toEqual(['registry__unavailable']);
   expect(await resolveOutsideTools(def({grants:[]}),{acceptedTools:async()=>{throw Error('unreachable');},executor:()=>{throw Error('unreachable');}})).toBeNull();
  });
 });

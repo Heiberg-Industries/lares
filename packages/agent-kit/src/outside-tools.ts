@@ -167,13 +167,7 @@ export function outsidePlacement(place: OutsidePlace, level: OutsideLevel, inDan
   return "runs";
 }
 
-/** What the model is told when a door-chat lookup would have needed a card (the turn already read outside text). */
-export const OUTSIDE_DOOR_NEEDS_CARD =
-  "This lookup cannot run here after the conversation has read text from outside. Ask again in a new message, or ask in the console's web chat, where it can ask the owner first.";
-
-/** What the agent says when a Private lookup was asked for in a shared room. */
-export const OUTSIDE_PRIVATE_IN_ROOM =
-  "That answer is private, so I will not give it in a shared room. I can answer in a direct message if you ask me there.";
+export { OUTSIDE_DOOR_NEEDS_CARD, OUTSIDE_PRIVATE_IN_ROOM } from "./refusals.js";
 
 /** The https hostnames the keeper must open in the proxy for these entries. Internal http
  *  service names add nothing (the internal networks are already reachable). An entry whose URL
