@@ -87,6 +87,8 @@ dryout=$(bash "$here/update-rehearsal.sh" --config "$work/good.conf" --dry-run 2
 bk=$(printf '%s\n' "$dryout" | grep -n 'take and verify a backup' | cut -d: -f1); up=$(printf '%s\n' "$dryout" | grep -n 'update to the candidate' | cut -d: -f1)
 [ -n "$bk" ] && [ -n "$up" ] && [ "$bk" -lt "$up" ] && ok "the backup step comes before the update" || bad "backup step not before the update"
 grep -q 'even-though-the-backup-is-unproven' "$here/update-rehearsal.sh" && bad "the rehearsal uses the backup override flag" || ok "no override flag"
+# Nobody answers a question in a rehearsal: both update forms must say --yes, or the update stops and changes nothing.
+[ "$(grep -c 'update_cmd=(sudo lares update .* --yes)' "$here/update-rehearsal.sh")" -eq 2 ] && ok "both update forms pass --yes" || bad "an update form lacks --yes"
 # The browser steps and their files exist: wrappers executable, pinned package and lockfile present.
 [ -f "$here/browser/pnpm-lock.yaml" ] && grep -q '"playwright-core": "1.63.0"' "$here/browser/package.json" && ok "browser package pinned with a lockfile" || bad "browser package not pinned"
 for f in connect-outside-server connect-new-server web-chat-approval-card level-change-after-keeper-restart console; do

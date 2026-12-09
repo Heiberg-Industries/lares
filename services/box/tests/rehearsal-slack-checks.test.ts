@@ -18,9 +18,11 @@ beforeAll(async () => {
     let body = '';
     req.on('data', (c) => (body += c));
     req.on('end', () => {
-      const data = body ? JSON.parse(body) : {};
       const method = req.url!.split('/').pop();
       const send = (o: unknown) => { res.setHeader('content-type', 'application/json'); res.end(JSON.stringify(o)); };
+      // Like Slack: the read methods take form fields only; a JSON body gets invalid_arguments.
+      if (!String(req.headers['content-type'] ?? '').startsWith('application/x-www-form-urlencoded')) return send({ ok: false, error: 'invalid_arguments' });
+      const data = Object.fromEntries(new URLSearchParams(body));
       if (method === 'auth.test') return send({ ok: true, user_id: 'UAGENT' });
       if (method === 'conversations.open') return send({ ok: true, channel: { id: 'DTEST' } });
       if (method === 'chat.postMessage') {
