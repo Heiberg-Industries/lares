@@ -42,6 +42,27 @@ case "$out" in *"no CANDIDATE_RELEASE"*) ok "names the missing key" ;; *) bad "d
 bash "$here/update-rehearsal.sh" --dry-run >/dev/null 2>&1; [ $? -eq 2 ] && ok "no config refused" || bad "no config accepted"
 timeout 10 bash "$here/update-rehearsal.sh" --config >/dev/null 2>&1; [ $? -eq 2 ] && ok "--config without a file refused" || bad "--config without a file not refused"
 
+# A candidate given as a file: the file form is used, and a missing file is refused.
+printf 'made-up\n' > "$work/cand-file"
+grep -v '^CANDIDATE_RELEASE' "$work/good.conf" > "$work/file.conf"; echo "CANDIDATE_RELEASE_FILE=$work/cand-file" >> "$work/file.conf"
+out=$(bash "$here/update-rehearsal.sh" --config "$work/file.conf" --dry-run 2>&1); code=$?
+[ "$code" -eq 0 ] && ok "file form dry run exits 0" || bad "file form dry run exits $code"
+case "$out" in *"would run: update to the candidate release (from its release file)"*) ok "dry run names the file form" ;; *) bad "file form not named" ;; esac
+case "$out" in *cand-file*|*made-up*) bad "dry run printed a path or value" ;; *) ok "file form prints no path" ;; esac
+rm "$work/cand-file"
+out=$(bash "$here/update-rehearsal.sh" --config "$work/file.conf" --dry-run 2>&1); code=$?
+[ "$code" -eq 2 ] && ok "missing candidate file refused" || bad "missing candidate file exit $code"
+case "$out" in *"CANDIDATE_RELEASE_FILE does not point at a file"*) ok "plain message for a missing file" ;; *) bad "no plain message: $out" ;; esac
+grep -v '^CANDIDATE_RELEASE' "$work/good.conf" > "$work/neither.conf"
+out=$(bash "$here/update-rehearsal.sh" --config "$work/neither.conf" --dry-run 2>&1); code=$?
+[ "$code" -eq 2 ] && ok "neither form refused" || bad "neither form exit $code"
+case "$out" in *"no CANDIDATE_RELEASE"*) ok "names the missing candidate" ;; *) bad "did not name the candidate" ;; esac
+printf 'made-up\n' > "$work/cand-file"
+{ cat "$work/good.conf"; echo "CANDIDATE_RELEASE_FILE=$work/cand-file"; } > "$work/both.conf"
+out=$(bash "$here/update-rehearsal.sh" --config "$work/both.conf" --dry-run 2>&1); code=$?
+[ "$code" -eq 2 ] && ok "both forms refused" || bad "both forms exit $code"
+case "$out" in *"not both"*) ok "says not both" ;; *) bad "no 'not both' message" ;; esac
+
 # A missing check file is found in the dry run.
 mv "$work/checks/slack-second-person" "$work/second.moved"
 out=$(bash "$here/update-rehearsal.sh" --config "$work/good.conf" --dry-run 2>&1); code=$?

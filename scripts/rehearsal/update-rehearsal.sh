@@ -15,7 +15,10 @@
 #                      backup with the normal command before updating, because the update refuses without one
 #   CONNECT_OUTSIDE_CMD  command that connects one real outside server with the test key from
 #                      OUTSIDE_SERVER_FILE, confirms its levels and saves the token
-#   CANDIDATE_RELEASE  release record to update to
+#   CANDIDATE_RELEASE  release record to update to, by name (a release already on main)
+#   CANDIDATE_RELEASE_FILE  instead of CANDIDATE_RELEASE: path on this server to the candidate's release file, for a
+#                      test release whose record is only on its release branch and not on main yet. Set exactly one
+#                      of the two; setting both is refused. The update then runs `lares update --release-file`.
 #   SETTINGS_FILE      settings file for the test agent (on this server)
 #   OUTSIDE_SERVER_FILE  file with the outside server's address and test key (on this server)
 #   CHECKS_DIR         folder of executable live checks (on this server), one file per check below
@@ -28,7 +31,8 @@
 # --checks-only skips the install, the agent, the update and the log saving and runs just the checks.
 #
 # --dry-run reads and validates FILE (the names only, never the values), prints every step it would
-# take and each check it would run, and touches nothing: no Docker, no network, no server commands.
+# take (including which update form it would use) and each check it would run, and touches nothing: no Docker,
+# no network, no server commands. With CANDIDATE_RELEASE_FILE it only checks that the file exists.
 set -u
 
 CHECKS=(
@@ -37,7 +41,7 @@ CHECKS=(
   slack-second-person web-chat-approval-card connect-new-server
   level-change-after-keeper-restart
 )
-REQUIRED=(INSTALL_BROWSER_CMD BACKUP_ARGS INSTALL_PREVIOUS_CMD CREATE_AGENT_CMD CONNECT_OUTSIDE_CMD PREVIOUS_RELEASE CANDIDATE_RELEASE SETTINGS_FILE OUTSIDE_SERVER_FILE CHECKS_DIR LOG_DIR)
+REQUIRED=(INSTALL_BROWSER_CMD BACKUP_ARGS INSTALL_PREVIOUS_CMD CREATE_AGENT_CMD CONNECT_OUTSIDE_CMD PREVIOUS_RELEASE SETTINGS_FILE OUTSIDE_SERVER_FILE CHECKS_DIR LOG_DIR)
 
 config=""; dry=0; only=0
 while [ $# -gt 0 ]; do
@@ -64,7 +68,20 @@ missing=0
 for key in "${REQUIRED[@]}"; do
   [ -n "${cfg[$key]:-}" ] || { echo "rehearsal: the config has no $key" >&2; missing=1; }
 done
+if [ -n "${cfg[CANDIDATE_RELEASE]:-}" ] && [ -n "${cfg[CANDIDATE_RELEASE_FILE]:-}" ]; then
+  echo "rehearsal: set CANDIDATE_RELEASE or CANDIDATE_RELEASE_FILE, not both" >&2; missing=1
+elif [ -z "${cfg[CANDIDATE_RELEASE]:-}" ] && [ -z "${cfg[CANDIDATE_RELEASE_FILE]:-}" ]; then
+  echo "rehearsal: the config has no CANDIDATE_RELEASE (or CANDIDATE_RELEASE_FILE for a candidate not on main yet)" >&2; missing=1
+fi
 [ "$missing" -eq 0 ] || exit 2
+if [ -n "${cfg[CANDIDATE_RELEASE_FILE]:-}" ]; then
+  [ -f "${cfg[CANDIDATE_RELEASE_FILE]}" ] || { echo "rehearsal: CANDIDATE_RELEASE_FILE does not point at a file on this server" >&2; exit 2; }
+  update_cmd=(sudo lares update --release-file "${cfg[CANDIDATE_RELEASE_FILE]}")
+  update_form="update to the candidate release (from its release file)"
+else
+  update_cmd=(sudo lares update --release "${cfg[CANDIDATE_RELEASE]}")
+  update_form="update to the candidate release"
+fi
 
 pass=0; fail=0; results=()
 record() { # name status
@@ -102,7 +119,7 @@ step "connect one outside server, confirm its levels, save the token" bash -c "$
 # shellcheck disable=SC2086
 step "take and verify a backup (lares backups)" sudo lares backups --yes ${cfg[BACKUP_ARGS]} || abort
 step "save container logs before the update replaces them" save_logs || abort
-step "update to the candidate release" sudo lares update --release "${cfg[CANDIDATE_RELEASE]}" || abort
+step "$update_form" "${update_cmd[@]}" || abort
 else
   mkdir -p "${cfg[LOG_DIR]}" || exit 1
 fi
