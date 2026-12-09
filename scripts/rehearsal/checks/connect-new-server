@@ -1,0 +1,4 @@
+#!/bin/bash
+# Rehearsal check: see browser/connect-new-server.mts. Passes when it exits 0. Needs the browser packages (setup/install-browser.sh).
+here=$(cd "$(dirname "$0")" && pwd)
+exec pnpm -C "$here/../browser" exec tsx "$here/../browser/connect-new-server.mts"

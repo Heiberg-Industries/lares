@@ -223,7 +223,7 @@ cmd_update() {
   code=0
   ( budget_commands agent-refresh ) || code=$?
   if [ "$code" -ne 0 ]; then
-    printf 'lares: now on %s, but not every agent moved to it (the lines above name them). Each one named there runs the previous software until it is started again. To retry them all, run the same update again: sudo lares update --release %s\n' "$name" "$name" >&2
+    printf 'lares: now on %s, but not every agent moved to it (the lines above name them). Each one named there runs the previous software until it is started again. To finish, fix what the lines above name, then run: sudo lares agent refresh. To retry the whole update instead, run the same update again: sudo lares update --release %s\n' "$name" "$name" >&2
     exit "$code"
   fi
 

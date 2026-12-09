@@ -1,0 +1,53 @@
+# Example config for scripts/rehearsal/update-rehearsal.sh. PLACEHOLDERS ONLY.
+# Copy it to the throwaway server, fill it in there, and never commit the filled-in copy.
+# Every path below is a file or folder ON THE SERVER. Each *_FILE holds one value, no quotes.
+#
+# --- the runner ---
+PREVIOUS_RELEASE=<previous release name>
+CANDIDATE_RELEASE=<candidate release record>
+INSTALL_PREVIOUS_CMD=/path/to/checkout/scripts/rehearsal/setup/install-previous.sh
+CREATE_AGENT_CMD=/path/to/checkout/scripts/rehearsal/setup/create-agent.sh
+CONNECT_OUTSIDE_CMD=/path/to/checkout/scripts/rehearsal/setup/connect-outside-server.sh
+CHECKS_DIR=/path/to/checkout/scripts/rehearsal/checks
+LOG_DIR=/path/to/rehearsal-logs
+# SETTINGS_FILE holds KEY=value lines; the create-agent step reads AGENT_DEFINITION_DIR from it.
+SETTINGS_FILE=/path/to/settings-file
+# OUTSIDE_SERVER_FILE: the outside server's address and test key, for the connect step.
+OUTSIDE_SERVER_FILE=/path/to/outside-server-file
+#
+# --- read by the Slack checks (lib/slack-lookup.mts) ---
+SLACK_BOT_TOKEN_FILE=/path/to/agent-bot-token
+SLACK_USER_TOKEN_FILE=/path/to/first-person-user-token
+SLACK_SECOND_USER_TOKEN_FILE=/path/to/second-person-user-token
+SLACK_CHANNEL_FILE=/path/to/test-channel-id
+PUBLIC_LOOKUP_PROMPT_FILE=/path/to/public-question
+PUBLIC_LOOKUP_EXPECT_FILE=/path/to/public-expected-text
+PRIVATE_LOOKUP_PROMPT_FILE=/path/to/private-question
+PRIVATE_LOOKUP_EXPECT_FILE=/path/to/private-expected-text
+# optional plain settings: REPLY_WAIT_SECONDS=120
+#
+# --- the headless-browser steps (browser/*.mts) and the backup ---
+INSTALL_BROWSER_CMD=/path/to/checkout/scripts/rehearsal/setup/install-browser.sh
+# Options for `lares backups` (where the throwaway server's backups go). The update refuses without a verified backup.
+BACKUP_ARGS=<options for lares backups>
+# optional plain setting: an installed Chromium to use instead of the downloaded one
+# CHROMIUM_PATH=/path/to/chromium
+CONSOLE_URL_FILE=/path/to/console-address
+# An owner's console session value (the lares_session cookie) kept on this server. The console signs in through an
+# outside provider, which a script cannot do.
+CONSOLE_SESSION_FILE=/path/to/console-session-value
+AGENT_NAME_FILE=/path/to/agent-short-name
+AGENT_DISPLAY_NAME_FILE=/path/to/agent-display-name
+# Message that makes the agent use a tool that changes something, so an approval card appears in web chat
+APPROVAL_PROMPT_FILE=/path/to/approval-question
+# OUTSIDE_SERVER_FILE (above) holds three KEY=value lines: NAME=, URL=, TOKEN=
+# NEW_SERVER_FILE holds the same three lines for a second server, used by the connect-new-server check
+NEW_SERVER_FILE=/path/to/new-server-file
+# The tool the Public lookup check asks about; the connect step sets it to Public lookup (required)
+PUBLIC_LOOKUP_TOOL_FILE=/path/to/public-tool-name
+# The tool the Private lookup check asks about (optional; read-only tools are Private lookup by default)
+# PRIVATE_LOOKUP_TOOL_FILE=/path/to/private-tool-name
+# A tool of the outside server whose level the level-change check changes
+OUTSIDE_TOOL_FILE=/path/to/tool-name
+# plain setting: the keeper's container name
+KEEPER_CONTAINER=<keeper container name>
