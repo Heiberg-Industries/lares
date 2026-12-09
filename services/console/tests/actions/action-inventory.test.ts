@@ -91,6 +91,7 @@ const OWNER_ACTIONS: Record<string, string> = {
   "members.setInitialMemberLimit": "members and roles",
   "members.setMemberRole": "members and roles: only the owner changes a role",
   "members.signOutMember": "members and roles",
+  "outside-connect.connectPutBack": "puts back tools a save took off a read-only agent, with their level: only the owner confirms levels",
   "outside-connect.connectSetDanger": "the danger zone",
   "outside-connect.connectSetLevel": "a tool's level: only the owner confirms it",
   "outside-connect.connectSetLevels": "several tool levels of one connector in one save: only the owner confirms them",

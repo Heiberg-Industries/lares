@@ -5,15 +5,16 @@ import type { CredentialView } from "./credentials";
 import type { ConnectorView } from "./connector-schema";
 import type { Logo } from "../components/LogoTile";
 import type { GatewayStatusView } from "./gateway-status";
+import type { BindingStatus, BindingStatuses } from "../app/actions/outside-connect";
 import { connectorReach, type ApplicationStates } from "./outside-connector-words";
 
-export type CardStatus = "enabled" | "available" | "unavailable" | "waiting" | "failed";
-export interface IntegrationCard { id: string; name: string; line: string; logo: Logo; status: CardStatus; href: string }
+export type CardStatus = "enabled" | "available" | "unavailable" | "waiting" | "failed" | "works" | "attention" | "not-set-up";
+export interface IntegrationCard { id: string; name: string; line: string; logo: Logo; status: CardStatus; href: string; /** What to do, for a card that needs attention. */ note?: string }
 
 interface Entry { id: string; name: string; line: string; logo: Logo }
-export const STATUS_TEXT: Record<CardStatus, string> = { enabled: "Connected", available: "Not connected", unavailable: "Status unavailable", waiting: "Waiting", failed: "Failed" };
+export const STATUS_TEXT: Record<CardStatus, string> = { enabled: "Connected", available: "Not connected", unavailable: "Status unavailable", waiting: "Waiting", failed: "Failed", works: "Works", attention: "Needs attention", "not-set-up": "Allowed, not set up" };
 /** The badge colour that goes with each status word. */
-export const STATUS_BADGE: Record<CardStatus, "success" | "neutral" | "warning"> = { enabled: "success", available: "neutral", unavailable: "warning", waiting: "warning", failed: "warning" };
+export const STATUS_BADGE: Record<CardStatus, "success" | "neutral" | "warning"> = { enabled: "success", available: "neutral", unavailable: "warning", waiting: "warning", failed: "warning", works: "success", attention: "warning", "not-set-up": "neutral" };
 /** Catalogue entries that are personal accounts live on "Your accounts", not here. */
 const PERSONAL = new Set(["google", "microsoft"]);
 const ENTRIES: Entry[] = [
@@ -69,19 +70,34 @@ export function buildIntegrationCards(input: CardInput): IntegrationCard[] {
   return ENTRIES.flatMap(e => integrationCard(e.id, input) ?? []);
 }
 
-/** One row per outside tool (MCP connector) the owner set up. "Connected" only when every agent that has it runs it as
- *  saved: the same reading (`connectorReach`) the outside tool's own page uses. */
+/** What an outside server's card says when its saved token cannot be confirmed. The reason for each code comes from the shared refusal list when it has one; this line is the same for every code. */
+export const NEEDS_ATTENTION_LINE = "Lares could not confirm that the saved token still works. Open the server, check it, and replace the token if needed.";
+
+/** One card status from what the keeper said about each agent's saved token. Any problem wins; a status that could not be read is never taken as working. */
+export function bindingCardStatus(states: readonly (BindingStatus | undefined)[]): CardStatus {
+  if (states.some(s => s?.state === "needs-attention")) return "attention";
+  if (states.some(s => s === undefined)) return "unavailable";
+  if (states.some(s => s?.state === "not-set-up")) return "not-set-up";
+  return "works";
+}
+
+/** One row per outside tool (MCP connector) the owner set up. A server that needs a token says Works only when the keeper confirms the saved token
+ *  of every agent that has it; one that needs none says Works when every agent runs it as saved (`connectorReach`). Never "Connected" from the rows alone. */
 export function outsideToolCards(
   connectors: readonly { id: string; slug: string; displayName: string; description: string; authKind?: string }[],
-  uses: Record<string, readonly { agent: string; displayName: string }[]> | null,
+  uses: Record<string, readonly { agent: string; displayName: string; needsKey?: boolean }[]> | null,
   states: ApplicationStates | null = null,
+  bindings: BindingStatuses | null = null,
 ): IntegrationCard[] {
   return connectors.map(c => {
     const agents = uses?.[c.slug] ?? [];
     const reach = connectorReach(c.slug, agents, states);
-    const status: CardStatus = uses === null ? "unavailable" : agents.length === 0 ? "available"
+    let status: CardStatus = uses === null ? "unavailable" : agents.length === 0 ? "available"
       : c.authKind === "signin" ? "waiting"
-      : reach.state === "connected" ? "enabled" : reach.state === "waiting" ? "waiting" : reach.state === "failed" ? "failed" : "unavailable";
-    return { id: `outside-${c.id}`, name: c.displayName, line: c.description || "A tool from a server outside Lares.", logo: { kind: "icon", name: "outside" } as const, status, href: `/settings/connections/outside-tools/${c.id}` };
+      : reach.state === "connected" ? "works" : reach.state === "waiting" ? "waiting" : reach.state === "failed" ? "failed" : "unavailable";
+    if (uses !== null && agents.length > 0 && c.authKind === "token" && reach.state !== "failed")
+      status = bindingCardStatus(agents.map(a => bindings?.[a.agent]?.[c.slug]));
+    return { id: `outside-${c.id}`, name: c.displayName, line: c.description || "A tool from a server outside Lares.", logo: { kind: "icon", name: "outside" } as const, status, href: `/settings/connections/outside-tools/${c.id}`,
+      ...(status === "attention" ? { note: NEEDS_ATTENTION_LINE } : {}) };
   });
 }

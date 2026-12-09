@@ -1,11 +1,11 @@
 // @vitest-environment jsdom
 import React from "react";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { renderToStaticMarkup } from "react-dom/server";
 const m = vi.hoisted(() => ({ rows: vi.fn(), credential: vi.fn(), connectors: vi.fn(), uses: vi.fn(), guard: vi.fn(), gateway: vi.fn(), applied: vi.fn(), status: vi.fn() }));
-vi.mock("../app/actions/outside-connect", () => ({ connectApplicationStates: m.applied }));
+vi.mock("../app/actions/outside-connect", () => ({ connectApplicationStates: m.applied, connectBindingStatuses: async () => ({ ok: true, value: {} }) }));
 vi.mock("../lib/auth", () => ({ requirePage: m.guard, memberAuditAddress: async () => "owner@example.com" }));
 vi.mock("next/headers", () => ({ cookies: async () => ({ get: () => ({ value: "synthetic-session" }) }) }));
 vi.mock("../lib/connectors", () => ({ connectorStatusFor: m.status }));
@@ -15,7 +15,7 @@ vi.mock("../app/actions/outside-connectors", () => ({ listConnectors: m.connecto
 vi.mock("../lib/outside-connector-view", () => ({ agentUsesByConnector: m.uses }));
 vi.mock("../lib/gateway-status", () => ({ getGatewayStatusView: m.gateway }));
 vi.mock("next/link", () => ({ default: ({ href, children, ...p }: React.ComponentProps<"a">) => <a href={href} {...p}>{children}</a> }));
-import { outsideToolCards } from "../lib/integrations-grid";
+import { outsideToolCards, STATUS_TEXT } from "../lib/integrations-grid";
 import IntegrationsPage from "../app/settings/connections/page";
 import { buildIntegrationCards } from "../lib/integrations-grid";
 import type { ConnectionRowDTO } from "../lib/contracts";
@@ -71,7 +71,7 @@ it("shows Connect on a service not yet set up and Connected, with a link to its 
   expect(within(item("Twenty CRM")).getByRole("link", { name: "Connect Twenty CRM" }).getAttribute("href")).toBe("/settings/connections/twenty");
   expect(within(item("Telegram (bot)")).getByText("Connected")).toBeTruthy();
   expect(within(item("Telegram (bot)")).getByRole("link", { name: "Telegram (bot)" }).getAttribute("href")).toBe("/settings/connections/telegram");
-  expect(within(item("File server")).getByText("Connected")).toBeTruthy();
+  expect(within(item("File server")).getByText("Works")).toBeTruthy();
   expect(within(item("Wiki")).getByRole("link", { name: "Connect Wiki" }).getAttribute("href")).toBe("/settings/connections/outside-tools/c2");
 });
 
@@ -112,7 +112,7 @@ it("an outside tool saved but not yet applied is Waiting, not Connected", () => 
   expect(outsideToolCards(c, uses, { a: { t: "waiting-key" } })[0].status).toBe("waiting");
   expect(outsideToolCards(c, uses, { a: { t: "unavailable" } })[0].status).toBe("failed");
   expect(outsideToolCards(c, uses, null)[0].status).toBe("unavailable");
-  expect(outsideToolCards(c, uses, { a: { t: "applied" } })[0].status).toBe("enabled");
+  expect(outsideToolCards(c, uses, { a: { t: "applied" } })[0].status).toBe("works");
   expect(outsideToolCards(c, {}, null)[0].status).toBe("available");
 });
 
@@ -131,4 +131,24 @@ it("calls Karakeep Connected only when the keeper says an agent has its key", as
   m.status.mockResolvedValue({ kind: "status", privateNote: "", connectors: [{ id: "karakeep", state: "connected" }] });
   render(await IntegrationsPage());
   expect(within(karakeep()).getByText("Connected")).toBeTruthy();
+});
+
+describe("an outside server that needs a token says what the keeper confirms", () => {
+  const c = [{ id: "1", slug: "t", displayName: "T", description: "", authKind: "token" }];
+  const uses = { t: [{ agent: "a", displayName: "A", needsKey: true }, { agent: "b", displayName: "B", needsKey: true }] };
+  const applied = { a: { t: "applied" as const }, b: { t: "applied" as const } };
+  it("is Works only when every agent's token is confirmed", () => {
+    expect(outsideToolCards(c, uses, applied, { a: { t: { state: "works" } }, b: { t: { state: "works" } } })[0].status).toBe("works");
+  });
+  it("is Needs attention, with what to do, when a token no longer works", () => {
+    const card = outsideToolCards(c, uses, applied, { a: { t: { state: "works" } }, b: { t: { state: "needs-attention", code: "binding.scope" } } })[0];
+    expect(card.status).toBe("attention");
+    expect(card.note).toMatch(/replace the token/);
+    expect(STATUS_TEXT[card.status]).toBe("Needs attention");
+  });
+  it("is Allowed, not set up when no token is saved, and never Works when the keeper was not asked", () => {
+    expect(outsideToolCards(c, uses, applied, { a: { t: { state: "not-set-up" } }, b: { t: { state: "works" } } })[0].status).toBe("not-set-up");
+    expect(STATUS_TEXT["not-set-up"]).toBe("Allowed, not set up");
+    expect(outsideToolCards(c, uses, applied, null)[0].status).toBe("unavailable");
+  });
 });

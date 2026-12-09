@@ -9,6 +9,8 @@ export interface AgentUse {
   agent: string;
   displayName: string;
   needsKey: boolean;
+  /** The agent's outside access is read-only: a tool that stops being a lookup is taken off it when saved. */
+  readOnly?: boolean;
   /** `danger`: the designated owner let this tool, which changes something, run without asking (`on`), or did and the tool's description changed since,
    *  so it is switched off again (`changed`). */
   tools: { name: string; /** What the server claimed (its read-only mark); used when saving an agent's read subset. */ kind: "read" | "change";
@@ -25,7 +27,7 @@ const strings = (v: unknown): string[] => Array.isArray(v) ? v.filter((t): t is 
 /** connector name -> the agents that have it. `null` when the definitions could not be read. The placeholder tool is never shown. */
 export async function agentUsesByConnector(): Promise<Record<string, AgentUse[]> | null> {
   try {
-    const { rows } = await pool.query<{ name: string; definition: { display?: unknown; outsideTools?: unknown } }>(
+    const { rows } = await pool.query<{ name: string; definition: { display?: unknown; outsideTools?: unknown; grants?: unknown } }>(
       `SELECT name, definition FROM agent_definitions
         WHERE status = 'valid' AND jsonb_typeof(definition->'outsideTools') = 'array' AND jsonb_array_length(definition->'outsideTools') > 0 ORDER BY name`);
     const out: Record<string, AgentUse[]> = {};
@@ -69,7 +71,7 @@ export async function agentUsesByConnector(): Promise<Record<string, AgentUse[]>
             ...(acc.readOnly === true ? { readOnly: true } : {}), ...(typeof acc.openWorld === "boolean" ? { openWorld: acc.openWorld } : {}) } : undefined;
           return { name, kind: isMarked ? "read" as const : "change" as const, changes, danger, level, marked: isMarked, ...(accepted ? { accepted } : {}) };
         });
-        (out[s.name] ??= []).push({ agent: r.name, displayName: typeof r.definition.display === "string" ? r.definition.display : r.name, needsKey: s.token === true, tools });
+        (out[s.name] ??= []).push({ agent: r.name, displayName: typeof r.definition.display === "string" ? r.definition.display : r.name, needsKey: s.token === true, readOnly: Array.isArray(r.definition.grants) && (r.definition.grants as { capability?: unknown; scope?: unknown }[]).some(g => g?.capability === "outside" && g.scope === "read"), tools });
       }
     }
     return out;

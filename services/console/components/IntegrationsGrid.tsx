@@ -28,7 +28,7 @@ export function IntegrationsGrid({ cards }: { cards: IntegrationCard[] }) {
           {shown.map(c => (
             <Row key={c.id}
               title={<span className="lares-actions"><LogoTile logo={c.logo} label="" /><Link href={c.href}>{c.name}</Link></span>}
-              description={c.line}
+              description={c.note ? `${c.line} ${c.note}` : c.line}
               control={c.status === "available"
                 ? <Button variant="outline" size="sm" asChild><Link href={c.href} aria-label={`Connect ${c.name}`}>Connect</Link></Button>
                 : <Badge variant={STATUS_BADGE[c.status]}>{STATUS_TEXT[c.status]}</Badge>} />

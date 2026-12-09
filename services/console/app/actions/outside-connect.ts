@@ -176,6 +176,28 @@ export async function connectApplicationStates(input: unknown): Promise<ConnectS
   });
 }
 
+const bindingSchema = z.discriminatedUnion("state", [z.object({ state: z.literal("works") }), z.object({ state: z.literal("not-set-up") }),
+  z.object({ state: z.literal("needs-attention"), code: z.string().max(80) })]);
+export type BindingStatus = z.infer<typeof bindingSchema>;
+/** Per agent, per connection: whether the saved token still works (the keeper's `outside.binding-status`). A pair the keeper did not answer is left out, so a card never claims more than was read. */
+export type BindingStatuses = Record<string, Record<string, BindingStatus>>;
+
+export async function connectBindingStatuses(input: unknown): Promise<ConnectStep<BindingStatuses>> {
+  await requireAction("admin");
+  const parsed = z.strictObject({ pairs: z.array(z.strictObject({ agent: nameSchema, connection: nameSchema })).max(400) }).safeParse(input);
+  if (!parsed.success) return fail("The connection names are not valid.");
+  return step("Whether the connections work could not be read.", async (who) => {
+    const out: BindingStatuses = {};
+    await Promise.all(parsed.data.pairs.map(async ({ agent, connection }) => {
+      try {
+        const status = bindingSchema.parse(await keeper<unknown>("outside.binding-status", { sessionToken: who.sessionToken, agentName: agent, connectionName: connection }, who.actor));
+        (out[agent] ??= {})[connection] = status;
+      } catch { /* left out: the card says the status could not be read */ }
+    }));
+    return out;
+  });
+}
+
 /**
  * One bounded look at the tools the server offers, with the owner's token. The keeper sends the token to
  * the declared address through the reviewed route and keeps it sealed; it is not returned. If the answer
@@ -355,7 +377,7 @@ export async function connectSetDanger(input: unknown): Promise<ConnectStep<{ on
 
 /** Several levels of one connection in ONE keeper save: a review that confirms every tool it shows. The agent's read list is rebuilt and a
  *  read-only agent is pruned once, after all the levels are known, so a later tool can never be lost to an earlier one's level. */
-export async function connectSetLevels(input: unknown): Promise<ConnectStep<{ removed: string[] }>> {
+export async function connectSetLevels(input: unknown): Promise<ConnectStep<{ removed: string[]; before: z.infer<typeof outsideToolSchema> | undefined }>> {
   await requireAction("owner");
   const parsed = z.strictObject({ agent: nameSchema, name: nameSchema,
     levels: z.array(z.strictObject({ tool: z.string().min(1).max(200), level: z.enum(["public-lookup", "private-lookup", "changes-something"]) })).max(200),
@@ -366,12 +388,14 @@ export async function connectSetLevels(input: unknown): Promise<ConnectStep<{ re
   const { agent, name, levels, acceptDescriptions } = parsed.data;
   return step("The levels could not be changed.", async (who) => {
     const state = await read(who, agent);
-    if (!state.connections.some(c => c.name === name)) throw new StepFailure("This connector is not on the agent any more.", false);
+    const before = state.connections.find(c => c.name === name);
+    if (!before) throw new StepFailure("This connector is not on the agent any more.", false);
     const saved = stateSchema.parse(await keeper<unknown>("outside.levels.set",
       { sessionToken: who.sessionToken, name: agent, expectedDefinitionHash: state.definitionHash, expectedAccessRevision: state.accessRevision, connection: name, levels, ...(acceptDescriptions ? { acceptDescriptions } : {}) }, who.actor, TIMEOUT));
     if (saved.applicationStatus !== "applied")
       await keeper<unknown>("outside.connections.apply", { sessionToken: who.sessionToken, name: agent, expectedDefinitionHash: saved.definitionHash, expectedAccessRevision: saved.accessRevision }, who.actor, TIMEOUT);
-    return { removed: removedOf(saved, name) };
+    // `before` lets "Put back" bring the connection back when the save took its last tool off (the keeper drops a connection with no tools).
+    return { removed: removedOf(saved, name), before };
   });
 }
 /**
@@ -393,5 +417,35 @@ export async function connectSetLevel(input: unknown): Promise<ConnectStep<{ lev
     if (saved.applicationStatus !== "applied")
       await keeper<unknown>("outside.connections.apply", { sessionToken: who.sessionToken, name: agent, expectedDefinitionHash: saved.definitionHash, expectedAccessRevision: saved.accessRevision }, who.actor, TIMEOUT);
     return { level, removed: removedOf(saved, name) };
+  });
+}
+
+/**
+ * Puts back tools a save took off a read-only agent because they stopped being lookups: the owner changed their mind. The tools are added to the
+ * agent's list again together with their previous level, bound to the description the agent accepted, in ONE keeper save (a level can only be
+ * set on a tool the agent may use, and a read-only agent keeps a tool only while its level is a lookup). Owner only; the keeper decides.
+ */
+export async function connectPutBack(input: unknown): Promise<ConnectStep<{ restored: string[] }>> {
+  await requireAction("owner");
+  const parsed = z.strictObject({ agent: nameSchema, name: nameSchema,
+    tools: z.array(z.strictObject({ tool: z.string().min(1).max(200), level: z.enum(["public-lookup", "private-lookup"]),
+      shown: z.strictObject({ name: z.string().min(1).max(200), description: z.string().optional(), inputSchema: z.unknown().optional(), readOnly: z.boolean().optional(), openWorld: z.boolean().optional() }) })).min(1).max(200),
+    /** The connection as it was before the save: used only when the save removed the whole connection from the agent. The keeper checks it like any save. */
+    before: outsideToolSchema.optional() }).safeParse(input);
+  if (!parsed.success) return fail("That request is not valid.");
+  const { agent, name, tools, before } = parsed.data;
+  return step("The tools could not be put back.", async (who) => {
+    const state = await read(who, agent);
+    const current = state.connections.find(c => c.name === name) ?? (before && before.name === name ? { ...before, tools: { ...before.tools, allow: [] } } : undefined);
+    if (!current) throw new StepFailure("This connector is not on the agent any more.", false);
+    const allow = [...new Set([...current.tools.allow, ...tools.map(t => t.tool)])];
+    const connections = [...state.connections.filter(c => c.name !== name), { ...current, tools: { ...current.tools, allow } }];
+    const saved = stateSchema.parse(await keeper<unknown>("outside.connections.save",
+      { sessionToken: who.sessionToken, name: agent, expectedDefinitionHash: state.definitionHash, expectedAccessRevision: state.accessRevision, connections,
+        resolveReadOnlyConflicts: true, levels: tools.map(t => ({ connection: name, tool: t.tool, level: t.level, shown: t.shown })) }, who.actor, TIMEOUT));
+    if (saved.applicationStatus !== "applied")
+      await keeper<unknown>("outside.connections.apply", { sessionToken: who.sessionToken, name: agent, expectedDefinitionHash: saved.definitionHash, expectedAccessRevision: saved.accessRevision }, who.actor, TIMEOUT);
+    const kept = saved.connections.find(c => c.name === name)?.tools.allow ?? [];
+    return { restored: tools.map(t => t.tool).filter(t => kept.includes(t)) };
   });
 }
