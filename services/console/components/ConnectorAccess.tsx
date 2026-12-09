@@ -400,7 +400,11 @@ function ReplaceToken({ conn, agents, uses, canWiden }: { conn: Conn; agents: Ag
   function publishCameOff(agent: string, removed: string[]) {
     const add = removed.flatMap(tool => {
       const t = uses.find(u => u.agent === agent)?.tools.find(x => x.name === tool);
-      return t?.level && t.level.level !== "changes-something" && t.accepted ? [{ tool, level: t.level.level, shown: { name: tool, ...t.accepted } }] : [];
+      // The replacement has just recorded what the server says now, so Put back must be bound to that text, not to the older accepted one.
+      const seen = tools.find(x => x.name === tool);
+      const bound = seen ? { ...(typeof seen.description === "string" ? { description: seen.description } : {}), inputSchema: seen.inputSchema,
+        ...(seen.readOnly === true ? { readOnly: true } : {}), ...(typeof seen.openWorld === "boolean" ? { openWorld: seen.openWorld } : {}) } : t?.accepted;
+      return t?.level && t.level.level !== "changes-something" && bound ? [{ tool, level: t.level.level, shown: { name: tool, ...bound } }] : [];
     });
     if (add.length === 0) return;
     setPutBackList(list => {
