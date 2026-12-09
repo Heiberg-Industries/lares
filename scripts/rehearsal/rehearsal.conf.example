@@ -5,6 +5,8 @@
 # --- the runner ---
 PREVIOUS_RELEASE=<previous release name>
 CANDIDATE_RELEASE=<candidate release record>
+# For a test release not on main yet, use this INSTEAD of CANDIDATE_RELEASE (not both): copy the candidate's file from its release/<name> branch onto the server.
+# CANDIDATE_RELEASE_FILE=/path/to/candidate-release-file
 INSTALL_PREVIOUS_CMD=/path/to/checkout/scripts/rehearsal/setup/install-previous.sh
 CREATE_AGENT_CMD=/path/to/checkout/scripts/rehearsal/setup/create-agent.sh
 CONNECT_OUTSIDE_CMD=/path/to/checkout/scripts/rehearsal/setup/connect-outside-server.sh
