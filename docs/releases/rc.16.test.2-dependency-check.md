@@ -1,6 +1,6 @@
-# rc.16.test.2 release notes
+# rc.16.test.2: checks before the release is cut
 
-**This is a test release, not a finished release.** Do not use it for an installation you depend on. The release session fills in what it is built from, the images, the changes since test.1 and what was tested; this file so far holds only the two checks that must be done before the release is cut.
+The dependency version check and the model price check for rc.16.test.2. The test release workflow writes `rc.16.test.2-notes.md` itself and refuses to run when that file already exists, so these checks are kept here; the pull request that adds the test.2 record copies them into its notes and removes this file.
 
 Model prices were last checked on 9 December 2026. All matched the providers' public pages (Anthropic, OpenAI, Mistral); nothing changed. The `PRICES_CHECKED` line in `services/box/ops/budget-commands.py` still says 8 December 2026 and must be set to "9 December 2026" in the pull request that adds the test.2 release record: `services/box/tests/price-table-fresh.test.ts` requires the newest release's notes to quote that date, so changing it earlier fails the test.1 notes.
 
