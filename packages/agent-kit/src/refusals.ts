@@ -77,6 +77,8 @@ export const REFUSALS: readonly RefusalEntry[] = [
   family("review-activation", "activating a reviewed change"),
   family("rollback", "rolling back"),
   family("runtime-tools", "listing the tools the agent may use"),
+  { code: "status.1", log: "status.1: the agent or connection name is not valid, or names a retired connection", person: "That connection is not available, so its status could not be read.", owner: "Check the agent and connection names, and that the connection has not been removed." },
+  { code: "status.2", log: "status.2: the agent belongs to another owner", person: "That connection is not available, so its status could not be read.", owner: "Ask the agent's own owner, or use an agent you own." },
   family("session", "the session check"),
   family("stage", "staging a change"),
   family("transition", "a state change"),
