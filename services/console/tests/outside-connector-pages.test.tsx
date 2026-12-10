@@ -434,3 +434,45 @@ describe("Replace token asks only about new or changed tools", () => {
     await vi.waitFor(() => expect(mocks.putBack).toHaveBeenCalledWith({ agent: "ada", name: "rates", tools: [expect.objectContaining({ tool: "list_rates", level: "private-lookup" })] }));
   });
 });
+
+describe("an admin who is not the owner", () => {
+  it("connect review shows a server-marked lookup as Changes something and never says the admin confirms levels", async () => {
+    mocks.declare.mockResolvedValue({ ok: true, value: {} }); mocks.lookUp.mockResolvedValue(looked);
+    render(<ConnectorAccess conn={conn} uses={[]} allAgents={[agents[0]!]} canWiden={false} keyLines={{}} />);
+    fireEvent.change(screen.getByLabelText(/^Token/), { target: { value: "tok" } });
+    fireEvent.click(screen.getByLabelText(/I allow Lares to send this token/));
+    fireEvent.click(screen.getByRole("button", { name: "Find tools" }));
+    await screen.findByText(/offers 1 tool/);
+    expect(screen.getAllByText("Changes something").length).toBeGreaterThan(0);
+    expect(screen.queryByText("Private lookup")).toBeNull();
+    expect(screen.getByText("Asks for approval until the owner confirms.")).toBeTruthy();
+    expect(screen.queryByText(/confirms what you see here/)).toBeNull();
+  });
+  it("Replace token review lists a new tool as Changes something and does not claim to confirm levels", async () => {
+    mocks.lookUp.mockResolvedValue(looked);
+    render(<ConnectorAccess conn={conn} uses={uses} allAgents={agents} canWiden={false} keyLines={{}} />);
+    fireEvent.click(screen.getByRole("button", { name: "Replace token" }));
+    fireEvent.change(screen.getByLabelText(/^New token/), { target: { value: "tok2" } });
+    fireEvent.click(screen.getByRole("button", { name: "Read the tools" }));
+    await screen.findByText("Finds a rate.");
+    expect(screen.getByText("Asks for approval until the owner confirms.")).toBeTruthy();
+    expect(screen.queryByText(/also confirms the levels/)).toBeNull();
+    expect(screen.getByText(/does not confirm any level/)).toBeTruthy();
+  });
+  it("Replace token names the tools a read-only agent loses, and keeps an unchanged tool's saved level", async () => {
+    mocks.lookUp.mockResolvedValue({ ok: true, value: { identity: { accountId: "a" }, serverName: "Rates 1", tools: [...tools, { name: "list_rates", description: "Lists.", inputSchema: { type: "object" }, readOnly: true as const }] } });
+    const lvl = { level: "private-lookup" as const, by: "o", at: "2026-12-01T00:00:00Z" };
+    const saved = [
+      { name: "find_rate", kind: "read" as const, marked: true, level: lvl, accepted: { description: "Finds a rate.", inputSchema: { type: "object" }, readOnly: true as const } },
+      { name: "list_rates", kind: "read" as const, marked: true, level: lvl, accepted: { description: "Old text.", inputSchema: { type: "object" }, readOnly: true as const } },
+    ];
+    render(<ConnectorAccess conn={conn} uses={[{ ...uses[0]!, readOnly: true, tools: saved }]} allAgents={agents} canWiden={false} keyLines={{}} />);
+    fireEvent.click(screen.getByRole("button", { name: "Replace token" }));
+    fireEvent.change(screen.getByLabelText(/^New token/), { target: { value: "tok2" } });
+    fireEvent.click(screen.getByRole("button", { name: "Read the tools" }));
+    await screen.findByText("Lists.");
+    expect(screen.getByText("1 unchanged")).toBeTruthy();
+    expect(screen.getByText(/Saving takes list_rates off Ada/)).toBeTruthy();
+    expect(screen.queryByText(/Saving takes find_rate/)).toBeNull();
+  });
+});

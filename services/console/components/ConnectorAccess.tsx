@@ -13,7 +13,7 @@ import { connectActivateCredential, connectApplyAgent, connectDeclare, connectLo
 import { removeFromAgent, switchConnectorToToken } from "../app/actions/outside-connectors";
 import type { OutsidePendingApplyDto } from "../lib/outside-discovery-dto";
 import { PENDING_TOOL, removedLine, reservedLine, toolNamesOf } from "../lib/outside-connect-words";
-import { DANGER_BADGE, LEVELS, NO_TOKEN_LEVEL_LINE, UNMARKED_TOOL_WARNING, levelChangedLine, losesToolsLine, readOnlyChoiceWords, unchangedLine, whereToolsWork } from "../lib/outside-tools-words";
+import { ASKS_UNTIL_OWNER_LINE, DANGER_BADGE, NON_OWNER_ACCEPT_LINE, NON_OWNER_CONNECT_INTRO, LEVELS, NO_TOKEN_LEVEL_LINE, UNMARKED_TOOL_WARNING, levelChangedLine, losesToolsLine, readOnlyChoiceWords, unchangedLine, whereToolsWork } from "../lib/outside-tools-words";
 import type { AgentUse, ToolLevel } from "../lib/outside-connector-view";
 import { badgeKind, sameAsAccepted, splitForReplacement, toolsLost } from "../lib/outside-levels-plan";
 
@@ -225,7 +225,7 @@ function GiveAccess({ conn, agents, canWiden, preTicked = [] }: { conn: Conn; ag
     }
     setBusy(false);
     seen.current = looked.value.tools; setReserved(looked.value.reservedLeftOut); setServerName(looked.value.serverName);
-    setRows(looked.value.tools.map(t => ({ name: t.name, description: t.description, inputSchema: t.inputSchema, use: true, kind: t.readOnly ? "read" : "change", seen: true, level: (t.readOnly ? "private-lookup" : "changes-something") as ToolLevel })));
+    setRows(looked.value.tools.map(t => ({ name: t.name, description: t.description, inputSchema: t.inputSchema, use: true, kind: t.readOnly ? "read" : "change", seen: true, level: (canWiden && t.readOnly ? "private-lookup" : "changes-something") as ToolLevel })));
     setPhase("pick");
   }
 
@@ -303,7 +303,8 @@ function GiveAccess({ conn, agents, canWiden, preTicked = [] }: { conn: Conn; ag
     </div>}
     {phase === "pick" && <div className="lares-stack">
       <h3 className="lares-section-title">{serverName ? `${serverName} offers ${rows.length} tool${rows.length === 1 ? "" : "s"}` : "Tools you chose"}</h3>
-      <p>Each tool shows what it does. A tool the server says only looks things up starts as a Private lookup; any other tool changes something and asks you first. Pressing Give access confirms what you see here. If the server later changes a tool&apos;s description, that tool stops until you review it again.</p>
+      {canWiden ? <p>Each tool shows what it does. A tool the server says only looks things up starts as a Private lookup; any other tool changes something and asks you first. Pressing Give access confirms what you see here. If the server later changes a tool&apos;s description, that tool stops until you review it again.</p>
+        : <p>{NON_OWNER_CONNECT_INTRO}</p>}
       <ToolList label="Tools to connect">{rows.map((row, i) => <ToolRow key={row.name} name={row.name} kind={badgeKind(row.level)} description={row.description}
         control={<Switch aria-label={`Use ${row.name}`} checked={row.use} onCheckedChange={on => setRows(l => l.map((r, k) => k === i ? { ...r, use: on } : r))} />}>
         {row.inputSchema && <details><summary>What it asks for</summary><pre>{JSON.stringify(row.inputSchema, null, 2)}</pre></details>}
@@ -317,6 +318,7 @@ function GiveAccess({ conn, agents, canWiden, preTicked = [] }: { conn: Conn; ag
             </label>
           : <span>{LEVELS.find(l => l.level === row.level)!.label}</span>)}
         {row.use && row.seen && <span className="lares-muted">{LEVELS.find(l => l.level === row.level)!.line}</span>}
+        {row.use && row.seen && !canWiden && <span className="lares-muted">{ASKS_UNTIL_OWNER_LINE}</span>}
         {row.use && row.level !== "changes-something" && row.kind !== "read" && <Notice tone="needs-you">{UNMARKED_TOOL_WARNING}</Notice>}
       </ToolRow>)}</ToolList>
       {error && <Notice tone="error">{error}</Notice>}
@@ -382,7 +384,7 @@ function ReplaceToken({ conn, agents, uses, canWiden }: { conn: Conn; agents: Ag
       if (!folded.includes(t.name)) return undefined;
       return uses.find(u => ticked.includes(u.agent) && u.tools.some(x => x.name === t.name))?.tools.find(x => x.name === t.name)?.level?.level;
     };
-    setLevels(Object.fromEntries(r.value.tools.map(t => [t.name, confirmed(t) ?? ((t.readOnly ? "private-lookup" : "changes-something") as ToolLevel)])));
+    setLevels(Object.fromEntries(r.value.tools.map(t => [t.name, confirmed(t) ?? ((canWiden && t.readOnly ? "private-lookup" : "changes-something") as ToolLevel)])));
     setPhase("review");
   }
   // A level the owner did not touch stays what this agent already had when its description is unchanged; the shown level fills in the rest.
@@ -478,10 +480,11 @@ function ReplaceToken({ conn, agents, uses, canWiden }: { conn: Conn; agents: Ag
             </label>
           : <span>{LEVELS.find(l => l.level === (levels[t.name] ?? "changes-something"))!.label}</span>}
         <span className="lares-muted">{LEVELS.find(l => l.level === (levels[t.name] ?? "changes-something"))!.line}</span>
+        {!canWiden && <span className="lares-muted">{ASKS_UNTIL_OWNER_LINE}</span>}
         {(levels[t.name] ?? "changes-something") !== "changes-something" && !t.readOnly && <Notice tone="needs-you">{UNMARKED_TOOL_WARNING}</Notice>}
       </ToolRow>)}</ToolList>
       {losses.map(l => <Notice key={l.agent} tone="needs-you">{losesToolsLine(l.agent, l.tools)}</Notice>)}
-      <p>Accepting also confirms the levels shown above.</p>
+      <p>{canWiden ? "Accepting also confirms the levels shown above." : NON_OWNER_ACCEPT_LINE}</p>
       <WorkNotice chain={chain} onStartOver={close} />
       <div className="lares-actions"><Button type="button" disabled={chain.state === "working"} onClick={replace}>Accept these descriptions and replace the token</Button><Button type="button" variant="outline" onClick={close}>Cancel</Button></div>
     </div>}
