@@ -1004,6 +1004,41 @@ describe("the keeper the installer configures and starts", () => {
       expect(existsSync(join(dir, "nowhere"))).toBe(false);
     }, 60_000);
 
+    it("refuses a hard-linked recreate note and writes nothing through it", () => {
+      expect(install().code).toBe(0);
+      setRuntime("google", google());
+      keeperIsRunning();
+      const elsewhere = join(dir, "elsewhere.txt");
+      writeFileSync(elsewhere, "keep me\n");
+      linkSync(elsewhere, recreatePending());
+      const r = install();
+      expect(r.code).toBe(78);
+      expect(r.stderr).toContain("not a plain file with a single name");
+      expect(readFileSync(elsewhere, "utf8")).toBe("keep me\n");
+      expect(recreates()).toBe(0);
+    }, 60_000);
+
+    it("records the keeper's container id, keeps a stored id, and does not restart again after a cut-off run", () => {
+      expect(install().code).toBe(0);
+      setRuntime("google", google());
+      // The log cannot be read, so the run stops after writing the note: it holds the running id.
+      stub("docker", 'case "$*" in *" ps -q lares-keeper"*) echo abc123 ;; *" logs --no-color lares-keeper"*) exit 1 ;; esac\nexit 0');
+      expect(install().code).toBe(78);
+      expect(readFileSync(recreatePending(), "utf8").trim()).toBe("abc123");
+      // A second stopped run that changes settings again does not overwrite the stored id with a new one.
+      // The renderer keeps the settings but rewrites the file in its own layout, so a compact copy counts as a change.
+      writeFileSync(keeperConfigPath(), JSON.stringify(readKeeperConfig()));
+      stub("docker", 'case "$*" in *" ps -q lares-keeper"*) echo def456 ;; *" logs --no-color lares-keeper"*) exit 1 ;; esac\nexit 0');
+      expect(install().code).toBe(78);
+      expect(readFileSync(recreatePending(), "utf8").trim()).toBe("abc123");
+      expect(recreates()).toBe(0);
+      // The keeper now has another id and nothing changed: the restart already happened, so the note goes and nothing restarts.
+      stub("docker", 'case "$*" in *" ps -q lares-keeper"*) echo zzz999 ;; esac\nexit 0');
+      expect(install().code).toBe(0);
+      expect(recreates()).toBe(0);
+      expect(existsSync(recreatePending())).toBe(false);
+    }, 60_000);
+
     it("refuses a linked recreate note on the first run even when the keeper is stopped, before starting it", () => {
       expect(install().code).toBe(0);
       const elsewhere = join(dir, "elsewhere.txt");
