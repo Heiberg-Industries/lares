@@ -38,6 +38,29 @@ async function call(body: Record<string, unknown>) {
   return JSON.parse(text) as { content: { type: string; input?: unknown }[]; stop_reason: string; usage: { input_tokens: number; output_tokens: number } };
 }
 
+/** Streams one request and reads the server-sent events to the end: what agent turns really use. */
+async function stream(body: Record<string, unknown>) {
+  const response = await fetch(`${setting("PROBE_GATEWAY_URL")}/v1/messages`, {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-api-key": setting("PROBE_VIRTUAL_KEY"), "anthropic-version": "2023-06-01" },
+    body: JSON.stringify({ model: setting("PROBE_ALIAS"), stream: true, ...body }),
+  });
+  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  const raw = await response.text();
+  let stopReason: string | undefined, outputTokens = 0, stopped = false;
+  for (const line of raw.split("\n")) {
+    if (!line.startsWith("data:")) continue;
+    let event: { type?: string; delta?: { stop_reason?: string }; usage?: { output_tokens?: number } };
+    try { event = JSON.parse(line.slice(5)); } catch { continue; }
+    if (event.type === "message_delta") {
+      stopReason = event.delta?.stop_reason ?? stopReason;
+      outputTokens = event.usage?.output_tokens ?? outputTokens;
+    }
+    if (event.type === "message_stop") stopped = true;
+  }
+  return { stopReason, outputTokens, stopped };
+}
+
 function check(ok: boolean, what: string) {
   console.log(`${ok ? "PASS" : "FAIL"}  ${what}`);
   if (!ok) process.exitCode = 1;
@@ -58,6 +81,11 @@ export async function probeVendor(vendor: string) {
   const long = await call({ max_tokens: 2000, messages: [{ role: "user", content: "Write about 600 words on why small teams keep checklists." }] });
   check(long.stop_reason === "end_turn" || long.stop_reason === "max_tokens", `a long reply ends with a stop reason (${long.stop_reason})`);
   check(long.usage.output_tokens > 300, `usage counts the long reply (${long.usage.output_tokens} output tokens)`);
+
+  const streamed = await stream({ max_tokens: 2000, messages: [{ role: "user", content: "Write about 600 words on why small teams keep checklists." }] });
+  check(streamed.stopped, "a streamed long reply ends with a message_stop event");
+  check(streamed.stopReason === "end_turn" || streamed.stopReason === "max_tokens", `a streamed long reply has a stop reason (${streamed.stopReason})`);
+  check(streamed.outputTokens > 300, `a streamed long reply reports usage (${streamed.outputTokens} output tokens)`);
 
   if (process.env.PROBE_REASONING === "1") {
     const reasoned = await call({ max_tokens: 4000, thinking: { type: "enabled", budget_tokens: 1024 }, messages: [{ role: "user", content: "What is 17 times 23? Answer with the number only." }] });

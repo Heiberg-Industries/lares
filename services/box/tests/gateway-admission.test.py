@@ -269,13 +269,11 @@ console.log(JSON.stringify(targets.map((options) => ({
             ("lares-gate","anthropic/gate-model","https://provider.example.invalid","LARES_MODEL_PROVIDER_KEY","/v1/messages","anthropic","anthropic")])
         profile.validate_config(profile.expected_config())
         with self.assertRaises(TypeError): profile.document["routes"]["lares-writer"]["model"] = "changed"
-        # Anthropic's safety metadata is only valid for an alias that really goes to Anthropic.
+        # Eve's hashed identifier is accepted for every alias, whichever vendor it is routed to.
         meta = {"user_id":"a"*64}
-        for alias, ok in (("lares-brain",True),("lares-writer",False),("lares-utility",False),("lares-gate",True)):
+        for alias in ("lares-brain","lares-writer","lares-utility","lares-gate"):
             body = {"model":alias,"messages":[{"role":"user","content":"hi"}],"max_tokens":9,"metadata":meta}
-            if ok: profile.check_body("/v1/messages", json.dumps(body).encode())
-            else:
-                with self.assertRaises(Refused): profile.check_body("/v1/messages", json.dumps(body).encode())
+            profile.check_body("/v1/messages", json.dumps(body).encode())
 
     def test_routed_profile_refuses_every_malformed_route(self):
         good = self.routed_document()["routes"]
@@ -471,7 +469,7 @@ console.log(JSON.stringify(targets.map((options) => ({
             with self.subTest(metadata=metadata), self.assertRaises(Refused): profile.check_body("/v1/messages", json.dumps(invalid).encode())
         with self.assertRaises(Refused): profile.check_body("/v1/chat/completions", json.dumps(body).encode())
         openai_profile = Profile({"version":1,"provider":"openai","model":"gpt-4o-mini","providerBaseUrl":"https://provider.example.invalid/v1","aliases":["lares-brain","lares-writer","lares-utility","lares-gate"],"maxBodyBytes":4096,"maxOutputTokens":16384})
-        with self.assertRaises(Refused): openai_profile.check_body("/v1/messages", json.dumps(body).encode())
+        openai_profile.check_body("/v1/messages", json.dumps(body).encode())
     def test_native_model_route_group_is_confined_to_model_routes(self):
         for path in MODEL_ROUTES:
             with self.subTest(path=path): self.assertTrue(native_route_allowed(["llm_api_routes"], path))
@@ -1688,7 +1686,7 @@ class ModelRequestDiagnosticTests(unittest.TestCase):
         metadata_body=b'{"model":"lares-brain","messages":[],"max_tokens":10,"metadata":{"user_id":"'+b"a"*64+b'"}}'
         _,count=self.namespace["model_request_shape_checks"](metadata_body,profile,{b"content-type":"application/json"},"/v1/messages")
         self.assertEqual(count,0)
-        self.assertFalse(self.namespace["model_request_shape_checks"](metadata_body,profile,{b"content-type":"application/json"},"/v1/messages")[0]["anthropicSafetyMetadataValid"])
+        self.assertTrue(self.namespace["model_request_shape_checks"](metadata_body,profile,{b"content-type":"application/json"},"/v1/messages")[0]["anthropicSafetyMetadataValid"])
         anthropic_profile=Profile({"version":1,"provider":"anthropic","model":"claude-sonnet-4-5","providerBaseUrl":"https://provider.example.invalid","aliases":["lares-brain","lares-writer","lares-utility","lares-gate"],"maxBodyBytes":4096,"maxOutputTokens":123})
         self.assertTrue(self.namespace["model_request_shape_checks"](metadata_body,anthropic_profile,{b"content-type":"application/json"},"/v1/messages")[0]["anthropicSafetyMetadataValid"])
         self.assertFalse(self.namespace["model_request_shape_checks"](metadata_body,anthropic_profile,{b"content-type":"application/json"},"/v1/chat/completions")[0]["anthropicSafetyMetadataValid"])

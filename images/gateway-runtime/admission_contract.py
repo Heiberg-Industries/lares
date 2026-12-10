@@ -64,8 +64,11 @@ OPAQUE_NATIVE_ID = re.compile(r"[A-Za-z0-9-]{1,80}\Z")
 
 
 def valid_anthropic_safety_metadata(value, path, provider):
-    """Accept only Eve's hashed user identifier on Anthropic's messages route."""
-    if type(value) is not dict or path != "/v1/messages" or provider != "anthropic" or set(value) != {"user_id"}:
+    """Accept only Eve's hashed user identifier on the messages route, whichever vendor the job is routed to.
+
+    Agents always speak the Anthropic wire, so the identifier arrives the same way after a job moves vendor; the
+    gateway translates it. `provider` is kept so callers do not change."""
+    if type(value) is not dict or path != "/v1/messages" or set(value) != {"user_id"}:
         return False
     user_id = value["user_id"]
     return type(user_id) is str and HASH.fullmatch(user_id) is not None
