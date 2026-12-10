@@ -43,7 +43,14 @@ Commit titles from ddb2d5032d277c99ca46dd1326e39ba9c6cbac4e to 5b5f2b2fc22927610
 
 ## What changed, and what breaks
 
-TO BE WRITTEN BY A PERSON. Replace this paragraph with what changed in plain words, one short paragraph or bullet for each change a person using the release would notice. Then write each breaking change as one sentence in the `breaking` list of the release file, or delete the placeholder line if nothing breaks. The tests refuse to pass while this marker is still in a release file or in these notes.
+- **Outside tools are set up in one pass.** Adding an outside server in the console now reads its tools, sets each tool's level and saves the token in one step. Level changes on the connector page are drafts until you press **Save levels**; saving takes 10 to 20 seconds while the agent is updated.
+- **A saved outside-tool token belongs to its connection**, not to the whole agent. Changing a level, restarting the keeper or updating keeps the tools working.
+- **Refusals come in plain words.** When an agent will not run an outside tool (a private answer in a shared room, a change in a shared room, a connection that is not available), it says why in one sentence, and the server log records the reason.
+- **An update moves every agent or says which one it did not.** `lares update` restarts each running agent onto the new software and names any agent left on the old one, with the command to finish.
+- **Twenty is connected from the console** on the same connector form as the other tools.
+- **Notion People pages are kept** when the CRM changes, and matched to the new CRM by email.
+
+Nothing breaks for an installation updating from 2026-12-08-rc.16.test.1.
 
 ## Security scan
 
@@ -77,3 +84,15 @@ These jobs of the publishing run finished, in this order of name:
 - sync-jobs / build-push: success
 
 The automated run does not replace trying the release on a test server: nothing above says that a live conversation, a live approval or an update with a conversation open works. Add here what a person has tried.
+
+### Tried on a test server (9 and 10 December 2026)
+
+A scripted update rehearsal on a throwaway server, from 2026-12-08-rc.16.test.1 to this release, with one agent connected to Slack and to one outside server:
+
+- The update finished and restarted the agent on this release; no agent was stopped.
+- Connecting an outside server in the console, and connecting a second one, worked.
+- A tool's level, changed and saved in the console, was still set after the keeper restarted.
+- In Slack, typed by a person: a Public lookup was answered in a channel and in a direct message; a Private lookup was refused in the channel and answered in a fresh direct message.
+- Not tried: a second Slack person, and an approval card in web chat.
+
+An update straight from rc.15 to this release stopped an agent whose definition still used the old CRM name (tracked separately). No installation is on that path today.

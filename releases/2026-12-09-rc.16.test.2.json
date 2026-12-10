@@ -25,7 +25,5 @@
     "box": "047_crm_neutral_names.sql",
     "chiefOfStaff": "006-eve-workflow-beta32-to-beta42-upgrade.sql"
   },
-  "breaking": [
-    "TO BE WRITTEN BY A PERSON: replace this line with one sentence for each change an operator updating from the previous release must know, or delete it if there is none."
-  ]
+  "breaking": []
 }
