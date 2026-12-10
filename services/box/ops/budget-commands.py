@@ -1290,7 +1290,8 @@ def models_set(installation: Installation, options: argparse.Namespace) -> int:
     old_models = {entry["alias"]: entry["key"] for entry in own_model_aliases(settings)}
     alias_prices: dict[str, dict[str, str]] = {}
     for entry in own_model_aliases(new_settings):
-        if entry["alias"] in old_prices and old_models.get(entry["alias"]) == entry["key"]:
+        # A resumed change keeps the prices already confirmed and saved for it, not the table's.
+        if entry["alias"] in old_prices and (resuming or old_models.get(entry["alias"]) == entry["key"]):
             alias_prices[entry["alias"]] = old_prices[entry["alias"]]
         else:
             say(f"{entry['alias']} will run {entry['key']}.")

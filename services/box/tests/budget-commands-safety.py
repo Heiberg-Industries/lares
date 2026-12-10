@@ -1068,6 +1068,22 @@ class BudgetCommandTests(unittest.TestCase):
         self.assertNotIn("already run", output)
         self.assertIn("budget.replacement-status", self.keeper.actions())
 
+    def test_models_set_keeps_the_confirmed_prices_when_a_stopped_change_is_resumed(self) -> None:
+        self.mark_models_ready()
+        self.replacement_sequence(self.replacement(team="current"))
+        with mock.patch.object(budget, "write_model_settings", side_effect=budget.Stop("stopped")):
+            code, output = self.run_command("models-set", "--yes", "--utility-model", "anthropic/claude-sonnet-5-5")
+        self.assertNotEqual(code, 0, output)
+        path = self.prefix / "etc/lares/budget-setup.json"
+        saved = json.loads(path.read_text())
+        self.assertEqual(saved["modelsChange"], {"models": {"utility": "anthropic/claude-sonnet-5-5"}})
+        custom = {"input": "3", "output": "15", "cacheRead": "0.3", "cacheWrite": "3.75"}
+        saved["aliasPrices"]["lares-utility"] = custom
+        path.write_text(json.dumps(saved))
+        code, output = self.run_command("models-set", "--yes", "--utility-model", "anthropic/claude-sonnet-5-5")
+        self.assertEqual(code, 0, output)
+        self.assertEqual(json.loads(path.read_text())["aliasPrices"]["lares-utility"], custom)
+
     def test_models_set_asks_before_anything_changes_and_stops_on_no(self) -> None:
         self.mark_models_ready()
         env = self.prefix / "etc/lares/installation.env"
