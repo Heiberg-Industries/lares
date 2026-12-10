@@ -13,6 +13,8 @@ CONNECT_OUTSIDE_CMD=/path/to/checkout/scripts/rehearsal/setup/connect-outside-se
 CHECKS_DIR=/path/to/checkout/scripts/rehearsal/checks
 LOG_DIR=/path/to/rehearsal-logs
 # SETTINGS_FILE holds KEY=value lines; the create-agent step reads AGENT_DEFINITION_DIR from it.
+# The test agent's agent.json must hold an "outside" grant (read is enough), or the connect step cannot pass; the
+# neutral template has none. If you point CREATE_AGENT_CMD at an agent that already exists, give it that grant yourself.
 SETTINGS_FILE=/path/to/settings-file
 # OUTSIDE_SERVER_FILE: the outside server's address and test key, for the connect step.
 OUTSIDE_SERVER_FILE=/path/to/outside-server-file
@@ -40,7 +42,10 @@ CONSOLE_URL_FILE=/path/to/console-address
 CONSOLE_SESSION_FILE=/path/to/console-session-value
 AGENT_NAME_FILE=/path/to/agent-short-name
 AGENT_DISPLAY_NAME_FILE=/path/to/agent-display-name
-# Message that makes the agent use a tool that changes something, so an approval card appears in web chat
+# Message that makes the agent use a tool that changes something, so an approval card appears in web chat.
+# It must be something the agent may do and that touches nothing outside Lares; the check approves it. A chief of staff
+# cannot set reminders from web chat. This one works with the neutral template (dismissing a deadline asks first):
+#   Add a deadline called "Rehearsal check" due on 31 December 2026. Then dismiss that deadline.
 APPROVAL_PROMPT_FILE=/path/to/approval-question
 # OUTSIDE_SERVER_FILE (above) holds three KEY=value lines: NAME=, URL=, TOKEN=
 # NEW_SERVER_FILE holds the same three lines for a second server, used by the connect-new-server check
