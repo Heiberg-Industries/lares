@@ -238,7 +238,8 @@ export class BudgetKeyReplacement {
       const q=async(sql:string,values:unknown[]=[])=>(await db.query(sql,values)).rows as Row[];
       const installation=(await q("SELECT id FROM budget_accounts WHERE kind='installation' ORDER BY id LIMIT 2"));
       if(installation.length>1)throw new KeeperRefusedError('The spending ledger names more than one installation. Nothing was changed.');
-      const old=await q(`SELECT b.id,b.agent,b.incarnation::text AS incarnation,b.live_member_id,b.member_account_id::text AS member_account_id,b.purpose_alias FROM budget_gateway_bindings b
+      const old=await q(`SELECT b.id,b.agent,b.incarnation::text AS incarnation,b.live_member_id,b.member_account_id::text AS member_account_id,b.purpose_alias,COALESCE(d.status='retired',false) AS retired FROM budget_gateway_bindings b
+        LEFT JOIN agent_definitions d ON d.name=b.agent
         WHERE b.state='active' AND b.profile_hash<>$1 ORDER BY b.id LIMIT 129`,[capabilityHash]);
       const calls=old.length?Number((await q(`SELECT count(*)::int AS n FROM budget_attempts WHERE binding_id=ANY($1::uuid[]) AND (state IN ('admitted','unknown') OR state='prepared' AND expires_at>clock_timestamp())`,[old.map(row=>row.id)]))[0]!.n):0;
       // A prepared call past its expiry was abandoned before admission; switching the key off retires it with the key.
@@ -323,9 +324,9 @@ export class BudgetKeyReplacement {
       op.association.agent===agent&&op.association.incarnation===incarnation&&op.association.purposeAlias===alias&&
       accountOf.get(op.userOwnershipId)===memberAccountId&&
       document.policies.some(policy=>policy.key.models[0]===alias&&same(policy,op.reviewedPolicy)));
-    // Every key still on an earlier set, and every one already switched off and not made again, needs one new record, unless
-    // a record of it is already there. One per person, agent, incarnation and model name.
-    const toMake=new Map([...ledger.old,...ledger.issue].map(row=>[`${row.member_account_id}\0${row.agent}\0${row.incarnation}\0${row.purpose_alias}`,row]));
+    // Every key still on an earlier set (a retired agent's is only switched off, it gets no new key), and every one already
+    // switched off and not made again, needs one new record, unless a record of it is already there. One per person, agent, incarnation and model name.
+    const toMake=new Map([...ledger.old.filter(row=>!row.retired),...ledger.issue].map(row=>[`${row.member_account_id}\0${row.agent}\0${row.incarnation}\0${row.purpose_alias}`,row]));
     const keysToMake=[...toMake.values()].filter(row=>!reusable(row.agent,row.incarnation,row.purpose_alias,row.member_account_id)).length;
     // A record already there needs no new one, but it grows as its key is made and switched on: its bytes are still reserved.
     const keysToComplete=toMake.size-keysToMake;
