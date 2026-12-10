@@ -200,10 +200,13 @@ afterEach(() => {
 
 const outcomes = () => finishTestBrief.mock.calls.map((c) => c[2].outcome);
 
-/** Let real I/O (the definition read) run until `cond` holds; fake timers do not move meanwhile. */
+/** Let real I/O (the definition read) run until `cond` holds; fake timers do not move meanwhile.
+ *  The limit is real elapsed time, read from a clock captured before any fake timers install. */
 const realImmediate = setImmediate;
-async function until(cond: () => boolean): Promise<void> {
-  for (let i = 0; i < 5_000 && !cond(); i++) await new Promise((r) => realImmediate(r));
+const realNow = Date.now.bind(Date);
+async function until(cond: () => boolean, limitMs = 10_000): Promise<void> {
+  const deadline = realNow() + limitMs;
+  while (!cond() && realNow() < deadline) await new Promise((r) => realImmediate(r));
   if (!cond()) throw new Error("the pass never reached the expected point");
 }
 let nightBeforeReads = 0;
