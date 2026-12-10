@@ -25,5 +25,8 @@
     "box": "047_crm_neutral_names.sql",
     "chiefOfStaff": "006-eve-workflow-beta32-to-beta42-upgrade.sql"
   },
-  "breaking": []
+  "breaking": [
+    "This is a test release, not a finished rc.16. Use it only on a test server or on an installation whose owner has agreed to test it.",
+    "Update from 2026-12-08-rc.16.test.1 with sudo lares update --release 2026-12-09-rc.16.test.2. An installation still on rc.15 updates to 2026-12-08-rc.16.test.1 first: going straight from rc.15 can leave an agent stopped."
+  ]
 }

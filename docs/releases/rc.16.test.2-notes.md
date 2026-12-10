@@ -50,7 +50,7 @@ Commit titles from ddb2d5032d277c99ca46dd1326e39ba9c6cbac4e to 5b5f2b2fc22927610
 - **Twenty is connected from the console** on the same connector form as the other tools.
 - **Notion People pages are kept** when the CRM changes, and matched to the new CRM by email.
 
-Nothing breaks for an installation updating from 2026-12-08-rc.16.test.1.
+Nothing breaks for an installation updating from 2026-12-08-rc.16.test.1. An installation still on rc.15 updates to 2026-12-08-rc.16.test.1 first.
 
 ## Security scan
 
