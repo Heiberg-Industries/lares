@@ -58,7 +58,15 @@ function statusOf(id: string, input: CardInput): CardStatus {
   if (id === "gateway") return gatewayStatus(input.gateway);
   // No grant leads to Karakeep, so use cannot show it. The keeper says "connected" only when an agent has the key.
   const connectorId = id === "twenty" ? "crm" : id;
-  if ((id === "karakeep" || id === "twenty") && input.connectors?.kind === "status" && input.connectors.connectors.some(c => c.id === connectorId && c.state === "connected")) return "enabled";
+  if (id === "karakeep" || id === "twenty") {
+    // The keeper's word comes first. No view at all means there was no sign-in session to ask with, which is not an outage.
+    if (input.connectors?.kind === "unavailable") return "unavailable";
+    const state = input.connectors?.kind === "status" ? input.connectors.connectors.find(c => c.id === connectorId)?.state : undefined;
+    if (state === "connected") return "enabled";
+    if (state === "restarting") return "waiting";
+    if (state === "not-working") return "failed";
+    if (state === "put-back") return "attention";
+  }
   if (id === "notion" && input.credential.kind === "status" && input.credential.status.state === "applied") return "enabled";
   if (rows.some(isActiveRow)) return "enabled";
   if (rows.length > 0 && rows.every(r => r.status === "unavailable")) return "unavailable";
