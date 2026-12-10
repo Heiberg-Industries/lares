@@ -194,12 +194,25 @@ def read_provider_key(selector, directory=None, owner=0):
 
 
 PROFILE_REQUIRED_KEYS = frozenset(("version", "provider", "model", "aliases", "providerBaseUrl", "maxBodyBytes", "maxOutputTokens"))
+# Profile version 1 serves one vendor (openai or anthropic) for every chat alias. Version 2 adds Mistral and lets the writer,
+# utility and gate aliases each name their own vendor, address and model in `routes`.
+PROFILE_VERSIONS = (1, 2)
+ROUTE_KEYS = frozenset(("provider", "model", "providerBaseUrl"))
 EMBEDDING_KEYS = frozenset(("alias", "provider", "model", "providerBaseUrl", "maxInputs", "maxInputTokens"))
 EMBED_MAX_INPUTS = 32
 MODEL_NAME = re.compile(r"[A-Za-z0-9_.:-]{1,160}\Z")
 # The upstream path and the shape of the provider's usage, per provider. Every chat alias of one
 # profile shares the provider, its address and its key; only the model can differ by alias.
-CHAT_UPSTREAM = {"openai": ("/chat/completions", "openai"), "anthropic": ("/v1/messages", "anthropic")}
+# Mistral speaks the OpenAI chat wire at its own address; LiteLLM reaches it as an OpenAI-compatible target, as the embedding alias does.
+CHAT_UPSTREAM = {"openai": ("/chat/completions", "openai"), "anthropic": ("/v1/messages", "anthropic"), "mistral": ("/chat/completions", "openai")}
+PROVIDERS_V1 = ("openai", "anthropic")
+PROVIDERS_V2 = ("openai", "anthropic", "mistral")
+# The installation's main key serves the profile's own provider. Any other vendor in `routes` has a key of its own.
+MAIN_KEY_ENV = "LARES_MODEL_PROVIDER_KEY"
+
+
+def vendor_key_env(provider):
+    return "LARES_" + provider.upper() + "_PROVIDER_KEY"
 
 
 @dataclass(frozen=True)
@@ -213,6 +226,7 @@ class Route:
     path: str
     format: str
     kind: str = "chat"
+    provider: str = ""
 
 
 @dataclass(frozen=True)
@@ -224,8 +238,12 @@ class Profile:
         p = self.document
         # Two optional keys: purposeModels (a model of its own for the writer, utility or gate alias) and
         # embedding (a fifth alias, served over the embeddings wire with its own address and key).
-        if not PROFILE_REQUIRED_KEYS <= set(p) <= PROFILE_REQUIRED_KEYS | {"purposeModels", "embedding"}: raise Refused()
-        if type(p["version"]) is not int or p["version"] != VERSION or p["provider"] not in ("openai", "anthropic"): raise Refused()
+        if not PROFILE_REQUIRED_KEYS <= set(p) <= PROFILE_REQUIRED_KEYS | {"purposeModels", "embedding", "routes"}: raise Refused()
+        if type(p["version"]) is not int or p["version"] not in PROFILE_VERSIONS: raise Refused()
+        if p["provider"] not in (PROVIDERS_V1 if p["version"] == 1 else PROVIDERS_V2): raise Refused()
+        # Only version 2 may carry per-alias routes, and a version 2 profile exists only because it needs them or Mistral.
+        if "routes" in p and p["version"] != 2: raise Refused()
+        if p["version"] == 2 and "routes" not in p and p["provider"] != "mistral": raise Refused()
         if not isinstance(p["model"], str) or not re.fullmatch(r"[A-Za-z0-9_.:-]{1,160}", p["model"]): raise Refused()
         aliases = p["aliases"]
         wanted = 5 if "embedding" in p else 4
@@ -248,8 +266,20 @@ class Profile:
             if type(purpose_models) is not dict or not purpose_models: raise Refused()
             for alias, own in purpose_models.items():
                 if alias not in aliases[1:4] or type(own) is not str or not MODEL_NAME.fullmatch(own) or own == p["model"]: raise Refused()
+        routes = p.get("routes")
+        if "routes" in p:
+            # Each entry moves one of the writer, utility or gate aliases to a vendor, address and model of its own.
+            if type(routes) is not dict or not routes: raise Refused()
+            for alias, own in routes.items():
+                if alias not in aliases[1:4] or alias in (purpose_models or {}): raise Refused()
+                if type(own) is not dict or set(own) != ROUTE_KEYS or own["provider"] not in PROVIDERS_V2: raise Refused()
+                if not isinstance(own["model"], str) or not MODEL_NAME.fullmatch(own["model"]): raise Refused()
+                if not isinstance(own["providerBaseUrl"], str) or https_url(own["providerBaseUrl"]) != own["providerBaseUrl"]: raise Refused()
+                # A route that changes nothing is not a route: it would give one served job two spellings.
+                if own["provider"] == p["provider"] and own["providerBaseUrl"] == p["providerBaseUrl"]: raise Refused()
         object.__setattr__(self, "digest", hashlib.sha256(canonical(p)).hexdigest())
         document = {**p, "aliases": tuple(aliases)}
+        if routes is not None: document["routes"] = MappingProxyType({alias: MappingProxyType(dict(own)) for alias, own in routes.items()})
         if purpose_models is not None: document["purposeModels"] = MappingProxyType(dict(purpose_models))
         if embedding is not None: document["embedding"] = MappingProxyType(dict(embedding))
         object.__setattr__(self, "document", MappingProxyType(document))
@@ -260,9 +290,19 @@ class Profile:
         embedding = p.get("embedding")
         if embedding is not None and alias == embedding["alias"]:
             return Route(alias, embedding["model"], "openai/" + embedding["model"], embedding["providerBaseUrl"], "LARES_EMBED_PROVIDER_KEY", "/embeddings", "embedding", "embedding")
+        own = p.get("routes", {}).get(alias)
+        if own is not None:
+            path, wire = CHAT_UPSTREAM[own["provider"]]
+            # A vendor other than the profile's own has its own key; the same vendor at another address shares the main key.
+            key_env = MAIN_KEY_ENV if own["provider"] == p["provider"] else vendor_key_env(own["provider"])
+            return Route(alias, own["model"], self.litellm_target(own["provider"], own["model"]), own["providerBaseUrl"], key_env, path, wire, provider=own["provider"])
         model = p.get("purposeModels", {}).get(alias, p["model"])
         path, wire = CHAT_UPSTREAM[p["provider"]]
-        return Route(alias, model, p["provider"] + "/" + model, p["providerBaseUrl"], "LARES_MODEL_PROVIDER_KEY", path, wire)
+        return Route(alias, model, self.litellm_target(p["provider"], model), p["providerBaseUrl"], MAIN_KEY_ENV, path, wire, provider=p["provider"])
+
+    @staticmethod
+    def litellm_target(provider, model):
+        return ("openai" if provider == "mistral" else provider) + "/" + model
 
     def chat_aliases(self):
         """The aliases a chat route may name. The embedding alias is never one of them."""
@@ -289,7 +329,7 @@ class Profile:
         allowed = {"model", "messages", "max_tokens", "max_completion_tokens", "stream", "stream_options", "temperature", "top_p", "stop", "stop_sequences", "system", "tools", "tool_choice", "parallel_tool_calls", "thinking", "metadata"}
         if set(body) - allowed or body.get("model") not in self.chat_aliases(): raise Refused()
         if "metadata" in body:
-            if not valid_anthropic_safety_metadata(body["metadata"], path, p["provider"]): raise Refused()
+            if not valid_anthropic_safety_metadata(body["metadata"], path, self.route(body["model"]).provider): raise Refused()
         if not isinstance(body.get("messages"), list) or not body["messages"]: raise Refused()
         if "max_tokens" in body and "max_completion_tokens" in body: raise Refused()
         maximum = body.get("max_tokens", body.get("max_completion_tokens"))

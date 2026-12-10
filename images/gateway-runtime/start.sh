@@ -35,6 +35,23 @@ if [ -n "${EMBED_PROVIDER_KEY_FILE:-}" ]; then
   LARES_EMBED_PROVIDER_KEY=$(cat "$EMBED_PROVIDER_KEY_FILE")
   export LARES_EMBED_PROVIDER_KEY
 fi
+# A job moved to another vendor has that vendor's own key. Each file is named only when a job uses the vendor; unset means
+# no job does, and nothing here changes.
+if [ -n "${OPENAI_PROVIDER_KEY_FILE:-}" ]; then
+  [ -r "$OPENAI_PROVIDER_KEY_FILE" ] || { echo "lares: OPENAI_PROVIDER_KEY_FILE ($OPENAI_PROVIDER_KEY_FILE) is not readable." >&2; exit 78; }
+  LARES_OPENAI_PROVIDER_KEY=$(cat "$OPENAI_PROVIDER_KEY_FILE")
+  export LARES_OPENAI_PROVIDER_KEY
+fi
+if [ -n "${MISTRAL_PROVIDER_KEY_FILE:-}" ]; then
+  [ -r "$MISTRAL_PROVIDER_KEY_FILE" ] || { echo "lares: MISTRAL_PROVIDER_KEY_FILE ($MISTRAL_PROVIDER_KEY_FILE) is not readable." >&2; exit 78; }
+  LARES_MISTRAL_PROVIDER_KEY=$(cat "$MISTRAL_PROVIDER_KEY_FILE")
+  export LARES_MISTRAL_PROVIDER_KEY
+fi
+if [ -n "${ANTHROPIC_PROVIDER_KEY_FILE:-}" ]; then
+  [ -r "$ANTHROPIC_PROVIDER_KEY_FILE" ] || { echo "lares: ANTHROPIC_PROVIDER_KEY_FILE ($ANTHROPIC_PROVIDER_KEY_FILE) is not readable." >&2; exit 78; }
+  LARES_ANTHROPIC_PROVIDER_KEY=$(cat "$ANTHROPIC_PROVIDER_KEY_FILE")
+  export LARES_ANTHROPIC_PROVIDER_KEY
+fi
 LARES_GATEWAY_MASTER_KEY=$(cat "$GATEWAY_MASTER_KEY_FILE")
 export LARES_GATEWAY_MASTER_KEY
 # install.sh generates this password as base64url: it contains no URL delimiters, whitespace or

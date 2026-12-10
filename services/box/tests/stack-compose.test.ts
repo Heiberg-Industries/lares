@@ -395,6 +395,19 @@ describe("the generated stack compose file", () => {
       if (name !== "lares-gateway") expect(JSON.stringify(service)).not.toContain("embed-provider-key");
   });
 
+  it("hands the gateway a key file per extra vendor only when a job uses one, and is otherwise byte-identical", () => {
+    const plain = renderStackCompose(MANIFEST, OPTS);
+    expect(renderStackCompose(MANIFEST, { ...OPTS, extraVendorKeys: [] })).toBe(plain);
+    const doc = parse(renderStackCompose(MANIFEST, { ...OPTS, extraVendorKeys: ["openai", "mistral"] })) as any;
+    const gateway = doc.services["lares-gateway"];
+    expect(gateway.environment.OPENAI_PROVIDER_KEY_FILE).toBe("/run/secrets/openai-provider-key");
+    expect(gateway.environment.MISTRAL_PROVIDER_KEY_FILE).toBe("/run/secrets/mistral-provider-key");
+    expect(gateway.secrets).toEqual(expect.arrayContaining(["openai-provider-key", "mistral-provider-key"]));
+    expect(doc.secrets["mistral-provider-key"]).toEqual({ file: `${OPTS.secretsDir}/mistral-provider-key` });
+    for (const [name, service] of Object.entries<any>(doc.services))
+      if (name !== "lares-gateway") expect(JSON.stringify(service)).not.toContain("provider-key");
+  });
+
   it("renders a database-only bootstrap with the host-only operator file and no application services", () => {
     const doc = parse(renderDatabaseBootstrapCompose(MANIFEST, {
       operatorPasswordFile: "/etc/lares/operator/database-password",

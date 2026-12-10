@@ -9,6 +9,13 @@
 import { stringify } from "yaml";
 import { DEFAULT_MAX_OUTPUT_TOKENS } from "@lares/agent-kit/definition-model";
 
+/** The vendors a job may use. The first two are all a version 1 profile can name. */
+export const GATEWAY_VENDORS = ["anthropic", "openai", "mistral"] as const;
+export type GatewayVendor = (typeof GATEWAY_VENDORS)[number];
+const DEFAULT_BASE_URLS: Readonly<Record<GatewayVendor, string>> = {
+  openai: "https://api.openai.com/v1", anthropic: "https://api.anthropic.com", mistral: "https://api.mistral.ai/v1",
+};
+
 /** The chat purposes that may name a model of their own. The brain's model is `providerModel`. */
 export const PURPOSE_MODEL_PURPOSES = ["writer", "utility", "gate"] as const;
 export type PurposeModelPurpose = (typeof PURPOSE_MODEL_PURPOSES)[number];
@@ -23,7 +30,8 @@ export interface GatewayConfigOptions {
   readonly providerModel: string;
   /** Explicit HTTPS upstream for a reviewed profile (including isolated CI providers). */
   readonly providerBaseUrl?: string;
-  /** A model of its own for a purpose, as "<provider>/<model>" on the SAME provider as `providerModel`.
+  /** A model of its own for a purpose, as "<provider>/<model>". On the brain's provider it only changes the model; on
+   *  another vendor it moves that purpose to that vendor, which then needs a key of its own (`vendorKeyEnv`).
    *  A purpose that is absent, or names the brain's model, is served by the brain's model. */
   readonly purposeModels?: Readonly<Partial<Record<PurposeModelPurpose, string>>>;
   /** An embedding model, served as `<prefix>-embed` over the OpenAI-compatible embeddings wire. It has its own address and
@@ -102,20 +110,37 @@ function embeddingProfile(opts: GatewayConfigOptions, prefix: string) {
   };
 }
 
-/** Each purpose that really differs from the brain, as a bare model name on the brain's provider. */
-function ownPurposeModels(opts: GatewayConfigOptions, provider: string): Partial<Record<PurposeModelPurpose, string>> {
-  const own: Partial<Record<PurposeModelPurpose, string>> = {};
+/** The environment variable the gateway reads a vendor's key from when the vendor is not the brain's. The brain's own vendor uses
+ *  the main key, LARES_MODEL_PROVIDER_KEY. */
+export const vendorKeyEnv = (vendor: GatewayVendor) => `LARES_${vendor.toUpperCase()}_PROVIDER_KEY`;
+/** The secret file name for a vendor's extra key (the main key is `model-provider-key`). */
+export const vendorKeySecret = (vendor: GatewayVendor) => `${vendor}-provider-key`;
+
+/** Each purpose that really differs from the brain: a model on the brain's own provider, or a route to another vendor. */
+function ownPurposes(opts: GatewayConfigOptions, provider: string) {
+  const sameVendor: Partial<Record<PurposeModelPurpose, string>> = {};
+  const otherVendor: Partial<Record<PurposeModelPurpose, { provider: GatewayVendor; model: string }>> = {};
   for (const purpose of PURPOSE_MODEL_PURPOSES) {
     const value = opts.purposeModels?.[purpose];
     if (value === undefined || value === opts.providerModel) continue;
     const slash = value.indexOf("/");
-    if (slash < 1 || value.slice(0, slash) !== provider)
-      throw new Error(`${settingName(purpose)} must use the same provider as LARES_MODEL (${provider}), written as ${provider}/<model>.`);
+    const vendor = value.slice(0, slash);
+    if (slash < 1 || !(GATEWAY_VENDORS as readonly string[]).includes(vendor))
+      throw new Error(`${settingName(purpose)} must be written as <vendor>/<model>, where the vendor is one of ${GATEWAY_VENDORS.join(", ")}.`);
     const model = value.slice(slash + 1);
     if (!MODEL_NAME.test(model)) throw new Error(`${settingName(purpose)} is not a usable model name.`);
-    own[purpose] = model;
+    if (vendor === provider) sameVendor[purpose] = model;
+    else otherVendor[purpose] = { provider: vendor as GatewayVendor, model };
   }
-  return own;
+  return { sameVendor, otherVendor };
+}
+
+/** The vendors, other than the brain's, whose key file the gateway must be given. In a fixed order. */
+export function extraVendors(opts: GatewayConfigOptions): GatewayVendor[] {
+  const slash = opts.providerModel.indexOf("/");
+  const { otherVendor } = ownPurposes(opts, opts.providerModel.slice(0, slash));
+  const used = new Set(Object.values(otherVendor).map(route => route.provider));
+  return GATEWAY_VENDORS.filter(vendor => used.has(vendor));
 }
 
 /** Bounds capabilities, not prices. Admission authority/pricing/recovery is separate. */
@@ -124,24 +149,31 @@ export function gatewayAdmissionProfile(opts: GatewayConfigOptions) {
     throw new Error("The model alias must end in -brain (for example lares-brain).");
   const slash = opts.providerModel.indexOf("/");
   const provider = opts.providerModel.slice(0, slash), model = opts.providerModel.slice(slash + 1);
-  if (!["openai", "anthropic"].includes(provider) || !MODEL_NAME.test(model))
-    throw new Error("This gateway admission profile requires a reviewed OpenAI or Anthropic target.");
-  const providerBaseUrl = opts.providerBaseUrl ?? (provider === "openai" ? "https://api.openai.com/v1" : "https://api.anthropic.com");
+  if (!(GATEWAY_VENDORS as readonly string[]).includes(provider) || !MODEL_NAME.test(model))
+    throw new Error("This gateway admission profile requires a reviewed Anthropic, OpenAI or Mistral target.");
+  const providerBaseUrl = opts.providerBaseUrl ?? DEFAULT_BASE_URLS[provider as GatewayVendor];
   const url = new URL(providerBaseUrl);
   if (url.protocol !== "https:" || url.username || url.password || url.search || url.hash || providerBaseUrl.endsWith("/"))
     throw new Error("The gateway provider must use an explicit HTTPS base URL.");
   const prefix = opts.alias.slice(0, -"-brain".length);
-  const own = ownPurposeModels(opts, provider);
+  const { sameVendor: own, otherVendor } = ownPurposes(opts, provider);
+  const routes = Object.fromEntries(PURPOSE_MODEL_PURPOSES.flatMap(purpose => {
+    const to = otherVendor[purpose];
+    return to === undefined ? [] : [[`${prefix}-${purpose}`, { provider: to.provider, model: to.model, providerBaseUrl: DEFAULT_BASE_URLS[to.provider] }]];
+  }));
+  // Version 2 exists only for what version 1 cannot say: a Mistral brain, or a job on another vendor.
+  const version = provider === "mistral" || Object.keys(routes).length ? 2 : 1;
   const embedding = embeddingProfile(opts, prefix);
   const purposeModels = Object.fromEntries(PURPOSE_MODEL_PURPOSES.flatMap(purpose =>
     own[purpose] === undefined ? [] : [[`${prefix}-${purpose}`, own[purpose]]]));
   return {
-    version: 1, provider, model, providerBaseUrl,
+    version, provider, model, providerBaseUrl,
     aliases: [...SERVED_PURPOSES.map(purpose => `${prefix}-${purpose}`), ...(embedding ? [embedding.alias] : [])],
     maxBodyBytes: 1_048_576,
     maxOutputTokens: DEFAULT_MAX_OUTPUT_TOKENS,
     // Only present when a purpose has a model of its own, so every other installation keeps its reviewed profile unchanged.
     ...(Object.keys(purposeModels).length ? { purposeModels } : {}),
+    ...(Object.keys(routes).length ? { routes } : {}),
     // Only present when an embedding model is configured, for the same reason.
     ...(embedding ? { embedding } : {}),
   };
@@ -156,21 +188,36 @@ export function renderGatewayConfig(opts: GatewayConfigOptions): string {
   const prefix = opts.alias.slice(0, -"-brain".length);
   const profile = gatewayAdmissionProfile(opts);
   const purposeModels = profile.purposeModels as Record<string, string> | undefined;
+  const routes = (profile as { routes?: Record<string, { provider: GatewayVendor; model: string; providerBaseUrl: string }> }).routes;
   const embedding = profile.embedding;
-  /** The one routing decision: which provider model serves an alias. */
-  const route = (alias: string) => purposeModels?.[alias] === undefined ? opts.providerModel : `${profile.provider}/${purposeModels[alias]}`;
+  /** The one routing decision: which target, address and key serve an alias. Mistral is reached as an OpenAI-compatible target. */
+  const target = (vendor: string, model: string) => `${vendor === "mistral" ? "openai" : vendor}/${model}`;
+  const route = (alias: string) => {
+    const own = routes?.[alias];
+    if (own) return {
+      model: target(own.provider, own.model), base: own.providerBaseUrl,
+      key: own.provider === profile.provider ? "LARES_MODEL_PROVIDER_KEY" : vendorKeyEnv(own.provider),
+    };
+    return {
+      model: purposeModels?.[alias] === undefined ? target(profile.provider, profile.model) : target(profile.provider, purposeModels[alias]!),
+      base: profile.providerBaseUrl, key: "LARES_MODEL_PROVIDER_KEY",
+    };
+  };
   const config = {
     model_list: [
-      ...SERVED_PURPOSES.map((purpose) => ({
-        model_name: `${prefix}-${purpose}`,
-        litellm_params: {
-          model: route(`${prefix}-${purpose}`),
-          api_key: "os.environ/LARES_MODEL_PROVIDER_KEY",
-          api_base: profile.providerBaseUrl,
-          max_retries: 0,
-          num_retries: 0,
-        },
-      })),
+      ...SERVED_PURPOSES.map((purpose) => {
+        const served = route(`${prefix}-${purpose}`);
+        return {
+          model_name: `${prefix}-${purpose}`,
+          litellm_params: {
+            model: served.model,
+            api_key: `os.environ/${served.key}`,
+            api_base: served.base,
+            max_retries: 0,
+            num_retries: 0,
+          },
+        };
+      }),
       ...(embedding ? [{
         model_name: embedding.alias,
         litellm_params: {

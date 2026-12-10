@@ -174,7 +174,7 @@ def model_request_shape_checks(raw, profile, headers, path):
             "modelAliasAllowed": type(parsed) is dict and parsed.get("model") in profile.document["aliases"],
             "messagesIsList": type(parsed) is dict and type(parsed.get("messages")) is list,
             "maxTokensAllowed": type(maximum) is int and 1 <= maximum <= profile.document["maxOutputTokens"],
-            "anthropicSafetyMetadataValid": "metadata" in parsed and valid_anthropic_safety_metadata(parsed["metadata"], path, profile.document["provider"])}
+            "anthropicSafetyMetadataValid": "metadata" in parsed and valid_anthropic_safety_metadata(parsed["metadata"], path, profile.route(parsed["model"]).provider)}
         return checks, unknown_fields
     except Exception:
         return {}, 0
@@ -817,7 +817,7 @@ class AdmissionHook(CustomLogger):
             if request.path == "/v1/embeddings": expected = list(self.EMBEDDING_DEPLOYMENT_CALL_TYPES)
             else:
                 expected = ["anthropic_messages"] if request.path == "/v1/messages" else ["acompletion"]
-                if request.path == "/v1/messages" and p["provider"] == "openai": expected.append("acompletion")
+                if request.path == "/v1/messages" and route.format == "openai": expected.append("acompletion")
             if phases != expected[:len(phases)] or len(phases) >= len(expected) or kind != expected[len(phases)]: raise Refused()
             phases.append(kind)
             # An approved translation envelope does not dispatch. Its one leaf gets

@@ -22,7 +22,7 @@ import { fileURLToPath } from "node:url";
 import { parseReleaseManifest } from "../lib/release-manifest.js";
 import { assertDatabaseAuthDirectory, renderStackCompose } from "../lib/stack-compose.js";
 import { validateMaintenanceAdmissionIdentity } from "./render-keeper-config.js";
-import { renderGatewayConfig, gatewayAdmissionProfile, gatewayOptionsFromSettings, type GatewayConfigOptions } from "../lib/gateway-config.js";
+import { renderGatewayConfig, gatewayAdmissionProfile, gatewayOptionsFromSettings, extraVendors, vendorKeySecret, type GatewayConfigOptions, type GatewayVendor } from "../lib/gateway-config.js";
 import { assertReviewedPolicyMatchesProfile, parseGatewayModelSettings, preparedGatewayBinding } from "../lib/gateway-authority.js";
 
 /** The arguments, in order. Positional on purpose: install.sh passes paths it built itself, and
@@ -115,6 +115,16 @@ export function requireEmbeddingKey(gatewayOptions: GatewayConfigOptions, secret
   return true;
 }
 
+/** The vendors whose own key file the gateway needs because a job runs on them. Refuses, by name, when a file is missing or
+ *  empty, rather than start a gateway that cannot call that job's vendor. */
+export function requireVendorKeys(gatewayOptions: GatewayConfigOptions, secretsDir: string): GatewayVendor[] {
+  const vendors = extraVendors(gatewayOptions);
+  for (const vendor of vendors)
+    if (optionalRegularFile(join(secretsDir, vendorKeySecret(vendor))) === null)
+      throw new Error(`installation.env moves a job to ${vendor}, but that vendor's key (secrets/${vendorKeySecret(vendor)}) is missing or empty, so nothing was rendered.`);
+  return vendors;
+}
+
 const HELP_TEXT = [
   `pnpm -C services/box render-stack ${ARGUMENTS.map((a) => `<${a}>`).join(" ")}`,
   "",
@@ -169,6 +179,7 @@ export function main(argv: readonly string[], out: (s: string) => void): number 
   const gatewayOptions = gatewayOptionsFor(at("gatewayConfigFile"), at("alias"), at("providerModel"));
   const gatewayProfile = gatewayAdmissionProfile(gatewayOptions);
   const embeddingKey = requireEmbeddingKey(gatewayOptions, at("secretsDir"));
+  const extraVendorKeys = requireVendorKeys(gatewayOptions, at("secretsDir"));
   // Once budget setup has priced the gateway, the spending policy was reviewed against one exact profile.
   // A render that changes the gateway's models would leave every model call refused with no explanation.
   if (gatewayBinding) assertReviewedPolicyMatchesProfile(gatewayBinding.policyFile, gatewayProfile);
@@ -198,6 +209,7 @@ export function main(argv: readonly string[], out: (s: string) => void): number 
     // mount and an installation that added one keeps it on every re-run of the installer.
     deadlineCalendarFile: existsSync(calendarFile) ? calendarFile : null,
     ...(embeddingKey ? { embeddingKey } : {}),
+    ...(extraVendorKeys.length ? { extraVendorKeys } : {}),
     // Budget setup has bound the gateway: keep that binding on every re-run and update.
     ...(gatewayBinding ? { gatewayAuthority: gatewayBinding } : {}),
   });

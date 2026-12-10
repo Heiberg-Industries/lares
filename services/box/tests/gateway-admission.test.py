@@ -55,6 +55,8 @@ const targets = [
   { alias: 'fixture-brain', providerModel: 'anthropic/claude-sonnet-4-5', providerBaseUrl: 'https://provider.example.invalid',
     purposeModels: { writer: 'anthropic/claude-opus-4-5' },
     embedding: { model: 'embed-model', baseUrl: 'https://embed.example.invalid/v1', maxInputTokens: 2048 } },
+  { alias: 'fixture-brain', providerModel: 'anthropic/claude-sonnet-4-5', providerBaseUrl: 'https://provider.example.invalid',
+    purposeModels: { writer: 'openai/gpt-5', utility: 'mistral/mistral-small-latest', gate: 'anthropic/claude-haiku-4-5' } },
 ];
 console.log(JSON.stringify(targets.map((options) => ({
   config: parse(renderGatewayConfig(options)),
@@ -66,7 +68,7 @@ console.log(JSON.stringify(targets.map((options) => ({
             cwd=ROOT, check=True, capture_output=True, text=True, timeout=30,
         )
         cases = json.loads(rendered.stdout)
-        self.assertEqual([case["profile"]["provider"] for case in cases], ["openai", "anthropic", "anthropic", "anthropic"])
+        self.assertEqual([case["profile"]["provider"] for case in cases], ["openai", "anthropic", "anthropic", "anthropic", "anthropic"])
         self.assertEqual(cases[3]["profile"]["embedding"], {"alias":"fixture-embed","provider":"openai","model":"embed-model","providerBaseUrl":"https://embed.example.invalid/v1","maxInputs":32,"maxInputTokens":2048})
         self.assertEqual(cases[3]["profile"]["aliases"][4], "fixture-embed")
         self.assertEqual(cases[3]["config"]["model_list"][4]["litellm_params"], {"model":"openai/embed-model","api_key":"os.environ/LARES_EMBED_PROVIDER_KEY","api_base":"https://embed.example.invalid/v1","max_retries":0,"num_retries":0})
@@ -249,6 +251,49 @@ console.log(JSON.stringify(targets.map((options) => ({
         wrong = json.loads(json.dumps(expected))
         wrong["model_list"][1]["litellm_params"]["model"] = "anthropic/brain-model"
         with self.assertRaises(Refused): profile.validate_config(wrong)
+
+    def routed_document(self, **changes):
+        document = {"version":2,"provider":"anthropic","model":"brain-model","providerBaseUrl":"https://provider.example.invalid","aliases":["lares-brain","lares-writer","lares-utility","lares-gate"],"maxBodyBytes":4096,"maxOutputTokens":123,
+            "routes":{"lares-writer":{"provider":"openai","model":"writer-model","providerBaseUrl":"https://openai.example.invalid/v1"},"lares-utility":{"provider":"mistral","model":"utility-model","providerBaseUrl":"https://mistral.example.invalid/v1"}},
+            "purposeModels":{"lares-gate":"gate-model"}}
+        document.update(changes)
+        return document
+
+    def test_routed_profile_gives_each_alias_its_own_vendor_address_key_and_wire(self):
+        profile = Profile(self.routed_document())
+        seen = [(r.alias, r.litellm_model, r.base, r.key_env, r.path, r.format, r.provider) for r in map(profile.route, profile.document["aliases"])]
+        self.assertEqual(seen, [
+            ("lares-brain","anthropic/brain-model","https://provider.example.invalid","LARES_MODEL_PROVIDER_KEY","/v1/messages","anthropic","anthropic"),
+            ("lares-writer","openai/writer-model","https://openai.example.invalid/v1","LARES_OPENAI_PROVIDER_KEY","/chat/completions","openai","openai"),
+            ("lares-utility","openai/utility-model","https://mistral.example.invalid/v1","LARES_MISTRAL_PROVIDER_KEY","/chat/completions","openai","mistral"),
+            ("lares-gate","anthropic/gate-model","https://provider.example.invalid","LARES_MODEL_PROVIDER_KEY","/v1/messages","anthropic","anthropic")])
+        profile.validate_config(profile.expected_config())
+        with self.assertRaises(TypeError): profile.document["routes"]["lares-writer"]["model"] = "changed"
+        # Anthropic's safety metadata is only valid for an alias that really goes to Anthropic.
+        meta = {"user_id":"a"*64}
+        for alias, ok in (("lares-brain",True),("lares-writer",False),("lares-utility",False),("lares-gate",True)):
+            body = {"model":alias,"messages":[{"role":"user","content":"hi"}],"max_tokens":9,"metadata":meta}
+            if ok: profile.check_body("/v1/messages", json.dumps(body).encode())
+            else:
+                with self.assertRaises(Refused): profile.check_body("/v1/messages", json.dumps(body).encode())
+
+    def test_routed_profile_refuses_every_malformed_route(self):
+        good = self.routed_document()["routes"]
+        writer = good["lares-writer"]
+        bads = [{}, [], None, {"lares-brain":writer}, {"lares-other":writer}, {"lares-gate":writer}, {"lares-writer":{**writer,"provider":"cohere"}},
+                {"lares-writer":{**writer,"model":"bad model"}}, {"lares-writer":{**writer,"providerBaseUrl":"http://plain.invalid"}},
+                {"lares-writer":{**writer,"providerBaseUrl":"https://x.invalid/"}}, {"lares-writer":{**writer,"extra":1}},
+                {"lares-writer":{"provider":"anthropic","model":"m","providerBaseUrl":"https://provider.example.invalid"}}]
+        for bad in bads:
+            with self.subTest(bad=bad), self.assertRaises(Refused): Profile(self.routed_document(routes=bad))
+        # Version 1 carries neither routes nor Mistral; version 2 needs one of them.
+        with self.assertRaises(Refused): Profile(self.routed_document(version=1))
+        with self.assertRaises(Refused): Profile({**self.extended_document(), "provider":"mistral"})
+        with self.assertRaises(Refused): Profile(self.extended_document(version=2))
+        with self.assertRaises(Refused): Profile(self.routed_document(version=3))
+        mistral = Profile({**self.extended_document(version=2, provider="mistral", providerBaseUrl="https://mistral.example.invalid/v1"), "purposeModels":{"lares-gate":"gate-model"}})
+        self.assertEqual(mistral.route("lares-brain").litellm_model, "openai/brain-model")
+        self.assertEqual(mistral.route("lares-gate").key_env, "LARES_MODEL_PROVIDER_KEY")
 
     def test_extended_profile_refuses_every_malformed_purpose_model(self):
         for bad in ({}, [], "writer-model", {"lares-brain":"writer-model"}, {"lares-other":"writer-model"}, {"lares-writer":"brain-model"},

@@ -9,6 +9,7 @@ import { execFileSync } from "node:child_process";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { imageFor, type ReleaseManifest } from "./release-manifest.js";
+import { vendorKeySecret, type GatewayVendor } from "./gateway-config.js";
 
 export interface StackComposeOptions {
   /** Absolute path to the secrets directory ($PREFIX/etc/lares/secrets). */
@@ -68,6 +69,9 @@ export interface StackComposeOptions {
   /** True when the gateway serves an embedding model: it then gets the embedding provider key as a secret. False or absent
    *  renders the compose file exactly as it was before there was one. */
   readonly embeddingKey?: boolean;
+  /** The vendors, other than the main key's own, that jobs are moved to. Each gets its own key file (`<vendor>-provider-key`)
+   *  and the gateway reads it; absent renders the compose file exactly as it was before there were any. */
+  readonly extraVendorKeys?: readonly GatewayVendor[];
   /** Host directory holding agents' own model-provider key files (keeper-written, root-only). Mounted read-only into the
    *  gateway and nowhere else, so the gateway can read a key file the keeper created after it started. */
   readonly providerKeysDir?: string;
@@ -222,7 +226,7 @@ export function renderStackCompose(manifest: ReleaseManifest, opts: StackCompose
       ports: ["127.0.0.1:4000:4000"],
       // Virtual keys are persisted by LiteLLM, not represented in config.yaml. The gateway has
       // its own login and password file; it never receives the app or operator credentials.
-      secrets: ["gateway-key", "gateway-master-key", "model-provider-key", ...(opts.embeddingKey ? ["embed-provider-key"] : []), "gateway-database-password"],
+      secrets: ["gateway-key", "gateway-master-key", "model-provider-key", ...(opts.embeddingKey ? ["embed-provider-key"] : []), ...(opts.extraVendorKeys ?? []).map(vendorKeySecret), "gateway-database-password"],
       volumes: [
         `${opts.gatewayConfigFile}:/etc/litellm/config.yaml:ro`,
         `${opts.gatewayStartScript}:${startScriptInContainer}:ro`,
@@ -286,6 +290,7 @@ export function renderStackCompose(manifest: ReleaseManifest, opts: StackCompose
         // The paths mirror the on-disk secret names exactly, as every other service's do.
         MODEL_PROVIDER_KEY_FILE: "/run/secrets/model-provider-key",
         ...(opts.embeddingKey ? { EMBED_PROVIDER_KEY_FILE: "/run/secrets/embed-provider-key" } : {}),
+        ...Object.fromEntries((opts.extraVendorKeys ?? []).map(vendor => [`${vendor.toUpperCase()}_PROVIDER_KEY_FILE`, `/run/secrets/${vendorKeySecret(vendor)}`])),
         GATEWAY_MASTER_KEY_FILE: "/run/secrets/gateway-master-key",
         DATABASE_PASSWORD_FILE: "/run/secrets/gateway-database-password",
         PGHOST: "db",
@@ -322,6 +327,7 @@ export function renderStackCompose(manifest: ReleaseManifest, opts: StackCompose
     "gateway-master-key": secret("gateway-master-key"),
     "model-provider-key": secret("model-provider-key"),
     ...(opts.embeddingKey ? { "embed-provider-key": secret("embed-provider-key") } : {}),
+    ...Object.fromEntries((opts.extraVendorKeys ?? []).map(vendor => [vendorKeySecret(vendor), secret(vendorKeySecret(vendor))])),
     "gateway-database-password": secret("gateway-database-password"),
     "token-enc-key": secret("token-enc-key"),
   };
