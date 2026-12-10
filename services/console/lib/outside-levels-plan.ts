@@ -37,3 +37,14 @@ export function splitForReplacement(perAgent: readonly (readonly Tool[])[], seen
   }
   return { unchanged, asks };
 }
+
+/** Names of tools the owner was shown that the server no longer offers. Every shown tool counts, ticked or not. */
+export function missingShown(shown: readonly { name: string }[], now: readonly { name: string }[]): string[] {
+  const have = new Set(now.map(t => t.name));
+  return shown.filter(t => !have.has(t.name)).map(t => t.name);
+}
+
+/** The refusal for a tool that vanished between Find tools and the save. Nothing is activated for the agent being looked up; agents already done stay done. */
+export function vanished(names: readonly string[]): { ok: false; message: string; retryable: false } {
+  return { ok: false, retryable: false, message: `The server no longer offers ${names.join(", ")}, which you were shown. Nothing was activated for this agent, and any agent listed as done before this one keeps its access. Review again: press Find tools to read the current list.` };
+}

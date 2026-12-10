@@ -15,7 +15,7 @@ import type { OutsidePendingApplyDto } from "../lib/outside-discovery-dto";
 import { PENDING_TOOL, removedLine, reservedLine, toolNamesOf } from "../lib/outside-connect-words";
 import { ASKS_UNTIL_OWNER_LINE, DANGER_BADGE, NON_OWNER_ACCEPT_LINE, NON_OWNER_CONNECT_INTRO, LEVELS, NO_TOKEN_LEVEL_LINE, UNMARKED_TOOL_WARNING, levelChangedLine, losesToolsLine, readOnlyChoiceWords, unchangedLine, whereToolsWork } from "../lib/outside-tools-words";
 import type { AgentUse, ToolLevel } from "../lib/outside-connector-view";
-import { badgeKind, sameAsAccepted, splitForReplacement, toolsLost } from "../lib/outside-levels-plan";
+import { badgeKind, missingShown, vanished, sameAsAccepted, splitForReplacement, toolsLost } from "../lib/outside-levels-plan";
 
 type Agent = { name: string; displayName: string };
 type Taken = { tool: string; level: "public-lookup" | "private-lookup"; shown: { name: string; description?: string; inputSchema?: unknown; readOnly?: boolean; openWorld?: boolean } };
@@ -297,7 +297,7 @@ function GiveAccess({ conn, agents, canWiden, preTicked = [] }: { conn: Conn; ag
       let identity: ConnectIdentity | undefined, staged: OutsidePendingApplyDto | undefined;
       steps.push(
         { label: `saving the tools on ${nameOf(agent)}`, run: () => declare(false) },
-        { label: `checking ${nameOf(agent)} sees what you saw`, run: unlessNothing(async () => { const r = await connectLookUpTools({ agent, name: conn.slug, credential: token }); if (r.ok) identity = r.value.identity; return r; }) },
+        { label: `checking ${nameOf(agent)} sees what you saw`, run: unlessNothing(async () => { const r = await connectLookUpTools({ agent, name: conn.slug, credential: token }); if (r.ok) { const gone = missingShown(seen.current ?? [], r.value.tools); if (gone.length) return vanished(gone); identity = r.value.identity; } return r; }) },
         { label: `recording the exact descriptions for ${nameOf(agent)}`, run: unlessNothing(async () => {
           if (!identity) return { ok: false as const, message: "The previous step has no result. Start over.", retryable: false };
           const r = await connectReviewAndStage({ identity, ...(seen.current ? { seen: seen.current } : {}) }); if (r.ok) staged = r.value; return r; }) },
@@ -461,7 +461,7 @@ function ReplaceToken({ conn, agents, uses, canWiden }: { conn: Conn; agents: Ag
     for (const agent of ticked) {
       let identity: ConnectIdentity | undefined, staged: OutsidePendingApplyDto | undefined;
       steps.push(
-        { label: `reading the tools for ${agent}`, run: async () => { const r = await connectLookUpTools({ agent, name: conn.slug, credential: token }); if (r.ok) identity = r.value.identity; return r; } },
+        { label: `reading the tools for ${agent}`, run: async () => { const r = await connectLookUpTools({ agent, name: conn.slug, credential: token }); if (r.ok) { const gone = missingShown(tools, r.value.tools); if (gone.length) return vanished(gone); identity = r.value.identity; } return r; } },
         // `seen`: the descriptions the owner read. If the server now says something else, nothing is accepted.
         { label: `recording the descriptions for ${agent}`, run: async () => { if (!identity) return { ok: false as const, message: "The previous step has no result. Start over.", retryable: false }; const r = await connectReviewAndStage({ identity, seen: tools }); if (r.ok) staged = r.value; return r; } },
       );
