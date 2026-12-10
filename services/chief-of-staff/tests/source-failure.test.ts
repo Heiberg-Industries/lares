@@ -65,6 +65,13 @@ describe("classifySourceFailure", () => {
     expect(sourceGapLine("Email", new Error("something odd"))).toBe("Email could not be read this time");
   });
 
+  it("a Google 403 is a refused sign-in only when it says the sign-in lacks access", () => {
+    const refused = (message: string) => Object.assign(new Error(message), { status: 403 });
+    expect(classifySourceFailure(refused("Request had insufficient authentication scopes."))).toBe("sign-in");
+    expect(classifySourceFailure(refused("User-rate limit exceeded."))).toBe("service-error");
+    expect(classifySourceFailure(refused("Gmail API has not been used in project 1 before or it is disabled."))).toBe("service-error");
+  });
+
   it("raw error text never appears in the wording", () => {
     const e = Object.assign(new Error("secret-token-abc123 rejected"), { status: 401 });
     expect(sourceGapLine("Email", e)).not.toContain("abc123");
@@ -87,7 +94,7 @@ describe("logSourceFailure", () => {
 describe("the follow-up check overruns with mail already read", () => {
   it("onSelected hands over the mail before the check starts, so the outer clock cannot lose it", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
-    let readSoFar: readonly unknown[] | null = null;
+    let readSoFar: (() => readonly unknown[]) | null = null;
     const deps: GatherObligationsDeps = {
       myAddresses: async () => ["owner@owner.example"],
       gmail: { searchThreadIds: async () => ["t-1"], readThread: async () => [message()] },
@@ -95,13 +102,35 @@ describe("the follow-up check overruns with mail already read", () => {
       upsertSeen: async () => {},
       // The follow-up check never answers.
       resolve: () => new Promise(() => {}),
-      onSelected: (open) => { readSoFar = open; },
+      onSelected: (current) => { readSoFar = current; },
     };
 
     const err = await withTimeout(gatherOpenObligations(deps, NOW), 50, "morning-brief: obligations").catch((e) => e);
 
     expect(classifySourceFailure(err)).toBe("timeout");
-    expect(readSoFar).toHaveLength(1);
+    expect(readSoFar!()).toHaveLength(1);
+  });
+
+  it("what the check had already found handled stays off the list when the outer clock fires", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    let readSoFar: (() => readonly { threadId: string }[]) | null = null;
+    const deps: GatherObligationsDeps = {
+      myAddresses: async () => ["owner@owner.example"],
+      gmail: { searchThreadIds: async () => ["t-1", "t-2"], readThread: async (id) => [{ ...message(), threadId: id }] },
+      dismissed: async () => new Set(),
+      upsertSeen: async () => {},
+      // One thread was answered elsewhere; the lookup for the other never returns.
+      resolve: async (o) =>
+        o.threadId === "t-1"
+          ? { resolution: { via: "calendar", evidence: "met them", at: NOW }, unreadable: [] }
+          : new Promise<never>(() => {}),
+      onSelected: (current) => { readSoFar = current; },
+    };
+
+    await withTimeout(gatherOpenObligations(deps, NOW), 50, "morning-brief: obligations").catch(() => {});
+
+    expect(readSoFar!().map((o) => o.threadId)).toEqual(["t-2"]);
   });
 
   it("a Slack failure inside the gather is logged as Slack, and the mail is returned", async () => {

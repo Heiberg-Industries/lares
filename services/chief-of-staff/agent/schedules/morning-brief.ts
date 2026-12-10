@@ -898,7 +898,7 @@ async function briefPass(mode: PassMode, c: PassContext): Promise<TestPassResult
   let obligations: Obligation[];
   // What the scans read, kept the moment it is known (`onSelected`): if the clock on the whole gather
   // fires during the follow-up check, this mail is still the brief's mail.
-  let readSoFar: readonly Obligation[] | null = null;
+  let readSoFar: (() => Obligation[]) | null = null;
   // The deadline scan's outcome (`<agent name>/deadline-scan`, ADR 0031), for real passes only: a
   // test brief is not the day's scan. Recorded beside the work, never in its way: a write that fails
   // only warns. A mailbox that is missing or unusable is a skip with its reason, said before the
@@ -916,6 +916,15 @@ async function briefPass(mode: PassMode, c: PassContext): Promise<TestPassResult
       await recordRunStarted(pool, scan.job, { agent: scan.agent, detail: "Scanning mail for due notices." });
     }
   }
+  // Closes the scan's record once the mail has been read, whatever the follow-up check did after.
+  const recordScanRead = async (): Promise<void> => {
+    if (!scan || scan.skipped) return;
+    if (scan.unsaved > 0) {
+      await recordRunFailed(pool, scan.job, `Saw ${scan.found} due ${scan.found === 1 ? "notice" : "notices"} in mail, but ${scan.unsaved} could not be saved to the list.`, { agent: scan.agent });
+    } else {
+      await recordRunFinished(pool, scan.job, { agent: scan.agent, counts: { found: scan.found } });
+    }
+  };
   try {
     obligations = await withTimeout(
       (async () => {
@@ -972,7 +981,7 @@ async function briefPass(mode: PassMode, c: PassContext): Promise<TestPassResult
               return read;
             },
             onUnreadable: (sources) => { unreadableSources = sources; },
-            onSelected: (open) => { readSoFar = open; },
+            onSelected: (current) => { readSoFar = current; },
             // The due notices the scan flagged, recorded before
             // selection drops them. `ownerId`: this is the same key the deadline
             // reads below use, and the two must never come apart — a candidate written under
@@ -1005,19 +1014,16 @@ async function briefPass(mode: PassMode, c: PassContext): Promise<TestPassResult
       OBLIGATION_TIMEOUT_MS,
       "morning-brief: obligations",
     );
-    if (scan && !scan.skipped && scan.unsaved > 0) {
-      await recordRunFailed(pool, scan.job, `Saw ${scan.found} due ${scan.found === 1 ? "notice" : "notices"} in mail, but ${scan.unsaved} could not be saved to the list.`, { agent: scan.agent });
-    } else if (scan && !scan.skipped) {
-      await recordRunFinished(pool, scan.job, { agent: scan.agent, counts: { found: scan.found } });
-    }
+    await recordScanRead();
   } catch (e) {
     if (readSoFar) {
       // The mail was read; the follow-up check overran. Keep the mail, say the check did not finish.
       const reason = classifySourceFailure(e);
-      console.error(`morning-brief: the follow-up check did not finish (slot ${slot}) — the brief keeps the ${(readSoFar as readonly Obligation[]).length} obligation(s) already read`);
+      obligations = (readSoFar as () => Obligation[])();
+      console.error(`morning-brief: the follow-up check did not finish (slot ${slot}) — the brief keeps the ${obligations.length} obligation(s) already read`);
       logSourceFailure("morning-brief", "Email", reason, e);
-      obligations = [...(readSoFar as readonly Obligation[])];
       unreadableSources = [...unreadableSources, `follow-up check (${SOURCE_FAILURE_PHRASE[reason]})`];
+      await recordScanRead();
     } else {
       const reason = classifySourceFailure(e);
       console.error(`morning-brief: could not gather obligations (slot ${slot}) — the brief goes out without them`);

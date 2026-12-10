@@ -350,7 +350,7 @@ export default defineSchedule({
       // note so a shorter list is never mistaken for a complete one.
       let unreadableSources: string[] = [];
       let obligations: Obligation[];
-      let readSoFar: readonly Obligation[] | null = null;
+      let readSoFar: (() => Obligation[]) | null = null;
       try {
         obligations = await withTimeout(
           (async () => {
@@ -396,7 +396,7 @@ export default defineSchedule({
                   return read;
                 },
                 onUnreadable: (sources) => { unreadableSources = sources; },
-                onSelected: (open) => { readSoFar = open; },
+                onSelected: (current) => { readSoFar = current; },
                 // No `slack` here, DELIBERATELY — this pass pushes to Telegram via
                 // `nightBefore` below, and Slack obligations are morning-brief-only (an
                 // owner rule). `GatherObligationsDeps.slack`
@@ -412,9 +412,9 @@ export default defineSchedule({
       } catch (e) {
         const reason = classifySourceFailure(e);
         if (readSoFar) {
-          console.error(`evening-brief: the follow-up check did not finish (slot ${slot}) — keeping the ${(readSoFar as readonly Obligation[]).length} obligation(s) already read`);
+          obligations = (readSoFar as () => Obligation[])();
+          console.error(`evening-brief: the follow-up check did not finish (slot ${slot}) — keeping the ${obligations.length} obligation(s) already read`);
           logSourceFailure("evening-brief", "Email", reason, e);
-          obligations = [...(readSoFar as readonly Obligation[])];
           unreadableSources = [...unreadableSources, `follow-up check (${SOURCE_FAILURE_PHRASE[reason]})`];
         } else {
           console.error(`evening-brief: could not gather obligations (slot ${slot}) — continuing without them`);

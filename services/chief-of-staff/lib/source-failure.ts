@@ -28,6 +28,7 @@ export const SOURCE_FAILURE_PHRASE: Record<SourceFailureReason, string> = {
 };
 
 const SIGN_IN_TEXT = /invalid_grant|invalid_token|invalid_auth|not_authed|token_revoked|token_expired|account_inactive|unauthori[sz]ed|unauthenticated|(?:token|access|grant|credentials?)[^.\n]{0,40}(?:revoked|expired|refused)|\b401\b/i;
+const SCOPE_REFUSED_TEXT = /insufficient[ _]?(?:authentication )?(?:permissions?|scopes?)|ACCESS_TOKEN_SCOPE_INSUFFICIENT/i;
 const SERVICE_ERROR_TEXT = /\b(?:5\d\d|429)\b|rate.?limit|service unavailable|bad gateway|ratelimited|internal_error|fatal_error|ECONNRESET|ECONNREFUSED|ENOTFOUND|EAI_AGAIN|socket hang up|fetch failed/i;
 
 function statusOf(err: unknown): number | undefined {
@@ -53,11 +54,14 @@ export function classifySourceFailure(err: unknown): SourceFailureReason {
   }
   if (err instanceof Error && err.name === "TimeoutError") return "timeout";
   const status = statusOf(err);
-  if (status === 401 || status === 403) return "sign-in";
+  if (status === 401) return "sign-in";
   if (err instanceof SlackApiError && /^(invalid_auth|not_authed|token_revoked|token_expired|account_inactive)$/.test(err.code)) {
     return "sign-in";
   }
   const detail = errorDetail(err);
+  // Google also answers 403 for a rate limit or a switched-off API, so a 403 is a refused sign-in
+  // only when it says the sign-in lacks the access.
+  if (status === 403) return SCOPE_REFUSED_TEXT.test(detail) ? "sign-in" : "service-error";
   if (SIGN_IN_TEXT.test(detail)) return "sign-in";
   if (status !== undefined && (status >= 500 || status === 429)) return "service-error";
   if (err instanceof SlackApiError || SERVICE_ERROR_TEXT.test(detail)) return "service-error";
