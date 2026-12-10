@@ -34,7 +34,7 @@ export interface DefinitionCompose {
     stop(name: string): Promise<void>;
     retired?(name:string):Promise<void>;
     prepare?(name:string, definition:AgentDefinition, create:boolean):Promise<void>;
-    saved?(name:string, definition:AgentDefinition):Promise<{pending:boolean;reason:string|null}>;
+    saved?(name:string, definition:AgentDefinition, options?:{neverStop?:boolean}):Promise<{pending:boolean;reason:string|null}>;
     reconcile?(name:string, definition:AgentDefinition):Promise<unknown>;
     status?(name:string):Promise<unknown>;
     /** status plus the live container state; used where the console shows one agent. */
@@ -1136,7 +1136,7 @@ export function registerDefinitionActions(o: DefinitionOptions): { renameCrmName
                     await backup(name, { actor: 'keeper', audit: async () => { } }, 'Renamed CRM capability to crm');
                     // The normal lifecycle step after a save: records the new definition as applied for the running agent,
                     // so approval checks that read the applied definition see `crm` too.
-                    await o.compose.saved?.(name, prepared.d);
+                    await o.compose.saved?.(name, prepared.d, { neverStop: true });
                     rewritten.push(name);
                     log(`crm rename: ${name} rewritten`);
                 } catch (error) {
