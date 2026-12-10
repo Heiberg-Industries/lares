@@ -83,3 +83,10 @@ export const SERVER_STATUS = {
   "needs-attention": { label: "Needs attention", tone: "warning" },
   "not-set-up": { label: "Allowed, not set up", tone: "neutral" },
 } as const;
+
+/** Under a tool whose level an admin who is not the owner cannot save: it asks for approval until the owner confirms its level. */
+export const ASKS_UNTIL_OWNER_LINE = "Asks for approval until the owner confirms.";
+/** The intro on the connect review for an admin who is not the owner. */
+export const NON_OWNER_CONNECT_INTRO = "Each tool shows what it does. Only the owner can confirm what a tool does, so every tool here asks for approval each time until the owner confirms it. If the server later changes a tool's description, that tool stops until it is reviewed again.";
+/** The line before Accept on the Replace token review for an admin who is not the owner. */
+export const NON_OWNER_ACCEPT_LINE = "Accepting does not confirm any level. New or changed tools ask for approval until the owner confirms them; unchanged tools keep their saved level.";
