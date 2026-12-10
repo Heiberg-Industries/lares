@@ -14,6 +14,6 @@ await runCheck(() => withConsole(async s => {
   try { levels[fileValue('PRIVATE_LOOKUP_TOOL_FILE')] = 'private-lookup'; } catch { /* optional: the default is already Private lookup */ }
   await connectServer(s, { name, url: fileKey('OUTSIDE_SERVER_FILE', 'URL'), token: fileKey('OUTSIDE_SERVER_FILE', 'TOKEN') }, fileValue('AGENT_DISPLAY_NAME_FILE'), levels);
   await openConnector(s, name);
-  const levels = await s.page.getByLabel(/^Level of /).count();
-  if (levels === 0) throw new CheckFailed('the server is connected but the console shows no tool levels');
+  const shown = await s.page.getByLabel(/^Level of /).count();
+  if (shown === 0) throw new CheckFailed('the server is connected but the console shows no tool levels');
 }));

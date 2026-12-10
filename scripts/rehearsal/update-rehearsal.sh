@@ -76,10 +76,10 @@ fi
 [ "$missing" -eq 0 ] || exit 2
 if [ -n "${cfg[CANDIDATE_RELEASE_FILE]:-}" ]; then
   [ -f "${cfg[CANDIDATE_RELEASE_FILE]}" ] || { echo "rehearsal: CANDIDATE_RELEASE_FILE does not point at a file on this server" >&2; exit 2; }
-  update_cmd=(sudo lares update --release-file "${cfg[CANDIDATE_RELEASE_FILE]}")
+  update_cmd=(sudo lares update --release-file "${cfg[CANDIDATE_RELEASE_FILE]}" --yes)
   update_form="update to the candidate release (from its release file)"
 else
-  update_cmd=(sudo lares update --release "${cfg[CANDIDATE_RELEASE]}")
+  update_cmd=(sudo lares update --release "${cfg[CANDIDATE_RELEASE]}" --yes)
   update_form="update to the candidate release"
 fi
 
@@ -116,6 +116,7 @@ step "install the previous release fresh" bash -c "${cfg[INSTALL_PREVIOUS_CMD]}"
 step "create the test agent from the settings file" bash -c "${cfg[CREATE_AGENT_CMD]}" || abort
 step "connect one outside server, confirm its levels, save the token" bash -c "${cfg[CONNECT_OUTSIDE_CMD]}" || abort
 # The update refuses without a verified backup, so take and verify one the normal way first. No override flag.
+# --yes: nobody is at a terminal here, and without it the update stops at its question and changes nothing.
 # shellcheck disable=SC2086
 step "take and verify a backup (lares backups)" sudo lares backups --yes ${cfg[BACKUP_ARGS]} || abort
 step "save container logs before the update replaces them" save_logs || abort

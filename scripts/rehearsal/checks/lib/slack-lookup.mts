@@ -28,11 +28,14 @@ const mode = process.argv[2] ?? '';
 const base = (() => { try { return setting('SLACK_API_BASE_URL'); } catch { return 'https://slack.com/api'; } })();
 const waitMs = (() => { try { return Number(setting('REPLY_WAIT_SECONDS')) * 1000 || 120_000; } catch { return 120_000; } })();
 
-async function call(token: string, method: string, body: Record<string, unknown>): Promise<Record<string, any>> {
+// Form fields, not JSON: Slack's read methods (conversations.history, conversations.replies) ignore a JSON body and
+// answer invalid_arguments. Every method used here takes form fields.
+async function call(token: string, method: string, body: Record<string, string | number>): Promise<Record<string, any>> {
+  const form = new URLSearchParams(Object.entries(body).map(([k, v]) => [k, String(v)]));
   const res = await fetch(`${base}/${method}`, {
     method: 'POST',
-    headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json; charset=utf-8' },
-    body: JSON.stringify(body),
+    headers: { authorization: `Bearer ${token}`, 'content-type': 'application/x-www-form-urlencoded' },
+    body: form,
   });
   return (await res.json()) as Record<string, any>;
 }

@@ -16,6 +16,12 @@ await runCheck(() => withConsole(async s => {
   await level.selectOption(target);
   const accept = page.getByRole('button', { name: /^Accept as / });
   if (await accept.isVisible({ timeout: 2_000 }).catch(() => false)) await accept.click();
+  // A chosen level is only a draft until "Save levels (n)" is pressed.
+  const save = page.getByRole('button', { name: /^Save levels/ });
+  await save.click({ timeout: 10_000 }).catch(() => { throw new CheckFailed('there is no Save levels button after choosing a level'); });
+  // Saving takes a while (the agent is updated); the console then says "Saved." and the count goes.
+  await page.getByRole('status').filter({ hasText: /^Saved\.$/ }).first().waitFor({ timeout: 90_000 })
+    .catch(() => { throw new CheckFailed('saving the level did not finish'); });
   await page.waitForFunction(([label, want]) => (document.querySelector(`select[aria-label="${label}"]`) as HTMLSelectElement | null)?.value === want, [`Level of ${tool}`, target] as const, { timeout: 30_000 })
     .catch(() => { throw new CheckFailed('the new level was not kept after choosing it'); });
   await page.reload({ waitUntil: 'domcontentloaded' });
