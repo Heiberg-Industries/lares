@@ -213,16 +213,21 @@ export class ConnectorSettings {
 
   /** Validation and one harmless call with the candidate values. Changes nothing but the temporary check route. */
   async check(id: string, input: { address: string; key?: string; choice?: string }): Promise<CheckAnswer> {
+    return (await this.checkWithTarget(id, input)).answer;
+  }
+  /** The Check, and the address it verified. Save writes that address, never one looked up again: the answer to a
+   * name can change between the two lookups. The address stays inside the keeper and is not part of the answer. */
+  private async checkWithTarget(id: string, input: { address: string; key?: string; choice?: string }): Promise<{ answer: CheckAnswer; target?: ClassifiedAddress }> {
     const c = this.connector(id);
     this.refuseIfPutBackPending(c);
-    if (c.choices && !c.choices.some(x => x.id === input.choice)) return { result: 'invalid', message: 'Choose which service this is.' };
+    if (c.choices && !c.choices.some(x => x.id === input.choice)) return { answer: { result: 'invalid', message: 'Choose which service this is.' } };
     let target: ClassifiedAddress;
     try { target = await classifyAddress(input.address, this.deps.resolve); }
-    catch (error) { if (error instanceof AddressRefused) return { result: 'invalid', message: error.message }; throw error; }
+    catch (error) { if (error instanceof AddressRefused) return { answer: { result: 'invalid', message: error.message } }; throw error; }
     const key = input.key ?? this.readKey(c);
-    if (key === null) return { result: 'invalid', message: 'Enter the key.' };
+    if (key === null) return { answer: { result: 'invalid', message: 'Enter the key.' } };
     const problem = keyProblem(key);
-    if (problem) return { result: 'invalid', message: problem };
+    if (problem) return { answer: { result: 'invalid', message: problem } };
     const run = this.deps.check ?? c.check;
     let outcome: CheckOutcome;
     try {
@@ -232,8 +237,8 @@ export class ConnectorSettings {
     // refuse a genuine replacement. Reaching it and being refused is then all a Check can show; the keeper
     // restarts the consumers with the new key only after Save.
     if (outcome === 'refused' && c.loadsKeyAtStart && input.key !== undefined && this.readKeySafe(c) !== null && this.readKeySafe(c) !== input.key)
-      return { result: 'ok', ...(target.kind === 'private' ? { private: true } : {}), message: 'Reached the service. A new key is only confirmed once the service has restarted with it.' };
-    return { result: outcome, ...(target.kind === 'private' ? { private: true } : {}), message: CHECK_TEXT[outcome] };
+      return { target, answer: { result: 'ok', ...(target.kind === 'private' ? { private: true } : {}), message: 'Reached the service. A new key is only confirmed once the service has restarted with it.' } };
+    return { target, answer: { result: outcome, ...(target.kind === 'private' ? { private: true } : {}), message: CHECK_TEXT[outcome] } };
   }
 
   /** Validates and Checks, then applies in the background so the console is not left waiting through restarts.
@@ -246,9 +251,8 @@ export class ConnectorSettings {
     // Taken before the first await and held through the whole save, so two saves cannot both pass the guard.
     this.locked = true;
     try {
-      const answer = await this.check(id, input);
-      if (answer.result !== 'ok') throw new KeeperRefusedError(answer.message);
-      const target = await classifyAddress(input.address, this.deps.resolve);
+      const { answer, target } = await this.checkWithTarget(id, input);
+      if (answer.result !== 'ok' || !target) throw new KeeperRefusedError(answer.message);
       await this.holdBeforeChange(c);
       const done = this.apply(c, { address: target, key: input.key ?? null, ...(input.choice ? { choice: input.choice } : {}) }, actor, 'saved').finally(() => { this.busy.delete(id); this.locked = false; });
       this.busy.set(id, done);
@@ -345,7 +349,8 @@ export class ConnectorSettings {
     try { writeFileSync(fd, JSON.stringify({ id, previousKey, before, phase })); fsyncSync(fd); } finally { closeSync(fd); }
     renameSync(`${this.journalPath}.partial`, this.journalPath);
   }
-  private clearJournal() { try { unlinkSync(this.journalPath); } catch { /* already gone */ } }
+  /** Only a journal that is already gone counts as deleted; any other failure throws, so nothing unlocks while it remains. */
+  private clearJournal() { try { unlinkSync(this.journalPath); } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; } }
   /** At start: an unfinished change is undone. Never throws. Resolves true when nothing is left unfinished;
    * false keeps the journal and keeps connector actions refused. */
   async recover(): Promise<boolean> {
@@ -367,6 +372,9 @@ export class ConnectorSettings {
         // The change had fully applied; only the journal was left. Nothing is put back.
         try { await this.deps.afterCommit?.(c); } catch { /* the acceptance stays; the owner sees the sync off or asks for a fresh preview */ }
         this.clearJournal(); await this.releaseConsumers(c);
+        // The repair had worked, so a "Not working" left by an earlier start no longer applies (as in apply()).
+        this.heldAtStart.delete(c.id); this.rows.delete(c.id);
+        try { unlinkSync(this.notWorkingPath(c.id)); } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') this.log(`keeper: connector ${c.id}: the not-working mark could not be removed (${(error as Error).name}); the next start keeps it held`); }
         this.log(`keeper: connector ${j.id}: a finished change left its journal; removed, nothing put back`);
         this.locked = false;
         return true;
@@ -461,7 +469,11 @@ export class ConnectorSettings {
       this.writeJournal(c.id, previousKey, before, 'committed');
       try { await this.deps.afterCommit?.(c); }
       catch (error) { this.log(`keeper: connector ${c.id}: the after-change step did not finish (${(error as Error).name})`); }
-      this.clearJournal(); await this.releaseConsumers(c);
+      // The change has fully applied and is kept even if its journal cannot be deleted: the journal says committed, so
+      // the next start settles it without putting anything back. Until then every change is refused.
+      try { this.clearJournal(); }
+      catch (error) { this.refused = true; this.log(`keeper: connector ${c.id}: the finished change's journal could not be deleted (${(error as Error).name}); the change is kept and no connector change is accepted until the keeper restarts`); }
+      await this.releaseConsumers(c);
       this.heldAtStart.delete(c.id);
       // The change worked, so a "Not working" left by startup recovery no longer applies. If the mark cannot be
       // removed, the next start keeps the connector held (fails closed) and says so here.

@@ -1,14 +1,24 @@
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync, existsSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+// A switch for a journal delete that fails: permissions cannot do it when the tests run as root.
+const failing = vi.hoisted(() => ({ journalDelete: undefined as string | undefined }));
+vi.mock('node:fs', async importOriginal => {
+  const real = await importOriginal<typeof import('node:fs')>();
+  return { ...real, unlinkSync: (path: import('node:fs').PathLike) => {
+    if (failing.journalDelete && String(path).endsWith('connector-journal.json')) throw Object.assign(new Error('denied'), { code: failing.journalDelete });
+    return real.unlinkSync(path);
+  } };
+});
 import { CONNECTORS } from '../lib/connectors.js';
 import { ConnectorSettings, type ConnectorDeps } from '../lib/connector-settings.js';
 
 let dir: string, stateDir: string, secrets: string, logs: string[];
 beforeEach(() => { dir = mkdtempSync(join(tmpdir(), 'conn-')); stateDir = join(dir, 'state'); secrets = join(dir, 'secrets'); logs = [];
   mkdirSync(stateDir, { recursive: true }); mkdirSync(secrets, { recursive: true }); });
-afterEach(() => rmSync(dir, { recursive: true, force: true }));
+afterEach(() => { failing.journalDelete = undefined; rmSync(dir, { recursive: true, force: true }); });
 
 function make(over: Partial<ConnectorDeps> & { restart?: () => Promise<{ failed: string[] }> } = {}) {
   const calls: string[] = [];
@@ -510,5 +520,42 @@ describe('the row of a key-bound connector', () => {
     await settings.save('karakeep', { address: 'https://k.example.com', key: 'good' }, 'Ada');
     expect(await settings.settled('karakeep')).toBe('put-back');
     expect(settings.saved('karakeep')).toBeUndefined();
+  });
+});
+
+describe('save, recovery and the journal', () => {
+  it('saves the address the Check verified, not one looked up again', async () => {
+    let lookups = 0;
+    const { settings } = make({ resolve: async () => (++lookups === 1 ? '192.168.1.20' : '10.9.9.9') });
+    await settings.save('readability', { address: 'https://r.lan', key: 'good' }, 'Ada');
+    await settings.settled('readability');
+    expect(lookups).toBe(1);
+    expect(settings.saved('readability')?.address).toMatchObject({ host: 'r.lan', ip: '192.168.1.20' });
+  });
+  it('clears "Not working" when recovery finds a committed repair', async () => {
+    writeFileSync(join(stateDir, 'connector-readability.not-working'), 'x\n');
+    writeFileSync(join(stateDir, 'connector-journal.json'), JSON.stringify({ id: 'readability', previousKey: 'old', before: { version: 1, connectors: {} }, phase: 'committed' }));
+    const { settings } = make();
+    expect(await settings.recover()).toBe(true);
+    expect(existsSync(join(stateDir, 'connector-readability.not-working'))).toBe(false);
+    expect(settings.notWorkingAtStart()).toEqual([]);
+    expect(settings.status()[0]!.state).not.toBe('not-working');
+  });
+  it('keeps a committed save when its journal cannot be deleted, and refuses further changes', async () => {
+    failing.journalDelete = 'EACCES';
+    const { settings } = make();
+    await settings.save('readability', { address: 'https://r.example.com', key: 'good' }, 'Ada');
+    expect(await settings.settled('readability')).toBe('ok');
+    expect(readFileSync(keyFile(), 'utf8')).toBe('good\n');
+    expect(settings.saved('readability')?.address?.address).toBe('https://r.example.com');
+    expect(JSON.parse(readFileSync(join(stateDir, 'connector-journal.json'), 'utf8')).phase).toBe('committed');
+    await expect(settings.save('readability', { address: 'https://r.example.com', key: 'good' }, 'Ada')).rejects.toThrow(/in progress/);
+  });
+  it('counts a journal that is already gone as deleted', async () => {
+    failing.journalDelete = 'ENOENT';
+    const { settings } = make();
+    await settings.save('readability', { address: 'https://r.example.com', key: 'good' }, 'Ada');
+    expect(await settings.settled('readability')).toBe('ok');
+    await settings.save('readability', { address: 'https://r.example.com', key: 'good' }, 'Ada');
   });
 });
