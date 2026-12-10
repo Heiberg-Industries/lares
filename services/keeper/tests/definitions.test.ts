@@ -1561,6 +1561,16 @@ it('crm rename start-up step: an agent with no old name is not touched, and a de
     expect(again.rewritten).toEqual([]);
 });
 
+it('crm rename start-up step: saving the rewritten definition never stops the agent', async () => {
+    const actions = register();
+    await create('bookkeeper');
+    await seedOldCrm('ledger');
+    const saved = vi.fn(async () => ({ pending: false, reason: null }));
+    Object.assign(compose, { saved });
+    await actions.renameCrmNames(() => { });
+    expect(saved).toHaveBeenCalledWith('ledger', expect.anything(), { neverStop: true });
+});
+
 it('crm rename start-up step: old permission rows stay for an agent still on its old applied definition, and go for one that has moved', async () => {
     const actions = register();
     await create('bookkeeper');

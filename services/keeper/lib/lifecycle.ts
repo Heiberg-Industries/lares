@@ -1196,7 +1196,7 @@ export class AgentLifecycle {
         await this.storage.provision(name, nextAddress(await this.takenAddresses(), this.config.subnet));
         return this.reconcile(name, d);
     }
-    async saved(name: string, d: AgentDefinition) {
+    async saved(name: string, d: AgentDefinition, options: { neverStop?: boolean } = {}) {
         const row = await this.storage.row(name);
         if (!runtimeControlled(row))
             throw new KeeperRefusedError('Migrate this existing agent runtime control before saving');
@@ -1212,7 +1212,7 @@ export class AgentLifecycle {
         // A busy key store said nothing about this agent: it is not stopped for it, and the save goes on as for an
         // active agent (the reader's line says the store was busy). Its model calls are still checked one by one.
         const busy = keyStoreBusy(nativeState);
-        if (this.nativeGuarded && nativeState.state !== 'active' && !busy) {
+        if (this.nativeGuarded && nativeState.state !== 'active' && !busy && !options.neverStop) {
             // One fixed phrase per cause, never a value; the reader's own "is held" line names the failed step.
             const why = restartNeeded ? 'the saved change (doors, role, personal accounts or model) takes effect when Apply restarts it'
                 : nativeState.detail === 'no-matching-key' ? 'no spending key matches this agent, its incarnation and its model name (it has not been started with its key yet)'

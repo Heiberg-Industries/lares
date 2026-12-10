@@ -297,10 +297,6 @@ async function main(): Promise<void> {
             lifecycle.attachConnectors(settings);
             registerConnectorActions({ pool, settings, designatedOwnerId: config.designatedOwnerId });
         }
-        // One-time, safe to repeat: definitions that still use the old CRM capability name are saved again under `crm`
-        // before any agent is started. A definition that cannot be rewritten keeps its last valid form.
-        try { await definitionActions.renameCrmNames(); }
-        catch (error) { console.error(`keeper: crm rename skipped (${error instanceof Error ? error.message : "unknown"})`); }
         stops.push(await serve({ socket: "/run/lares/keeper.sock", host: false, context }));
         stops.push(await serve({ socket: "/run/lares-host/keeper.sock", host: true, context }));
         if(financialPool&&financialJournal?.prepared)stops.push(scheduleNightlyLedgerCheck(financialJournal,financialPool));
@@ -332,6 +328,10 @@ async function main(): Promise<void> {
                 }catch(error){await brokerStop();throw error;}
             }else stops.push(brokerStop);
         }
+        // One-time, safe to repeat: definitions that still use the old CRM capability name are saved again under `crm`
+        // before any agent is started, and only once the budget guard can answer (the transport above). A rewrite never stops an agent. A definition that cannot be rewritten keeps its last valid form.
+        try { await definitionActions.renameCrmNames(); }
+        catch (error) { console.error(`keeper: crm rename skipped (${error instanceof Error ? error.message : "unknown"})`); }
         // The retired "run without asking" list becomes confirmed Private lookups, once, before any agent is started (ADR-0037).
         // A failure leaves every definition as it was and never stops the keeper.
         await runAction("definition.carry-over-trusted", {}, context, { host: true })

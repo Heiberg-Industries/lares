@@ -711,7 +711,7 @@ def describe_blocker(name: str, status: dict[str, Any], owner_asked: bool, alias
     if not agent:
         return f"No agent is called {name}. Create it in the console first."
     if agent["status"] != "valid":
-        return f"The saved definition of {name} is {agent['status']}. Fix it in the console first."
+        return f"The saved definition of {name} is {agent['status']}. Open {name} in the console, choose Edit agent and press Save definition (change nothing); the saved status is checked again then. Run this command again after."
     if not agent["owned"] or not agent["incarnation"] or agent["state"] != "ready":
         return f"{name} is not ready to start yet. Open it in the console and check that it saved without errors."
     if agent["pending"]:
