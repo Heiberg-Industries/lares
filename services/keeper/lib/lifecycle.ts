@@ -215,8 +215,11 @@ export class AgentLifecycle {
         const role = parsed?.success ? parsed.data.role : undefined;
         if (!role) return false;
         const roleDefault = role === 'chief-of-staff' || role === 'creative' ? this.config.defaultBindings?.[role] : undefined;
-        const binding = this.config.bindings?.[String(row.name)] ?? roleDefault;
-        return Boolean(bindingsFor(role, binding)?.secrets[key]);
+        // A named binding already moved to the new role says nothing about the role the agent still runs on:
+        // use the old role's default instead, and never throw from a firewall rebuild.
+        const named = this.config.bindings?.[String(row.name)];
+        const binding = named && named.role === role ? named : roleDefault;
+        return Boolean(binding && bindingsFor(role, binding)?.secrets[key]);
     }
     /** True when this agent mounts the connector's key now, under its new role or under the role it still runs on.
      * A running agent keeps its applied role's mount until the pending change is applied, so its opening stays too.

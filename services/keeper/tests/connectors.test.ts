@@ -119,6 +119,16 @@ describe('key-bound egress before the first console save', () => {
     expect(lifecycleProto('keyBoundEndpoints')['keyBoundEndpoints']!.call(keeper, newRole, row)).toEqual(['https://k.example.com']);
     expect(lifecycleProto('keyBoundEndpoints')['keyBoundEndpoints']!.call(keeper, newRole, undefined)).toEqual([]);
   });
+  it('does not throw when the named binding already moved to the new role, and falls back to the old role default', () => {
+    const keeper = fakeKeeper();
+    const cfg = keeper.config as { bindings: Record<string, unknown>; defaultBindings: Record<string, unknown> };
+    cfg.bindings.chief = { role: 'creative', mounts: [], environment: {}, secrets: {} };
+    cfg.defaultBindings['chief-of-staff'] = { role: 'chief-of-staff', mounts: [], environment: {}, secrets: { KARAKEEP_API_KEY_FILE: '/run/key' } };
+    const holds = (k: unknown) => lifecycleProto('appliedBindingHolds')['appliedBindingHolds']!.call(k, appliedRow('chief', 'chief-of-staff'), 'KARAKEEP_API_KEY_FILE');
+    expect(holds(keeper)).toBe(true);
+    delete cfg.defaultBindings['chief-of-staff'];
+    expect(holds(keeper)).toBe(false);
+  });
   it('keeps the opening of an old-role agent whose key mount the console added', () => {
     const keeper = fakeKeeper({ saved: { address: { address: 'https://k.example.com', kind: 'public' } }, endpoints: { KARAKEEP_URL: 'https://k.example.com' } });
     const newRole = { name: 'chief', role: 'creative', bindings: { secrets: {} } };
