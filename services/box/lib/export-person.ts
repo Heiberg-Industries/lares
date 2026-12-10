@@ -177,11 +177,15 @@ const FORBIDDEN_OUT_DIRS = ["/etc", "/run/secrets"];
  * LEAVES BEHIND, not about what an export could carry, and so is an older backup. The one that
  * remains is the place a person's words genuinely sit outside this routine's reach.
  */
+/** The one sentence every export says about a conversation still in progress. Shared with the room-speaker export. */
+export const OPEN_CONVERSATION_NOT_REACHED =
+  "Anything said in a conversation that is still open. While a conversation is running the words " +
+  "also sit in the agent's own working store, which is cleared when the agent no longer needs " +
+  "it to run — this export reads the settled record, not that.";
+
 export const EXPORT_NOT_REACHED: readonly string[] = [
   "Vault area records are metadata only. Their backing-store identifiers do not resolve or export area files; supplied vault folders are handled separately.",
-  "Anything said in a conversation that is still open. While a conversation is running the words " +
-    "also sit in the agent's own working store, which is cleared when the agent no longer needs " +
-    "it to run — this export reads the settled record, not that.",
+  OPEN_CONVERSATION_NOT_REACHED,
 ];
 
 function messageOf(err: unknown): string {

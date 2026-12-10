@@ -15,7 +15,7 @@ import { join, resolve } from "node:path";
 import { ROOM_OTHER_KEY_PREFIX, roomOtherPersonKey } from "@lares/agent-kit/conversation-record";
 import { isKnownDoor } from "@lares/agent-kit/door-kinds";
 import type { Queryable } from "./db.js";
-import { outDirRefusals } from "./export-person.js";
+import { OPEN_CONVERSATION_NOT_REACHED, outDirRefusals } from "./export-person.js";
 
 const PART = /^[^\s:,;\x00-\x1f\x7f]{1,256}$/;
 
@@ -76,7 +76,7 @@ export async function exportRoomSpeaker(db: Queryable, opts: { speaker: string; 
     if (spending.rows.length) put("data/budget_attempts.json", JSON.stringify(spending.rows, null, 2) + "\n", spending.rows.length);
     if (audit.rows.length) put("data/keeper_audit.json", JSON.stringify(audit.rows, null, 2) + "\n", audit.rows.length);
     made.push(join(outDir, "manifest.json"));
-    writeFileSync(join(outDir, "manifest.json"), JSON.stringify({ person: who.label, date: new Date().toISOString().slice(0, 10), files, withheld: [], notIncluded: [] }, null, 2) + "\n", { mode: 0o600 });
+    writeFileSync(join(outDir, "manifest.json"), JSON.stringify({ person: who.label, date: new Date().toISOString().slice(0, 10), files, withheld: [], notIncluded: [OPEN_CONVERSATION_NOT_REACHED] }, null, 2) + "\n", { mode: 0o600 });
   } catch (err) {
     if (!outExisted) rmSync(outDir, { recursive: true, force: true });
     else { for (const f of made) rmSync(f, { force: true }); rmSync(join(outDir, "data"), { recursive: true, force: true }); }
@@ -109,7 +109,7 @@ export async function eraseRoomSpeaker(db: Queryable, opts: { speaker: string; a
 
 export function renderRoomSpeakerExport(r: RoomSpeakerExport): string {
   if (r.refusals.length) return ["**Nothing was written.**", "", ...r.refusals.map(x => `- ${x}`)].join("\n");
-  return `Exported ${r.rows} conversation ${r.rows === 1 ? "entry" : "entries"} from ${r.person} to ${r.outDir}. Their spending records (${r.spendingRows}) and audit records (${r.auditRows}) are included when they exist; the amounts are the owner's, the identity is theirs. Nothing else is held about them.`;
+  return `Exported ${r.rows} conversation ${r.rows === 1 ? "entry" : "entries"} from ${r.person} to ${r.outDir}. Their spending records (${r.spendingRows}) and audit records (${r.auditRows}) are included when they exist; the amounts are the owner's, the identity is theirs. Not included: ${OPEN_CONVERSATION_NOT_REACHED}`;
 }
 
 /** Said after every applied erase, true or not: a turn of theirs that is still open writes its row when it ends. */
