@@ -1025,12 +1025,16 @@ describe("the keeper the installer configures and starts", () => {
       stub("docker", 'case "$*" in *" ps -q lares-keeper"*) echo abc123 ;; *" logs --no-color lares-keeper"*) exit 1 ;; esac\nexit 0');
       expect(install().code).toBe(78);
       expect(readFileSync(recreatePending(), "utf8").trim()).toBe("abc123");
-      // A second stopped run that changes settings again does not overwrite the stored id with a new one.
+      // A stopped run that changed nothing, with the same container, keeps the stored id.
+      expect(install().code).toBe(78);
+      expect(readFileSync(recreatePending(), "utf8").trim()).toBe("abc123");
+      // A run that changes the settings again owes a new restart, from the container running now: the note takes that id,
+      // so a later unchanged run cannot take the first restart for proof that these settings were applied.
       // The renderer keeps the settings but rewrites the file in its own layout, so a compact copy counts as a change.
       writeFileSync(keeperConfigPath(), JSON.stringify(readKeeperConfig()));
       stub("docker", 'case "$*" in *" ps -q lares-keeper"*) echo def456 ;; *" logs --no-color lares-keeper"*) exit 1 ;; esac\nexit 0');
       expect(install().code).toBe(78);
-      expect(readFileSync(recreatePending(), "utf8").trim()).toBe("abc123");
+      expect(readFileSync(recreatePending(), "utf8").trim()).toBe("def456");
       expect(recreates()).toBe(0);
       // The keeper now has another id and nothing changed: the restart already happened, so the note goes and nothing restarts.
       stub("docker", 'case "$*" in *" ps -q lares-keeper"*) echo zzz999 ;; esac\nexit 0');

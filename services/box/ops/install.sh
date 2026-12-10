@@ -2159,7 +2159,8 @@ run_keeper() {
     say "keeper.json changed and the keeper is running, so it is being restarted to read it."
     [ ! -L "$keeper_log_dir" ] || die "$keeper_log_dir is a symbolic link; refusing to save the keeper's log through it. Replace it with a folder, then run this again. The keeper has not been touched." "$EX_REFUSED"
     # A stored id is kept: it names the container the restart started from, and a new id would hide a restart that already happened.
-    { [ -n "$keeper_note_id" ] || printf '%s\n' "$keeper_running" > "$keeper_recreate_pending"; } || die "could not write $keeper_recreate_pending, the note that the keeper still has to be restarted with its new settings. The keeper has not been touched and keeps running with its old settings; $keeper_config has been updated. Make $(dirname "$keeper_recreate_pending") writable, then run this again." "$EX_REFUSED"
+    # Unless this run changed the settings again: then the restart owed is a new one, from the container running now.
+    { { [ -n "$keeper_note_id" ] && [ "$before_sum" = "$after_sum" ] && [ "$personal_changed" -ne 1 ]; } || printf '%s\n' "$keeper_running" > "$keeper_recreate_pending"; } || die "could not write $keeper_recreate_pending, the note that the keeper still has to be restarted with its new settings. The keeper has not been touched and keeps running with its old settings; $keeper_config has been updated. Make $(dirname "$keeper_recreate_pending") writable, then run this again." "$EX_REFUSED"
     # Recreating discards the container's log, which is the evidence of what went wrong, so it
     # is saved first, and the keeper is recreated only once that log is really on disk.
     keeper_log_file="$keeper_log_dir/keeper-before-recreate-$(date -u +%Y%m%dT%H%M%SZ).log"
