@@ -20,7 +20,7 @@ import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
 import {
   mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, chmodSync, rmSync, statSync, realpathSync,
-  symlinkSync, linkSync, cpSync, readdirSync, lstatSync, renameSync,
+  symlinkSync, unlinkSync, linkSync, cpSync, readdirSync, lstatSync, renameSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
@@ -1002,6 +1002,64 @@ describe("the keeper the installer configures and starts", () => {
       expect(r.code).toBe(78);
       expect(r.stderr).toContain(`${recreatePending()} is a symbolic link`);
       expect(existsSync(join(dir, "nowhere"))).toBe(false);
+    }, 60_000);
+
+    it("refuses a hard-linked recreate note and writes nothing through it", () => {
+      expect(install().code).toBe(0);
+      setRuntime("google", google());
+      keeperIsRunning();
+      const elsewhere = join(dir, "elsewhere.txt");
+      writeFileSync(elsewhere, "keep me\n");
+      linkSync(elsewhere, recreatePending());
+      const r = install();
+      expect(r.code).toBe(78);
+      expect(r.stderr).toContain("not a plain file with a single name");
+      expect(readFileSync(elsewhere, "utf8")).toBe("keep me\n");
+      expect(recreates()).toBe(0);
+    }, 60_000);
+
+    it("refuses a bad recreate note before saving new settings, so removing it and running again still restarts the keeper", () => {
+      expect(install().code).toBe(0);
+      setRuntime("google", google());
+      expect(install().code).toBe(0);
+      keeperIsRunning();
+      const elsewhere = join(dir, "elsewhere.txt");
+      writeFileSync(elsewhere, "keep me\n");
+      linkSync(elsewhere, recreatePending());
+      // The settings need rewriting this run (the same settings in a compact layout count as a change).
+      writeFileSync(keeperConfigPath(), JSON.stringify(readKeeperConfig()));
+      const before = readFileSync(keeperConfigPath(), "utf8");
+      const refused = install();
+      expect(refused.code).toBe(78);
+      expect(readFileSync(keeperConfigPath(), "utf8")).toBe(before);
+      unlinkSync(recreatePending());
+      expect(install().code).toBe(0);
+      expect(recreates()).toBe(1);
+    }, 60_000);
+
+    it("records the keeper's container id, keeps a stored id, and does not restart again after a cut-off run", () => {
+      expect(install().code).toBe(0);
+      setRuntime("google", google());
+      // The log cannot be read, so the run stops after writing the note: it holds the running id.
+      stub("docker", 'case "$*" in *" ps -q lares-keeper"*) echo abc123 ;; *" logs --no-color lares-keeper"*) exit 1 ;; esac\nexit 0');
+      expect(install().code).toBe(78);
+      expect(readFileSync(recreatePending(), "utf8").trim()).toBe("abc123");
+      // A stopped run that changed nothing, with the same container, keeps the stored id.
+      expect(install().code).toBe(78);
+      expect(readFileSync(recreatePending(), "utf8").trim()).toBe("abc123");
+      // A run that changes the settings again owes a new restart, from the container running now: the note takes that id,
+      // so a later unchanged run cannot take the first restart for proof that these settings were applied.
+      // The renderer keeps the settings but rewrites the file in its own layout, so a compact copy counts as a change.
+      writeFileSync(keeperConfigPath(), JSON.stringify(readKeeperConfig()));
+      stub("docker", 'case "$*" in *" ps -q lares-keeper"*) echo def456 ;; *" logs --no-color lares-keeper"*) exit 1 ;; esac\nexit 0');
+      expect(install().code).toBe(78);
+      expect(readFileSync(recreatePending(), "utf8").trim()).toBe("def456");
+      expect(recreates()).toBe(0);
+      // The keeper now has another id and nothing changed: the restart already happened, so the note goes and nothing restarts.
+      stub("docker", 'case "$*" in *" ps -q lares-keeper"*) echo zzz999 ;; esac\nexit 0');
+      expect(install().code).toBe(0);
+      expect(recreates()).toBe(0);
+      expect(existsSync(recreatePending())).toBe(false);
     }, 60_000);
 
     it("refuses a linked recreate note on the first run even when the keeper is stopped, before starting it", () => {

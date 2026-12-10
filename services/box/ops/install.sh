@@ -1964,6 +1964,12 @@ run_keeper() {
   # a half-written configuration the keeper would boot from.
   tmp="$keeper_config.partial"
   env_tmp="$keeper_env.partial"
+  # The note is only ever used when it is a regular file with exactly one link: a symbolic link or a
+  # hard link would make writing it change some other file. Refused here, before any
+  # keeper setting is saved: refusing after would lose the need to restart, since the next run would see no change.
+  if [ "$DRY" -eq 0 ] && { [ -L "$keeper_recreate_pending" ] || { [ -e "$keeper_recreate_pending" ] && { [ ! -f "$keeper_recreate_pending" ] || [ "$(stat -c %h "$keeper_recreate_pending" 2>/dev/null || echo 0)" != 1 ]; }; }; }; then
+    die "$keeper_recreate_pending is $(if [ -L "$keeper_recreate_pending" ]; then echo "a symbolic link"; else echo "not a plain file with a single name (a hard link or something else)"; fi); refusing to use it as the note that the keeper still has to be restarted. The keeper settings have not been changed and the keeper has not been touched. Remove it, then run this again." "$EX_REFUSED"
+  fi
   rm -f "$tmp" "$env_tmp" "$tmp.rendered"
   [ ! -f "$keeper_config" ] || before_sum=$(sha256_of "$keeper_config")
   # The renderer reads the release file, the keeper.json already on this box and the installation's
@@ -2130,11 +2136,6 @@ run_keeper() {
   # too (a plain restart does not add mounts). Recreate it only when this run changed the file
   # or the personal mounts, or an earlier run stopped before the recreate it needed;
   # an unchanged file leaves a healthy keeper alone.
-  # The note is never used through a symbolic link, whatever state the keeper is in: refused here, before the
-  # keeper is touched, so a link is never left behind by a run that otherwise succeeds.
-  if [ "$DRY" -eq 0 ] && [ -L "$keeper_recreate_pending" ]; then
-    die "$keeper_recreate_pending is a symbolic link; refusing to use it as the note that the keeper still has to be restarted. $keeper_config has been updated and the keeper has not been touched. Remove that link, then run this again." "$EX_REFUSED"
-  fi
   if [ "$DRY" -eq 0 ] && { { [ -n "$before_sum" ] && [ "$before_sum" != "$after_sum" ]; } || [ "$personal_changed" -eq 1 ] || [ -e "$keeper_recreate_pending" ] || [ -L "$keeper_recreate_pending" ]; }; then
     # A failed question is not "not running": the note then stays, so a later run asks again.
     keeper_running=$("${compose_cmd[@]}" ps -q lares-keeper 2>/dev/null) || { keeper_running=""; keeper_probed=0; }
@@ -2146,10 +2147,21 @@ run_keeper() {
       die "docker could not say whether the keeper is running, so this run stopped before starting or restarting it: a restart now could discard the keeper's log before it is saved. $keeper_config has been updated and the keeper has not been touched. Check that docker is running, then run this again: it saves the log and restarts the keeper if needed." "$EX_TEMPFAIL"
     fi
   fi
-  if [ -n "$keeper_running" ]; then
+  # The note holds the id of the keeper container that was running when the restart began. A later run that
+  # finds a different id, with nothing changed by this run, knows the restart already happened (the run was cut
+  # off before it could remove the note), so it removes the note instead of restarting the keeper again.
+  keeper_note_id=""
+  if [ "$DRY" -eq 0 ] && [ -f "$keeper_recreate_pending" ]; then keeper_note_id=$(tr -d '[:space:]' < "$keeper_recreate_pending" | head -c 200); fi
+  if [ "$DRY" -eq 0 ] && [ -n "$keeper_running" ] && [ -n "$keeper_note_id" ] && [ "$keeper_note_id" != "$keeper_running" ] \
+     && [ "$before_sum" = "$after_sum" ] && [ "$personal_changed" -ne 1 ]; then
+    say "the keeper was already restarted by an earlier run, so it is not restarted again."
+    rm -f -- "$keeper_recreate_pending"
+  elif [ -n "$keeper_running" ]; then
     say "keeper.json changed and the keeper is running, so it is being restarted to read it."
     [ ! -L "$keeper_log_dir" ] || die "$keeper_log_dir is a symbolic link; refusing to save the keeper's log through it. Replace it with a folder, then run this again. The keeper has not been touched." "$EX_REFUSED"
-    : > "$keeper_recreate_pending" || die "could not write $keeper_recreate_pending, the note that the keeper still has to be restarted with its new settings. The keeper has not been touched and keeps running with its old settings; $keeper_config has been updated. Make $(dirname "$keeper_recreate_pending") writable, then run this again." "$EX_REFUSED"
+    # A stored id is kept: it names the container the restart started from, and a new id would hide a restart that already happened.
+    # Unless this run changed the settings again: then the restart owed is a new one, from the container running now.
+    { { [ -n "$keeper_note_id" ] && [ "$before_sum" = "$after_sum" ] && [ "$personal_changed" -ne 1 ]; } || printf '%s\n' "$keeper_running" > "$keeper_recreate_pending"; } || die "could not write $keeper_recreate_pending, the note that the keeper still has to be restarted with its new settings. The keeper has not been touched and keeps running with its old settings; $keeper_config has been updated. Make $(dirname "$keeper_recreate_pending") writable, then run this again." "$EX_REFUSED"
     # Recreating discards the container's log, which is the evidence of what went wrong, so it
     # is saved first, and the keeper is recreated only once that log is really on disk.
     keeper_log_file="$keeper_log_dir/keeper-before-recreate-$(date -u +%Y%m%dT%H%M%SZ).log"
