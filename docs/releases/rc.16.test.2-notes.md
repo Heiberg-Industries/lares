@@ -52,6 +52,8 @@ Commit titles from ddb2d5032d277c99ca46dd1326e39ba9c6cbac4e to 5b5f2b2fc22927610
 
 Nothing breaks for an installation updating from 2026-12-08-rc.16.test.1. An installation still on rc.15 updates to 2026-12-08-rc.16.test.1 first.
 
+Model prices were last checked on 8 December 2026 (the price re-check for this release, #563).
+
 ## Security scan
 
 Scanner: Trivy, no ignore list, run by CI against each final linux/amd64 image immediately before it was published (the number of the version is in the scan step's output). The published digests were not scanned a second time. High and critical findings of the images built in this run:
