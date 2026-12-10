@@ -293,6 +293,8 @@ describe("staged gateway authority transaction", () => {
     expect(() => assertExistingRenderedAuthorityText(existing, authority)).not.toThrow();
     expect(() => assertExistingRenderedAuthorityText(unboundOutputs(), authority)).not.toThrow();
     expect(() => assertExistingRenderedAuthorityText({ ...existing, profile: "{}\n" }, authority)).toThrow(/profile differs/);
+    expect(() => assertExistingRenderedAuthorityText({ ...existing, profile: "{}\n" }, { ...authority, acceptModelChange: true })).not.toThrow();
+    expect(() => assertExistingRenderedAuthorityText({ ...existing, profile: "{}\n", stack: existing.stack.replace(authority.endpointHash, "b".repeat(64)) }, { ...authority, acceptModelChange: true })).toThrow(/differs/);
     expect(() => assertExistingRenderedAuthorityText({ ...existing, stack: existing.stack.replace(authority.endpointHash, "b".repeat(64)) }, authority)).toThrow(/differs/);
     expect(() => assertExistingRenderedAuthorityText({ ...existing, keeperEnv: existing.keeperEnv.replace("LARES_NATIVE_POLICY_TARGET=", "") }, authority)).toThrow();
     const gatewayParentMount = { ...existing, stack: existing.stack.replace(

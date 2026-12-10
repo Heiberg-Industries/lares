@@ -28,6 +28,9 @@
 #   lares budget recover [--check]                      prove the ledger against the database and lift a freeze
 #   lares budget replace-keys [--yes]                   after a job's model changed: move every agent's
 #                                                       spending keys onto the new model set
+#   lares models set --utility-model <provider/model> --gate-model <provider/model>
+#                                                       move those jobs to another model on the installation's
+#                                                       provider (also --writer-model), then move the spending keys
 #   lares budget setup [options]                        ask for the monthly limits and switch model
 #                                                       spending on for this installation
 #   lares db [psql options]                             open a read-only look at the installation's database
@@ -87,6 +90,7 @@ Usage: lares update --release <name> [--dry-run] [--yes] [--even-though-the-back
        lares backups [--dry-run] [--yes] [setup-backups.sh options]
        lares budget recover [--check]
        lares budget replace-keys [--yes]
+       lares models set [--writer-model <provider/model>] [--utility-model <provider/model>] [--gate-model <provider/model>] [--yes]
        lares budget setup [--installation-limit <usd>] [--person-limit <usd>] [--prices <in,out,cache-read,cache-write>] [--yes]
        lares db [psql options]
        lares agent start <name> [--member <email>] [--yes]
@@ -106,7 +110,7 @@ EOF
 cmd="$1"
 shift
 case "$cmd" in
-  update|rollback|restore|doctor|import-preview|vault|voices|owner-bootstrap|backups|budget|agent|provider-key|notion|db) ;;
+  update|rollback|restore|doctor|import-preview|vault|voices|owner-bootstrap|backups|budget|models|agent|provider-key|notion|db) ;;
   -h|--help) usage; exit "$EX_USAGE" ;;
   *) printf 'lares: I do not know the command %s.\n' "'$cmd'" >&2; usage; exit "$EX_USAGE" ;;
 esac
@@ -655,6 +659,12 @@ cmd_budget() {
   budget_commands setup "$@"
 }
 
+cmd_models() {
+  [ "${1:-}" = set ] && [ "$#" -ge 2 ] || { printf 'lares: the models command is: lares models set --utility-model <provider/model> --gate-model <provider/model>\n' >&2; usage; exit "$EX_USAGE"; }
+  shift
+  budget_commands models-set "$@"
+}
+
 cmd_agent() {
   if [ "${1:-}" = refresh ] && [ "$#" -eq 1 ]; then budget_commands agent-refresh; fi
   if [ "${1:-}" = import ] && [ "$#" -ge 2 ]; then shift; budget_commands agent-import "$@"; fi
@@ -733,6 +743,7 @@ case "$cmd" in
   backups) exec bash "$OPS/setup-backups.sh" "$@" ;;
   doctor) cmd_doctor "$@" ;;
   budget) cmd_budget "$@" ;;
+  models) cmd_models "$@" ;;
   agent) cmd_agent "$@" ;;
   db) cmd_db "$@" ;;
   provider-key) cmd_provider_key "$@" ;;
