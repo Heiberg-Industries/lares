@@ -10,8 +10,11 @@
  *
  * NOT part of `pnpm test` and not run in CI: it needs a real gateway and a real key, and it spends a little money.
  * Settings come from the environment, never from this file:
- *   PROBE_GATEWAY_URL   the gateway's address, for example http://127.0.0.1:4000
- *   PROBE_VIRTUAL_KEY   a gateway key allowed to call PROBE_ALIAS
+ *   PROBE_GATEWAY_URL   the address of a LiteLLM proxy started by hand from the config the engine renders for the test
+ *                       installation, WITHOUT the admission hook. The built-in gateway refuses any request that has no
+ *                       one-use budget ticket (`x-lares-budget-intent`), and tickets are minted only inside the keeper, so
+ *                       a stand-alone probe cannot call it. The probe checks vendor translation, not admission.
+ *   PROBE_VIRTUAL_KEY   a key that proxy accepts for PROBE_ALIAS
  *   PROBE_ALIAS         the served alias that the test gateway routes to this vendor
  *   PROBE_REASONING     "1" when the alias is a reasoning model (turns the third check on)
  * Prints block types, stop reasons and token counts only; never a key and never reply text.

@@ -2318,6 +2318,15 @@ class AgentProviderKeyTests(unittest.TestCase):
         self.assertEqual(self.accepted("installation", "/v1/embeddings").selector, "installation")
         with self.assertRaises(Refused): self.accepted(self.AGENT, "/v1/embeddings")
 
+    def test_an_agent_key_is_refused_for_a_job_routed_to_another_vendor(self):
+        request = RequestState("POST", "/v1/messages", b"{}", "a" * 64, "sk-fixture")
+        observation = {"version": 1, "nonce": request.nonce, "requestHash": request.request_hash, "profileHash": "b" * 64,
+                       "endpointHash": request.endpoint_hash, "keyFingerprint": request.key_fingerprint, "purposeAlias": "standard"}
+        with self.assertRaises(Refused): request.accept(observation, self.reply(request, self.AGENT), time.monotonic(), other_vendor=True)
+        request = RequestState("POST", "/v1/messages", b"{}", "a" * 64, "sk-fixture")
+        observation["nonce"], observation["requestHash"], observation["endpointHash"], observation["keyFingerprint"] = request.nonce, request.request_hash, request.endpoint_hash, request.key_fingerprint
+        request.accept(observation, self.reply(request, "installation"), time.monotonic(), other_vendor=True)
+
     def test_a_safe_key_file_is_read_and_held_only_on_the_request(self):
         self.write()
         request = self.accepted(self.AGENT)

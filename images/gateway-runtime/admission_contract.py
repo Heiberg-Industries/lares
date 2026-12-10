@@ -452,7 +452,7 @@ class RequestState:
     def observation(self, profile, ticket, alias):
         return {"version": VERSION, "nonce": self.nonce, "ticket": ticket, "requestHash": self.request_hash, "profileHash": profile.digest, "endpointHash": self.endpoint_hash, "keyFingerprint": self.key_fingerprint, "purposeAlias": alias}
 
-    def accept(self, request, reply, rpc_started):
+    def accept(self, request, reply, rpc_started, other_vendor=False):
         if isinstance(reply, dict) and reply.get("state") == "denied":
             self.deny(request, reply)
             raise Refused()
@@ -467,6 +467,8 @@ class RequestState:
         if not isinstance(selector, str) or (selector != INSTALLATION_KEY and KEY_REVISION.fullmatch(selector) is None): raise Refused()
         # Embeddings always use the installation's embedding key.
         if selector != INSTALLATION_KEY and self.path == EMBEDDINGS_PATH: raise Refused()
+        # An agent's own key belongs to the installation's main vendor. A job routed to another vendor is refused rather than sent the wrong vendor's key (ADR-0034, decision 7).
+        if selector != INSTALLATION_KEY and other_vendor: raise Refused()
         if type(reply["validForMs"]) is not int or not 1 <= reply["validForMs"] <= RPC_TIMEOUT * 1000: raise Refused()
         self.selector = selector
         self.allow = reply
