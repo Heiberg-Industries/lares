@@ -267,6 +267,9 @@ function GiveAccess({ conn, agents, canWiden, preTicked = [] }: { conn: Conn; ag
     for (const agent of ticked) {
       results[agent] = { given: use.length, removedExisting: false };
       const declare = async (applyNow: boolean): Promise<ConnectStep<unknown>> => {
+        // A retry runs this whole step again and the owner may answer differently, so the earlier answer is forgotten. That an existing
+        // connection was removed stays true: the first attempt already took it away.
+        gotNothing.delete(agent); results[agent]!.given = use.length;
         let r = await connectDeclare({ agent, provisional: false, connection, ...(levels.length ? { levels } : {}), ...(applyNow ? {} : { applyNow: false }) });
         if (r.ok && r.value.conflicts.length) {
           const tools = r.value.conflicts;
@@ -277,7 +280,7 @@ function GiveAccess({ conn, agents, canWiden, preTicked = [] }: { conn: Conn; ag
               // The keeper drops a connection left with no tool. Whatever the agent had before is gone with it; a token held for it is erased here,
               // after declaring the connection again so there is one to take off.
               gotNothing.add(agent);
-              results[agent]!.removedExisting = (agent === ticked[0] && needsToken ? firstHad.current : r.ok ? r.value.previousTools ?? [] : []).length > 0;
+              results[agent]!.removedExisting ||= (agent === ticked[0] && needsToken ? firstHad.current : r.ok ? r.value.previousTools ?? [] : []).length > 0;
               if (needsToken) {
                 const again = await connectDeclare({ agent, provisional: true, connection: { ...connection, allow: [] } });
                 if (!again.ok) return again;
