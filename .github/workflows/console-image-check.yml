@@ -21,6 +21,18 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Enable corepack and prepare pnpm 9.15.0 for the actual renderer probe
+        run: corepack enable && corepack prepare pnpm@9.15.0 --activate
+
+      - name: Setup Node 24 for the actual renderer probe
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: "pnpm"
+
+      - name: Install the stack renderer dependency closure
+        run: pnpm install --frozen-lockfile --ignore-scripts --filter @lares/agent-box... --filter @lares/keeper...
+
       - name: Set up Buildx
         uses: docker/setup-buildx-action@v3
 

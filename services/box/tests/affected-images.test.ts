@@ -594,7 +594,12 @@ describe("guards: the selector's tables against the repository", () => {
     // otherwise name it in WORKFLOWS_THAT_BUILD_NO_IMAGE.
     expect([...workflowFiles].sort()).toEqual(known);
     for (const entry of WORKFLOWS_THAT_BUILD_NO_IMAGE) {
-      expect(workflowText(entry.workflow), entry.workflow).not.toMatch(/docker\/build-push-action|docker\s+(buildx\s+)?build\b|docker\s+push\b/);
+      if (entry.buildsWithoutPublishing) {
+        // A check build may build, but never publishes: no login, no write permission, no push.
+        expect(workflowText(entry.workflow), entry.workflow).not.toMatch(/docker\/login-action|packages:\s*write|push:\s*(true|"?\$\{\{)|docker\s+push\b|--push\b/);
+      } else {
+        expect(workflowText(entry.workflow), entry.workflow).not.toMatch(/docker\/build-push-action|docker\s+(buildx\s+)?build\b|docker\s+push\b/);
+      }
       // A workflow that calls an image workflow decides what is built: a change to it must rebuild every image.
       if (/uses: \.\/\.github\/workflows\//.test(workflowText(entry.workflow))) expect(SELECTOR_FILES, entry.workflow).toContain(entry.workflow);
     }
