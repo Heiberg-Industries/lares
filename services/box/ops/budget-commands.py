@@ -1243,17 +1243,17 @@ def apply_model_stage(installation: Installation, stage: Path) -> None:
         write_atomic(target, (stage / name).read_bytes(), mode)
 
 
-def keep_gateway_log(installation: Installation) -> None:
+def keep_service_log(installation: Installation, run: Any, service: str, name: str) -> None:
     """Recreating a container discards its log, so it is saved first. If it cannot be saved, nothing is recreated."""
     try:
-        found = installation.stack_compose("logs", "--no-color", "--tail", "2000", "lares-gateway")
+        found = run("logs", "--no-color", "--tail", "2000", service)
         if found.returncode != 0:
-            raise Stop(f"The gateway's log could not be read, so the gateway was not restarted: {found.stderr.strip()} "
+            raise Stop(f"The {name}'s log could not be read, so the {name} was not restarted: {found.stderr.strip()} "
                        "Run this command again with the same models.")
-        write_atomic(installation.at(f"/var/lib/lares/gateway-before-models-change-{int(time.time())}.log"),
+        write_atomic(installation.at(f"/var/lib/lares/{name}-before-models-change-{int(time.time())}.log"),
                      (found.stdout + found.stderr).encode(errors="replace"), 0o600)
     except (OSError, subprocess.TimeoutExpired) as error:
-        raise Stop(f"The gateway's log could not be saved ({error}), so the gateway was not restarted. "
+        raise Stop(f"The {name}'s log could not be saved ({error}), so the {name} was not restarted. "
                    "Run this command again with the same models.") from None
 
 
@@ -1321,13 +1321,14 @@ def models_set(installation: Installation, options: argparse.Namespace) -> int:
     stage = run_stage(installation, state, models_changed=True)
     apply_model_stage(installation, stage)
     say("Restarting the model gateway, the only service restarted. A model call under way at this moment is cut off.")
-    keep_gateway_log(installation)
+    keep_service_log(installation, installation.stack_compose, "lares-gateway", "gateway")
     started = installation.stack_compose("up", "-d", "--force-recreate", "lares-gateway")
     if started.returncode != 0:
         raise Stop(f"The gateway could not be started: {started.stderr.strip()} Run this command again with the same models.")
     watch_gateway(installation)
     # The keeper holds the policy file as a single-file mount, so it keeps the old file until it is recreated.
     say("Restarting the keeper so it reads the new policy.")
+    keep_service_log(installation, installation.keeper_compose, "lares-keeper", "keeper")
     kept = installation.keeper_compose("up", "-d", "--force-recreate", "lares-keeper")
     if kept.returncode != 0:
         raise Stop(f"The keeper could not be restarted: {kept.stderr.strip()} Run this command again with the same models.")

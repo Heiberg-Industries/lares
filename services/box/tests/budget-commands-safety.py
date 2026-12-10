@@ -1039,6 +1039,21 @@ class BudgetCommandTests(unittest.TestCase):
         self.assertIn("log could not be read", output)
         self.assertFalse(self.called("--force-recreate"))
 
+    def test_models_set_does_not_restart_the_keeper_when_its_log_cannot_be_saved(self) -> None:
+        self.mark_models_ready()
+        self.replacement_sequence(self.replacement(team="current"))
+        failed = subprocess.CompletedProcess([], 1, "", "no such service")
+        real = budget.Installation.keeper_compose
+
+        def keeper_compose(installation: object, *arguments: str) -> subprocess.CompletedProcess[str]:
+            return failed if arguments and arguments[0] == "logs" else real(installation, *arguments)
+
+        with mock.patch.object(budget.Installation, "keeper_compose", keeper_compose):
+            code, output = self.run_command("models-set", "--yes", "--utility-model", "anthropic/claude-sonnet-5-5")
+        self.assertNotEqual(code, 0, output)
+        self.assertIn("keeper's log could not be read", output)
+        self.assertFalse(self.called("--force-recreate lares-keeper"))
+
     def test_models_set_stays_pending_when_the_key_move_stops_before_it_is_recorded(self) -> None:
         self.mark_models_ready()
         self.replacement_sequence(self.replacement(team="current"))
