@@ -1964,6 +1964,12 @@ run_keeper() {
   # a half-written configuration the keeper would boot from.
   tmp="$keeper_config.partial"
   env_tmp="$keeper_env.partial"
+  # The note is only ever used when it is a regular file with exactly one link: a symbolic link or a
+  # hard link would make writing it change some other file. Refused here, before any
+  # keeper setting is saved: refusing after would lose the need to restart, since the next run would see no change.
+  if [ "$DRY" -eq 0 ] && { [ -L "$keeper_recreate_pending" ] || { [ -e "$keeper_recreate_pending" ] && { [ ! -f "$keeper_recreate_pending" ] || [ "$(stat -c %h "$keeper_recreate_pending" 2>/dev/null || echo 0)" != 1 ]; }; }; }; then
+    die "$keeper_recreate_pending is $(if [ -L "$keeper_recreate_pending" ]; then echo "a symbolic link"; else echo "not a plain file with a single name (a hard link or something else)"; fi); refusing to use it as the note that the keeper still has to be restarted. The keeper settings have not been changed and the keeper has not been touched. Remove it, then run this again." "$EX_REFUSED"
+  fi
   rm -f "$tmp" "$env_tmp" "$tmp.rendered"
   [ ! -f "$keeper_config" ] || before_sum=$(sha256_of "$keeper_config")
   # The renderer reads the release file, the keeper.json already on this box and the installation's
@@ -2130,11 +2136,6 @@ run_keeper() {
   # too (a plain restart does not add mounts). Recreate it only when this run changed the file
   # or the personal mounts, or an earlier run stopped before the recreate it needed;
   # an unchanged file leaves a healthy keeper alone.
-  # The note is only ever used when it is a regular file with exactly one link: a symbolic link or a
-  # hard link would make writing it change some other file. Refused here, before the keeper is touched.
-  if [ "$DRY" -eq 0 ] && { [ -L "$keeper_recreate_pending" ] || { [ -e "$keeper_recreate_pending" ] && { [ ! -f "$keeper_recreate_pending" ] || [ "$(stat -c %h "$keeper_recreate_pending" 2>/dev/null || echo 0)" != 1 ]; }; }; }; then
-    die "$keeper_recreate_pending is $(if [ -L "$keeper_recreate_pending" ]; then echo "a symbolic link"; else echo "not a plain file with a single name (a hard link or something else)"; fi); refusing to use it as the note that the keeper still has to be restarted. $keeper_config has been updated and the keeper has not been touched. Remove it, then run this again." "$EX_REFUSED"
-  fi
   if [ "$DRY" -eq 0 ] && { { [ -n "$before_sum" ] && [ "$before_sum" != "$after_sum" ]; } || [ "$personal_changed" -eq 1 ] || [ -e "$keeper_recreate_pending" ] || [ -L "$keeper_recreate_pending" ]; }; then
     # A failed question is not "not running": the note then stays, so a later run asks again.
     keeper_running=$("${compose_cmd[@]}" ps -q lares-keeper 2>/dev/null) || { keeper_running=""; keeper_probed=0; }

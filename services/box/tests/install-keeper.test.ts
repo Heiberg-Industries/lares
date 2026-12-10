@@ -20,7 +20,7 @@ import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
 import {
   mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, chmodSync, rmSync, statSync, realpathSync,
-  symlinkSync, linkSync, cpSync, readdirSync, lstatSync, renameSync,
+  symlinkSync, unlinkSync, linkSync, cpSync, readdirSync, lstatSync, renameSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
@@ -1016,6 +1016,25 @@ describe("the keeper the installer configures and starts", () => {
       expect(r.stderr).toContain("not a plain file with a single name");
       expect(readFileSync(elsewhere, "utf8")).toBe("keep me\n");
       expect(recreates()).toBe(0);
+    }, 60_000);
+
+    it("refuses a bad recreate note before saving new settings, so removing it and running again still restarts the keeper", () => {
+      expect(install().code).toBe(0);
+      setRuntime("google", google());
+      expect(install().code).toBe(0);
+      keeperIsRunning();
+      const elsewhere = join(dir, "elsewhere.txt");
+      writeFileSync(elsewhere, "keep me\n");
+      linkSync(elsewhere, recreatePending());
+      // The settings need rewriting this run (the same settings in a compact layout count as a change).
+      writeFileSync(keeperConfigPath(), JSON.stringify(readKeeperConfig()));
+      const before = readFileSync(keeperConfigPath(), "utf8");
+      const refused = install();
+      expect(refused.code).toBe(78);
+      expect(readFileSync(keeperConfigPath(), "utf8")).toBe(before);
+      unlinkSync(recreatePending());
+      expect(install().code).toBe(0);
+      expect(recreates()).toBe(1);
     }, 60_000);
 
     it("records the keeper's container id, keeps a stored id, and does not restart again after a cut-off run", () => {
