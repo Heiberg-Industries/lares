@@ -23,6 +23,8 @@ export interface EgressAgent {
   /** https endpoint URLs of console-set connectors this agent consumes without holding a capability for them
    * (the bookmarks service). Each must be a public https name on 443, like any endpoint. */
   connectorEndpoints?: readonly string[];
+  /** Private-network destinations (one port each) open for THIS agent's address only. */
+  directEndpoints?: readonly { ip: string; port: number }[];
 }
 export interface EgressOptions {
   /** Missing endpoint means the integration is not connected. Only granted
@@ -155,6 +157,11 @@ export function generateEgress(agents: readonly EgressAgent[], options: EgressOp
   if (options.keeper) squid.push(...keeperCheckRule(options.keeper.address, options.keeper.checkHosts));
   squid.push('http_access deny all', 'http_port 8888', 'cache deny all');
   const exceptions = sorted([...(options.internalNetworks ?? []), ...(options.directDestinations ?? [])].map(destination));
+  const agentRule = (agentAddress: string, { ip, port }: { ip: string; port: number }) => {
+    if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error(`Invalid egress port: ${port}`);
+    return `ip saddr ${address(agentAddress)} ip daddr ${address(ip)} tcp dport ${port} accept`;
+  };
+  const agentEndpointRules = sorted(agents.flatMap(a => (a.directEndpoints ?? []).map(e => agentRule(a.address, e))));
   const endpointRules = sorted((options.directEndpoints ?? []).map(({ ip, port }) => {
     if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error(`Invalid egress port: ${port}`);
     return `ip daddr ${address(ip)} tcp dport ${port} accept`;
@@ -164,7 +171,7 @@ export function generateEgress(agents: readonly EgressAgent[], options: EgressOp
     'table inet lares_egress {', '  chain forward {', '    type filter hook forward priority -10; policy accept;'];
   if (addresses.size) {
     nft.push(`    ip saddr != { ${sorted([...addresses]).join(', ')} } accept`,
-      '    ct state established,related accept', ...exceptions.map(ip => `    ip daddr ${ip} accept`), ...endpointRules.map(rule => `    ${rule}`),
+      '    ct state established,related accept', ...exceptions.map(ip => `    ip daddr ${ip} accept`), ...endpointRules.map(rule => `    ${rule}`), ...agentEndpointRules.map(rule => `    ${rule}`),
       '    udp dport 53 accept', '    tcp dport 53 accept', '    counter drop');
   }
   nft.push('  }', '}');
@@ -173,7 +180,7 @@ export function generateEgress(agents: readonly EgressAgent[], options: EgressOp
   if (addresses.size) {
     nft.push('    ether type != ip accept',
       `    ether type ip ip saddr != { ${sorted([...addresses]).join(', ')} } accept`,
-      '    ct state established,related accept', ...exceptions.map(ip => `    ip daddr ${ip} accept`), ...endpointRules.map(rule => `    ${rule}`),
+      '    ct state established,related accept', ...exceptions.map(ip => `    ip daddr ${ip} accept`), ...endpointRules.map(rule => `    ${rule}`), ...agentEndpointRules.map(rule => `    ${rule}`),
       '    udp dport 53 accept', '    tcp dport 53 accept', '    counter drop');
   }
   nft.push('  }', '}');

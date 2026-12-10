@@ -204,10 +204,14 @@ export class AgentLifecycle {
     async hasMountedConsumer(connector: ConnectorDeclaration): Promise<boolean> {
         if (!connector.consumers.keyBinding) return true;
         const key = connector.consumers.keyBinding;
+        return (await this.rows()).some(row => row.state !== 'retired' && this.composeMounts(String(row.name), key));
+    }
+    /** True when the compose file the keeper starts agents from gives this agent the key. */
+    private composeMounts(name: string, key: string): boolean {
         let file: { services?: Record<string, { environment?: Record<string, string> }> } | null;
         try { file = parse(readFileSync(this.config.composeFile, 'utf8')); }
         catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false; throw error; }
-        return (await this.rows()).some(row => row.state !== 'retired' && Boolean(file?.services?.[`lares-${row.name}`]?.environment?.[key]));
+        return Boolean(file?.services?.[`lares-${name}`]?.environment?.[key]);
     }
     /** True when the role this agent runs on now (not one still waiting to be applied) mounts the key file. */
     private appliedBindingHolds(row: { name: unknown; applied_definition?: unknown }, key: keyof NonNullable<ReturnType<typeof bindingsFor>>['secrets']): boolean {
@@ -216,27 +220,72 @@ export class AgentLifecycle {
         if (!role) return false;
         const roleDefault = role === 'chief-of-staff' || role === 'creative' ? this.config.defaultBindings?.[role] : undefined;
         const binding = this.config.bindings?.[String(row.name)] ?? roleDefault;
+        // The installation may already name the agent's next role while the agent still runs on the old one.
+        // The old binding is gone by then, so what the keeper started the agent with is the answer.
+        if (binding && binding.role !== role) return this.composeMounts(String(row.name), key);
         return Boolean(bindingsFor(role, binding)?.secrets[key]);
     }
+    /** True when this agent mounts the connector's key now, under its new role or under the role it still runs on.
+     * A running agent keeps its applied role's mount until the pending change is applied, so its opening stays too.
+     * The applied side counts the installation's own binding AND a mount the console added for the connector. */
+    private mountsKey(agent: AgentContainer, row: { name: unknown; applied_definition?: unknown } | undefined, c: ConnectorDeclaration): boolean {
+        const key = c.consumers.keyBinding;
+        if (!key) return false;
+        if (agent.bindings?.secrets[key]) return true;
+        if (!row) return false;
+        const entry = this.connectors?.saved(c.id);
+        // Before the first console save the installation's own binding of the old role is what the agent mounts;
+        // after it, only the console's mount rules count (a saved connector takes the key from an agent without the capability).
+        if (!entry) return this.appliedBindingHolds(row, key);
+        if (!entry.address) return false;
+        const parsed = row.applied_definition == null ? undefined : definitionSchema.safeParse(row.applied_definition);
+        if (!parsed?.success) return false;
+        if ('capability' in c.consumers) {
+            const capability = c.consumers.capability;
+            return parsed.data.grants?.some(g => g.capability === capability && g.scope !== 'none') ?? false;
+        }
+        return (c.consumers as { roles: readonly string[] }).roles.includes(parsed.data.role ?? '');
+    }
+    /** The binding an installation's own files give this agent (its own, else its role's default). */
+    private installationBinding(name: string, role: string | undefined) {
+        const roleDefault = role === 'chief-of-staff' || role === 'creative' ? this.config.defaultBindings?.[role] : undefined;
+        return this.config.bindings?.[name] ?? roleDefault;
+    }
+    /** The starting value for a connector's address that THIS agent's own installation binding gives it, else the
+     * installation-wide one. Never another agent's value. */
+    private startingValueFor(env: ConnectorDeclaration['addressEnv'], agent: AgentContainer, row?: { applied_definition?: unknown }): string | undefined {
+        const fromEgress = (this.config.egress.endpoints as Record<string, string | undefined>)[env];
+        if (fromEgress) return fromEgress;
+        const applied = row?.applied_definition == null ? undefined : definitionSchema.safeParse(row.applied_definition);
+        const roles = [agent.role, applied?.success ? applied.data.role : undefined];
+        for (const role of roles) {
+            const v = (this.installationBinding(agent.name, role)?.environment as Record<string, string | undefined> | undefined)?.[env];
+            if (v) return v;
+        }
+        return undefined;
+    }
     /** Public endpoints of the connectors this agent consumes through a key binding (no capability opens their host). */
-    keyBoundEndpoints(agent: AgentContainer): string[] {
+    keyBoundEndpoints(agent: AgentContainer, row?: { name: unknown; applied_definition?: unknown }): string[] {
         const publicOnly = this.connectorEndpoints().publicOnly;
         return CONNECTORS.flatMap(c => {
-            if (!c.consumers.keyBinding || !agent.bindings?.secrets[c.consumers.keyBinding]) return [];
-            // Before the first console save the installation's own starting value is the address in use, so its host
-            // needs the same proxy rule; a saved entry (even a disconnected one) always replaces it.
-            const start = this.connectors?.saved(c.id) ? undefined : this.startingValue(c.addressEnv);
+            if (!c.consumers.keyBinding || !this.mountsKey(agent, row, c)) return [];
+            // Before the first console save the agent's own installation starting value is the address in use, so its
+            // host needs the same proxy rule; a saved entry (even a disconnected one) always replaces it.
+            const start = this.connectors?.saved(c.id) ? undefined : this.startingValueFor(c.addressEnv, agent, row);
             const address = publicOnly[c.addressEnv] ?? (start && publicConnectorHost(start) ? start : undefined);
             return address ? [address] : [];
         });
     }
     /** The firewall rule for a private starting address of a key-bound connector, before its first console save
-     * (a saved entry, even a disconnected one, replaces it). An address that cannot be classified opens nothing. */
-    async startingDirectEndpoints(): Promise<{ ip: string; port: number }[]> {
+     * (a saved entry, even a disconnected one, replaces it). Each address opens only for the agent whose own
+     * binding gives it. An address that cannot be classified opens nothing. */
+    async startingDirectEndpoints(agent: AgentContainer, row?: { name: unknown; applied_definition?: unknown }): Promise<{ ip: string; port: number }[]> {
         const out: { ip: string; port: number }[] = [];
         for (const c of CONNECTORS) {
             if (!('keyBinding' in c.consumers) || !this.connectors || this.connectors.saved(c.id)) continue;
-            const start = await this.connectors.effective(c.id).catch(() => null);
+            if (!this.mountsKey(agent, row, c)) continue;
+            const value = this.startingValueFor(c.addressEnv, agent, row);
+            const start = value ? await this.connectors.classifyStarting(value) : null;
             if (start?.kind === 'private' && start.ip) out.push({ ip: start.ip, port: start.port });
         }
         return out;
@@ -341,7 +390,7 @@ export class AgentLifecycle {
         const turn = this.checking.then(async () => {
             this.checkRoute = target.kind === 'public' ? { hosts: [target.host], direct: [] } : { hosts: [], direct: target.ip ? [{ ip: target.ip, port: target.port }] : [] };
             try {
-                writeFileSync(this.checkMarker, `${Date.now()}\n`, { mode: 0o600 });
+                atomic(this.checkMarker, `${Date.now()}\n`);
                 await this.seal();
                 return await run();
             } finally {
@@ -676,14 +725,17 @@ export class AgentLifecycle {
         // add one; a retired agent, a removed tool or a retired connector drops its host.
         const selectedRoute = this.outsideConsumer();
         const keeperAddress = this.keeperAddress();
+        const rowOf = new Map((await this.rows()).map(r => [String(r.name), r]));
+        const startingDirect = new Map<string, { ip: string; port: number }[]>();
+        for (const a of agents) startingDirect.set(a.name, await this.startingDirectEndpoints(a, rowOf.get(a.name)));
         const outsideRoute = selectedRoute ? { ...selectedRoute, hosts: mergeRouteHosts(selectedRoute.hosts,
             agents.flatMap(a => outsideHttpsHosts(outsideToolsInEffect(defs.get(a.name)!))),
             await connectorRouteHosts(this.pool)) } : undefined;
         const e = generateEgress(agents.map(a => ({ name: a.name, address: a.address, grants: defs.get(a.name)!.grants, doors: a.doors.filter(d => d.kind === 'slack' || d.kind === 'telegram') as {
                 kind: 'slack' | 'telegram';
                 enabled: boolean;
-            }[], infrastructureHosts: c.egress.infrastructureHosts, outsideHosts: outsideHttpsHosts(outsideToolsInEffect(defs.get(a.name)!)), connectorEndpoints: this.keyBoundEndpoints(a) })),
-            { ...c.egress, endpoints: this.connectorEndpoints().publicOnly, directEndpoints: [...this.connectorEndpoints().direct, ...await this.startingDirectEndpoints(), ...(this.checkRoute?.direct ?? [])], legacyConsumers: c.egress.legacyConsumers.map(x => outsideRoute && x.name === outsideRoute.name ? outsideRoute : x),
+            }[], infrastructureHosts: c.egress.infrastructureHosts, outsideHosts: outsideHttpsHosts(outsideToolsInEffect(defs.get(a.name)!)), connectorEndpoints: this.keyBoundEndpoints(a, rowOf.get(a.name)), directEndpoints: startingDirect.get(a.name) })),
+            { ...c.egress, endpoints: this.connectorEndpoints().publicOnly, directEndpoints: [...this.connectorEndpoints().direct, ...(this.checkRoute?.direct ?? [])], legacyConsumers: c.egress.legacyConsumers.map(x => outsideRoute && x.name === outsideRoute.name ? outsideRoute : x),
                 managedServices: await this.managedServices?.egress(), tolerateUnknownGrantsFor: new Set(agents.map(a => a.name).filter(n => n !== override?.name)),
                 // The keeper's own checks (the Notion key test, a connector Check) leave from the keeper
                 // container's pinned address: its own configured one, or the outside route's. Present in EVERY seal,

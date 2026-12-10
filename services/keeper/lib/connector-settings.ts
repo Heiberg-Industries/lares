@@ -144,6 +144,10 @@ export class ConnectorSettings {
     if (!start) return null;
     try { return await classifyAddress(start, this.deps.resolve); } catch { return null; }
   }
+  /** Classifies one starting value (an agent's own, from the installation's files) the same way as `effective`. */
+  async classifyStarting(value: string): Promise<ClassifiedAddress | null> {
+    try { return await classifyAddress(value, this.deps.resolve); } catch { return null; }
+  }
   /** Synchronous view for the firewall rebuild: only what the console saved. The starting value is the caller's. */
   saved(id: string): ConnectorEntry | undefined { return this.readState().connectors[id]; }
 

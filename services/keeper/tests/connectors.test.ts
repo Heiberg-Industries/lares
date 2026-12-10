@@ -1,4 +1,7 @@
 import { describe, expect, it } from 'vitest';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { classifyAddress, AddressRefused, CONNECTORS, keyProblem } from '../lib/connectors.js';
 import { generateEgress } from '../lib/egress.js';
 import * as lifecycleModule from '../lib/lifecycle.js';
@@ -85,28 +88,93 @@ describe('egress for connector addresses', () => {
   });
 });
 
-describe('key-bound egress before the first console save', () => {
-  const keyBound = (start: string | undefined, saved: unknown, endpoints: Record<string, string> = {}) => {
-    const lifecycle = Object.values(lifecycleModule).find(v => typeof v === 'function' && 'keyBoundEndpoints' in (v as { prototype: object }).prototype) as { prototype: Record<string, (a: unknown) => string[]> };
-    const self = { connectors: { saved: () => saved }, connectorEndpoints: () => ({ publicOnly: endpoints }), startingValue: () => start };
-    return lifecycle.prototype.keyBoundEndpoints!.call(self, { bindings: { secrets: { KARAKEEP_API_KEY_FILE: '/run/key' } } });
+type Row = { name: string; applied_definition?: unknown };
+const lifecycleProto = (method: string) => (Object.values(lifecycleModule).find(v => typeof v === 'function' && method in (v as { prototype: object }).prototype) as { prototype: Record<string, (...a: unknown[]) => unknown> }).prototype;
+/** A fake keeper: each agent has its own installation binding; `saved` is what the console saved. */
+const fakeKeeper = (options: { saved?: unknown; endpoints?: Record<string, string>; bindings?: Record<string, Record<string, string>>; effective?: unknown } = {}) => {
+  const self: Record<string, unknown> = {
+    connectors: { saved: () => options.saved, classifyStarting: async () => options.effective ?? null },
+    connectorEndpoints: () => ({ publicOnly: options.endpoints ?? {} }),
+    config: { egress: { endpoints: {} }, bindings: Object.fromEntries(Object.entries(options.bindings ?? {}).map(([n, env]) => [n, { environment: env, secrets: {} }])), defaultBindings: {} },
   };
+  for (const m of ['mountsKey', 'installationBinding', 'startingValueFor', 'appliedBindingHolds', 'composeMounts']) self[m] = (...a: unknown[]) => lifecycleProto(m)[m]!.apply(self, a);
+  return self;
+};
+const holder = (name: string, role = 'chief-of-staff') => ({ name, role, bindings: { secrets: { KARAKEEP_API_KEY_FILE: '/run/key' } } });
+const appliedRow = (name: string, role: string): Row => ({ name, applied_definition: { name, role, model: 'm', grants: [] } });
+
+describe('key-bound egress before the first console save', () => {
+  const keyBound = (start: string | undefined, saved: unknown, endpoints: Record<string, string> = {}) =>
+    lifecycleProto('keyBoundEndpoints')['keyBoundEndpoints']!.call(fakeKeeper({ saved, endpoints, bindings: { chief: start ? { KARAKEEP_URL: start } : {} } }), holder('chief')) as string[];
   it('opens the starting host when nothing was saved', () => expect(keyBound('https://k.example.com', undefined)).toEqual(['https://k.example.com']));
   it('leaves a private starting address off the proxy rule', () => expect(keyBound('https://bookmarks.lan', undefined)).toEqual([]));
   it('lets a saved (even disconnected) entry replace the starting value', () => expect(keyBound('https://k.example.com', { address: null })).toEqual([]));
+  it("never uses another agent's starting value", () => {
+    const keeper = fakeKeeper({ bindings: { other: { KARAKEEP_URL: 'https://other.example.com' } } });
+    expect(lifecycleProto('keyBoundEndpoints')['keyBoundEndpoints']!.call(keeper, holder('chief'))).toEqual([]);
+  });
+  it('keeps the opening of an agent still running on the old role that mounted the key', () => {
+    const keeper = fakeKeeper({ bindings: { chief: { KARAKEEP_URL: 'https://k.example.com' } } });
+    const newRole = { name: 'chief', role: 'creative', bindings: { secrets: {} } };
+    const row = appliedRow('chief', 'chief-of-staff');
+    (keeper.config as { bindings: Record<string, unknown> }).bindings.chief = { role: 'chief-of-staff', mounts: [], environment: { KARAKEEP_URL: 'https://k.example.com' }, secrets: { KARAKEEP_API_KEY_FILE: '/run/key' } };
+    expect(lifecycleProto('keyBoundEndpoints')['keyBoundEndpoints']!.call(keeper, newRole, row)).toEqual(['https://k.example.com']);
+    expect(lifecycleProto('keyBoundEndpoints')['keyBoundEndpoints']!.call(keeper, newRole, undefined)).toEqual([]);
+  });
+  it("reads what the running agent mounts when its own binding has already moved to the new role", () => {
+    const keeper = fakeKeeper();
+    (keeper.config as { bindings: Record<string, unknown>; composeFile: string }).bindings.chief = { role: 'creative', mounts: [], environment: { KARAKEEP_URL: 'https://k.example.com' }, secrets: {} };
+    const dir = mkdtempSync(join(tmpdir(), 'lares-compose-'));
+    (keeper.config as { composeFile: string }).composeFile = join(dir, 'compose.yml');
+    const moved = { name: 'chief', role: 'creative', bindings: { secrets: {} } };
+    const run = () => lifecycleProto('keyBoundEndpoints')['keyBoundEndpoints']!.call(keeper, moved, appliedRow('chief', 'chief-of-staff'));
+    // Nothing started yet: no file, nothing to keep open.
+    expect(run()).toEqual([]);
+    writeFileSync(join(dir, 'compose.yml'), 'services:\n  lares-chief:\n    environment:\n      KARAKEEP_API_KEY_FILE: /run/key\n');
+    expect(run()).toEqual(['https://k.example.com']);
+    writeFileSync(join(dir, 'compose.yml'), 'services:\n  lares-chief:\n    environment: {}\n');
+    expect(run()).toEqual([]);
+    rmSync(dir, { recursive: true, force: true });
+  });
+  it('keeps the opening of an old-role agent whose key mount the console added', () => {
+    const keeper = fakeKeeper({ saved: { address: { address: 'https://k.example.com', kind: 'public' } }, endpoints: { KARAKEEP_URL: 'https://k.example.com' } });
+    const newRole = { name: 'chief', role: 'creative', bindings: { secrets: {} } };
+    expect(lifecycleProto('keyBoundEndpoints')['keyBoundEndpoints']!.call(keeper, newRole, appliedRow('chief', 'chief-of-staff'))).toEqual(['https://k.example.com']);
+    expect(lifecycleProto('keyBoundEndpoints')['keyBoundEndpoints']!.call(keeper, newRole, appliedRow('chief', 'creative'))).toEqual([]);
+  });
 });
 
 describe('direct egress for a private starting address', () => {
-  const direct = async (effective: unknown, saved?: unknown) => {
-    const lifecycle = Object.values(lifecycleModule).find(v => typeof v === 'function' && 'startingDirectEndpoints' in (v as { prototype: object }).prototype) as { prototype: Record<string, () => Promise<unknown>> };
-    const self = { connectors: { saved: () => saved, effective: async (id: string) => id === 'karakeep' ? effective : null } };
-    return lifecycle.prototype.startingDirectEndpoints!.call(self);
+  const direct = async (effective: unknown, saved?: unknown, name = 'chief') => {
+    const keeper = fakeKeeper({ saved, effective, bindings: { chief: { KARAKEEP_URL: 'http://192.168.1.20:8080' } } });
+    return lifecycleProto('startingDirectEndpoints')['startingDirectEndpoints']!.call(keeper, holder(name));
   };
   it('opens the address and port of a private starting value', async () =>
     expect(await direct({ kind: 'private', ip: '192.168.1.20', port: 8080 })).toEqual([{ ip: '192.168.1.20', port: 8080 }]));
   it('opens nothing for a public starting value', async () => expect(await direct({ kind: 'public', port: 443 })).toEqual([]));
   it('opens nothing once the console saved an entry', async () =>
     expect(await direct({ kind: 'private', ip: '192.168.1.20', port: 80 }, { address: null })).toEqual([]));
+  it("opens nothing for an agent whose own binding gives no address", async () =>
+    expect(await direct({ kind: 'private', ip: '192.168.1.20', port: 8080 }, undefined, 'art')).toEqual([]));
+});
+
+describe('a private starting address is open for its own agent only', () => {
+  it('writes the rule with that agent as the source', () => {
+    const e = generateEgress([{ name: 'chief', address: '10.9.0.2', grants: [], directEndpoints: [{ ip: '192.168.1.20', port: 8080 }] }, { name: 'art', address: '10.9.0.3', grants: [] }]);
+    expect(e.nft).toContain('ip saddr 10.9.0.2 ip daddr 192.168.1.20 tcp dport 8080 accept');
+    expect(e.nft).not.toContain('10.9.0.3 ip daddr 192.168.1.20');
+  });
+});
+
+describe('the check marker reaches the disk before the network opens', () => {
+  it('writes the marker with the forcing helper, then seals, then runs', () => {
+    const src = readFileSync(new URL('../lib/lifecycle.ts', import.meta.url), 'utf8');
+    const body = src.slice(src.indexOf('withCheckRoute<T>'));
+    const marker = body.indexOf('atomic(this.checkMarker');
+    expect(marker).toBeGreaterThan(-1);
+    expect(marker).toBeLessThan(body.indexOf('await this.seal()'));
+    expect(body.slice(0, body.indexOf('await this.seal()'))).not.toContain('writeFileSync(this.checkMarker');
+  });
 });
 
 describe('the Karakeep key mount for the default agent (ADR-0033)', () => {
