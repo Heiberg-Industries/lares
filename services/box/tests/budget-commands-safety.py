@@ -86,11 +86,13 @@ elif "prepare-native" in args:
     (prefix / "var/lib/lares/budget-native").mkdir(parents=True)
     print("Fresh native custody prepared.")
 elif "render-gateway-authority-stage.ts" in text:
-    json.load(sys.stdin)
+    (prefix / "stage-request.json").write_text(json.dumps(json.load(sys.stdin)))
     stage = pathlib.Path(args[-1])
     stage.mkdir(mode=0o700)
     (stage / "compose.yaml").write_text("services: {staged: true}\n")
     (stage / "keeper.json").write_text('{"staged": "must never be applied"}\n')
+    (stage / "litellm-config.yaml").write_text("staged-config\n")
+    (stage / "litellm-config.yaml.profile.json").write_text("{}\n")
     (stage / "keeper.env").write_text("".join(f"{name}=/staged/{name}\n" for name in [
         "LARES_GATEWAY_BUDGET_SERVICE_KEY_FILE", "LARES_NATIVE_POLICY_FILE",
         "LARES_GATEWAY_BUDGET_SERVICE_KEY_TARGET", "LARES_NATIVE_POLICY_TARGET"]) + "LARES_KEEPER_IMAGE=staged-must-not-apply\n")
@@ -973,6 +975,68 @@ class BudgetCommandTests(unittest.TestCase):
             code, output = self.run_command("agent-refresh")
         self.assertNotEqual(code, 0, output)
         self.assertIn("first: the keeper could not confirm the restart in time. Check it with: sudo lares agent start first", output)
+
+    # models set
+
+    PRICES = {"input": "4", "output": "20", "cacheRead": "0.2", "cacheWrite": "5"}
+
+    def mark_models_ready(self) -> None:
+        self.mark_setup_done()
+        path = self.prefix / "etc/lares/budget-setup.json"
+        state = json.loads(path.read_text())
+        state.update({"prices": {"input": "5", "output": "25", "cacheRead": "0.5", "cacheWrite": "6.25"}, "aliasPrices": {}})
+        path.write_text(json.dumps(state))
+        (self.prefix / "etc/lares/litellm-config.yaml").write_text("old-config\n")
+        (self.prefix / "etc/lares/litellm-config.yaml.profile.json").write_text("{}\n")
+
+    def test_models_set_refuses_another_provider_or_an_unpriced_model_and_changes_nothing(self) -> None:
+        self.mark_models_ready()
+        env = self.prefix / "etc/lares/installation.env"
+        before = (env.read_text(), (self.prefix / "etc/lares/budget-setup.json").read_text())
+        for flags, words in ((("--utility-model", "openai/gpt-5"), "another provider"),
+                             (("--gate-model", "anthropic/claude-made-up-9"), "not in the price table"),
+                             (("--gate-model", "claude-sonnet-5-5"), "<provider>/<model>")):
+            code, output = self.run_command("models-set", "--yes", *flags)
+            self.assertEqual(code, budget.EX_REFUSED, output)
+            self.assertIn(words, output)
+            self.assertIn("Nothing was changed.", output)
+        self.assertEqual((env.read_text(), (self.prefix / "etc/lares/budget-setup.json").read_text()), before)
+        self.assertEqual(self.keeper.actions(), [])
+        self.assertEqual(self.docker_calls(), [])
+
+    def test_models_set_moves_utility_and_gate_rewrites_the_gateway_config_and_restarts_only_the_gateway(self) -> None:
+        self.mark_models_ready()
+        self.replacement_sequence(self.replacement(team="current"))
+        code, output = self.run_command("models-set", "--yes", "--utility-model", "anthropic/claude-sonnet-5-5", "--gate-model", "anthropic/claude-sonnet-5-5")
+        self.assertEqual(code, 0, output)
+        env = (self.prefix / "etc/lares/installation.env").read_text()
+        self.assertIn("LARES_MODEL_UTILITY=anthropic/claude-sonnet-5-5\n", env)
+        self.assertIn("LARES_MODEL_GATE=anthropic/claude-sonnet-5-5\n", env)
+        sent = json.loads((self.prefix / "last-policy-request.json").read_text())
+        self.assertEqual(sent["purposeModels"], {"utility": "anthropic/claude-sonnet-5-5", "gate": "anthropic/claude-sonnet-5-5"})
+        self.assertEqual(sent["prices"], {"input": "5", "output": "25", "cacheRead": "0.5", "cacheWrite": "6.25"})
+        self.assertEqual(sent["installationLimit"], "100")
+        self.assertTrue(json.loads((self.prefix / "stage-request.json").read_text())["acceptModelChange"])
+        self.assertEqual((self.prefix / "etc/lares/litellm-config.yaml").read_text(), "staged-config\n")
+        self.assertEqual((self.prefix / "opt/lares/compose.yaml").read_text(), "services: {staged: true}\n")
+        self.assertEqual((self.prefix / "etc/lares/keeper.env").read_text(), self.env_text)
+        saved = json.loads((self.prefix / "etc/lares/budget-setup.json").read_text())
+        self.assertNotIn("modelsChange", saved)
+        self.assertEqual(set(saved["aliasPrices"]), {"lares-utility", "lares-gate"})
+        self.assertTrue(self.called("up -d --force-recreate lares-gateway"))
+        self.assertFalse(self.called("lares-keeper"))
+        self.assertIn("budget.replacement-status", self.keeper.actions())
+        self.assertIn("utility runs anthropic/claude-sonnet-5-5", output)
+
+    def test_models_set_asks_before_anything_changes_and_stops_on_no(self) -> None:
+        self.mark_models_ready()
+        env = self.prefix / "etc/lares/installation.env"
+        before = env.read_text()
+        with mock.patch.object(budget, "input", return_value="n", create=True):
+            code, output = self.run_command("models-set", "--utility-model", "anthropic/claude-sonnet-5-5")
+        self.assertEqual(code, budget.EX_REFUSED, output)
+        self.assertEqual(env.read_text(), before)
+        self.assertFalse(self.called("up -d"))
 
     # budget replace-keys
 

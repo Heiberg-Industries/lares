@@ -108,7 +108,7 @@ writing anything, if something here is wrong. Fix what it prints and run it agai
                        answered e-mail address's own local part)
   --writer-model <model>, --utility-model <model>, --gate-model <model>
                        give one purpose a model of its own, written <provider>/<model> and on the
-                       same provider as the main model (example: anthropic/claude-haiku-4-5). Left
+                       same provider as the main model (example: anthropic/claude-sonnet-5-5). Left
                        out, that purpose uses the main model. Only on a first install: the answer
                        is written to installation.env, which later runs keep as it is
   --embed-key-file <path>
@@ -223,7 +223,7 @@ while [ $# -gt 0 ]; do
       # Checked here, before anything is written, so a typo never leaves a half-answered install.
       case "$2" in
         */*) ;;
-        *) echo "install: $1 must be written <provider>/<model> (example: anthropic/claude-haiku-4-5), not '$2'. Nothing was changed." >&2; exit "$EX_USAGE" ;;
+        *) echo "install: $1 must be written <provider>/<model> (example: anthropic/claude-sonnet-5-5), not '$2'. Nothing was changed." >&2; exit "$EX_USAGE" ;;
       esac
       case "$2" in
         *[!A-Za-z0-9._:/-]*) echo "install: $1 holds a character a model name never has ('$2'). Nothing was changed." >&2; exit "$EX_USAGE" ;;
