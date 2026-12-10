@@ -204,10 +204,14 @@ export class AgentLifecycle {
     async hasMountedConsumer(connector: ConnectorDeclaration): Promise<boolean> {
         if (!connector.consumers.keyBinding) return true;
         const key = connector.consumers.keyBinding;
+        return (await this.rows()).some(row => row.state !== 'retired' && this.composeMounts(String(row.name), key));
+    }
+    /** True when the compose file the keeper starts agents from gives this agent the key. */
+    private composeMounts(name: string, key: string): boolean {
         let file: { services?: Record<string, { environment?: Record<string, string> }> } | null;
         try { file = parse(readFileSync(this.config.composeFile, 'utf8')); }
         catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false; throw error; }
-        return (await this.rows()).some(row => row.state !== 'retired' && Boolean(file?.services?.[`lares-${row.name}`]?.environment?.[key]));
+        return Boolean(file?.services?.[`lares-${name}`]?.environment?.[key]);
     }
     /** True when the role this agent runs on now (not one still waiting to be applied) mounts the key file. */
     private appliedBindingHolds(row: { name: unknown; applied_definition?: unknown }, key: keyof NonNullable<ReturnType<typeof bindingsFor>>['secrets']): boolean {
@@ -216,6 +220,9 @@ export class AgentLifecycle {
         if (!role) return false;
         const roleDefault = role === 'chief-of-staff' || role === 'creative' ? this.config.defaultBindings?.[role] : undefined;
         const binding = this.config.bindings?.[String(row.name)] ?? roleDefault;
+        // The installation may already name the agent's next role while the agent still runs on the old one.
+        // The old binding is gone by then, so what the keeper started the agent with is the answer.
+        if (binding && binding.role !== role) return this.composeMounts(String(row.name), key);
         return Boolean(bindingsFor(role, binding)?.secrets[key]);
     }
     /** True when this agent mounts the connector's key now, under its new role or under the role it still runs on.

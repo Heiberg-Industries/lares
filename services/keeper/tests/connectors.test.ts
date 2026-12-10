@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { classifyAddress, AddressRefused, CONNECTORS, keyProblem } from '../lib/connectors.js';
 import { generateEgress } from '../lib/egress.js';
 import * as lifecycleModule from '../lib/lifecycle.js';
@@ -95,7 +97,7 @@ const fakeKeeper = (options: { saved?: unknown; endpoints?: Record<string, strin
     connectorEndpoints: () => ({ publicOnly: options.endpoints ?? {} }),
     config: { egress: { endpoints: {} }, bindings: Object.fromEntries(Object.entries(options.bindings ?? {}).map(([n, env]) => [n, { environment: env, secrets: {} }])), defaultBindings: {} },
   };
-  for (const m of ['mountsKey', 'installationBinding', 'startingValueFor', 'appliedBindingHolds']) self[m] = (...a: unknown[]) => lifecycleProto(m)[m]!.apply(self, a);
+  for (const m of ['mountsKey', 'installationBinding', 'startingValueFor', 'appliedBindingHolds', 'composeMounts']) self[m] = (...a: unknown[]) => lifecycleProto(m)[m]!.apply(self, a);
   return self;
 };
 const holder = (name: string, role = 'chief-of-staff') => ({ name, role, bindings: { secrets: { KARAKEEP_API_KEY_FILE: '/run/key' } } });
@@ -118,6 +120,21 @@ describe('key-bound egress before the first console save', () => {
     (keeper.config as { bindings: Record<string, unknown> }).bindings.chief = { role: 'chief-of-staff', mounts: [], environment: { KARAKEEP_URL: 'https://k.example.com' }, secrets: { KARAKEEP_API_KEY_FILE: '/run/key' } };
     expect(lifecycleProto('keyBoundEndpoints')['keyBoundEndpoints']!.call(keeper, newRole, row)).toEqual(['https://k.example.com']);
     expect(lifecycleProto('keyBoundEndpoints')['keyBoundEndpoints']!.call(keeper, newRole, undefined)).toEqual([]);
+  });
+  it("reads what the running agent mounts when its own binding has already moved to the new role", () => {
+    const keeper = fakeKeeper();
+    (keeper.config as { bindings: Record<string, unknown>; composeFile: string }).bindings.chief = { role: 'creative', mounts: [], environment: { KARAKEEP_URL: 'https://k.example.com' }, secrets: {} };
+    const dir = mkdtempSync(join(tmpdir(), 'lares-compose-'));
+    (keeper.config as { composeFile: string }).composeFile = join(dir, 'compose.yml');
+    const moved = { name: 'chief', role: 'creative', bindings: { secrets: {} } };
+    const run = () => lifecycleProto('keyBoundEndpoints')['keyBoundEndpoints']!.call(keeper, moved, appliedRow('chief', 'chief-of-staff'));
+    // Nothing started yet: no file, nothing to keep open.
+    expect(run()).toEqual([]);
+    writeFileSync(join(dir, 'compose.yml'), 'services:\n  lares-chief:\n    environment:\n      KARAKEEP_API_KEY_FILE: /run/key\n');
+    expect(run()).toEqual(['https://k.example.com']);
+    writeFileSync(join(dir, 'compose.yml'), 'services:\n  lares-chief:\n    environment: {}\n');
+    expect(run()).toEqual([]);
+    rmSync(dir, { recursive: true, force: true });
   });
   it('keeps the opening of an old-role agent whose key mount the console added', () => {
     const keeper = fakeKeeper({ saved: { address: { address: 'https://k.example.com', kind: 'public' } }, endpoints: { KARAKEEP_URL: 'https://k.example.com' } });
