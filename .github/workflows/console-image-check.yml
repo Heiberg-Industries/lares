@@ -1,0 +1,56 @@
+name: console image check
+
+# Builds the console image and runs its probes, without publishing. Called by tests.yml for a pull
+# request or merge-queue entry that changes the console image's inputs or its probes, so the probe
+# runs before main. It asks for read access only and never logs in to a registry; publishing stays
+# in console-image.yml.
+on:
+  workflow_call:
+
+env:
+  EVE_TELEMETRY_DISABLED: "1"
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Enable corepack and prepare pnpm 9.15.0 for the actual renderer probe
+        run: corepack enable && corepack prepare pnpm@9.15.0 --activate
+
+      - name: Setup Node 24 for the actual renderer probe
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: "pnpm"
+
+      - name: Install the stack renderer dependency closure
+        run: pnpm install --frozen-lockfile --ignore-scripts --filter @lares/agent-box... --filter @lares/keeper...
+
+      - name: Set up Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build final image for the probes
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: services/console/Dockerfile
+          platforms: linux/amd64
+          pull: true
+          load: true
+          push: false
+          tags: lares-console:test
+
+      - name: Verify final console runtime without credentials
+        run: docker run --rm --network none --entrypoint sh lares-console:test -c 'test "$(id -u)" = 10001 && test -f services/console/server.js && ! command -v npm && ! command -v corepack'
+
+      - name: Prove generated Console startup admission in the actual image
+        run: |
+          mkdir -p "$RUNNER_TEMP/image-scans/console"
+          sudo env CI=true HOME="$HOME" PATH="$PATH" python3 services/console/tests/start-admission-image.probe.py lares-console:test "$GITHUB_SHA" "$RUNNER_TEMP/image-scans/console/start-admission.json"
