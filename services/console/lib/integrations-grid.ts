@@ -8,13 +8,13 @@ import type { GatewayStatusView } from "./gateway-status";
 import type { BindingStatus, BindingStatuses } from "../app/actions/outside-connect";
 import { connectorReach, type ApplicationStates } from "./outside-connector-words";
 
-export type CardStatus = "enabled" | "available" | "unavailable" | "waiting" | "failed" | "works" | "attention" | "not-set-up";
+export type CardStatus = "enabled" | "available" | "unavailable" | "waiting" | "failed" | "works" | "attention" | "not-set-up" | "allowed" | "signin-later" | "not-reachable" | "not-ready" | "unreadable";
 export interface IntegrationCard { id: string; name: string; line: string; logo: Logo; status: CardStatus; href: string; /** What to do, for a card that needs attention. */ note?: string }
 
 interface Entry { id: string; name: string; line: string; logo: Logo }
-export const STATUS_TEXT: Record<CardStatus, string> = { enabled: "Connected", available: "Not connected", unavailable: "Status unavailable", waiting: "Waiting", failed: "Failed", works: "Works", attention: "Needs attention", "not-set-up": "Allowed, not set up" };
+export const STATUS_TEXT: Record<CardStatus, string> = { enabled: "Connected", available: "Not connected", unavailable: "Status unavailable", waiting: "Waiting", failed: "Failed", works: "Works", attention: "Needs attention", "not-set-up": "Allowed, not set up", allowed: "Allowed", "signin-later": "Sign-in comes later", "not-reachable": "Not reachable", "not-ready": "Not ready", unreadable: "Status unreadable" };
 /** The badge colour that goes with each status word. */
-export const STATUS_BADGE: Record<CardStatus, "success" | "neutral" | "warning"> = { enabled: "success", available: "neutral", unavailable: "warning", waiting: "warning", failed: "warning", works: "success", attention: "warning", "not-set-up": "neutral" };
+export const STATUS_BADGE: Record<CardStatus, "success" | "neutral" | "warning"> = { enabled: "success", available: "neutral", unavailable: "warning", waiting: "warning", failed: "warning", works: "success", attention: "warning", "not-set-up": "neutral", allowed: "neutral", "signin-later": "neutral", "not-reachable": "warning", "not-ready": "warning", unreadable: "warning" };
 /** Catalogue entries that are personal accounts live on "Your accounts", not here. */
 const PERSONAL = new Set(["google", "microsoft"]);
 const ENTRIES: Entry[] = [
@@ -28,22 +28,29 @@ const ENTRIES: Entry[] = [
   { id: "signals", name: "Alerts", line: "Brings alerts from your sources into one feed.", logo: { kind: "icon", name: "signals" } },
 ];
 
-/** A connection counts as in use when it has recorded use, agent access or a stored account, except
- *  that a status the console could not read is not taken as use. */
+/** A connection counts as in use only on real evidence: a recorded use, an enrolled account or a stored
+ *  account. A grant to an agent alone is not evidence, and a status the console could not read is not either. */
 export function isActiveRow(r: ConnectionRowDTO): boolean {
-  return r.status !== "unknown" && r.status !== "unavailable" || r.usedBy.length > 0 || r.accounts.length > 0;
+  return r.status === "live" || r.status === "enrolled" || r.accounts.length > 0;
 }
 
 export interface CardInput { rows: ConnectionRowDTO[]; credential: CredentialView; gateway: GatewayStatusView; connectors?: ConnectorView }
 
-/** The model gateway is read from the gateway itself, not from connection rows: it is "Enabled" when it
- *  reports it is set up (any reachability but "not-configured") or an agent is set to use one of its models. */
+/** The model gateway is read from the gateway itself, not from connection rows: it is "Connected" only when
+ *  it is reachable. Every other state says so; an agent set to use a model of a gateway that is not set up
+ *  shows "Allowed, not set up". */
 export function gatewayAgents(view: GatewayStatusView): string[] {
   return view.kind === "status" && view.usage ? [...new Set(Object.values(view.usage).flat())].sort() : [];
 }
 function gatewayStatus(view: GatewayStatusView): CardStatus {
   if (view.kind !== "status") return "unavailable";
-  return view.status.reachability !== "not-configured" || gatewayAgents(view).length > 0 ? "enabled" : "available";
+  switch (view.status.reachability) {
+    case "reachable": return "enabled";
+    case "unreachable": return "not-reachable";
+    case "not-ready": return "not-ready";
+    case "readiness-unreadable": return "unreadable";
+    case "not-configured": return gatewayAgents(view).length > 0 ? "not-set-up" : "available";
+  }
 }
 
 function statusOf(id: string, input: CardInput): CardStatus {
@@ -55,6 +62,7 @@ function statusOf(id: string, input: CardInput): CardStatus {
   if (id === "notion" && input.credential.kind === "status" && input.credential.status.state === "applied") return "enabled";
   if (rows.some(isActiveRow)) return "enabled";
   if (rows.length > 0 && rows.every(r => r.status === "unavailable")) return "unavailable";
+  if (rows.some(r => r.usedBy.length > 0)) return "allowed";
   return "available";
 }
 
@@ -92,8 +100,7 @@ export function outsideToolCards(
   return connectors.map(c => {
     const agents = uses?.[c.slug] ?? [];
     const reach = connectorReach(c.slug, agents, states);
-    let status: CardStatus = uses === null ? "unavailable" : agents.length === 0 ? "available"
-      : c.authKind === "signin" ? "waiting"
+    let status: CardStatus = c.authKind === "signin" ? "signin-later" : uses === null ? "unavailable" : agents.length === 0 ? "available"
       : reach.state === "connected" ? "works" : reach.state === "waiting" ? "waiting" : reach.state === "failed" ? "failed" : "unavailable";
     if (uses !== null && agents.length > 0 && c.authKind === "token" && reach.state !== "failed")
       status = bindingCardStatus(agents.map(a => bindings?.[a.agent]?.[c.slug]));
