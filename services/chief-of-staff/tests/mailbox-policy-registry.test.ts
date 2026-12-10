@@ -32,3 +32,40 @@ describe('the start-up registration of the mailbox policy', () => {
     expect(policy.registryNeedsRefresh('send-allowed')).toBe(true);
   });
 });
+
+describe('registry writes run one at a time', () => {
+  it('ends with the registry saying off when the switch goes on, then off, while the first write is running', async () => {
+    await policy.registerAtBoot('drafts-only', async () => true);
+    let current: 'drafts-only' | 'send-allowed' = 'send-allowed';
+    const stored: string[] = [];
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    let running = 0, overlap = false;
+    const write = async (p: 'drafts-only' | 'send-allowed') => {
+      running += 1; overlap ||= running > 1;
+      if (stored.length === 0) await gate;
+      stored.push(p);
+      running -= 1;
+      return true;
+    };
+    const read = async () => current;
+    // On: the first write starts and waits.
+    expect(policy.registryNeedsRefresh('send-allowed')).toBe(true);
+    const first = policy.queueRegistryWrite('send-allowed', read, write);
+    // Off, while it still runs: a second write is owed.
+    current = 'drafts-only';
+    expect(policy.registryNeedsRefresh('drafts-only')).toBe(true);
+    const second = policy.queueRegistryWrite('drafts-only', read, write);
+    release();
+    await Promise.all([first, second]);
+    expect(overlap).toBe(false);
+    expect(stored.at(-1)).toBe('drafts-only');
+    expect(policy.registryNeedsRefresh('drafts-only')).toBe(false);
+  });
+
+  it('retries a failed queued write at the next resolution', async () => {
+    await policy.registerAtBoot('drafts-only', async () => true);
+    expect(await policy.queueRegistryWrite('send-allowed', async () => 'send-allowed', async () => false)).toBe(false);
+    expect(policy.registryNeedsRefresh('send-allowed')).toBe(true);
+  });
+});
