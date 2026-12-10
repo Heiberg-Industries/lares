@@ -70,7 +70,11 @@ it("refuses a non-owner the way the grid does, and finds no page for an unknown 
 
 it("shows the header with the list's name, line and status word", async () => {
   rows.find(r => r.connectionId === "twenty")!.usedBy = ["assistant"];
-  const html = await show("twenty");
+  let html = await show("twenty");
+  expect(html).toContain("Allowed");
+  expect(html).not.toContain("Connected");
+  Object.assign(rows.find(r => r.connectionId === "twenty")!, { status: "live", detail: "in use" });
+  html = await show("twenty");
   expect(html).toContain("Twenty CRM");
   expect(html).toContain("Keep people and conversations in your CRM.");
   expect(html).toContain('href="/settings/connections"');

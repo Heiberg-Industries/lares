@@ -45,14 +45,14 @@ it("makes one card per shared service, none for the personal accounts, with stat
   expect(cards.find(c => c.id === "twenty")!.href).toBe("/settings/connections/twenty");
 });
 
-it("counts an applied Notion key and agent access as connected, and an unreadable status as unavailable", () => {
+it("counts an applied Notion key as connected, a grant alone as Allowed, and an unreadable status as unavailable", () => {
   const applied = { kind: "status", status: { state: "applied" } } as never;
   const base = rows();
   base.find(r => r.connectionId === "slack")!.usedBy = ["assistant"];
   base.find(r => r.connectionId === "karakeep")!.status = "unavailable";
   const cards = buildIntegrationCards({ rows: base, credential: applied, gateway: setUp("not-configured") });
   const status = (id: string) => cards.find(c => c.id === id)!.status;
-  expect([status("notion"), status("slack"), status("karakeep"), status("twenty")]).toEqual(["enabled", "enabled", "unavailable", "available"]);
+  expect([status("notion"), status("slack"), status("karakeep"), status("twenty")]).toEqual(["enabled", "allowed", "unavailable", "available"]);
 });
 
 it("is one list titled Connections: every service, each outside tool and a last row to add a custom one", async () => {
@@ -89,11 +89,16 @@ it("still shows every row when the page is rendered without scripts", async () =
   for (const name of ["Notion", "Twenty CRM", "Slack (bot)", "Telegram (bot)", "Karakeep", "Readability worker", "Model gateway", "Alerts", "File server", "Wiki", "Add a custom connection"]) expect(html).toContain(name);
 });
 
-it("shows the gateway card from the gateway itself: set up, used by an agent, not set up, or unreadable", () => {
+it("shows the gateway card from the gateway itself: Connected only when reachable, otherwise what is wrong", () => {
   const status = (gateway: GatewayStatusView) =>
     buildIntegrationCards({ rows: rows(), credential: { kind: "unavailable" }, gateway }).find(c => c.id === "gateway")!.status;
+  const state = (reachability: "unreachable" | "not-ready" | "readiness-unreadable", usage: Record<string, string[]> = {}): GatewayStatusView => ({ ...setUp("reachable", usage), status: { ...(setUp("reachable") as { status: object }).status, reachability } } as GatewayStatusView);
   expect(status(setUp("reachable"))).toBe("enabled");
-  expect(status(setUp("not-configured", { "model-a": ["assistant"] }))).toBe("enabled");
+  expect(status(state("unreachable", { "model-a": ["assistant"] }))).toBe("not-reachable");
+  expect(status(state("not-ready"))).toBe("not-ready");
+  expect(status(state("readiness-unreadable"))).toBe("unreadable");
+  expect(STATUS_TEXT["not-reachable"]).toBe("Not reachable");
+  expect(status(setUp("not-configured", { "model-a": ["assistant"] }))).toBe("not-set-up");
   expect(status(setUp("not-configured", null))).toBe("available");
   for (const kind of ["keeper-unavailable", "refused", "invalid", "sign-in-required"] as const) expect(status({ kind })).toBe("unavailable");
 });
@@ -119,7 +124,37 @@ it("an outside tool saved but not yet applied is Waiting, not Connected", () => 
 it("an outside tool that needs a sign-in is not shown as Connected", () => {
   const c = [{ id: "1", slug: "t", displayName: "T", description: "", authKind: "signin" }];
   const uses = { t: [{ agent: "a", displayName: "A" }] };
-  expect(outsideToolCards(c, uses, { a: { t: "applied" } })[0].status).toBe("waiting");
+  expect(outsideToolCards(c, uses, { a: { t: "applied" } })[0].status).toBe("signin-later");
+});
+
+it("an outside tool that needs a sign-in says so whatever its agent count, and has no Connect button", async () => {
+  const c = [{ id: "1", slug: "t", displayName: "T", description: "", authKind: "signin" }];
+  for (const uses of [{}, { t: [] }, null]) expect(outsideToolCards(c, uses as never, null)[0].status).toBe("signin-later");
+  expect(STATUS_TEXT["signin-later"]).toBe("Sign-in comes later");
+  m.connectors.mockResolvedValue({ ok: true, value: [{ id: "c3", slug: "cal", displayName: "Calendar tool", description: "", authKind: "signin" }] });
+  m.uses.mockResolvedValue({});
+  render(await IntegrationsPage());
+  const li = screen.getAllByRole("listitem").find(x => x.textContent?.includes("Calendar tool"))!;
+  expect(within(li).getByText("Sign-in comes later")).toBeTruthy();
+  expect(within(li).queryByRole("link", { name: "Connect Calendar tool" })).toBeNull();
+});
+
+it("a built-in service an agent may use, with no key or recorded use, says Allowed with no Connect button", async () => {
+  const r = rows(["gateway", "telegram"]);
+  r.find(x => x.connectionId === "twenty")!.usedBy = ["assistant"];
+  m.rows.mockResolvedValue(r);
+  render(await IntegrationsPage());
+  const li = screen.getAllByRole("listitem").find(x => x.textContent?.includes("Twenty CRM"))!;
+  expect(within(li).getByText("Allowed")).toBeTruthy();
+  expect(within(li).queryByText("Connected")).toBeNull();
+  expect(within(li).queryByRole("link", { name: "Connect Twenty CRM" })).toBeNull();
+});
+
+it("a row whose usage cannot be read says Status unavailable even when an agent has a grant", () => {
+  const r = rows();
+  Object.assign(r.find(x => x.connectionId === "slack")!, { status: "unavailable", usageUnavailable: true, usedBy: ["assistant"] });
+  const cards = buildIntegrationCards({ rows: r, credential: { kind: "unavailable" }, gateway: setUp("not-configured") });
+  expect(cards.find(c => c.id === "slack")!.status).toBe("unavailable");
 });
 
 it("calls Karakeep Connected only when the keeper says an agent has its key", async () => {
