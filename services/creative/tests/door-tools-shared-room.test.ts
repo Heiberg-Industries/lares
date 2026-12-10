@@ -27,7 +27,7 @@ import laresDocsSkill from "../agent/skills/lares-docs.js";
 import { CATALOGUE } from "../catalogue/index.js";
 import { catalogueApprovalRequest, catalogueApprovalResponse, guardCatalogueExecution } from "../lib/approvals.js";
 import { runDynamic, type MemoStore } from "../../../packages/agent-kit/tests/helpers/eve-dynamic.js";
-import { offeredBy, ownResolverFiles } from "../../../packages/agent-kit/tests/helpers/own-resolvers.js";
+import { liveKitToolFiles, offeredBy, ownResolverFiles } from "../../../packages/agent-kit/tests/helpers/own-resolvers.js";
 
 fake.definition = parseDefinition(JSON.parse(readFileSync(new URL("../agent.json", import.meta.url), "utf8")));
 
@@ -90,6 +90,11 @@ describe("a direct message", () => {
     await expect(catalogueApprovalRequest("vault_write", ctx, authored)).resolves.toBe("user-approval");
     expect(authored).toHaveBeenCalledOnce();
     for (const [tool] of TABLE) await expect(guardCatalogueExecution(ctx, tool, {}), tool).resolves.toBeUndefined();
+  });
+
+  it("every kit tool file under agent/extensions is switched off or a name the room rule lists", async () => {
+    const live = await liveKitToolFiles(new URL("../agent/", import.meta.url));
+    expect(live.filter((name) => !sharedRoomAllows(name) && !sharedRoomAllows(`agent-kit__${name}`))).toEqual([]);
   });
 
   it("is given the public docs tool and the public help skill", async () => {

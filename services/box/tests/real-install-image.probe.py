@@ -99,6 +99,7 @@ ROOM_PROMPT, ROOM_REPLY = "PROOF_ROOM_TURN", "PROOF_ROOM_REPLY"
 ROOM_FORCE_PROMPT = "PROOF_ROOM_FORCE"
 ROOM_FORCE_TOOL = "remember"
 ROOM_FORCE_FACT = "PROOF_ROOM_FACT"
+ROOM_STANDING_FACT = "Prefers window seats on a train"
 ROOM_FORCE_INPUT = {"fact": f"{ROOM_FORCE_FACT} I always take the bus.", "category": "preference"}
 ROOM_FORCE_ERROR_REPLY, ROOM_FORCE_RESULT_REPLY, ROOM_FORCE_LOST_REPLY = "PROOF_ROOM_TOOL_ERROR", "PROOF_ROOM_TOOL_RESULT", "PROOF_ROOM_CALL_LOST"
 STRANGER_PROMPT = "PROOF_ROOM_STRANGER"
@@ -173,8 +174,8 @@ LIMITS = [
     "packages/agent-kit/tests/live/slack-room.live.mts); a private channel, and the status line on the thread of a person's mention "
     "rather than of the bot's own message, have not been seen on real Slack.",
     "The room's prompt is judged by two yes/no answers the stand-in records: whether it holds the kit's room text, and whether it holds "
-    "the standing-facts heading. No standing fact is stored in this run, so the heading's absence does not show a stored fact being left "
-    "out of a room; the unit tests show that.",
+    "the standing-facts heading. One standing fact for the owner is written with SQL as the offline operator before the room stage (the agent's "
+    "own `remember` tool is not used), and the direct-message turn must hold the heading, so the room's lack of it does show a stored fact being left out of a room.",
     "The forced call names a tool the room was not offered, so what answers it is the framework's handling of a call to a tool it did "
     "not offer, not Lares's own room refusal at the approval step and at execution; that refusal is covered by unit tests only.",
     "Two refused door turns are exercised: a second person's mention in a room with the switch off, and their direct message (no model call, no charge, nothing posted; the framework's "
@@ -1280,6 +1281,17 @@ def room_mentions(work: pathlib.Path, fixture: pathlib.Path, door_values: dict, 
     members = read_only_query("SELECT coalesce(live_member_id, '') FROM budget_accounts WHERE kind = 'member' ORDER BY id", release).splitlines()
     claimer = members[0] if len(members) == 1 else None
 
+    # One standing fact for the owner, so the room's prompt has something to leave out. Written as the offline
+    # operator under the owner's id in the register (the key the agent reads facts by).
+    stored_fact = ""
+    try:
+        stored_fact = operator_sql("room-standing-fact", "lares_state",
+                                   f"INSERT INTO standing_facts (fact, category, source_turn, user_id) "
+                                   f"SELECT '{ROOM_STANDING_FACT}', 'preference', 'probe-room-stage', id FROM users WHERE lower(primary_email) = lower('{OWNER_EMAIL}') RETURNING id;")
+    except RuntimeError as error:
+        record["standingFactStoreError"] = str(error)[:300]
+    record["standingFactStored"] = bool(stored_fact)
+
     def check(name: str, problems: list[str]) -> None:
         record["checks"][name] = not problems
         proof["checks"][name] = not problems
@@ -1396,8 +1408,14 @@ def room_mentions(work: pathlib.Path, fixture: pathlib.Path, door_values: dict, 
         problems.append(f"the direct-message turn was offered nothing that is not on the room list, so the comparison shows nothing: {direct_names}")
     if calls and not all((call.get("system") or {}).get("roomInstructions") for call in calls):
         problems.append(f"not every room model call's prompt holds the kit's room text: {[call.get('system') for call in calls]}")
+    if not stored_fact:
+        problems.append(f"the standing fact could not be stored before the room stage, so its absence from the room proves nothing: {record.get('standingFactStoreError', 'no row id read back')}")
+    elif direct and not any((call.get("system") or {}).get("standingFacts") for call in direct):
+        problems.append("the direct-message turn's prompt does not hold the standing-facts heading although a fact is stored, so the room's lack of it proves nothing")
     if any((call.get("system") or {}).get("standingFacts") for call in every):
         problems.append("a room model call's prompt holds the standing-facts heading")
+    if any(ROOM_STANDING_FACT in json.dumps(call.get("system")) for call in every):
+        problems.append("a room model call's prompt holds the stored standing fact")
     if any((call.get("system") or {}).get("roomInstructions") for call in direct):
         problems.append("the direct-message turn's prompt holds the room text")
     check("slack-room-owner-mention-offered-only-the-room-list-and-told-it-is-in-a-room", problems)
@@ -1816,6 +1834,7 @@ def notion_sync_containers() -> str:
 
 def diagnostics(fixture: pathlib.Path | None) -> None:
     print("\n=== diagnostics ===", flush=True)
+    remember_secrets()
     run("docker", "info", "--format", "{{.ServerVersion}} {{.Driver}} {{.DriverStatus}}", check=False)
     run("docker", "ps", "-a", "--format", "table {{.Names}}\t{{.Status}}\t{{.Image}}", check=False)
     # Who owns the installation's folders and files, for a refusal that names no path.
@@ -1827,10 +1846,10 @@ def diagnostics(fixture: pathlib.Path | None) -> None:
             continue
         print(f"\n--- logs: {name} ---", flush=True)
         logs = run("docker", "logs", "--tail", "120", name, check=False, show=False)
-        print((logs.stdout + logs.stderr)[-6000:], flush=True)
+        print(redact((logs.stdout + logs.stderr)[-6000:]), flush=True)
     if fixture and (fixture / "calls.jsonl").exists():
         print("\n--- stand-in calls ---", flush=True)
-        print((fixture / "calls.jsonl").read_text()[-8000:], flush=True)
+        print(redact((fixture / "calls.jsonl").read_text()[-8000:]), flush=True)
     save_container_logs("at-failure", fixture)
 
 
@@ -2373,6 +2392,20 @@ def older_backup_restores(work: pathlib.Path, home: pathlib.Path, tls: dict[str,
     passed("older-backup-restored-onto-a-reinstalled-server-in-image-mode")
 
 
+def redaction_self_check() -> None:
+    """Fails before anything is built if redact() would let a known secret value or a token through, so the
+    failure printout (diagnostics) and the saved logs cannot print one."""
+    known = "throwaway-secret-value-0123456789"
+    proof_secrets.add(known)
+    try:
+        printed = redact(f"line one {known} line two xoxb-1234-abcd-efgh and sk-ant-abc123-def456 end")
+    finally:
+        proof_secrets.discard(known)
+    for leaked in (known, "xoxb-1234-abcd-efgh", "sk-ant-abc123-def456"):
+        if leaked in printed:
+            raise RuntimeError(f"redaction self-check failed: {leaked[:6]}... was printed unredacted")
+
+
 def main(argv: list[str]) -> int:
     global proof_path
     if len(argv) != 8 or os.environ.get("GITHUB_ACTIONS") != "true" or os.geteuid() != 0:
@@ -2383,6 +2416,7 @@ def main(argv: list[str]) -> int:
     proof_path.parent.mkdir(parents=True, exist_ok=True)
     proof["commit"] = commit
     save_proof()
+    redaction_self_check()
     match_fresh_server_folders()
     work = pathlib.Path(tempfile.mkdtemp(prefix="lares-real-install-", dir="/var/tmp"))
     os.chmod(work, 0o755)
