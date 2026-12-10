@@ -20,6 +20,7 @@
  * brief renderer needs something from this file, the shared piece belongs in a third module, not
  * in an import back the other way.
  */
+import { classifySourceFailure, logSourceFailure } from "./source-failure.js";
 import { INTENT_MAX_PER_PASS, intentReason, type Intent } from "./obligation-intent.js";
 import { RESOLUTION_LOOKUP_TIMEOUT_MS, type Resolution } from "./obligation-resolution.js";
 import { withTimeout } from "./timeout.js";
@@ -60,6 +61,14 @@ export interface GatherObligationsDeps {
    * obligations too.
    */
   slack?(): Promise<ThreadSnapshot[]>;
+
+  /**
+   * OPTIONAL. Called once with the obligations as soon as the scans have run and what they saw is
+   * saved, BEFORE the follow-up check (cross-channel resolution and intent) starts. A caller that
+   * bounds the whole gather by a clock keeps this list if the clock fires during the follow-up
+   * check: mail that was already read is never thrown away because a later step ran long.
+   */
+  onSelected?(open: readonly Obligation[]): void;
 
   /**
    * Workstream B — OPTIONAL sink for a snapshot the scan flagged as institutional
@@ -207,10 +216,8 @@ export async function gatherOpenObligations(deps: GatherObligationsDeps, now: Da
     try {
       slackSnapshots = await deps.slack();
     } catch (err) {
-      console.error(
-        "gatherOpenObligations: Slack scan failed — continuing with Gmail obligations only",
-        err,
-      );
+      console.error("gatherOpenObligations: Slack scan failed — continuing with Gmail obligations only");
+      logSourceFailure("gatherOpenObligations", "Slack", classifySourceFailure(err), err);
     }
   }
 
@@ -277,6 +284,11 @@ export async function gatherOpenObligations(deps: GatherObligationsDeps, now: Da
   // and every model read would be re-done from scratch on the next pass, and `resolved()` above
   // would stay empty forever while looking perfectly healthy.
   for (const c of open) await deps.upsertSeen(c, now);
+  try {
+    deps.onSelected?.(open);
+  } catch (err) {
+    console.error("gatherOpenObligations: onSelected threw — the obligations themselves are unaffected", err);
+  }
 
   if (!deps.resolve && !deps.cachedIntent && !deps.classifyIntent) return open;
 

@@ -241,6 +241,7 @@ describe("sourceGapLine", () => {
     expect(sourceGapLine("Calendar", new GoogleConfigError("GOOGLE_PRINCIPAL_ID is not set"))).toBe("Calendar not connected");
     expect(sourceGapLine("Email", new GoogleUnenrolledError("owner"))).toBe("Email not connected");
     expect(sourceGapLine("Calendar", new Error("no calendar could be read: 0 enrolled account(s), none wired on this host"))).toBe("Calendar not connected");
-    expect(sourceGapLine("Calendar", new Error("socket hang up"))).toBe("Calendar could not be read this time");
+    expect(sourceGapLine("Calendar", new Error("socket hang up"))).toBe("Calendar could not be read this time: the service answered with an error");
+    expect(sourceGapLine("Calendar", new Error("odd"))).toBe("Calendar could not be read this time");
   });
 });
