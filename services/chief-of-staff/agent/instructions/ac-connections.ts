@@ -11,7 +11,7 @@
  * persona is then all the agent has, which is where the agent was before this existed.
  */
 import { verifyPrivateConsoleSession } from "@lares/agent-kit/private-console-surface";
-import { startedIn } from "@lares/agent-kit/shared-room";
+import { roomSpeakerOf, startedIn } from "@lares/agent-kit/shared-room";
 import { defineDynamic, defineInstructions } from "eve/instructions";
 
 import { connectedDoors, connectionsMarkdown, readConnections, sharedRoomContactsLine } from "../../lib/connections.js";
@@ -22,6 +22,9 @@ export default defineDynamic(async (ctx) => {
   // told where it is (`SHARED_ROOM_INSTRUCTIONS`) and one line: whether contacts are connected, because
   // it is offered contact lookups. The same decision as the list, kept for the session like it.
   if (startedIn(ctx) === "shared-room") {
+    // Someone who is not on the allow-list gets no line at all. Decided before the kept value is read,
+    // so nothing of the owner's is cached for them or served to them.
+    if (roomSpeakerOf(ctx) === "other") return null;
     return defineInstructions({ content: await ctx.memo(["connections-shared-room", ctx.session.id], () => sharedRoomContactsLine()) });
   }
   const content = await ctx.memo(["connections", ctx.session.id], async () => {
