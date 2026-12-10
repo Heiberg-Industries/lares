@@ -33,7 +33,7 @@ import { defineDynamic, defineTool } from "eve/tools";
 import { withCardTitle } from "@lares/agent-kit/approval-summary";
 
 import { grantedToolNames } from "@lares/agent-kit/catalogue";
-import { currentMailboxPolicy, noteRegisteredPolicy, registryNeedsRefresh } from "../../lib/mailbox-policy.js";
+import { currentMailboxPolicy, queueRegistryWrite, registryNeedsRefresh } from "../../lib/mailbox-policy.js";
 import { registerAgent } from "@lares/agent-kit/agent-registry";
 
 import { CATALOGUE } from "../../catalogue/index.js";
@@ -83,9 +83,10 @@ export default defineDynamic(async (ctx) => {
     const mailboxPolicy = await currentMailboxPolicy(loaded.definition);
     // The owner changed the send switch since the registry was written: refresh it so the board shows the real tools.
     if (registryNeedsRefresh(mailboxPolicy)) {
-      // Noted only after a refresh that worked, so a failed one is tried again at the next conversation.
-      void Promise.resolve(registerAgent({ manifest: loaded.definition, dynamicTools: grantedToolNames(CATALOGUE, loaded.definition, { mailboxPolicy }) }))
-        .then(ok => { if (ok !== false) noteRegisteredPolicy(mailboxPolicy); }, () => undefined);
+      // Queued behind any write already running, and not awaited: the conversation never waits for the registry.
+      // Each write reads the switch again just before it writes; a failed one is tried again at the next conversation.
+      void queueRegistryWrite(mailboxPolicy, () => currentMailboxPolicy(loaded.definition), async (policy) =>
+        (await Promise.resolve(registerAgent({ manifest: loaded.definition, dynamicTools: grantedToolNames(CATALOGUE, loaded.definition, { mailboxPolicy: policy }) }))) !== false);
     }
     const names = withoutCrmTools(grantedToolNames(CATALOGUE, loaded.definition, { mailboxPolicy }), CATALOGUE).filter(name => privateSession
       ? privateToolAllowed("chief-of-staff", name, { callerIsOwner })
