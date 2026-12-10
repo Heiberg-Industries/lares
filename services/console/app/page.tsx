@@ -1,4 +1,6 @@
-import { actingAddress, requirePage } from "../lib/auth";
+import { actingAddress, mayUse, requirePage } from "../lib/auth";
+import { keeper } from "../lib/keeper-client";
+import { listAgentProblems } from "../lib/home-agents";
 import Link from "next/link";
 import { Col, Notice, Page, PageHeader, Row, Rows } from "@lares/ui/patterns";
 import { Badge } from "@lares/ui/primitives/badge";
@@ -9,6 +11,7 @@ import { listAgents, listPrivateChatAgents } from "../lib/agents";
 import { listWaiting } from "../lib/waiting";
 import { waitingDeps } from "../lib/waiting-deps";
 import { unreadableGroups } from "../lib/waiting-groups";
+import type { RuntimeState } from "../lib/builder";
 import { agentLine } from "../lib/home-line";
 import { HomeAsk } from "../components/HomeAsk";
 import { ComingSoonTiles } from "../components/ComingSoonTiles";
@@ -17,6 +20,7 @@ export const dynamic = "force-dynamic";
 export default async function HomePage() {
   const person = await requirePage("admin");
   const member = await actingAddress("admin");
+  const isOwner = mayUse(person, "owner");
   const [snapshot, chatAgents, registry, waiting] = await Promise.all([
     getFleetSnapshot(),
     listPrivateChatAgents(person).catch(() => null),
@@ -26,7 +30,16 @@ export default async function HomePage() {
   const failures = snapshot.workflows.available
     ? snapshot.workflows.value.filter((r) => r.status === "failed" && r.n > 0)
     : [];
-  const agent = chatAgents?.[0];
+  // Agents that cannot be chatted with, and why. Never stops Home: null means the list could not be read.
+  const problems = member
+    ? await listAgentProblems(isOwner, {
+        definitions: () => keeper<{ name: string; status: string }[]>("definition.list", {}, member),
+        runtime: async (name) => (await keeper<{ runtime?: RuntimeState }>("definition.get", { name }, member)).runtime,
+        registry: async () => registry,
+      }).catch(() => null)
+    : null;
+  const broken = new Set((problems ?? []).map((p) => p.name));
+  const agent = chatAgents?.find((a) => !broken.has(a.name));
   const doors = agent ? registry.find((a) => a.name === agent.name)?.doors.filter((d) => d.enabled).map((d) => d.kind) ?? [] : [];
   const items = waiting?.items ?? [];
   const shown = items.slice(0, 5);
@@ -46,10 +59,42 @@ export default async function HomePage() {
       ) : (
         chatAgents === null ? (
           <Notice error>Your agent could not be loaded. Reload this page to try again.</Notice>
-        ) : (
+        ) : problems === null ? (
+          <Notice error>Your agents could not be loaded. Reload this page to try again.</Notice>
+        ) : problems.length === 0 ? (
           <Notice>No agent is available to chat with yet.</Notice>
-        )
+        ) : null
       )}
+      {problems?.length ? (
+        <Col span={12}>
+          <Card>
+            <CardHeader>
+              <CardTitle role="heading" aria-level={2}>Agents that need a look</CardTitle>
+              <CardDescription>These agents cannot be chatted with right now.</CardDescription>
+            </CardHeader>
+            <Rows label="Agents that need a look">
+              {problems.map((p) => (
+                <Row
+                  key={p.name}
+                  title={`${p.displayName}: ${p.reason}`}
+                  description={
+                    p.button
+                      ? p.ownerMustAct
+                        ? `The owner has to press "${p.button}" on the agent's edit page.`
+                        : `Press "${p.button}" on its edit page.`
+                      : "Nothing to press here. Reload this page in a minute."
+                  }
+                  control={
+                    <Button variant="outline" size="sm" asChild>
+                      <Link href={p.href}>Open {p.displayName}</Link>
+                    </Button>
+                  }
+                />
+              ))}
+            </Rows>
+          </Card>
+        </Col>
+      ) : null}
       <Col span={6}>
         <Card>
           <CardHeader>

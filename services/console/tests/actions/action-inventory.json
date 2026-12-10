@@ -10,6 +10,7 @@
       "act": "none",
       "guards": ["requirePage"],
       "source": "derived",
+      "ownerExtras": true,
       "actions": [],
       "routes": ["GET /api/agents/[name]/avatar"]
     },
