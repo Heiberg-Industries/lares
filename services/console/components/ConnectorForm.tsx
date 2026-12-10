@@ -21,6 +21,7 @@ const STATE_TEXT: Record<ConnectorStatus['state'], string> = {
   'put-back': 'The change did not work, so the previous setting was put back.',
   'not-working': 'Not working. The previous setting could not be put back.',
 };
+const ENTER_KEY = 'Enter the new key.';
 const when = (iso: string) => iso.slice(0, 10);
 
 /** One form for every connector: Address, Key, Check, Save. Save stays greyed until Check passes with exactly what is in the
@@ -35,6 +36,8 @@ export function ConnectorForm({ connector, initial, privateNote }: { connector: 
   const [busy, setBusy] = useState(false), [message, setMessage] = useState(''), [failed, setFailed] = useState(false);
   const [replacing, setReplacing] = useState(!initial.hasKey);
   const field = useRef<HTMLInputElement>(null);
+  // In replace mode with a key already saved, an empty field is not a replacement: say so rather than quietly keeping the old key.
+  const needsNewKey = (key: string) => status.hasKey && replacing && !key;
   const stamp = (key: string) => JSON.stringify([address.trim(), key, choice]);
 
   async function post(body: object) {
@@ -58,6 +61,7 @@ export function ConnectorForm({ connector, initial, privateNote }: { connector: 
     if (busy) return; setBusy(true); setMessage(''); setChecked(null);
     try {
       const key = field.current?.value ?? '';
+      if (needsNewKey(key)) { setFailed(true); setMessage(ENTER_KEY); return; }
       const { ok, json } = await post({ operation: 'check', id: connector.id, address: address.trim(), ...(key ? { key } : {}), ...(choice ? { choice } : {}) });
       const answer = checkAnswer.safeParse(json.check);
       if (!ok || !answer.success) { setFailed(true); setMessage(json.message ?? messages[json.code ?? ''] ?? messages['outcome-unknown']!); return; }
@@ -69,7 +73,9 @@ export function ConnectorForm({ connector, initial, privateNote }: { connector: 
   async function save(event: FormEvent) {
     event.preventDefault();
     const key = field.current?.value ?? '';
-    if (busy || checked !== stamp(key)) return; setBusy(true); setMessage('');
+    if (busy) return;
+    if (needsNewKey(key)) { setFailed(true); setMessage(ENTER_KEY); return; }
+    if (checked !== stamp(key)) return; setBusy(true); setMessage('');
     try {
       const { ok, json } = await post({ operation: 'save', id: connector.id, address: address.trim(), ...(key ? { key } : {}), ...(choice ? { choice } : {}) });
       if (!ok || json.ok !== true) { setFailed(true); setMessage(json.message ?? messages[json.code ?? ''] ?? messages['outcome-unknown']!); return; }
@@ -111,6 +117,7 @@ export function ConnectorForm({ connector, initial, privateNote }: { connector: 
           : <Field label={status.hasKey ? 'New key' : 'Key'}>
               <Input ref={field} type="password" autoComplete="new-password" maxLength={4096} disabled={busy || restarting} onChange={() => setChecked(null)} />
             </Field>}
+        {status.hasKey && replacing && <p><Button type="button" variant="outline" disabled={busy || restarting} onClick={() => { setReplacing(false); setChecked(null); setMessage(''); setFailed(false); }}>Keep saved key</Button></p>}
         <div className="lares-actions">
           <Button type="button" variant="outline" disabled={busy || restarting || !address.trim()} onClick={() => void check()}>Check</Button>
           <Button type="submit" disabled={busy || restarting || checked !== stamp(field.current?.value ?? '')}>Save</Button>

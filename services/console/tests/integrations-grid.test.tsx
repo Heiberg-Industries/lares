@@ -33,7 +33,7 @@ const row = (connectionId: string, over: Partial<ConnectionRowDTO> = {}): Connec
 const catalogue = ["microsoft", "google", "twenty", "readability", "gateway", "notion", "slack", "telegram", "karakeep", "signals"];
 const rows = (live: string[] = []) => catalogue.map(id => row(id, live.includes(id) ? { status: "live", detail: "in use" } : {}));
 beforeEach(() => {
-  vi.clearAllMocks(); m.guard.mockResolvedValue({ id: "owner-1" }); m.status.mockResolvedValue({ kind: "unavailable" });
+  vi.clearAllMocks(); m.guard.mockResolvedValue({ id: "owner-1" }); m.status.mockResolvedValue({ kind: "status", privateNote: "", connectors: [] });
   m.rows.mockResolvedValue(rows(["gateway", "telegram"])); m.credential.mockResolvedValue({ kind: "unavailable" }); m.connectors.mockResolvedValue({ ok: true, value: [{ id: "c1", slug: "files", displayName: "File server", description: "Reads files." }, { id: "c2", slug: "wiki", displayName: "Wiki", description: "" }] }); m.uses.mockResolvedValue({ files: [{ agent: "assistant" }] }); m.gateway.mockResolvedValue(setUp()); m.applied.mockResolvedValue({ ok: true, value: { assistant: { files: "applied" } } });
 });
 afterEach(cleanup);
@@ -166,6 +166,20 @@ it("calls Karakeep Connected only when the keeper says an agent has its key", as
   m.status.mockResolvedValue({ kind: "status", privateNote: "", connectors: [{ id: "karakeep", state: "connected" }] });
   render(await IntegrationsPage());
   expect(within(karakeep()).getByText("Connected")).toBeTruthy();
+});
+
+describe("Karakeep and Twenty cards say what the keeper reports", () => {
+  const card = (id: string, connectors?: object) => buildIntegrationCards({ rows: rows(), credential: { kind: "unavailable" }, gateway: setUp(), connectors: connectors as never }).find(c => c.id === id)!;
+  const view = (id: string, state: string) => ({ kind: "status", privateNote: "", connectors: [{ id, state }] });
+  it.each([["restarting", "waiting"], ["not-working", "failed"], ["put-back", "attention"], ["not-connected", "available"], ["connected", "enabled"]])("%s shows %s", (state, status) => {
+    expect(card("karakeep", view("karakeep", state)).status).toBe(status);
+    expect(card("twenty", view("crm", state)).status).toBe(status);
+  });
+  it("says status unavailable when the keeper cannot be read, but not when there was no session to ask with", () => {
+    expect(card("karakeep", { kind: "unavailable" }).status).toBe("unavailable");
+    expect(card("twenty", { kind: "unavailable" }).status).toBe("unavailable");
+    expect(card("karakeep", undefined).status).toBe("available");
+  });
 });
 
 describe("an outside server that needs a token says what the keeper confirms", () => {
