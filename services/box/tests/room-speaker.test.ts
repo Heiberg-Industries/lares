@@ -6,8 +6,8 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { roomOtherPersonKey } from "@lares/agent-kit/conversation-record";
 import { startThreeSpellingsDb, FIXTURE_OWNER, type TestDb } from "./helpers/three-spellings.js";
-import { exportPerson } from "../lib/export-person.js";
-import { eraseRoomSpeaker, exportRoomSpeaker, parseRoomSpeaker, renderRoomSpeakerErase } from "../lib/room-speaker.js";
+import { exportPerson, OPEN_CONVERSATION_NOT_REACHED } from "../lib/export-person.js";
+import { eraseRoomSpeaker, exportRoomSpeaker, parseRoomSpeaker, renderRoomSpeakerErase, renderRoomSpeakerExport } from "../lib/room-speaker.js";
 import { main as eraseMain } from "../bin/erase-person.js";
 import { main as exportMain } from "../bin/export-person.js";
 
@@ -95,6 +95,17 @@ describe("room speaker export and erase", () => {
     const rows = JSON.parse(readFileSync(join(out, "data/conversation_entries.json"), "utf8"));
     expect(rows.map((x: { turn_id: string }) => x.turn_id).sort()).toEqual(["a1", "a2"]);
     expect(existsSync(join(out, "manifest.json"))).toBe(true);
+  });
+
+  it("the export says a conversation still in progress is not included, in the manifest and the printout", async () => {
+    const out = join(work, "open-turn");
+    const r = await exportRoomSpeaker(db.pool, { speaker: A, outDir: out });
+    expect(r.refusals).toEqual([]);
+    const manifest = JSON.parse(readFileSync(join(out, "manifest.json"), "utf8"));
+    expect(manifest.notIncluded).toEqual([OPEN_CONVERSATION_NOT_REACHED]);
+    const printout = renderRoomSpeakerExport(r);
+    expect(printout).toContain(OPEN_CONVERSATION_NOT_REACHED);
+    expect(printout).not.toContain("Nothing else is held about them");
   });
 
   it("refuses a name that is not a room speaker, and writes nothing", async () => {
