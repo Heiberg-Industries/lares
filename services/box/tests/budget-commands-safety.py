@@ -1024,9 +1024,34 @@ class BudgetCommandTests(unittest.TestCase):
         self.assertNotIn("modelsChange", saved)
         self.assertEqual(set(saved["aliasPrices"]), {"lares-utility", "lares-gate"})
         self.assertTrue(self.called("up -d --force-recreate lares-gateway"))
-        self.assertFalse(self.called("lares-keeper"))
+        # The keeper holds the policy as a single-file mount, so it is recreated to read the new file.
+        self.assertTrue(self.called("up -d --force-recreate lares-keeper"))
         self.assertIn("budget.replacement-status", self.keeper.actions())
         self.assertIn("utility runs anthropic/claude-sonnet-5-5", output)
+
+    def test_models_set_does_not_restart_the_gateway_when_its_log_cannot_be_saved(self) -> None:
+        self.mark_models_ready()
+        self.replacement_sequence(self.replacement(team="current"))
+        failed = subprocess.CompletedProcess([], 1, "", "no such service")
+        with mock.patch.object(budget.Installation, "stack_compose", return_value=failed):
+            code, output = self.run_command("models-set", "--yes", "--utility-model", "anthropic/claude-sonnet-5-5")
+        self.assertNotEqual(code, 0, output)
+        self.assertIn("log could not be read", output)
+        self.assertFalse(self.called("--force-recreate"))
+
+    def test_models_set_stays_pending_when_the_key_move_stops_before_it_is_recorded(self) -> None:
+        self.mark_models_ready()
+        self.replacement_sequence(self.replacement(team="current"))
+        with mock.patch.object(budget, "replace_keys", side_effect=budget.Stop("stopped")):
+            code, output = self.run_command("models-set", "--yes", "--utility-model", "anthropic/claude-sonnet-5-5")
+        self.assertNotEqual(code, 0, output)
+        saved = json.loads((self.prefix / "etc/lares/budget-setup.json").read_text())
+        self.assertEqual(saved["modelsChange"], {"models": {"utility": "anthropic/claude-sonnet-5-5"}})
+        # The same command again does not say "nothing to do": it carries on and moves the keys.
+        code, output = self.run_command("models-set", "--yes", "--utility-model", "anthropic/claude-sonnet-5-5")
+        self.assertEqual(code, 0, output)
+        self.assertNotIn("already run", output)
+        self.assertIn("budget.replacement-status", self.keeper.actions())
 
     def test_models_set_asks_before_anything_changes_and_stops_on_no(self) -> None:
         self.mark_models_ready()
