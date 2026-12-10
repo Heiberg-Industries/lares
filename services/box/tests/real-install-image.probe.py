@@ -522,7 +522,7 @@ def start_fake_internet(work: pathlib.Path, tls: dict[str, pathlib.Path], fixtur
         "briefMarker": brief_marker, "briefReply": BRIEF_REPLY,
         "roomPrompt": ROOM_PROMPT, "roomReply": ROOM_REPLY, "roomStrangerPrompt": STRANGER_PROMPT, "roomStrangerReply": STRANGER_REPLY, "roomForcePrompt": ROOM_FORCE_PROMPT, "roomForceTool": ROOM_FORCE_TOOL,
         "roomForceInput": ROOM_FORCE_INPUT, "roomForceErrorReply": ROOM_FORCE_ERROR_REPLY, "roomForceResultReply": ROOM_FORCE_RESULT_REPLY,
-        "roomForceLostReply": ROOM_FORCE_LOST_REPLY, "roomInstructions": room_text, "standingFactsHeading": facts_heading,
+        "roomForceLostReply": ROOM_FORCE_LOST_REPLY, "roomInstructions": room_text, "standingFactsHeading": facts_heading, "standingFactText": ROOM_STANDING_FACT,
     }))
     run("docker", "run", "-d", "--name", "proof-fake", "--restart", "unless-stopped", "--user", "0:0", "--entrypoint", "node",
         "-v", f"{fixture}:/fixture", fixture_image, "/fixture/fake-internet.mjs", "serve", "/fixture")
@@ -1269,7 +1269,21 @@ def outside_on_doors(work: pathlib.Path, fixture: pathlib.Path, door_values: dic
 
 # --- mentions in a shared Slack channel -------------------------------------------------------------
 
-def room_mentions(work: pathlib.Path, fixture: pathlib.Path, door_values: dict, release: dict, room_allowed: set[str], room_anyone: set[str], deferred: list[str]) -> None:
+def store_standing_fact() -> tuple[str, str]:
+    """One standing fact for the owner, so the room's prompt has something to leave out. Written as the offline
+    operator under the owner's id in the register (the key the agent reads facts by). It must be stored BEFORE the
+    Slack direct-message turn, which is the control that shows the heading is present when a fact exists.
+    Returns (row id, error text)."""
+    try:
+        return operator_sql("room-standing-fact", "lares_state",
+                            f"INSERT INTO standing_facts (fact, category, source_turn, user_id) "
+                            f"SELECT '{ROOM_STANDING_FACT}', 'preference', 'probe-room-stage', id FROM users WHERE lower(primary_email) = lower('{OWNER_EMAIL}') RETURNING id;"), ""
+    except RuntimeError as error:
+        return "", str(error)[:300]
+
+
+def room_mentions(work: pathlib.Path, fixture: pathlib.Path, door_values: dict, release: dict, room_allowed: set[str], room_anyone: set[str], deferred: list[str],
+                  stored_fact: str = "", fact_error: str = "") -> None:
     """Three mentions of the agent in ROOM_CHANNEL, on the Slack door the stage before claimed and applied:
     the owner asks a plain question, the owner asks where the stand-in forces a call to `remember` (a tool
     the room is not given), and a second person asks (switch on, then off, then in a direct message). What each must come to is checked from the stand-in's
@@ -1281,15 +1295,9 @@ def room_mentions(work: pathlib.Path, fixture: pathlib.Path, door_values: dict, 
     members = read_only_query("SELECT coalesce(live_member_id, '') FROM budget_accounts WHERE kind = 'member' ORDER BY id", release).splitlines()
     claimer = members[0] if len(members) == 1 else None
 
-    # One standing fact for the owner, so the room's prompt has something to leave out. Written as the offline
-    # operator under the owner's id in the register (the key the agent reads facts by).
-    stored_fact = ""
-    try:
-        stored_fact = operator_sql("room-standing-fact", "lares_state",
-                                   f"INSERT INTO standing_facts (fact, category, source_turn, user_id) "
-                                   f"SELECT '{ROOM_STANDING_FACT}', 'preference', 'probe-room-stage', id FROM users WHERE lower(primary_email) = lower('{OWNER_EMAIL}') RETURNING id;")
-    except RuntimeError as error:
-        record["standingFactStoreError"] = str(error)[:300]
+    # The standing fact was stored before the direct-message turn (see store_standing_fact), so that turn is the control.
+    if fact_error:
+        record["standingFactStoreError"] = fact_error
     record["standingFactStored"] = bool(stored_fact)
 
     def check(name: str, problems: list[str]) -> None:
@@ -1414,7 +1422,7 @@ def room_mentions(work: pathlib.Path, fixture: pathlib.Path, door_values: dict, 
         problems.append("the direct-message turn's prompt does not hold the standing-facts heading although a fact is stored, so the room's lack of it proves nothing")
     if any((call.get("system") or {}).get("standingFacts") for call in every):
         problems.append("a room model call's prompt holds the standing-facts heading")
-    if any(ROOM_STANDING_FACT in json.dumps(call.get("system")) for call in every):
+    if any((call.get("system") or {}).get("factText") for call in every):
         problems.append("a room model call's prompt holds the stored standing fact")
     if any((call.get("system") or {}).get("roomInstructions") for call in direct):
         problems.append("the direct-message turn's prompt holds the room text")
@@ -2682,11 +2690,12 @@ def main(argv: list[str]) -> int:
                 deferred.append(f"the conversation from before the save took no settled call after it for the owner: {proof['talkEditKeepsChat']['conversationCalls']}")
 
         stage("a Slack and a Telegram message reach the model through Keeper")
+        stored_fact, fact_error = store_standing_fact()
         for kind in ("slack", "telegram"):
             door_turn(kind, work, fixture, settings_file, tls, door_values, door_codes, release, deferred)
 
         stage("mentions in a shared Slack channel: the owner twice, a second person twice, then in a direct message")
-        room_mentions(work, fixture, door_values, release, room_allowed, room_anyone, deferred)
+        room_mentions(work, fixture, door_values, release, room_allowed, room_anyone, deferred, stored_fact, fact_error)
 
         # Before backups and the update: the update restarts the agent, and a test brief needs it still.
         stage("a test brief into Slack and into Telegram, asked on the agent's page")
