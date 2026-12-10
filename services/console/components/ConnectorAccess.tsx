@@ -188,6 +188,9 @@ function GiveAccess({ conn, agents, canWiden, preTicked = [] }: { conn: Conn; ag
   const [rows, setRows] = useState<Row[]>([]), [serverName, setServerName] = useState("");
   const [error, setError] = useState(""), [busy, setBusy] = useState(false), [notes, setNotes] = useState<string[]>([]), [reserved, setReserved] = useState(false);
   const [conflict, setConflict] = useState<Conflict | null>(null);
+  /** What each agent ended up with, for the closing message: how many tools it got, and whether a connection it already had was taken away. */
+  const [outcomes, setOutcomes] = useState<Record<string, { given: number; removedExisting: boolean }>>({});
+  const firstHad = useRef<string[]>([]);
   const answer = useRef<(a: "leave" | "ask") => void>(() => {}), seen = useRef<ConnectTool[] | undefined>(undefined);
   const needsToken = conn.authKind === "token";
   const nameOf = (a: string) => agents.find(x => x.name === a)?.displayName ?? a;
@@ -195,7 +198,7 @@ function GiveAccess({ conn, agents, canWiden, preTicked = [] }: { conn: Conn; ag
   /** Back to the form. Whatever a failed run saved is shown again by a refresh of the page. */
   function startOver() { reset(); router.refresh(); }
   // An agent that has the connector now is no longer in the list after the refresh, so it must not stay ticked for the next round.
-  function reset() { setReserved(false); setPhase("form"); setToken(""); setConsent(false); setRows([]); setError(""); setNotes([]); setConflict(null); chain.reset(); seen.current = undefined; setTicked(list => list.filter(n => agents.some(a => a.name === n))); }
+  function reset() { setReserved(false); setPhase("form"); setToken(""); setConsent(false); setRows([]); setError(""); setNotes([]); setConflict(null); setOutcomes({}); firstHad.current = []; chain.reset(); seen.current = undefined; setTicked(list => list.filter(n => agents.some(a => a.name === n))); }
 
   async function findTools() {
     setError("");
@@ -224,6 +227,7 @@ function GiveAccess({ conn, agents, canWiden, preTicked = [] }: { conn: Conn; ag
       setBusy(false); return;
     }
     setBusy(false);
+    firstHad.current = declared.value.previousTools ?? [];
     seen.current = looked.value.tools; setReserved(looked.value.reservedLeftOut); setServerName(looked.value.serverName);
     setRows(looked.value.tools.map(t => ({ name: t.name, description: t.description, inputSchema: t.inputSchema, use: true, kind: t.readOnly ? "read" : "change", seen: true, level: (canWiden && t.readOnly ? "private-lookup" : "changes-something") as ToolLevel })));
     setPhase("pick");
@@ -251,6 +255,9 @@ function GiveAccess({ conn, agents, canWiden, preTicked = [] }: { conn: Conn; ag
     const connection = { name: conn.slug, url: conn.url, description: conn.description || `Tools from ${new URL(conn.url).hostname}`, token: needsToken,
       allow: use.map(r => r.name) };
     const steps: Plan = [];
+    // Agents that got no tool at all because every tool they were offered changes something and they are read-only: their later steps do nothing.
+    const gotNothing = new Set<string>();
+    const results: Record<string, { given: number; removedExisting: boolean }> = {};
     // Pressing Give access is the owner's confirmation of the levels shown. They go to the keeper in the same save as the access (owner only), bound to the
     // description the owner saw, so a confirmed lookup is already a lookup when the agent's read-only check runs. With no login there is no description to bind to.
     const levels = !canWiden || !needsToken ? [] : use.filter(r => r.level !== "changes-something").map(r => {
@@ -258,36 +265,57 @@ function GiveAccess({ conn, agents, canWiden, preTicked = [] }: { conn: Conn; ag
       return t ? { tool: r.name, level: r.level as "public-lookup" | "private-lookup", shown: t } : undefined;
     }).filter((l): l is NonNullable<typeof l> => !!l);
     for (const agent of ticked) {
+      results[agent] = { given: use.length, removedExisting: false };
       const declare = async (applyNow: boolean): Promise<ConnectStep<unknown>> => {
+        // A retry runs this whole step again and the owner may answer differently, so the earlier answer is forgotten. That an existing
+        // connection was removed stays true: the first attempt already took it away.
+        gotNothing.delete(agent); results[agent]!.given = use.length;
         let r = await connectDeclare({ agent, provisional: false, connection, ...(levels.length ? { levels } : {}), ...(applyNow ? {} : { applyNow: false }) });
         if (r.ok && r.value.conflicts.length) {
           const tools = r.value.conflicts;
           if (await ask(agent, tools) === "ask") { r = await connectDeclare({ agent, provisional: false, connection, ...(levels.length ? { levels } : {}), widen: true, ...(applyNow ? {} : { applyNow: false }) }); if (r.ok) setNotes(n => [...n, `${tools.length} tool${tools.length === 1 ? " may" : "s may"} be used by ${nameOf(agent)}, always after asking you first.`]); }
-          else setNotes(n => [...n, `${tools.length} tool${tools.length === 1 ? "" : "s"} left out for ${nameOf(agent)}, whose outside access is read-only. A new tool stays off until you widen that agent and confirm its level.`]);
+          else {
+            results[agent]!.given = use.length - use.filter(u => tools.includes(u.name)).length;
+            if (results[agent]!.given === 0) {
+              // The keeper drops a connection left with no tool. Whatever the agent had before is gone with it; a token held for it is erased here,
+              // after declaring the connection again so there is one to take off.
+              gotNothing.add(agent);
+              results[agent]!.removedExisting ||= (agent === ticked[0] && needsToken ? firstHad.current : r.ok ? r.value.previousTools ?? [] : []).length > 0;
+              if (needsToken) {
+                const again = await connectDeclare({ agent, provisional: true, connection: { ...connection, allow: [] } });
+                if (!again.ok) return again;
+                const gone = await removeFromAgent({ agent, slug: conn.slug });
+                if (!gone.ok) return { ok: false, message: `The token held for ${nameOf(agent)} could not be erased: ${gone.message}`, retryable: false };
+              }
+            } else setNotes(n => [...n, `${tools.length} tool${tools.length === 1 ? "" : "s"} left out for ${nameOf(agent)}, whose outside access is read-only. A new tool stays off until you widen that agent and confirm its level.`]);
+          }
         }
         return r;
       };
+      const unlessNothing = (run: () => Promise<ConnectStep<unknown>>) => (): Promise<ConnectStep<unknown>> => gotNothing.has(agent) ? Promise.resolve({ ok: true, value: null }) : run();
       if (!needsToken) { steps.push({ label: nameOf(agent), run: () => declare(true) }); continue; }
       let identity: ConnectIdentity | undefined, staged: OutsidePendingApplyDto | undefined;
       steps.push(
         { label: `saving the tools on ${nameOf(agent)}`, run: () => declare(false) },
-        { label: `checking ${nameOf(agent)} sees what you saw`, run: async () => { const r = await connectLookUpTools({ agent, name: conn.slug, credential: token }); if (r.ok) identity = r.value.identity; return r; } },
-        { label: `recording the exact descriptions for ${nameOf(agent)}`, run: async () => {
+        { label: `checking ${nameOf(agent)} sees what you saw`, run: unlessNothing(async () => { const r = await connectLookUpTools({ agent, name: conn.slug, credential: token }); if (r.ok) identity = r.value.identity; return r; }) },
+        { label: `recording the exact descriptions for ${nameOf(agent)}`, run: unlessNothing(async () => {
           if (!identity) return { ok: false as const, message: "The previous step has no result. Start over.", retryable: false };
-          const r = await connectReviewAndStage({ identity, ...(seen.current ? { seen: seen.current } : {}) }); if (r.ok) staged = r.value; return r; } },
-        { label: `locking the token away for ${nameOf(agent)}`, run: async () => {
+          const r = await connectReviewAndStage({ identity, ...(seen.current ? { seen: seen.current } : {}) }); if (r.ok) staged = r.value; return r; }) },
+        { label: `locking the token away for ${nameOf(agent)}`, run: unlessNothing(async () => {
           if (!staged) return { ok: false as const, message: "The previous step has no result. Start over.", retryable: false };
-          return connectActivateCredential({ staged }); } },
-        { label: `applying to ${nameOf(agent)}`, run: () => connectApplyAgent({ agent }) },
+          return connectActivateCredential({ staged }); }) },
+        { label: `applying to ${nameOf(agent)}`, run: unlessNothing(() => connectApplyAgent({ agent })) },
       );
     }
     setPhase("connecting");
-    chain.start(steps, () => { setToken(""); setPhase("done"); router.refresh(); });
+    chain.start(steps, () => { setToken(""); setOutcomes({ ...results }); setPhase("done"); router.refresh(); });
   }
 
   // After a successful run the page refreshes and no agent is left to add; the result stays on screen until the owner moves on.
   if (agents.length === 0 && phase === "form") return <p className="lares-muted">Every agent already has this connector.</p>;
-  const usedCount = rows.filter(r => r.use).length;
+  const gotSomething = ticked.filter(a => (outcomes[a]?.given ?? 0) > 0), gotNone = ticked.filter(a => outcomes[a] && outcomes[a]!.given === 0);
+  const countsGiven = [...new Set(gotSomething.map(a => outcomes[a]!.given))];
+  const usedCount = Math.max(0, ...countsGiven);
   return <section className="lares-stack" aria-label="Give agents access">
     {phase === "form" && <div className="lares-stack">
       <FieldGroup legend="Give access to">
@@ -343,7 +371,10 @@ function GiveAccess({ conn, agents, canWiden, preTicked = [] }: { conn: Conn; ag
       </div>}
     </div>}
     {phase === "done" && <div className="lares-stack">
-      <Notice tone="success">Done. {ticked.map(nameOf).join(", ")} can now use {usedCount} tool{usedCount === 1 ? "" : "s"}. {whereToolsWork(usedCount)}</Notice>
+      {gotSomething.length > 0 && <Notice tone="success">Done. {countsGiven.map(n => `${gotSomething.filter(a => outcomes[a]!.given === n).map(nameOf).join(", ")} can now use ${n} tool${n === 1 ? "" : "s"}.`).join(" ")} {whereToolsWork(usedCount)}</Notice>}
+      {gotNone.map(a => <Notice key={a} tone="needs-you">{outcomes[a]!.removedExisting
+        ? `${nameOf(a)} no longer has this connector: every tool you picked changes something, so its existing connection was removed.`
+        : `Nothing was given to ${nameOf(a)}: every tool you picked changes something.`}</Notice>)}
       {reserved && <Notice tone="info">{reservedLine}</Notice>}
       {notes.map((n, i) => <Notice key={i} tone="info">{n}</Notice>)}
       <div className="lares-actions"><Button type="button" variant="outline" onClick={reset}>Give access to more</Button></div>

@@ -314,6 +314,99 @@ describe("Give access confirms levels in the same save as the access", () => {
   });
 });
 
+describe("Leave it out when every picked tool changes something", () => {
+  const saved = (conflicts: string[], previousTools: string[] = []) => ({ ok: true, value: { definitionHash: "h", accessRevision: 1, applied: true, previousTools, conflicts } });
+  async function tokenRun(agentList = [agents[0]!]) {
+    const actions = await import("../app/actions/outside-connect") as unknown as { connectActivateCredential: ReturnType<typeof vi.fn>; connectApplyAgent: ReturnType<typeof vi.fn> };
+    mocks.lookUp.mockResolvedValue(looked); mocks.review.mockResolvedValue({ ok: true, value: { staged: true } }); mocks.removeDecl.mockResolvedValue({ ok: true, value: null });
+    render(<ConnectorAccess conn={conn} uses={[]} allAgents={agentList} canWiden keyLines={{}} />);
+    fireEvent.change(screen.getByLabelText(/^Token/), { target: { value: "tok" } });
+    fireEvent.click(screen.getByLabelText(/I allow Lares to send this token/));
+    fireEvent.click(screen.getByRole("button", { name: "Find tools" }));
+    await screen.findByText(/offers 1 tool/);
+    fireEvent.click(screen.getByRole("button", { name: "Give access" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Leave it out" }));
+    return actions;
+  }
+  it("with a token: runs no further step, erases the token, and says nothing was given", async () => {
+    mocks.declare.mockResolvedValueOnce(saved([])).mockResolvedValueOnce(saved(["find_rate"])).mockResolvedValue(saved([]));
+    const actions = await tokenRun();
+    await screen.findByText("Nothing was given to Ada: every tool you picked changes something.");
+    expect(mocks.removeDecl).toHaveBeenCalledWith({ agent: "ada", slug: "rates" });
+    expect(mocks.declare.mock.calls.at(-1)![0]).toMatchObject({ agent: "ada", provisional: true });
+    expect(mocks.lookUp).toHaveBeenCalledTimes(1); // only the first look-up, before the choice
+    expect(mocks.review).not.toHaveBeenCalled(); expect(actions.connectActivateCredential).not.toHaveBeenCalled(); expect(actions.connectApplyAgent).not.toHaveBeenCalled();
+    expect(screen.queryByText(/can now use/)).toBeNull();
+  });
+  it("with a token: tells an agent that already had the connector it was removed", async () => {
+    mocks.declare.mockResolvedValueOnce(saved([], ["old_tool"])).mockResolvedValueOnce(saved(["find_rate"], ["old_tool"])).mockResolvedValue(saved([]));
+    await tokenRun();
+    await screen.findByText(/Ada no longer has this connector.*existing connection was removed/);
+    expect(screen.queryByText(/Nothing was given/)).toBeNull();
+  });
+  it("with a token: says the erase failed instead of success", async () => {
+    mocks.declare.mockResolvedValueOnce(saved([])).mockResolvedValueOnce(saved(["find_rate"])).mockResolvedValue(saved([]));
+    mocks.removeDecl.mockResolvedValue({ ok: false, message: "busy" });
+    const actions = await import("../app/actions/outside-connect") as unknown as { connectActivateCredential: ReturnType<typeof vi.fn> };
+    mocks.lookUp.mockResolvedValue(looked);
+    render(<ConnectorAccess conn={conn} uses={[]} allAgents={[agents[0]!]} canWiden keyLines={{}} />);
+    fireEvent.change(screen.getByLabelText(/^Token/), { target: { value: "tok" } });
+    fireEvent.click(screen.getByLabelText(/I allow Lares to send this token/));
+    fireEvent.click(screen.getByRole("button", { name: "Find tools" }));
+    await screen.findByText(/offers 1 tool/);
+    fireEvent.click(screen.getByRole("button", { name: "Give access" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Leave it out" }));
+    await screen.findByText(/could not be erased/);
+    expect(actions.connectActivateCredential).not.toHaveBeenCalled();
+  });
+  const busy = { ok: false, message: "The agent could not be updated.", retryable: true };
+  it("with a token: a retry where the owner now lets the agent ask first finishes the setup", async () => {
+    const actions = await import("../app/actions/outside-connect") as unknown as { connectActivateCredential: ReturnType<typeof vi.fn>; connectApplyAgent: ReturnType<typeof vi.fn> };
+    actions.connectActivateCredential.mockResolvedValue({ ok: true, value: null }); actions.connectApplyAgent.mockResolvedValue({ ok: true, value: null });
+    // Look-up declaration, the conflict, the temporary declaration failing, then the same conflict again and the widened save.
+    mocks.declare.mockResolvedValueOnce(saved([])).mockResolvedValueOnce(saved(["find_rate"])).mockResolvedValueOnce(busy).mockResolvedValueOnce(saved(["find_rate"])).mockResolvedValue(saved([]));
+    await tokenRun();
+    fireEvent.click(await screen.findByRole("button", { name: "Try again" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Let Ada ask first" }));
+    fireEvent.click(screen.getByRole("button", { name: "Yes, let it ask first" }));
+    await screen.findByText(/Ada can now use 1 tool\./);
+    expect(screen.queryByText(/Nothing was given/)).toBeNull();
+    expect(actions.connectApplyAgent).toHaveBeenCalledWith({ agent: "ada" });
+  });
+  it("with a token: a retry still says an existing connection was removed", async () => {
+    const actions = await import("../app/actions/outside-connect") as unknown as { connectActivateCredential: ReturnType<typeof vi.fn>; connectApplyAgent: ReturnType<typeof vi.fn> };
+    actions.connectActivateCredential.mockResolvedValue({ ok: true, value: null }); actions.connectApplyAgent.mockResolvedValue({ ok: true, value: null });
+    mocks.lookUp.mockResolvedValue(looked); mocks.review.mockResolvedValue({ ok: true, value: { staged: true } }); mocks.removeDecl.mockResolvedValue({ ok: true, value: null });
+    // Ada connects cleanly. Ben had a tool: the first attempt drops it, so the retried save no longer sees it.
+    mocks.declare.mockResolvedValueOnce(saved([])).mockResolvedValueOnce(saved([])).mockResolvedValueOnce(saved(["find_rate"], ["old_tool"])).mockResolvedValueOnce(busy).mockResolvedValueOnce(saved(["find_rate"])).mockResolvedValue(saved([]));
+    render(<ConnectorAccess conn={conn} uses={[]} allAgents={agents} canWiden keyLines={{}} />);
+    fireEvent.click(screen.getByLabelText("Ada")); fireEvent.click(screen.getByLabelText("Ben"));
+    fireEvent.change(screen.getByLabelText(/^Token/), { target: { value: "tok" } });
+    fireEvent.click(screen.getByLabelText(/I allow Lares to send this token/));
+    fireEvent.click(screen.getByRole("button", { name: "Find tools" }));
+    await screen.findByText(/offers 1 tool/);
+    fireEvent.click(screen.getByRole("button", { name: "Give access" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Leave it out" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Try again" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Leave it out" }));
+    await screen.findByText(/Ben no longer has this connector.*existing connection was removed/);
+    expect(screen.queryByText(/Nothing was given/)).toBeNull();
+  });
+  it("without a token: reports nothing given, and the success line names only the agent that got something", async () => {
+    const none = { ...conn, authKind: "none" as const };
+    mocks.declare.mockResolvedValueOnce(saved(["find_rate"])).mockResolvedValueOnce(saved([]));
+    render(<ConnectorAccess conn={none} uses={[]} allAgents={agents} canWiden keyLines={{}} />);
+    fireEvent.click(screen.getByLabelText("Ada")); fireEvent.click(screen.getByLabelText("Ben"));
+    fireEvent.change(screen.getByLabelText(/^Tools the agents may use/), { target: { value: "find_rate" } });
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Give access" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Leave it out" }));
+    await screen.findByText("Nothing was given to Ada: every tool you picked changes something.");
+    expect(screen.getByText(/^Done\. Ben can now use 1 tool\./)).toBeTruthy();
+    expect(mocks.removeDecl).not.toHaveBeenCalled();
+  });
+});
+
 describe("a connector with no login", () => {
   it("offers no lookup choice, saves the connector once, and never calls the level action", async () => {
     mocks.declare.mockResolvedValue({ ok: true, value: { definitionHash: "h", accessRevision: 1, applied: true, previousTools: [], conflicts: [] } });
