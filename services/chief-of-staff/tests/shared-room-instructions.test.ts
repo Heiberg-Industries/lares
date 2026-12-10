@@ -142,6 +142,49 @@ describe("chief-of-staff: a conversation started in a shared room", () => {
   }
 });
 
+describe("chief-of-staff: a shared-room speaker who is not on the allow-list", () => {
+  const speaker = (who: string) => ({ authenticator: "slack-webhook", attributes: { user_id: who, channel_id: "C0ROOM" } });
+  /** The room was started by the owner; `current` follows whoever speaks now. */
+  const turnBy = (who: string, memo: Memo = real) => {
+    const ctx = context(slack("C0ROOM"), memo);
+    return { ...ctx, session: { ...ctx.session, auth: { current: speaker(who), initiator: slack("C0ROOM") } } };
+  };
+  beforeEach(() => { vi.stubEnv("LARES_SLACK_PRINCIPAL", "U0OWNER"); });
+
+  it("gets no connections text, whether contacts are connected or not", async () => {
+    const resolve = await resolverOf("ac-connections.ts");
+    contactsConnected(true);
+    const connected = await resolve(turnBy("U0OUTSIDER"));
+    contactsConnected(false);
+    const notConnected = await resolve(turnBy("U0OUTSIDER"));
+    expect(connected).toBeNull();
+    expect(notConnected).toEqual(connected);
+  });
+
+  it("the owner still gets the line", async () => {
+    contactsConnected(true);
+    expect((await (await resolverOf("ac-connections.ts"))(turnBy("U0OWNER")))?.content).toBe(CONNECTED_LINE);
+  });
+
+  for (const [label, order] of [["after an owner turn", ["U0OWNER", "U0OUTSIDER"]], ["before an owner turn", ["U0OUTSIDER", "U0OWNER"]]] as const) {
+    it(`an outsider turn ${label} in the same session gets nothing, and the owner's line is unchanged`, async () => {
+      contactsConnected(true);
+      const kept = new Map<string, unknown>();
+      const memo: Memo = async (key, fn) => {
+        if (Array.isArray(key) && key[0] === "private-console") return false;
+        const id = JSON.stringify(key);
+        if (!kept.has(id)) kept.set(id, await fn({}));
+        return kept.get(id);
+      };
+      const resolve = await resolverOf("ac-connections.ts");
+      const seen: Record<string, string | undefined> = {};
+      for (const who of order) seen[who] = (await resolve(turnBy(who, memo)))?.content;
+      expect(seen["U0OUTSIDER"]).toBeUndefined();
+      expect(seen["U0OWNER"]).toBe(CONNECTED_LINE);
+    });
+  }
+});
+
 describe("chief-of-staff: every other conversation is unchanged", () => {
   const others: ReadonlyArray<readonly [string, unknown]> = [
     ["a Slack direct message", slack("D0DIRECT")],
