@@ -84,15 +84,17 @@ vi.mock("../lib/chosen-mailbox.js", async (importOriginal) => ({
 }));
 
 /** What the gather does: record this many due notices, or throw. */
-let gather: { notices: number } | { throws: string } = { notices: 0 };
+let gather: { notices: number; overrunsAfterRead?: true } | { throws: string } = { notices: 0 };
 vi.mock("../lib/obligation-pipeline.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../lib/obligation-pipeline.js")>()),
-  gatherOpenObligations: async (deps: { recordCandidate?: (c: unknown) => Promise<void> }) => {
+  gatherOpenObligations: async (deps: { recordCandidate?: (c: unknown) => Promise<void>; onSelected?: (current: () => unknown[]) => void }) => {
     if ("throws" in gather) throw new Error(gather.throws);
     // As the real gather does: one candidate that cannot be written never takes the gather down.
     for (let i = 0; i < gather.notices; i++) {
       try { await deps.recordCandidate?.({ threadId: `t${i}`, subject: "Invoice due", sender: "them@example.com", seenAt: new Date() }); } catch { /* logged there */ }
     }
+    // The mail is read and saved, then the follow-up check runs out of time.
+    if (gather.overrunsAfterRead) { deps.onSelected?.(() => []); throw new Error("timed out"); }
     return [];
   },
 }));
@@ -180,6 +182,13 @@ describe("the mail scan for due notices records what it did", () => {
     expect(outcome.started).toHaveBeenCalledTimes(1);
     expect(outcome.failed.mock.calls[0]!.slice(1)).toEqual([JOB, "Gmail did not answer", { agent: "chief-of-staff" }]);
     expect(outcome.finished).not.toHaveBeenCalled();
+  });
+
+  it("a follow-up check that overruns after the mail was read still records the scan as finished", async () => {
+    gather = { notices: 2, overrunsAfterRead: true };
+    await tick(BRIEF_MINUTE);
+    expect(outcome.finished.mock.calls[0]!.slice(1)).toEqual([JOB, { agent: "chief-of-staff", counts: { found: 2 } }]);
+    expect(outcome.failed).not.toHaveBeenCalled();
   });
 
   it("no mailbox chosen: a skip with its reason, and no run recorded", async () => {

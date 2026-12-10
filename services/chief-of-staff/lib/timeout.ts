@@ -11,6 +11,14 @@
  * Nothing else belongs here. It is a leaf on purpose.
  */
 
+/** The rejection `withTimeout` raises, so a caller can tell "took too long" from any other failure. */
+export class TimeoutError extends Error {
+  constructor(label: string, ms: number) {
+    super(`${label} timed out after ${ms}ms`);
+    this.name = "TimeoutError";
+  }
+}
+
 /** Bounds a promise to `ms`, throwing a labeled error instead of hanging. Every scheduled lane
  *  here consumes its slot before the await, so a wedged Gmail/Calendar call must cost this
  *  ONE tick, never delay or silently swallow the next. */
@@ -20,7 +28,7 @@ export async function withTimeout<T>(p: Promise<T>, ms: number, label: string): 
     return await Promise.race([
       p,
       new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new Error(`${label} timed out after ${ms}ms`)), ms);
+        timer = setTimeout(() => reject(new TimeoutError(label, ms)), ms);
       }),
     ]);
   } finally {

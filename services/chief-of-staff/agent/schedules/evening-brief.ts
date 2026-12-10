@@ -73,6 +73,7 @@ import {
 } from "../../lib/brief-content.js";
 import { gatherOpenObligations } from "../../lib/obligation-pipeline.js";
 import { withTimeout } from "../../lib/timeout.js";
+import { classifySourceFailure, logSourceFailure, SOURCE_FAILURE_PHRASE } from "../../lib/source-failure.js";
 import {
   ensureObligationsTableOnce,
   dismissedThreads,
@@ -338,7 +339,8 @@ export default defineSchedule({
           "evening-brief: tomorrow's calendar",
         );
       } catch (e) {
-        console.error(`evening-brief: could not read tomorrow's calendar (slot ${slot}) — continuing without it`, e);
+        console.error(`evening-brief: could not read tomorrow's calendar (slot ${slot}) — continuing without it`);
+        logSourceFailure("evening-brief", "Calendar", classifySourceFailure(e), e);
         unavailable.push(sourceGapLine("Calendar", e));
         meetings = [];
       }
@@ -348,6 +350,7 @@ export default defineSchedule({
       // note so a shorter list is never mistaken for a complete one.
       let unreadableSources: string[] = [];
       let obligations: Obligation[];
+      let readSoFar: (() => Obligation[]) | null = null;
       try {
         obligations = await withTimeout(
           (async () => {
@@ -393,6 +396,7 @@ export default defineSchedule({
                   return read;
                 },
                 onUnreadable: (sources) => { unreadableSources = sources; },
+                onSelected: (current) => { readSoFar = current; },
                 // No `slack` here, DELIBERATELY — this pass pushes to Telegram via
                 // `nightBefore` below, and Slack obligations are morning-brief-only (an
                 // owner rule). `GatherObligationsDeps.slack`
@@ -406,9 +410,18 @@ export default defineSchedule({
           "evening-brief: obligations",
         );
       } catch (e) {
-        console.error(`evening-brief: could not gather obligations (slot ${slot}) — continuing without them`, e);
-        unavailable.push(sourceGapLine("Email", e));
-        obligations = [];
+        const reason = classifySourceFailure(e);
+        if (readSoFar) {
+          obligations = (readSoFar as () => Obligation[])();
+          console.error(`evening-brief: the follow-up check did not finish (slot ${slot}) — keeping the ${obligations.length} obligation(s) already read`);
+          logSourceFailure("evening-brief", "Email", reason, e);
+          unreadableSources = [...unreadableSources, `follow-up check (${SOURCE_FAILURE_PHRASE[reason]})`];
+        } else {
+          console.error(`evening-brief: could not gather obligations (slot ${slot}) — continuing without them`);
+          logSourceFailure("evening-brief", "Email", reason, e);
+          unavailable.push(sourceGapLine("Email", e));
+          obligations = [];
+        }
       }
 
       const content = buildEveningBrief({ meetings, obligations, unavailable });

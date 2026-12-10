@@ -1,3 +1,4 @@
+import { slackGapLine } from "../lib/source-failure.js";
 import { describe, it, expect, vi, afterEach } from "vitest";
 
 import type { SlackSourceDeps, SlackScanOptions } from "../lib/brief-content-slack.js";
@@ -34,9 +35,10 @@ afterEach(() => {
 });
 
 /** Silences (and captures) the scan's own duration/failure logging. */
-function quietLogs(): void {
+function quietLogs(): { logs: () => string[] } {
   vi.spyOn(console, "log").mockImplementation(() => {});
-  vi.spyOn(console, "error").mockImplementation(() => {});
+  const err = vi.spyOn(console, "error").mockImplementation(() => {});
+  return { logs: () => err.mock.calls.map((c) => c.map(String).join(" ")) };
 }
 
 /** A reader whose `readConversation` never settles on its own — it settles only when the
@@ -106,6 +108,20 @@ describe("scanSlackWithBudget — the scan is bounded AND cancelled", () => {
       /morning-brief: slack scan timed out after 25ms/,
     );
     expect(status.failed).toBe(true);
+  });
+
+  it("a Slack scan that outruns its budget is logged with the source, the reason and the error detail", async () => {
+    const { logs } = quietLogs();
+    const { makeDeps } = hangingReader();
+    const status = newSlackScanStatus();
+
+    await expect(scanSlackWithBudget(makeDeps, SCAN_OPTS, status, 25)).rejects.toThrow(/timed out/);
+
+    expect(status.reason).toBe("timeout");
+    expect(logs().join("\n")).toMatch(/source=Slack reason=timeout[\s\S]*slack scan timed out after 25ms/);
+    expect(slackGapLine(status.reason)).toBe(
+      "Slack obligations could not be read this morning (it took too long) — Gmail only.",
+    );
   });
 
   it(" requirement 3 — the ABORT IS OBSERVED BY THE SCAN: the timeout cancels the read instead of leaving it running", async () => {

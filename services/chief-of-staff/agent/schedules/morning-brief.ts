@@ -103,6 +103,7 @@ import {
   type CandidateRow,
 } from "../../lib/deadlines-store.js";
 import { withTimeout } from "../../lib/timeout.js";
+import { classifySourceFailure, logSourceFailure, slackGapLine, SOURCE_FAILURE_PHRASE, type SourceFailureReason } from "../../lib/source-failure.js";
 import { readBriefLanguage } from "../../lib/brief-settings.js";
 import type { BriefRender } from "../../lib/brief-strings.js";
 import { SlackScanAbortedError, scanSlackThreadsWithOwnActivity, type SlackScanOptions, type SlackSourceDeps } from "../../lib/brief-content-slack.js";
@@ -262,6 +263,8 @@ export interface SlackScanStatus {
   /** The Slack half produced nothing usable this tick — timed out, threw, or never started
    *  (no token, wrong alias count). The brief must SAY so; see `SLACK_DROPPED_SOURCE_LINE`. */
   failed: boolean;
+  /** Why it failed, from the fixed list in `lib/source-failure.ts`. Set with `failed`. */
+  reason?: SourceFailureReason;
   /** Conversations `readConversation` was actually called for — the measured figure behind the
    *  duration log, not the `SLACK_MAX_CONVERSATIONS` cap. */
   conversationsScanned: number;
@@ -290,8 +293,7 @@ export function newSlackScanStatus(): SlackScanStatus {
  * instead of two, and "looked normal" is not something a test can assert the absence of unless
  * the disclosure has a name.
  */
-export const SLACK_DROPPED_SOURCE_LINE =
-  "Slack obligations could not be read this morning — Gmail only.";
+export const SLACK_DROPPED_SOURCE_LINE = slackGapLine(undefined);
 
 /**
  * The Slack half of `GatherObligationsDeps`. Morning brief ONLY: this function exists
@@ -355,7 +357,11 @@ function buildSlackObligationSource(
         console.log("morning-brief: no Slack sign-in configured — the brief goes out without Slack");
         return [];
       }
-      status.failed = true;
+      if (!status.failed) {
+        status.failed = true;
+        status.reason = classifySourceFailure(err);
+        logSourceFailure("morning-brief", "Slack", status.reason, err);
+      }
       throw err;
     }
   };
@@ -446,6 +452,7 @@ export async function scanSlackWithBudget(
     return snapshots;
   } catch (err) {
     status.failed = true;
+    status.reason = classifySourceFailure(err);
     // Cancels whatever the scan still had in flight. A NAMED reason rather than a
     // bare `abort`: the reason is what every cancelled Slack call rejects with, and
     // `resolveIdentity` has to be able to tell that apart from a real `getUserInfo` failure —
@@ -461,8 +468,8 @@ export async function scanSlackWithBudget(
       `morning-brief: slack scan FAILED after ${Date.now() - startedAt}ms ` +
       `(${status.conversationsScanned} conversation(s) scanned, budget ${budgetMs}ms) — ` +
       "the brief will say so rather than quietly cover Gmail only",
-      err,
     );
+    logSourceFailure("morning-brief", "Slack", status.reason, err);
     throw err;
   }
 }
@@ -565,7 +572,7 @@ export function buildMorningPrompt(
   // one fact from the owner's side ("something behind this list did not answer") and two headings would
   // read as two unrelated problems.
   const sourceGaps = [
-    ...(content.slackUnavailable ? [SLACK_DROPPED_SOURCE_LINE] : []),
+    ...(content.slackUnavailable ? [slackGapLine(content.slackReason)] : []),
     ...(unreadableSources.length > 0
       ? [`cross-channel check could not read: ${unreadableSources.join(", ")}`]
       : []),
@@ -855,7 +862,8 @@ async function briefPass(mode: PassMode, c: PassContext): Promise<TestPassResult
       "morning-brief: today's calendar",
     );
   } catch (e) {
-    console.error(`morning-brief: could not read today's calendar (slot ${slot}) — the brief goes out without it`, e);
+    console.error(`morning-brief: could not read today's calendar (slot ${slot}) — the brief goes out without it`);
+    logSourceFailure("morning-brief", "Calendar", classifySourceFailure(e), e);
     unavailable.push(sourceGapLine("Calendar", e));
     today = { meetings: [], conflicts: [] };
   }
@@ -888,6 +896,9 @@ async function briefPass(mode: PassMode, c: PassContext): Promise<TestPassResult
   // list; the same reasoning as 's `slackScan.failed`, one layer in.
   let unreadableSources: string[] = [];
   let obligations: Obligation[];
+  // What the scans read, kept the moment it is known (`onSelected`): if the clock on the whole gather
+  // fires during the follow-up check, this mail is still the brief's mail.
+  let readSoFar: (() => Obligation[]) | null = null;
   // The deadline scan's outcome (`<agent name>/deadline-scan`, ADR 0031), for real passes only: a
   // test brief is not the day's scan. Recorded beside the work, never in its way: a write that fails
   // only warns. A mailbox that is missing or unusable is a skip with its reason, said before the
@@ -905,6 +916,15 @@ async function briefPass(mode: PassMode, c: PassContext): Promise<TestPassResult
       await recordRunStarted(pool, scan.job, { agent: scan.agent, detail: "Scanning mail for due notices." });
     }
   }
+  // Closes the scan's record once the mail has been read, whatever the follow-up check did after.
+  const recordScanRead = async (): Promise<void> => {
+    if (!scan || scan.skipped) return;
+    if (scan.unsaved > 0) {
+      await recordRunFailed(pool, scan.job, `Saw ${scan.found} due ${scan.found === 1 ? "notice" : "notices"} in mail, but ${scan.unsaved} could not be saved to the list.`, { agent: scan.agent });
+    } else {
+      await recordRunFinished(pool, scan.job, { agent: scan.agent, counts: { found: scan.found } });
+    }
+  };
   try {
     obligations = await withTimeout(
       (async () => {
@@ -961,6 +981,7 @@ async function briefPass(mode: PassMode, c: PassContext): Promise<TestPassResult
               return read;
             },
             onUnreadable: (sources) => { unreadableSources = sources; },
+            onSelected: (current) => { readSoFar = current; },
             // The due notices the scan flagged, recorded before
             // selection drops them. `ownerId`: this is the same key the deadline
             // reads below use, and the two must never come apart — a candidate written under
@@ -993,16 +1014,24 @@ async function briefPass(mode: PassMode, c: PassContext): Promise<TestPassResult
       OBLIGATION_TIMEOUT_MS,
       "morning-brief: obligations",
     );
-    if (scan && !scan.skipped && scan.unsaved > 0) {
-      await recordRunFailed(pool, scan.job, `Saw ${scan.found} due ${scan.found === 1 ? "notice" : "notices"} in mail, but ${scan.unsaved} could not be saved to the list.`, { agent: scan.agent });
-    } else if (scan && !scan.skipped) {
-      await recordRunFinished(pool, scan.job, { agent: scan.agent, counts: { found: scan.found } });
-    }
+    await recordScanRead();
   } catch (e) {
-    console.error(`morning-brief: could not gather obligations (slot ${slot}) — the brief goes out without them`, e);
-    if (scan && !scan.skipped) await recordRunFailed(pool, scan.job, e instanceof Error ? e.message : String(e), { agent: scan.agent });
-    unavailable.push(sourceGapLine("Email", e));
-    obligations = [];
+    if (readSoFar) {
+      // The mail was read; the follow-up check overran. Keep the mail, say the check did not finish.
+      const reason = classifySourceFailure(e);
+      obligations = (readSoFar as () => Obligation[])();
+      console.error(`morning-brief: the follow-up check did not finish (slot ${slot}) — the brief keeps the ${obligations.length} obligation(s) already read`);
+      logSourceFailure("morning-brief", "Email", reason, e);
+      unreadableSources = [...unreadableSources, `follow-up check (${SOURCE_FAILURE_PHRASE[reason]})`];
+      await recordScanRead();
+    } else {
+      const reason = classifySourceFailure(e);
+      console.error(`morning-brief: could not gather obligations (slot ${slot}) — the brief goes out without them`);
+      logSourceFailure("morning-brief", "Email", reason, e);
+      if (scan && !scan.skipped) await recordRunFailed(pool, scan.job, e instanceof Error ? e.message : String(e), { agent: scan.agent });
+      unavailable.push(sourceGapLine("Email", e));
+      obligations = [];
+    }
   }
 
   let deliveredLastNight: ReadonlySet<string>;
@@ -1103,6 +1132,7 @@ async function briefPass(mode: PassMode, c: PassContext): Promise<TestPassResult
     deliveredLastNight,
     picks,
     slackUnavailable: slackScan.failed,
+    ...(slackScan.reason ? { slackReason: slackScan.reason } : {}),
     unavailable,
     conflicts: resolvedConflicts,
     deadlines,

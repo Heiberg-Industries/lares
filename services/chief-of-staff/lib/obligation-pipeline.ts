@@ -20,6 +20,7 @@
  * brief renderer needs something from this file, the shared piece belongs in a third module, not
  * in an import back the other way.
  */
+import { classifySourceFailure, logSourceFailure } from "./source-failure.js";
 import { INTENT_MAX_PER_PASS, intentReason, type Intent } from "./obligation-intent.js";
 import { RESOLUTION_LOOKUP_TIMEOUT_MS, type Resolution } from "./obligation-resolution.js";
 import { withTimeout } from "./timeout.js";
@@ -60,6 +61,15 @@ export interface GatherObligationsDeps {
    * obligations too.
    */
   slack?(): Promise<ThreadSnapshot[]>;
+
+  /**
+   * OPTIONAL. Called once, as soon as the scans have run and what they saw is saved, BEFORE the
+   * follow-up check (cross-channel resolution and intent) starts. `current()` returns the list as
+   * it stands at the moment it is called. A caller that bounds the whole gather by a clock calls it
+   * if the clock fires during the follow-up check: mail that was already read is never thrown away,
+   * and what the check had already found handled stays off.
+   */
+  onSelected?(current: () => Obligation[]): void;
 
   /**
    * Workstream B — OPTIONAL sink for a snapshot the scan flagged as institutional
@@ -207,10 +217,8 @@ export async function gatherOpenObligations(deps: GatherObligationsDeps, now: Da
     try {
       slackSnapshots = await deps.slack();
     } catch (err) {
-      console.error(
-        "gatherOpenObligations: Slack scan failed — continuing with Gmail obligations only",
-        err,
-      );
+      console.error("gatherOpenObligations: Slack scan failed — continuing with Gmail obligations only");
+      logSourceFailure("gatherOpenObligations", "Slack", classifySourceFailure(err), err);
     }
   }
 
@@ -277,8 +285,15 @@ export async function gatherOpenObligations(deps: GatherObligationsDeps, now: Da
   // and every model read would be re-done from scratch on the next pass, and `resolved()` above
   // would stay empty forever while looking perfectly healthy.
   for (const c of open) await deps.upsertSeen(c, now);
+  const followUp = Boolean(deps.resolve || deps.cachedIntent || deps.classifyIntent);
+  const progress: StageProgress = { keep: new Map(), dropped: new Set(), unreadable: new Set() };
+  try {
+    deps.onSelected?.(() => (followUp ? materialize(open, progress) : [...open]));
+  } catch (err) {
+    console.error("gatherOpenObligations: onSelected threw — the obligations themselves are unaffected", err);
+  }
 
-  if (!deps.resolve && !deps.cachedIntent && !deps.classifyIntent) return open;
+  if (!followUp) return open;
 
   // ─── steps 3 and 4, under ONE shared budget ──────────────────────────────────────────────
   // The budget wraps BOTH passes rather than each item, and blowing it must never cost the work
@@ -286,7 +301,6 @@ export async function gatherOpenObligations(deps: GatherObligationsDeps, now: Da
   // the verdicts it has and mark only the items nobody reached. This stage exists to shorten a
   // list — its failure mode is "the list stayed longer than it needed to", never "the brief said
   // nothing", and never "the eleven items it had already read came back unexplained".
-  const progress: StageProgress = { keep: new Map(), dropped: new Set(), unreadable: new Set() };
   try {
     return await withTimeout(
       resolveAndExplain(open, deps, progress),

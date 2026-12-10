@@ -61,6 +61,7 @@
  * pre-written sentence in this file.
  */
 import { readdirSync, readFileSync } from "node:fs";
+import type { SourceFailureReason } from "./source-failure.js";
 import { join } from "node:path";
 
 import {
@@ -1796,6 +1797,8 @@ export interface BriefContent {
    * meaning exactly what it meant before: nothing was dropped.
    */
   slackUnavailable?: boolean;
+  /** Why Slack could not be read, from the fixed list in `lib/source-failure.ts`. */
+  slackReason?: SourceFailureReason;
   /**
    * One plain line per source the brief normally reads but could not ("Calendar not connected",
    * "Email could not be read"). Same absent-is-not-empty rule as `slackUnavailable`, for the
@@ -1907,6 +1910,8 @@ export interface MorningBriefInput {
   /** see `BriefContent.slackUnavailable`. Set by the schedule when its Slack
    *  obligation source failed or outran its budget and the gather continued Gmail-only. */
   slackUnavailable?: boolean;
+  /** see `BriefContent.slackReason`. */
+  slackReason?: SourceFailureReason;
   /** see `BriefContent.unavailable`. Unlike the evening pass, a morning with an unread source
    *  is never silent: on a fresh installation the gap IS the news. */
   unavailable?: readonly string[];
@@ -1985,6 +1990,7 @@ export function buildMorningBrief(input: MorningBriefInput): BriefContent | null
     obligations,
     picks: input.picks,
     ...(input.slackUnavailable ? { slackUnavailable: true } : {}),
+    ...(input.slackUnavailable && input.slackReason ? { slackReason: input.slackReason } : {}),
     ...(input.unavailable && input.unavailable.length > 0 ? { unavailable: [...input.unavailable] } : {}),
     // omitted entirely when there is nothing to say, so a brief with no clashes is
     // byte-for-byte the brief this function returned before the radar existed.

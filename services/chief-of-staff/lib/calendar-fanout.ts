@@ -33,6 +33,7 @@
  */
 import { GoogleConfigError } from "@lares/agent-kit/google-auth";
 
+import { classifySourceFailure, sourceGapText } from "./source-failure.js";
 import { GoogleUnenrolledError, type CalendarEvent, type CalendarSummary } from "./google.js";
 
 /** Substring matches against a calendar's display name. All-day feeds the owner never "attends". */
@@ -148,14 +149,9 @@ export async function listEventsEverywhere(
 }
 
 /**
- * The one plain line a brief shows when a Google source could not be read. "Not connected" is a
- * fact about the installation (no Google account wired, or no client for it on this host), and
- * is what a fresh installation without Google should see; anything else is a read that broke.
+ * The one plain line a brief shows when a Google source could not be read: "not connected" is a
+ * fact about the installation; anything else says why from the fixed list in `source-failure.ts`.
  */
 export function sourceGapLine(source: "Calendar" | "Email", error: unknown): string {
-  const notConnected =
-    error instanceof GoogleConfigError ||
-    error instanceof GoogleUnenrolledError ||
-    (error instanceof Error && /^no calendar could be read: /.test(error.message));
-  return notConnected ? `${source} not connected` : `${source} could not be read this time`;
+  return sourceGapText(source, classifySourceFailure(error));
 }
