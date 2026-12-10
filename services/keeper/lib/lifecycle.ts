@@ -251,18 +251,20 @@ export class AgentLifecycle {
         const roleDefault = role === 'chief-of-staff' || role === 'creative' ? this.config.defaultBindings?.[role] : undefined;
         return this.config.bindings?.[name] ?? roleDefault;
     }
-    /** The starting value for a connector's address that THIS agent's own installation binding gives it, else the
-     * installation-wide one. Never another agent's value. */
-    private startingValueFor(env: ConnectorDeclaration['addressEnv'], agent: AgentContainer, row?: { applied_definition?: unknown }): string | undefined {
+    /** The starting values for a connector's address that THIS agent's own installation binding gives it: the one for
+     * its new role and the one for the role it still runs on, so the running agent keeps its address until the role
+     * change is applied. Else the installation-wide one. Never another agent's value. */
+    private startingValuesFor(env: ConnectorDeclaration['addressEnv'], agent: AgentContainer, row?: { applied_definition?: unknown }): string[] {
         const fromEgress = (this.config.egress.endpoints as Record<string, string | undefined>)[env];
-        if (fromEgress) return fromEgress;
+        if (fromEgress) return [fromEgress];
         const applied = row?.applied_definition == null ? undefined : definitionSchema.safeParse(row.applied_definition);
         const roles = [agent.role, applied?.success ? applied.data.role : undefined];
+        const values: string[] = [];
         for (const role of roles) {
             const v = (this.installationBinding(agent.name, role)?.environment as Record<string, string | undefined> | undefined)?.[env];
-            if (v) return v;
+            if (v && !values.includes(v)) values.push(v);
         }
-        return undefined;
+        return values;
     }
     /** Public endpoints of the connectors this agent consumes through a key binding (no capability opens their host). */
     keyBoundEndpoints(agent: AgentContainer, row?: { name: unknown; applied_definition?: unknown }): string[] {
@@ -271,9 +273,9 @@ export class AgentLifecycle {
             if (!c.consumers.keyBinding || !this.mountsKey(agent, row, c)) return [];
             // Before the first console save the agent's own installation starting value is the address in use, so its
             // host needs the same proxy rule; a saved entry (even a disconnected one) always replaces it.
-            const start = this.connectors?.saved(c.id) ? undefined : this.startingValueFor(c.addressEnv, agent, row);
-            const address = publicOnly[c.addressEnv] ?? (start && publicConnectorHost(start) ? start : undefined);
-            return address ? [address] : [];
+            if (publicOnly[c.addressEnv]) return [publicOnly[c.addressEnv] as string];
+            const starts = this.connectors?.saved(c.id) ? [] : this.startingValuesFor(c.addressEnv, agent, row);
+            return starts.filter(v => publicConnectorHost(v));
         });
     }
     /** The firewall rule for a private starting address of a key-bound connector, before its first console save
@@ -284,9 +286,10 @@ export class AgentLifecycle {
         for (const c of CONNECTORS) {
             if (!('keyBinding' in c.consumers) || !this.connectors || this.connectors.saved(c.id)) continue;
             if (!this.mountsKey(agent, row, c)) continue;
-            const value = this.startingValueFor(c.addressEnv, agent, row);
-            const start = value ? await this.connectors.classifyStarting(value) : null;
-            if (start?.kind === 'private' && start.ip) out.push({ ip: start.ip, port: start.port });
+            for (const value of this.startingValuesFor(c.addressEnv, agent, row)) {
+                const start = await this.connectors.classifyStarting(value);
+                if (start?.kind === 'private' && start.ip) out.push({ ip: start.ip, port: start.port });
+            }
         }
         return out;
     }

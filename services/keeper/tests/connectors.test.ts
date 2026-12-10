@@ -97,7 +97,7 @@ const fakeKeeper = (options: { saved?: unknown; endpoints?: Record<string, strin
     connectorEndpoints: () => ({ publicOnly: options.endpoints ?? {} }),
     config: { egress: { endpoints: {} }, bindings: Object.fromEntries(Object.entries(options.bindings ?? {}).map(([n, env]) => [n, { environment: env, secrets: {} }])), defaultBindings: {} },
   };
-  for (const m of ['mountsKey', 'installationBinding', 'startingValueFor', 'appliedBindingHolds', 'composeMounts']) self[m] = (...a: unknown[]) => lifecycleProto(m)[m]!.apply(self, a);
+  for (const m of ['mountsKey', 'installationBinding', 'startingValuesFor', 'appliedBindingHolds', 'composeMounts']) self[m] = (...a: unknown[]) => lifecycleProto(m)[m]!.apply(self, a);
   return self;
 };
 const holder = (name: string, role = 'chief-of-staff') => ({ name, role, bindings: { secrets: { KARAKEEP_API_KEY_FILE: '/run/key' } } });
@@ -135,6 +135,18 @@ describe('key-bound egress before the first console save', () => {
     writeFileSync(join(dir, 'compose.yml'), 'services:\n  lares-chief:\n    environment: {}\n');
     expect(run()).toEqual([]);
     rmSync(dir, { recursive: true, force: true });
+  });
+  it('keeps the address of the role the agent still runs on next to the new role\'s address', () => {
+    const keeper = fakeKeeper();
+    const config = keeper.config as { defaultBindings: Record<string, unknown> };
+    config.defaultBindings = {
+      'chief-of-staff': { role: 'chief-of-staff', mounts: [], environment: { KARAKEEP_URL: 'https://old.example.com' }, secrets: { KARAKEEP_API_KEY_FILE: '/run/old' } },
+      creative: { role: 'creative', mounts: [], environment: { KARAKEEP_URL: 'https://new.example.com' }, secrets: { KARAKEEP_API_KEY_FILE: '/run/new' } },
+    };
+    const newRole = { name: 'chief', role: 'creative', bindings: { secrets: { KARAKEEP_API_KEY_FILE: '/run/new' } } };
+    const run = (row?: Row) => lifecycleProto('keyBoundEndpoints')['keyBoundEndpoints']!.call(keeper, newRole, row);
+    expect(run(appliedRow('chief', 'chief-of-staff'))).toEqual(['https://new.example.com', 'https://old.example.com']);
+    expect(run(appliedRow('chief', 'creative'))).toEqual(['https://new.example.com']);
   });
   it('keeps the opening of an old-role agent whose key mount the console added', () => {
     const keeper = fakeKeeper({ saved: { address: { address: 'https://k.example.com', kind: 'public' } }, endpoints: { KARAKEEP_URL: 'https://k.example.com' } });
