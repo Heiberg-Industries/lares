@@ -31,19 +31,19 @@ const SAVE = "Save definition";
 const BUDGET_HOLD = "Native budget activation required";
 
 /**
- * Every agent that is not in `chatNames` and not retired, with the reason it is not, built from the
+ * Every agent that is not retired and cannot be chatted with right now, with the reason, built from the
  * one status function the agent page uses. An agent that is running with nothing waiting is left
- * out: it is not broken, it just is not a chat agent. Never throws for one agent's unreadable state;
+ * out. Agents the chat list already offers are checked too, because that list reads saved state and
+ * cannot see a stopped container. Never throws for one agent's unreadable state;
  * throws only when the list of definitions itself cannot be read, so Home can say so.
  */
 export async function listAgentProblems(
-  chatNames: readonly string[],
   isOwner: boolean,
   deps: HomeAgentDeps,
 ): Promise<AgentProblem[]> {
   const [definitions, registry] = await Promise.all([deps.definitions(), deps.registry().catch(() => [])]);
   const known = new Map(registry.map((a) => [a.name, a]));
-  const candidates = definitions.filter((d) => d.status !== "retired" && !chatNames.includes(d.name));
+  const candidates = definitions.filter((d) => d.status !== "retired");
   const problems = await Promise.all(
     candidates.map(async (d): Promise<AgentProblem | null> => {
       const row = known.get(d.name);

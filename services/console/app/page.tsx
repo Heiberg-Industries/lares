@@ -32,13 +32,14 @@ export default async function HomePage() {
     : [];
   // Agents that cannot be chatted with, and why. Never stops Home: null means the list could not be read.
   const problems = member
-    ? await listAgentProblems((chatAgents ?? []).map((a) => a.name), isOwner, {
+    ? await listAgentProblems(isOwner, {
         definitions: () => keeper<{ name: string; status: string }[]>("definition.list", {}, member),
         runtime: async (name) => (await keeper<{ runtime?: RuntimeState }>("definition.get", { name }, member)).runtime,
         registry: async () => registry,
       }).catch(() => null)
     : null;
-  const agent = chatAgents?.[0];
+  const broken = new Set((problems ?? []).map((p) => p.name));
+  const agent = chatAgents?.find((a) => !broken.has(a.name));
   const doors = agent ? registry.find((a) => a.name === agent.name)?.doors.filter((d) => d.enabled).map((d) => d.kind) ?? [] : [];
   const items = waiting?.items ?? [];
   const shown = items.slice(0, 5);
