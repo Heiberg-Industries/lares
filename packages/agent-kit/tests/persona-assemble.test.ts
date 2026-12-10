@@ -320,7 +320,7 @@ describe("renderEnvironment — keyed summary parts", () => {
     // The property the byte-identical regeneration of all three live personas rests on.
     const full = bulletFor(renderEnvironment(crm, { deployedTools: ALL }), "gmail");
     expect(full).toContain(
-      "A real, connected Gmail mailbox. I search it, read a message by id, and fetch the account's " +
+      "A Gmail mailbox. I search it, read a message by id, and fetch the account's " +
       "configured signature without needing approval, since none of that changes anything. A draft is " +
       "saved in the owner's real mailbox",
     );
@@ -353,7 +353,7 @@ describe("renderEnvironment — keyed summary parts", () => {
   it("keeps the unconditional sentences whatever ships — a mailbox is chosen for a search too", () => {
     for (const set of [ALL, READS]) {
       const bullet = bulletFor(renderEnvironment(crm, { deployedTools: set }), "gmail");
-      expect(bullet).toContain("A real, connected Gmail mailbox.");
+      expect(bullet).toContain("A Gmail mailbox.");
       expect(bullet).toContain("act on whichever connected mailbox the request names");
     }
   });
