@@ -115,7 +115,12 @@ let ownerKeyCheckStarted = false;
 function startOwnerKeyCheckOnce(): void {
   if (ownerKeyCheckStarted) return;
   ownerKeyCheckStarted = true;
-  void checkOwnerKeyAgreement(getPool()).catch(() => {});
+  // `getPool()` throws when no database is configured; that must never cost a turn.
+  try {
+    void checkOwnerKeyAgreement(getPool()).catch(() => {});
+  } catch {
+    /* no database: nothing to check */
+  }
 }
 
 /**
