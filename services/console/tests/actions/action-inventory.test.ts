@@ -276,7 +276,7 @@ describe("console action inventory", () => {
   it("marks where a page or action an admin or member passes holds something stricter inside", () => {
     // Not a gate by itself: it says where to look. The owner-only parts on admin pages are hidden by the page and refused by the action.
     const withOwnerParts = rows.filter(r => r.ownerExtras).map(r => r.id).sort();
-    expect(withOwnerParts).toEqual(["/reviews", "/settings/connections/[id]", "/settings/connections/outside-tools/[id]", "/settings/personality", "/settings/personality/[name]", "/settings/your-accounts", "/sign-in", "GET /api/auth/[...route]", "accounts.removeAccount"].sort());
+    expect(withOwnerParts).toEqual(["/", "/reviews", "/settings/connections/[id]", "/settings/connections/outside-tools/[id]", "/settings/personality", "/settings/personality/[name]", "/settings/your-accounts", "/sign-in", "GET /api/auth/[...route]", "accounts.removeAccount"].sort());
     // An agent's picture: an admin sees every agent's; a member only an agent they may chat with, checked inside.
     expect(rows.filter(r => r.adminExtras).map(r => r.id)).toEqual(["GET /api/agents/[name]/avatar"]);
   });
