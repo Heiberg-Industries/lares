@@ -90,7 +90,12 @@ export async function connectServer(s: Session, server: { name: string; url: str
   await access.getByLabel(/I allow Lares to send this token/).check();
   await access.getByRole('button', { name: 'Find tools' }).click();
   await access.getByRole('button', { name: 'Give access' }).waitFor({ timeout: 90_000 })
-    .catch(() => { throw new CheckFailed('the console did not list the server\'s tools (the key may be wrong)'); });
+    .catch(async () => {
+      // The console refuses before asking the server when the agent may not use outside tools at all.
+      if (/holds no "outside" grant/.test(await access.innerText().catch(() => '')))
+        throw new CheckFailed('the agent may not use outside tools: give its agent.json an "outside" grant (read is enough)');
+      throw new CheckFailed('the console did not list the server\'s tools (the key may be wrong)');
+    });
   // Choose the level of each named tool before accepting; the console defaults read-only tools to Private lookup.
   for (const [tool, level] of Object.entries(levels)) {
     const menu = access.getByLabel(`Level of ${tool}`, { exact: true });
