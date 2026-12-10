@@ -285,6 +285,34 @@ describe("the resolver", () => {
     expect(checkCalls).toBe(1);
   });
 
+  it("starts the owner-key check from a shared-room conversation, reading no facts", async () => {
+    let checkCalls = 0;
+    const listActiveFacts = vi.fn(async () => [fact(1, "one")]);
+    vi.doMock("../lib/identity-client.js", async (orig) => ({
+      ...(await orig<typeof import("../lib/identity-client.js")>()),
+      checkOwnerKeyAgreement: vi.fn(() => {
+        checkCalls++;
+        return new Promise<never>(() => {});
+      }),
+    }));
+    vi.doMock("../lib/standing-facts.js", async (orig) => ({
+      ...(await orig<typeof import("../lib/standing-facts.js")>()),
+      listActiveFacts,
+    }));
+    vi.doMock("@lares/agent-kit/db", () => ({ getPool: () => ({}) }));
+
+    const mod = await import("../agent/instructions/standing-facts.js");
+    const room = (id: string) =>
+      runDynamic(mod.default, {
+        session: { id, auth: { current: null, initiator: { authenticator: "slack-webhook", attributes: { channel_id: "C123" } } } },
+        turn: { id: "turn_0", status: "running", input: [] },
+      });
+    expect(await room("s-room-1")).toBeNull();
+    await room("s-room-2");
+    expect(checkCalls).toBe(1);
+    expect(listActiveFacts).not.toHaveBeenCalled();
+  });
+
   it("a throwing owner-key check changes nothing about the turn", async () => {
     vi.doMock("../lib/identity-client.js", async (orig) => ({
       ...(await orig<typeof import("../lib/identity-client.js")>()),

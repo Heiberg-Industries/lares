@@ -309,7 +309,7 @@ export const CAPABILITY_DOCS: Record<string, CapabilityDoc> = {
     // as of a send, and the threading half is already conditioned on a reply target existing,
     // which cannot arise without a draft or send tool.
     summary: [
-      "A real, connected Gmail mailbox.",
+      "A Gmail mailbox.",
       {
         tools: ["gmail_accounts", "gmail_search", "gmail_read", "gmail_signature"],
         text:
@@ -567,7 +567,7 @@ export const CAPABILITY_DOCS: Record<string, CapabilityDoc> = {
     // holding the lookups. Finer keying than read/write is not available here: the write sentence
     // enumerates the five in one clause, so a single-write installation still reads all five.
     summary: [
-      "A real, connected CRM.",
+      "A CRM.",
       {
         tools: ["crm_lookup", "crm_get_person", "crm_company_for_person"],
         text: "I look up a person or company by name or email, and read a person's or a company's record.",
