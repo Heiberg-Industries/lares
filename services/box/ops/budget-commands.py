@@ -1295,8 +1295,16 @@ def models_set(installation: Installation, options: argparse.Namespace) -> int:
     check_models(settings, chosen, {**{purpose: "" for purpose in chosen if resuming and f"{prefix}-{purpose}" in saved}, **typed})
     main_model = settings.get("LARES_MODEL", "")
     current = {purpose: settings.get(f"LARES_MODEL_{purpose.upper()}") or main_model for purpose in chosen}
-    # Typed prices are never ignored: with them the run goes on even if no model moves, so a wrong price can be corrected.
-    if not resuming and not typed and all(current[purpose] == model for purpose, model in chosen.items()):
+    # Typed prices are never ignored, and never half-applied: where they cannot be applied here, the command says so and changes nothing.
+    shared = [purpose for purpose in typed if chosen[purpose] == main_model]
+    if shared:
+        raise Stop("The " + ", ".join(shared) + " job runs the same model as the main one, and the main model's prices apply to it. "
+                   "A price for it cannot be set separately here, so the prices you typed were not used. Nothing was changed.")
+    unmoved = [purpose for purpose in typed if not resuming and current[purpose] == chosen[purpose]]
+    if unmoved:
+        raise Stop("The " + ", ".join(unmoved) + " job already runs that model. The spending keys already issued cannot be moved to new prices "
+                   "for the same model here, so the prices you typed were not used. Nothing was changed.")
+    if not resuming and all(current[purpose] == model for purpose, model in chosen.items()):
         say("Those jobs already run those models. Nothing was changed.")
         return 0
 

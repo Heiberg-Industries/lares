@@ -1148,29 +1148,40 @@ class BudgetCommandTests(unittest.TestCase):
         self.assertEqual(code, budget.EX_REFUSED, output)
         self.assertEqual(path.read_text(), before)
 
-    def test_models_set_applies_typed_prices_for_a_job_that_stays_while_another_moves(self) -> None:
+    def first_gate_prices(self) -> tuple[Path, str]:
         self.mark_models_ready()
         self.replacement_sequence(self.replacement(team="current"))
         code, output = self.run_command("models-set", "--yes", "--gate-model", "anthropic/not-in-the-table", "--gate-prices", "0.2,0.8,0.02,0.25")
         self.assertEqual(code, 0, output)
-        self.replacement_sequence(self.replacement(team="current"))
+        path = self.prefix / "etc/lares/budget-setup.json"
+        return path, path.read_text()
+
+    def test_models_set_refuses_new_prices_for_a_job_that_stays_while_another_moves(self) -> None:
+        path, before = self.first_gate_prices()
         code, output = self.run_command("models-set", "--yes", "--utility-model", "anthropic/claude-sonnet-5-5",
                                         "--gate-model", "anthropic/not-in-the-table", "--gate-prices", "2,8,0.2,2.5")
-        self.assertEqual(code, 0, output)
-        saved = json.loads((self.prefix / "etc/lares/budget-setup.json").read_text())
-        self.assertEqual(saved["aliasPrices"]["lares-gate"], {"input": "2", "output": "8", "cacheRead": "0.2", "cacheWrite": "2.5"})
+        self.assertEqual(code, budget.EX_REFUSED, output)
+        self.assertIn("Nothing was changed", output)
+        self.assertEqual(path.read_text(), before)
 
-    def test_models_set_corrects_a_wrong_price_without_moving_the_job_away_and_back(self) -> None:
-        self.mark_models_ready()
-        self.replacement_sequence(self.replacement(team="current"))
-        code, output = self.run_command("models-set", "--yes", "--gate-model", "anthropic/not-in-the-table", "--gate-prices", "0.2,0.8,0.02,0.25")
-        self.assertEqual(code, 0, output)
-        self.replacement_sequence(self.replacement(team="current"))
+    def test_models_set_refuses_new_prices_for_the_model_a_job_already_runs(self) -> None:
+        path, before = self.first_gate_prices()
         code, output = self.run_command("models-set", "--yes", "--gate-model", "anthropic/not-in-the-table", "--gate-prices", "2,8,0.2,2.5")
-        self.assertEqual(code, 0, output)
-        self.assertNotIn("already run", output)
-        saved = json.loads((self.prefix / "etc/lares/budget-setup.json").read_text())
-        self.assertEqual(saved["aliasPrices"]["lares-gate"], {"input": "2", "output": "8", "cacheRead": "0.2", "cacheWrite": "2.5"})
+        self.assertEqual(code, budget.EX_REFUSED, output)
+        self.assertNotIn("already run those", output)
+        self.assertIn("were not used", output)
+        self.assertEqual(path.read_text(), before)
+
+    def test_models_set_refuses_typed_prices_for_a_job_on_the_main_model(self) -> None:
+        self.mark_models_ready()
+        env = self.prefix / "etc/lares/installation.env"
+        main = dict(line.split("=", 1) for line in env.read_text().splitlines() if "=" in line)["LARES_MODEL"]
+        path = self.prefix / "etc/lares/budget-setup.json"
+        before = (env.read_text(), path.read_text())
+        code, output = self.run_command("models-set", "--yes", "--gate-model", main, "--gate-prices", "7,35,0.7,8.75")
+        self.assertEqual(code, budget.EX_REFUSED, output)
+        self.assertIn("same model as the main one", output)
+        self.assertEqual((env.read_text(), path.read_text()), before)
 
     def test_models_set_asks_before_anything_changes_and_stops_on_no(self) -> None:
         self.mark_models_ready()
