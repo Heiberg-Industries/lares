@@ -112,8 +112,8 @@ describe("a model per purpose in the gateway's own settings", () => {
       expect(gatewayOptionsFor(config, base.alias, base.providerModel)).toEqual({ ...base, purposeModels: { writer: "anthropic/claude-opus-4-5" } });
       expect(() => gatewayOptionsFor(config, base.alias, "anthropic/claude-haiku-4-5")).toThrow(/do not match installation.env/);
       expect(() => gatewayOptionsFor(config, "other-brain", base.providerModel)).toThrow(/do not match installation.env/);
-      writeFileSync(join(directory, "installation.env"), [...required, "LARES_MODEL_WRITER=openai/gpt-4o-mini"].join("\n") + "\n");
-      expect(() => gatewayAdmissionProfile(gatewayOptionsFor(config, base.alias, base.providerModel))).toThrow(/LARES_MODEL_WRITER.*same provider/);
+      writeFileSync(join(directory, "installation.env"), [...required, "LARES_MODEL_WRITER=cohere/command"].join("\n") + "\n");
+      expect(() => gatewayAdmissionProfile(gatewayOptionsFor(config, base.alias, base.providerModel))).toThrow(/LARES_MODEL_WRITER.*vendor/);
     } finally { rmSync(directory, { recursive: true, force: true }); }
   });
 });
@@ -293,6 +293,8 @@ describe("staged gateway authority transaction", () => {
     expect(() => assertExistingRenderedAuthorityText(existing, authority)).not.toThrow();
     expect(() => assertExistingRenderedAuthorityText(unboundOutputs(), authority)).not.toThrow();
     expect(() => assertExistingRenderedAuthorityText({ ...existing, profile: "{}\n" }, authority)).toThrow(/profile differs/);
+    expect(() => assertExistingRenderedAuthorityText({ ...existing, profile: "{}\n" }, { ...authority, acceptModelChange: true })).not.toThrow();
+    expect(() => assertExistingRenderedAuthorityText({ ...existing, profile: "{}\n", stack: existing.stack.replace(authority.endpointHash, "b".repeat(64)) }, { ...authority, acceptModelChange: true })).toThrow(/differs/);
     expect(() => assertExistingRenderedAuthorityText({ ...existing, stack: existing.stack.replace(authority.endpointHash, "b".repeat(64)) }, authority)).toThrow(/differs/);
     expect(() => assertExistingRenderedAuthorityText({ ...existing, keeperEnv: existing.keeperEnv.replace("LARES_NATIVE_POLICY_TARGET=", "") }, authority)).toThrow();
     const gatewayParentMount = { ...existing, stack: existing.stack.replace(

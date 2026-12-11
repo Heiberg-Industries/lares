@@ -1,6 +1,6 @@
 import {describe,it,expect} from 'vitest';
 import {execFileSync} from 'node:child_process';
-import {GATEWAY_ADMIT_PATH,GATEWAY_SETTLE_PATH,GATEWAY_PROVIDER_REFUSAL_STATUSES,GATEWAY_EMBEDDINGS_MODEL_PATH,gatewayModelPath,gatewaySettleSchema,gatewayGrantSchema,gatewayCanonical,gatewayRawRequestHash,gatewaySignature,verifyGatewaySignature,parseGatewayDocument,gatewayAdmitSchema,gatewayGrantHash,gatewayDeniedSchema,limitSentence,MEMBER_LIMIT_SENTENCE,INSTALLATION_LIMIT_SENTENCE} from '../src/gateway-admission-protocol.js';
+import {GATEWAY_ADMIT_PATH,GATEWAY_SETTLE_PATH,GATEWAY_PROVIDER_REFUSAL_STATUSES,GATEWAY_EMBEDDINGS_MODEL_PATH,gatewayModelPath,gatewayModelPaths,gatewaySettleSchema,gatewayGrantSchema,gatewayCanonical,gatewayRawRequestHash,gatewaySignature,verifyGatewaySignature,parseGatewayDocument,gatewayAdmitSchema,gatewayGrantHash,gatewayDeniedSchema,limitSentence,MEMBER_LIMIT_SENTENCE,INSTALLATION_LIMIT_SENTENCE} from '../src/gateway-admission-protocol.js';
 import {gatewayPricingSchema,gatewayMaximumLiability,gatewayActualAmount} from '../src/gateway-pricing.js';
 const request={version:1 as const,nonce:'1'.repeat(64),requestHash:'2'.repeat(64),profileHash:'3'.repeat(64),endpointHash:'4'.repeat(64),keyFingerprint:'5'.repeat(64),purposeAlias:'example-brain',ticket:'a'.repeat(43)};
 const key=Buffer.alloc(32,7);
@@ -23,6 +23,9 @@ print(hashlib.sha256(b'lares.gateway.raw-request.v1\\0POST\\0/v1/embeddings\\0'+
     expect(()=>gatewayRawRequestHash('POST','/v1/responses',body)).toThrow();
     expect([gatewayModelPath('anthropic'),gatewayModelPath('openai'),gatewayModelPath('embedding'),gatewayModelPath('other')])
       .toEqual(['/v1/messages','/v1/chat/completions','/v1/embeddings',undefined]);
+    // A job on another vendor is still called on the agents' messages route; only embeddings and Anthropic stay single-route.
+    expect([gatewayModelPaths('anthropic'),gatewayModelPaths('openai'),gatewayModelPaths('embedding'),gatewayModelPaths('other')])
+      .toEqual([['/v1/messages'],['/v1/chat/completions','/v1/messages'],['/v1/embeddings'],[]]);
   });
   it('accepts an embedding receipt and nothing else new',()=>{
     const receipt={version:1 as const,nonce:'1'.repeat(64),requestHash:'2'.repeat(64),profileHash:'3'.repeat(64),endpointHash:'4'.repeat(64),keyFingerprint:'5'.repeat(64),purposeAlias:'example-embed',

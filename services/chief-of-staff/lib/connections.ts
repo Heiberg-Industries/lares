@@ -88,7 +88,7 @@ export async function readConnections(probes: ConnectionProbes = liveProbes): Pr
 /** The only connection text a conversation started in a shared room gets: whether contacts are
  *  connected, and nothing about any other service. Everyone in the channel reads the answers, and
  *  the full list names the owner's services. Without this line the contact lookups would answer a
- *  missing connection with their own error text, and the persona calls the CRM "real, connected". */
+ *  missing connection with their own error text, and the persona describes the CRM without saying whether it is connected. */
 export function sharedRoomContactsLine(probes: Pick<ConnectionProbes, "env" | "fileExists"> = liveProbes): string {
   return crmConnected(probes.env, probes.fileExists)
     ? "Your contacts service (the CRM) is connected; you can use the contact lookups you have here. If a lookup fails, say that the contact lookup did not work, and do not repeat a tool's error text."

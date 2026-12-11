@@ -9,7 +9,7 @@
 // stubbed green so this file is about the database step alone. Following
 // install-model-test.test.ts's harness shape: every call here bakes in `--yes`, since this file
 // is not about screen one's fresh-or-restore prompt.
-import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { execFileSync, spawnSync } from "node:child_process";
 import {
   existsSync, mkdtempSync, mkdirSync, writeFileSync, readFileSync, chmodSync, rmSync, realpathSync,
@@ -18,6 +18,9 @@ import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ENGINE_IMAGE, engineDockerPrelude } from "./helpers/engine-docker.js";
+
+// The real installer script runs in every test, so the 5 s default is too short on a loaded runner.
+vi.setConfig({ testTimeout: 30_000 });
 
 const here = dirname(fileURLToPath(import.meta.url));
 const SCRIPT = join(here, "..", "ops", "install.sh");

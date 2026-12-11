@@ -2312,6 +2312,17 @@ it('refuses to move the team when the keys still to make would not fit',async()=
   await expect(full.status()).resolves.toMatchObject({team:'old'});
 },120_000);
 
+it('reserves no room for a new key of a retired agent, which gets none, and still switches its key off',async()=>{
+  const fixture=await startActiveOwnerFixture(),retirer=new AgentSpendingKeyRetirer(fixture.financial as never,fixture.journal,fixture.custody);
+  const b=modelSet('synthetic-model-b',undefined,'4');
+  await fixture.operator.query("UPDATE agent_definitions SET status='retired' WHERE name=$1",[fixture.ownerAgent]);
+  // The store (a team, a user and the active key) has no room for a further record.
+  const full=new BudgetKeyReplacement(fixture.financial as never,fixture.custody,()=>b.document as never,()=>retirer,{records:3,bytes:1_048_576});
+  await expect(full.status()).resolves.toMatchObject({toSwitchOff:[expect.objectContaining({agent:fixture.ownerAgent})],toIssue:[],capacityRefusal:null});
+  await expect(full.retire(fixture.ownerAgent)).resolves.toMatchObject({revoked:1});
+  await expect(keyPhases(fixture)).resolves.toEqual([{agent:fixture.ownerAgent,phase:'revoke-pending'}]);
+},120_000);
+
 it('counts no new record for a key already recorded under exactly the reviewed policy',async()=>{
   const fixture=await startActiveOwnerFixture(),retirer=new AgentSpendingKeyRetirer(fixture.financial as never,fixture.journal,fixture.custody);
   const b=modelSet('synthetic-model-b',undefined,'4'),c=modelSet('synthetic-model-c',undefined,'5');

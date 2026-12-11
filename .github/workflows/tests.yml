@@ -61,6 +61,7 @@ jobs:
     outputs:
       docs_only: ${{ steps.diff.outputs.docs_only }}
       images: ${{ steps.diff.outputs.images }}
+      console_image: ${{ steps.diff.outputs.console_image }}
     steps:
       - name: Work out whether only documents changed
         id: diff
@@ -71,6 +72,8 @@ jobs:
           PR_HEAD: ${{ github.event.pull_request.head.sha }}
           MQ_BASE: ${{ github.event.merge_group.base_sha }}
           MQ_HEAD: ${{ github.event.merge_group.head_sha }}
+          # The console image's inputs (the push paths of console-image.yml) and its probes.
+          CONSOLE_IMAGE_PATHS: '^services/console/|^packages/taste/|^packages/agent-kit/|^services/box/|^images/|^patches/|^pnpm-lock\.yaml$|^pnpm-workspace\.yaml$|^package\.json$|^scripts/scan-image\.sh$|^\.github/workflows/console-image(-check)?\.yml$'
         run: |
           docs_only=false
           # Whether this change touches a path the image and install check must see before main
@@ -79,6 +82,10 @@ jobs:
           # event (push, manual run) never runs it from here; the image workflow has its own runs.
           images=false
           if [ "$EVENT" = pull_request ] || [ "$EVENT" = merge_group ]; then images=true; fi
+          # Whether this change touches the console image's inputs or one of its probes, so the
+          # console image is built and probed (never published) before main. Doubt means yes.
+          console_image=false
+          if [ "$EVENT" = pull_request ] || [ "$EVENT" = merge_group ]; then console_image=true; fi
           base=""; head=""
           if [ "$EVENT" = pull_request ]; then base="$PR_BASE"; head="$PR_HEAD"; fi
           if [ "$EVENT" = merge_group ]; then base="$MQ_BASE"; head="$MQ_HEAD"; fi
@@ -87,12 +94,15 @@ jobs:
               echo "Changed files:"; echo "$files"
               if ! printf '%s\n' "$files" | grep -qvE '^docs/.*\.md$'; then docs_only=true; fi
               if printf '%s\n' "$files" | grep -qE '^services/box/sql/|^services/(keeper|box)/tests/[^/]*\.probe\.(py|ts|mts)$|^services/box/tests/real-install/|^\.github/workflows/|(^|/)Dockerfile[^/]*$|^images/'; then images=true; else images=false; fi
+              if printf '%s\n' "$files" | grep -qE "$CONSOLE_IMAGE_PATHS"; then console_image=true; else console_image=false; fi
             fi
           fi
           echo "docs_only=$docs_only"
           echo "images=$images"
+          echo "console_image=$console_image"
           echo "docs_only=$docs_only" >> "$GITHUB_OUTPUT"
           echo "images=$images" >> "$GITHUB_OUTPUT"
+          echo "console_image=$console_image" >> "$GITHUB_OUTPUT"
 
   test:
     name: test (${{ matrix.name }})
@@ -275,11 +285,22 @@ jobs:
       packages: write
     uses: ./.github/workflows/keeper-runtime-images.yml
 
+  console-image:
+    # Builds the console image and runs its probes, without publishing: read-only token, no registry
+    # login. Runs only when `changes` found a console image input or probe. Publishing stays in
+    # console-image.yml.
+    name: console image
+    needs: changes
+    if: ${{ needs.changes.outputs.console_image == 'true' }}
+    permissions:
+      contents: read
+    uses: ./.github/workflows/console-image-check.yml
+
   ci-passed:
     # Require this stable name in the main ruleset after this workflow is merged.
     # always() ensures failures/skips in dependencies cannot silently skip the gate.
     name: CI passed
-    needs: [changes, test, typecheck, docs-tests, images]
+    needs: [changes, test, typecheck, docs-tests, images, console-image]
     if: ${{ always() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 2
@@ -291,6 +312,8 @@ jobs:
       DOCS_TESTS_RESULT: ${{ needs.docs-tests.result }}
       IMAGES_NEEDED: ${{ needs.changes.outputs.images }}
       IMAGES_RESULT: ${{ needs.images.result }}
+      CONSOLE_IMAGE_NEEDED: ${{ needs.changes.outputs.console_image }}
+      CONSOLE_IMAGE_RESULT: ${{ needs.console-image.result }}
     steps:
       - name: Require successful tests and typecheck
         # A skipped job passes only where the docs-only lane skips it on purpose; everywhere
@@ -312,4 +335,10 @@ jobs:
             test "$IMAGES_RESULT" = success
           else
             test "$IMAGES_RESULT" = skipped
+          fi
+          # The console image check follows the same rule: required exactly when asked for.
+          if [ "$CONSOLE_IMAGE_NEEDED" = true ]; then
+            test "$CONSOLE_IMAGE_RESULT" = success
+          else
+            test "$CONSOLE_IMAGE_RESULT" = skipped
           fi

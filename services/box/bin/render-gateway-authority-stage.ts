@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { parse as parseYaml } from "yaml";
 import { parseReleaseManifest } from "../lib/release-manifest.js";
 import { assertDatabaseAuthDirectory, renderStackCompose } from "../lib/stack-compose.js";
-import { gatewayAdmissionProfile, gatewayOptionsFromSettings, renderGatewayConfig } from "../lib/gateway-config.js";
+import { extraVendors, gatewayAdmissionProfile, gatewayOptionsFromSettings, renderGatewayConfig } from "../lib/gateway-config.js";
 import { renderKeeperConfig } from "../lib/keeper-config.js";
 import { renderKeeperComposeEnvironment, validateMaintenanceAdmissionIdentity } from "./render-keeper-config.js";
 import { assertSafeAuthorityAncestors, readProtectedInstallationSettings, resolveGatewayAuthority, recheckGatewayAuthoritySources } from "../lib/gateway-authority.js";
@@ -40,6 +40,8 @@ export interface GatewayAuthorityStageRequest {
   readonly subnet: string;
   readonly proxyAddress: string;
   readonly pgDatabase: string;
+  /** Set by `lares models set` only: the gateway now rendered runs other models than the one still running. */
+  readonly acceptModelChange?: true;
 }
 
 /** Internal test seams; the CLI always uses the protected production defaults. */
@@ -69,7 +71,9 @@ function strictRequest(text: string): GatewayAuthorityStageRequest {
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("stage request is invalid");
   const record = value as Record<string, unknown>;
   const names = ["prefix", "releaseFile", "project", "network", "subnet", "proxyAddress", "pgDatabase"];
-  if (Object.keys(record).sort().join(",") !== names.sort().join(",") || names.some(name => typeof record[name] !== "string" || !record[name]))
+  const given = Object.keys(record).filter(name => name !== "acceptModelChange");
+  if (Object.hasOwn(record, "acceptModelChange") && record.acceptModelChange !== true) throw new Error("stage request is incomplete");
+  if (given.sort().join(",") !== names.sort().join(",") || names.some(name => typeof record[name] !== "string" || !record[name]))
     throw new Error("stage request is incomplete");
   const request = record as unknown as GatewayAuthorityStageRequest;
   if (!isAbsolute(request.prefix) || normalize(request.prefix) !== request.prefix || !isAbsolute(request.releaseFile) ||
@@ -198,6 +202,8 @@ export function assertExistingRenderedAuthorityText(existing: {
 }, authority: {
   readonly origin: string; readonly endpointHash: string; readonly serviceKeyFile: string;
   readonly policyFile: string; readonly profile: unknown;
+  /** Skip only the proof that the running profile equals the new one (a deliberate model change). */
+  readonly acceptModelChange?: boolean;
 }): void {
   const etc = dirname(dirname(authority.serviceKeyFile));
   const opt = join(dirname(dirname(etc)), "opt", "lares");
@@ -206,7 +212,7 @@ export function assertExistingRenderedAuthorityText(existing: {
   let activeProfile: unknown;
   try { activeProfile = JSON.parse(activeProfileText); }
   catch { throw new Error("existing Gateway profile is invalid"); }
-  if (!gatewayCanonical(activeProfile).equals(gatewayCanonical(authority.profile)))
+  if (authority.acceptModelChange !== true && !gatewayCanonical(activeProfile).equals(gatewayCanonical(authority.profile)))
     throw new Error("existing rendered Gateway profile differs from reviewed authority");
 
   const stack = parseYaml(existing.stack) as Record<string, any>;
@@ -484,6 +490,7 @@ function stageOutput(request: GatewayAuthorityStageRequest): StageBuild {
     pgDatabase: request.pgDatabase,
     deadlineCalendarFile,
     ...(gateway.embedding ? { embeddingKey: true } : {}),
+    ...(extraVendors(gateway).length ? { extraVendorKeys: extraVendors(gateway) } : {}),
     gatewayAuthority: { origin: authority.origin, endpointHash: authority.endpointHash, serviceKeyFile: authority.serviceKeyFile },
   });
   const keeperEnv = renderKeeperComposeEnvironment(manifest, {
@@ -498,6 +505,7 @@ function stageOutput(request: GatewayAuthorityStageRequest): StageBuild {
     serviceKeyFile: authority.serviceKeyFile,
     policyFile: authority.policyFile,
     profile,
+    ...(request.acceptModelChange === true ? { acceptModelChange: true } : {}),
   });
 
   // Read every public template before the stage directory exists. These outputs mount the

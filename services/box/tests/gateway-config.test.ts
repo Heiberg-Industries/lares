@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { parse } from "yaml";
 import { createHash } from "node:crypto";
-import { renderGatewayConfig, gatewayAdmissionProfile, gatewayOptionsFromSettings } from "../lib/gateway-config.js";
+import { renderGatewayConfig, gatewayAdmissionProfile, gatewayOptionsFromSettings, extraVendors } from "../lib/gateway-config.js";
 import { gatewayCanonical } from "@lares/agent-kit/gateway-admission-protocol";
 import { DEFAULT_MAX_OUTPUT_TOKENS } from "@lares/agent-kit/definition-model";
 
@@ -149,9 +149,9 @@ describe("the generated LiteLLM config", () => {
       expect("purposeModels" in gatewayAdmissionProfile(options)).toBe(false);
     });
 
-    it("refuses a purpose model on another provider, saying which setting", () => {
-      expect(() => gatewayAdmissionProfile({ ...base, purposeModels: { writer: "openai/gpt-4o-mini" } })).toThrow(/LARES_MODEL_WRITER.*same provider/);
-      expect(() => renderGatewayConfig({ ...base, purposeModels: { utility: "openai/gpt-4o-mini" } })).toThrow(/LARES_MODEL_UTILITY.*same provider/);
+    it("refuses a purpose model whose vendor is not one of the three, saying which setting", () => {
+      expect(() => gatewayAdmissionProfile({ ...base, purposeModels: { writer: "cohere/command" } })).toThrow(/LARES_MODEL_WRITER.*vendor/);
+      expect(() => renderGatewayConfig({ ...base, purposeModels: { utility: "cohere/command" } })).toThrow(/LARES_MODEL_UTILITY.*vendor/);
       expect(() => gatewayAdmissionProfile({ ...base, purposeModels: { gate: "claude-haiku-4-5" } })).toThrow(/LARES_MODEL_GATE/);
       expect(() => gatewayAdmissionProfile({ ...base, purposeModels: { gate: "anthropic/bad model" } })).toThrow(/LARES_MODEL_GATE/);
     });
@@ -164,6 +164,48 @@ describe("the generated LiteLLM config", () => {
         LARES_MODEL_WRITER: "anthropic/claude-opus-4-5", LARES_MODEL_UTILITY: "anthropic/claude-sonnet-4-5",
       })).toEqual({ alias: "lares-brain", providerModel: "anthropic/claude-sonnet-4-5", purposeModels: { writer: "anthropic/claude-opus-4-5" } });
       expect(() => gatewayOptionsFromSettings({ LARES_MODEL_ALIAS: "lares-brain" })).toThrow(/LARES_MODEL/);
+    });
+  });
+
+  describe("a vendor per job", () => {
+    const base = { alias: "lares-brain", providerModel: "anthropic/claude-sonnet-4-5" };
+    const mixed = { ...base, purposeModels: { writer: "openai/gpt-5", utility: "mistral/mistral-small-latest", gate: "anthropic/claude-haiku-4-5" } };
+
+    it("gives each job its own target, address and key; the brain's vendor keeps the main key", () => {
+      const doc = parse(renderGatewayConfig(mixed)) as any;
+      const served = Object.fromEntries(doc.model_list.map((e: any) => [e.model_name, e.litellm_params]));
+      expect(served["lares-brain"]).toMatchObject({ model: "anthropic/claude-sonnet-4-5", api_key: "os.environ/LARES_MODEL_PROVIDER_KEY", api_base: "https://api.anthropic.com" });
+      expect(served["lares-writer"]).toMatchObject({ model: "openai/gpt-5", api_key: "os.environ/LARES_OPENAI_PROVIDER_KEY", api_base: "https://api.openai.com/v1" });
+      // Mistral is reached as an OpenAI-compatible target at its own address, with its own key.
+      expect(served["lares-utility"]).toMatchObject({ model: "openai/mistral-small-latest", api_key: "os.environ/LARES_MISTRAL_PROVIDER_KEY", api_base: "https://api.mistral.ai/v1" });
+      expect(served["lares-gate"]).toMatchObject({ model: "anthropic/claude-haiku-4-5", api_key: "os.environ/LARES_MODEL_PROVIDER_KEY" });
+      expect(JSON.stringify(doc)).not.toMatch(/sk-|Bearer/);
+    });
+
+    it("writes a version 2 profile with routes only for the jobs on another vendor", () => {
+      const profile = gatewayAdmissionProfile(mixed) as any;
+      expect(profile.version).toBe(2);
+      expect(profile.routes).toEqual({
+        "lares-writer": { provider: "openai", model: "gpt-5", providerBaseUrl: "https://api.openai.com/v1" },
+        "lares-utility": { provider: "mistral", model: "mistral-small-latest", providerBaseUrl: "https://api.mistral.ai/v1" },
+      });
+      expect(profile.purposeModels).toEqual({ "lares-gate": "claude-haiku-4-5" });
+      expect(extraVendors(mixed)).toEqual(["openai", "mistral"]);
+    });
+
+    it("keeps an installation that stays on one vendor on version 1, byte for byte", () => {
+      const same = { ...base, purposeModels: { writer: "anthropic/claude-opus-4-5" } };
+      expect((gatewayAdmissionProfile(same) as any).version).toBe(1);
+      expect("routes" in gatewayAdmissionProfile(same)).toBe(false);
+      expect(extraVendors(same)).toEqual([]);
+      expect(renderGatewayConfig(same)).not.toContain("OPENAI");
+    });
+
+    it("lets the brain itself be Mistral, as version 2, with the main key", () => {
+      const options = { alias: "lares-brain", providerModel: "mistral/mistral-large-latest" };
+      expect((gatewayAdmissionProfile(options) as any).version).toBe(2);
+      const doc = parse(renderGatewayConfig(options)) as any;
+      expect(doc.model_list[0].litellm_params).toMatchObject({ model: "openai/mistral-large-latest", api_key: "os.environ/LARES_MODEL_PROVIDER_KEY", api_base: "https://api.mistral.ai/v1" });
     });
   });
 });

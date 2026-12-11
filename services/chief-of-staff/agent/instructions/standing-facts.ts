@@ -106,21 +106,31 @@ function evictStale(now: number): void {
 let ownerKeyCheckStarted = false;
 
 /**
+ * Starts the owner-key/register check, once per process. Fire-and-forget, never awaited:
+ * `checkOwnerKeyAgreement` never throws by its own contract, and the `.catch` is belt and braces
+ * against that guarantee ever regressing — same posture as `recordUse`/`recordRead` below. A slow
+ * or hanging register must not cost any turn, which is why nothing here is awaited. It reads and
+ * writes nothing of the conversation, so a shared room may start it too.
+ */
+function startOwnerKeyCheckOnce(): void {
+  if (ownerKeyCheckStarted) return;
+  ownerKeyCheckStarted = true;
+  // `getPool()` throws when no database is configured; that must never cost a turn.
+  try {
+    void checkOwnerKeyAgreement(getPool()).catch(() => {});
+  } catch {
+    /* no database: nothing to check */
+  }
+}
+
+/**
  * The provider behind the seam. It holds every decision; the resolver below holds none — which
  * is what makes handing the same provider to eve's own memory slot, after the framework upgrade,
  * a change in one file.
  */
 const provider: MemoryCoreProvider = {
   async forSession(sessionId: string): Promise<string> {
-    // Fire-and-forget, never awaited: `checkOwnerKeyAgreement` never throws by its own
-    // contract, and the `.catch` here is belt and braces against that guarantee ever regressing
-    // — same posture as `recordUse`/`recordRead` below. A slow or hanging register must not cost
-    // this (or any) turn, which is exactly why this is not inside `withTimeout` below: nothing
-    // here is ever awaited by the code that returns the block.
-    if (!ownerKeyCheckStarted) {
-      ownerKeyCheckStarted = true;
-      void checkOwnerKeyAgreement(getPool()).catch(() => {});
-    }
+    startOwnerKeyCheckOnce();
 
     const cached = built.get(sessionId);
     if (cached) return cached.markdown;
@@ -269,6 +279,9 @@ export async function standingFactsCorrectionBlock(sessionId: string): Promise<s
 
 export default defineDynamic(async (ctx) => {
   if (await ctx.memo(["private-console", ctx.turn?.id ?? null], () => verifyPrivateConsoleSession(ctx))) return null;
+  // The identity check is about the process, not the conversation: a process that only ever gets
+  // shared-room messages after a restart must still run it. It touches no facts.
+  startOwnerKeyCheckOnce();
   // What the owner asked the agent to remember is the likeliest thing to be quoted into a channel
   // everyone reads. A conversation started in a shared room gets none of it: nothing is read from the
   // store and no "what was read" row is written (that write is inside `forSession`).

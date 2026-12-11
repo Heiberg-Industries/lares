@@ -9,7 +9,7 @@ import { PgGrantStore } from './grant-store.js';
 import { payloadFingerprint } from './approval-ledger.js';
 import { currentModelInvocation, MODEL_INVOCATION_REFUSED } from './model-invocation.js';
 import { captureBudgetAuthorityReference, captureOwnerJobAuthorityReference, validateBudgetAuthorityReference, type BudgetAuthorityReference, type ConversationBudgetAuthorityReference, type DoorBudgetAuthorityReference, type DoorOtherBudgetAuthorityReference } from './budget-model-authority.js';
-import {gatewayModelPath,GATEWAY_INSTALLATION_KEY} from './gateway-admission-protocol.js';
+import {gatewayModelPaths,GATEWAY_INSTALLATION_KEY} from './gateway-admission-protocol.js';
 
 const SCALE=10n**18n;
 /** At most 18 integral and 18 fractional digits, no exponent/sign/nonfinite values. */
@@ -229,8 +229,9 @@ export class PgBudgetAdmissionStore {
       const format=(b?.pricing_profile as {format?:unknown}|null)?.format;
       if(!b||b.state!=='active'||member.live_member_id!==reference.binding.memberId||b.live_member_id!==member.live_member_id||
         b.agent!==source.agent||b.incarnation!==source.incarnation||b.purpose_alias!==source.purposeAlias||
-        gatewayModelPath(format)!==request.path||b.endpoint_hash!==installation.selected_endpoint||!b.profile_hash||!b.key_fingerprint||
+        !gatewayModelPaths(format).includes(request.path as never)||b.endpoint_hash!==installation.selected_endpoint||!b.profile_hash||!b.key_fingerprint||
         !installation.recovery_epoch||!iCap||!mCap||!await this.ready(db,installation)||!await this.ready(db,member))throw new Error('Budget policy unavailable');
+      await this.refuseOwnKeyOnOtherVendor(db,b);
       // One step of one conversation is charged once. A door turn has no admission nonce; its claim
       // revision (a uuid, never 43 base64url characters like a nonce) takes that place in the same tuple.
       const admissionOrClaim=reference.kind==='door'?reference.binding.claimRevision:reference.kind==='door-other'?`other:${reference.binding.door}:${reference.binding.workspace}:${reference.binding.room}:${reference.binding.speaker}`:reference.binding.admissionNonce;
@@ -252,6 +253,13 @@ export class PgBudgetAdmissionStore {
     // A post-commit lifecycle refusal leaves a truthful unreachable attempt and no ACK.
     if(!active()||result.expiresAt<=Date.now())throw new Error('Budget authority is unavailable or changed');
     return result;
+  }
+  /** An agent's own key belongs to the installation's main vendor. A job routed to another vendor is refused here, before
+   * anything is reserved, instead of by the gateway after the hold has been taken (ADR-0034, decision 7). */
+  private async refuseOwnKeyOnOtherVendor(db:PoolClient,b:Row):Promise<void> {
+    if(!(b.pricing_profile as {otherVendor?:unknown}|null)?.otherVendor)return;
+    const keyed=(await db.query("SELECT 1 FROM agent_provider_keys WHERE agent=$1 AND state='active'",[b.agent])).rows;
+    if(keyed.length>0)throw new Error('Budget policy unavailable');
   }
   /** A call made outside any conversation, charged to the installation owner the Keeper has on record.
    * `ownerId` comes only from Keeper configuration; `alias` is the model name the call asks for and
@@ -290,8 +298,9 @@ export class PgBudgetAdmissionStore {
       const format=(b?.pricing_profile as {format?:unknown}|null)?.format;
       if(!b||b.state!=='active'||member.live_member_id!==ownerId||b.live_member_id!==member.live_member_id||
         b.agent!==agent||b.incarnation!==incarnation||b.purpose_alias!==alias||
-        gatewayModelPath(format)!==request.path||b.endpoint_hash!==installation.selected_endpoint||!b.profile_hash||!b.key_fingerprint||
+        !gatewayModelPaths(format).includes(request.path as never)||b.endpoint_hash!==installation.selected_endpoint||!b.profile_hash||!b.key_fingerprint||
         !installation.recovery_epoch||!iCap||!mCap||!await this.ready(db,installation)||!await this.ready(db,member))throw new Error('Budget policy unavailable');
+      await this.refuseOwnKeyOnOtherVendor(db,b);
       // The member account is locked above, so this count and the insert below cannot interleave with another job.
       const outstanding=(await db.query(`SELECT count(*)::int AS n FROM budget_attempts a JOIN budget_gateway_bindings x ON x.id=a.binding_id
         WHERE a.member_account_id=$1 AND x.agent=$2 AND x.incarnation=$3::uuid AND a.authority_reference->>'kind'='owner-job'

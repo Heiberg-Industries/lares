@@ -703,6 +703,22 @@ describe('signed keeper gateway admission on the one-connection PostgreSQL pool'
         expect((await db.query('SELECT count(*)::int n FROM budget_attempts')).rows[0].n).toBe(3);
       }finally{await stopBroker?.();rmSync(f.root,{recursive:true,force:true});}
     });
+    it('prices a job on another vendor on the agents\' messages route, and refuses an agent key for it before anything is held',async()=>{
+      await makeOwnerOnly();
+      await addKey('member-a','utility',{...pricing,otherVendor:true});
+      const f=purposeBrokerFiles();let stopBroker:(()=>Promise<void>)|undefined;
+      try{
+        stopBroker=await startPurposeBroker(f,files.writer,db,'member-a');
+        const messages=(tag:string)=>{const body=Buffer.from(JSON.stringify({model:'x',tag}));return {method:'POST',path:'/v1/messages',requestHash:gatewayRawRequestHash('POST','/v1/messages',body)};};
+        // No key of its own: the call is on /v1/messages although its usage is counted the OpenAI way.
+        expect((await consume(f,'utility',messages('plain'))).ok).toBe(true);
+        expect((await db.query('SELECT count(*)::int n FROM budget_attempts')).rows[0].n).toBe(1);
+        // With a key of the agent's own, the refusal comes before a ticket and before any hold is written.
+        await db.query("INSERT INTO agent_provider_keys(agent,revision,state,set_by) VALUES('helper',$1,'active','host')",[randomUUID()]);
+        expect((await consume(f,'utility',messages('keyed'))).ok).toBe(false);
+        expect((await db.query('SELECT count(*)::int n FROM budget_attempts')).rows[0].n).toBe(1);
+      }finally{await stopBroker?.();rmSync(f.root,{recursive:true,force:true});}
+    });
     it('allows at most 8 outstanding owner-job tickets per agent and frees a slot when one is retired',async()=>{
       await makeOwnerOnly();
       await addKey('member-a','utility',pricing);

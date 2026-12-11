@@ -32,6 +32,12 @@ job's model changed: it switches each old key off (the ledger first, then the ke
 budget team to the new model set, makes and switches on each key again, and starts again the agents that were running.
 Limits and the prices of every job whose model stayed are checked to be unchanged before anything is switched off.
 
+`lares models set --utility-model <provider/model> --gate-model <provider/model>` (also --writer-model) moves those jobs to
+another model on the installation's own provider. It refuses, changing nothing, a model that is on another provider or is not in
+the price table. Otherwise it saves the new reviewed policy (limits and the prices of the other models stay exactly as they
+are), rewrites the gateway's settings, restarts only the model gateway, and then moves every spending key as
+`lares budget replace-keys` does.
+
 `lares agent import <dir>` reads the three files of each agent folder here on the host and sends their
 text to the keeper, which creates the agent exactly as a console save does. Nothing is copied into
 /srv/lares/agents by hand.
@@ -109,11 +115,19 @@ PRICES_CHECKED = "8 December 2026"
 # Sources: Anthropic https://platform.claude.com/docs/en/about-claude/pricing (every Anthropic entry below);
 # OpenAI https://developers.openai.com/api/docs/pricing (standard tier, every OpenAI entry);
 # Mistral https://docs.mistral.ai/models/model-cards/mistral-embed-23-12 (the embedding entry).
+# The Anthropic page was read again on 10 December 2026 and every entry above matches it. The OpenAI and Mistral pages could not be
+# reached that day, so their entries are as of PRICES_CHECKED. Claude Mythos models (limited access) are left out.
 # OpenAI models have no cache-write charge, so theirs is 0. Models whose price changes with prompt length (for example
 # Claude Haiku 5.5 and the GPT-5.5/5.6/6 families) are left out on purpose.
 SUGGESTED_PRICES = {
+    "anthropic/claude-fable-5-2": {"input": "8", "output": "40", "cacheRead": "0.2", "cacheWrite": "10"},
+    "anthropic/claude-fable-5-1": {"input": "10", "output": "50", "cacheRead": "0.25", "cacheWrite": "12.5"},
+    "anthropic/claude-fable-5": {"input": "10", "output": "50", "cacheRead": "1", "cacheWrite": "12.5"},
     "anthropic/claude-opus-5": {"input": "5", "output": "25", "cacheRead": "0.5", "cacheWrite": "6.25"},
     "anthropic/claude-opus-5-5": {"input": "4", "output": "20", "cacheRead": "0.2", "cacheWrite": "5"},
+    "anthropic/claude-opus-4-8": {"input": "5", "output": "25", "cacheRead": "0.5", "cacheWrite": "6.25"},
+    "anthropic/claude-opus-4-7": {"input": "5", "output": "25", "cacheRead": "0.5", "cacheWrite": "6.25"},
+    "anthropic/claude-opus-4-6": {"input": "5", "output": "25", "cacheRead": "0.5", "cacheWrite": "6.25"},
     "anthropic/claude-opus-4-5": {"input": "5", "output": "25", "cacheRead": "0.5", "cacheWrite": "6.25"},
     "anthropic/claude-sonnet-5-5": {"input": "2", "output": "10", "cacheRead": "0.1", "cacheWrite": "2.5"},
     "anthropic/claude-sonnet-5": {"input": "2", "output": "10", "cacheRead": "0.2", "cacheWrite": "2.5"},
@@ -557,7 +571,7 @@ def write_policy(installation: Installation, policy: bytes) -> None:
     write_atomic(path, policy, 0o600)
 
 
-def run_stage(installation: Installation, state: dict[str, Any]) -> Path:
+def run_stage(installation: Installation, state: dict[str, Any], models_changed: bool = False) -> Path:
     """Render the stage, or reuse a complete one from an interrupted run that may be half applied."""
     recorded = state.get("stageDirectory")
     if recorded and (installation.at(recorded) / ".complete.json").is_file():
@@ -582,6 +596,9 @@ def run_stage(installation: Installation, state: dict[str, Any]) -> Path:
     }
     if not all(request.values()):
         raise Stop("keeper.json or keeper.env is missing a setting the gateway stage needs. Run this command again after repairing the installation.")
+    if models_changed:
+        # Only this one check is relaxed: the gateway now being rendered runs other models than the one still running.
+        request["acceptModelChange"] = True
     # The renderer sees the installation at its real paths, as install.sh's renderers do.
     mounts = []
     for path, access in (("/etc/lares", ",readonly"), ("/opt/lares", ",readonly"), ("/var/lib/lares-maintenance", ",readonly"),
@@ -1180,6 +1197,160 @@ def replace_keys(installation: Installation, options: argparse.Namespace) -> int
     return EX_REFUSED if left else 0
 
 
+MODEL_NAME = re.compile(r"[A-Za-z0-9._:-]+/[A-Za-z0-9._:/-]+")
+
+
+def check_models(settings: dict[str, str], chosen: dict[str, str]) -> None:
+    """Every model asked for is on the installation's own provider and priced in the table. Nothing is written here."""
+    provider = settings.get("LARES_MODEL", "").split("/", 1)[0]
+    if not provider:
+        raise Stop("installation.env does not name the main model. Nothing was changed.")
+    for purpose, model in chosen.items():
+        if not MODEL_NAME.fullmatch(model):
+            raise Stop(f"--{purpose}-model must be written <provider>/<model>, for example {provider}/<model>, not '{model}'. Nothing was changed.")
+        if model.split("/", 1)[0] != provider:
+            raise Stop(f"{model} is on another provider. This installation's key is for {provider}, so --{purpose}-model must be written "
+                       f"{provider}/<model>. Nothing was changed.")
+        suggested = SUGGESTED_PRICES.get(model)
+        if suggested is None or set(suggested) != {name for name, _ in PRICE_NAMES}:
+            raise Stop(f"{model} is not in the price table, so its spending cannot be counted. Nothing was changed.")
+
+
+def write_model_settings(installation: Installation, changes: dict[str, str]) -> None:
+    """The model lines of installation.env, in its own file, with the file's owner and mode kept."""
+    path = installation.at("/etc/lares/installation.env")
+    info = path.lstat()
+    lines = path.read_text(encoding="utf-8").splitlines()
+    wanted = {f"LARES_MODEL_{purpose.upper()}": model for purpose, model in changes.items()}
+    out, seen = [], set()
+    for line in lines:
+        name = line.split("=", 1)[0]
+        if name in wanted:
+            out.append(f"{name}={wanted[name]}")
+            seen.add(name)
+        else:
+            out.append(line)
+    out += [f"{name}={model}" for name, model in wanted.items() if name not in seen]
+    write_atomic(path, ("\n".join(out) + "\n").encode(), stat.S_IMODE(info.st_mode), info.st_uid, info.st_gid)
+
+
+def apply_model_stage(installation: Installation, stage: Path) -> None:
+    """The gateway's own files from the stage: the compose file, its model list and the profile it is checked against."""
+    for name, logical in (("compose.yaml", "/opt/lares/compose.yaml"), ("litellm-config.yaml", "/etc/lares/litellm-config.yaml"),
+                          ("litellm-config.yaml.profile.json", "/etc/lares/litellm-config.yaml.profile.json")):
+        target = installation.at(logical)
+        mode = stat.S_IMODE(target.lstat().st_mode) if target.exists() else 0o644
+        write_atomic(target, (stage / name).read_bytes(), mode)
+
+
+def keep_service_log(installation: Installation, run: Any, service: str, name: str) -> None:
+    """Recreating a container discards its log, so it is saved first. If it cannot be saved, nothing is recreated."""
+    try:
+        found = run("logs", "--no-color", "--tail", "2000", service)
+        if found.returncode != 0:
+            raise Stop(f"The {name}'s log could not be read, so the {name} was not restarted: {found.stderr.strip()} "
+                       "Run this command again with the same models.")
+        write_atomic(installation.at(f"/var/lib/lares/{name}-before-models-change-{int(time.time())}.log"),
+                     (found.stdout + found.stderr).encode(errors="replace"), 0o600)
+    except (OSError, subprocess.TimeoutExpired) as error:
+        raise Stop(f"The {name}'s log could not be saved ({error}), so the {name} was not restarted. "
+                   "Run this command again with the same models.") from None
+
+
+def models_set(installation: Installation, options: argparse.Namespace) -> int:
+    chosen = {purpose: getattr(options, f"{purpose}_model") for purpose in PURPOSES if getattr(options, f"{purpose}_model")}
+    state = installation.load_state()
+    resuming = (state or {}).get("modelsChange")
+    if resuming:
+        chosen = {**resuming["models"], **chosen} if not chosen else chosen
+        if chosen != resuming["models"]:
+            raise Stop("A change of models is not finished yet. Run this command again with the same models: "
+                       + " ".join(f"--{purpose}-model {model}" for purpose, model in resuming["models"].items()) + ". Nothing was changed.")
+    if not chosen:
+        raise Stop("Say which job moves: --utility-model <provider/model>, --gate-model <provider/model> or --writer-model <provider/model>. "
+                   "Nothing was changed.")
+    if not state or not state.get("complete"):
+        raise Stop("Model budget setup has not finished, so the models cannot be changed here. Run sudo lares budget setup first. Nothing was changed.")
+    if state.get("replacement"):
+        if resuming:
+            # The key move has taken over the unfinished work, so this change no longer needs to stay pending.
+            state.pop("modelsChange", None)
+            installation.save_state(state)
+        raise Stop("A change of the spending keys is not finished yet. Run sudo lares budget replace-keys first. Nothing was changed.")
+    settings = installation.read_settings("/etc/lares/installation.env")
+    check_models(settings, chosen)
+    main_model = settings.get("LARES_MODEL", "")
+    current = {purpose: settings.get(f"LARES_MODEL_{purpose.upper()}") or main_model for purpose in chosen}
+    if not resuming and all(current[purpose] == model for purpose, model in chosen.items()):
+        say("Those jobs already run those models. Nothing was changed.")
+        return 0
+
+    new_settings = {**settings, **{f"LARES_MODEL_{purpose.upper()}": model for purpose, model in chosen.items()}}
+    old_prices = state.get("aliasPrices") or {}
+    old_models = {entry["alias"]: entry["key"] for entry in own_model_aliases(settings)}
+    alias_prices: dict[str, dict[str, str]] = {}
+    for entry in own_model_aliases(new_settings):
+        # A resumed change keeps the prices already confirmed and saved for it, not the table's.
+        if entry["alias"] in old_prices and (resuming or old_models.get(entry["alias"]) == entry["key"]):
+            alias_prices[entry["alias"]] = old_prices[entry["alias"]]
+        else:
+            say(f"{entry['alias']} will run {entry['key']}.")
+            alias_prices[entry["alias"]] = choose_prices(entry["key"], entry["names"], options)
+    answers = {"installationLimit": state["installationLimit"], "personLimit": state["personLimit"], "prices": state["prices"]}
+    try:
+        rendered = render_policy(installation, new_settings, answers, alias_prices)
+    except KeeperRefused as error:
+        raise Stop(f"{error} Nothing was changed.") from None
+    if (rendered["installationLimit"], rendered["personLimit"], rendered["prices"]) != (state["installationLimit"], state["personLimit"], state["prices"]):
+        raise Stop("The new policy would move a limit or the main model's prices. Only the other jobs' models may change here. Nothing was changed.")
+    say("")
+    say_prices(rendered)
+    say("Limits and what was spent this month stay as they are. Agents cannot use a model while their keys move.")
+    if not resuming and not options.yes and ask("Move these jobs now? [y/N] ").lower() not in ("y", "yes"):
+        raise Stop("Nothing was changed.")
+
+    # Saved before anything is written, so a run after an interruption carries on with the same answer.
+    state["policy"], state["aliasPrices"] = rendered["policy"], alias_prices
+    state["modelsChange"] = {"models": chosen}
+    installation.save_state(state)
+    say("Saving the new reviewed policy and the gateway's model settings.")
+    write_policy(installation, json.dumps(rendered["policy"], separators=(",", ":")).encode())
+    write_model_settings(installation, chosen)
+    if state.get("stageDirectory"):
+        shutil.rmtree(installation.at(state["stageDirectory"]), ignore_errors=True)
+        state["stageDirectory"] = None
+    stage = run_stage(installation, state, models_changed=True)
+    apply_model_stage(installation, stage)
+    say("Restarting the model gateway, the only service restarted. A model call under way at this moment is cut off.")
+    keep_service_log(installation, installation.stack_compose, "lares-gateway", "gateway")
+    started = installation.stack_compose("up", "-d", "--force-recreate", "lares-gateway")
+    if started.returncode != 0:
+        raise Stop(f"The gateway could not be started: {started.stderr.strip()} Run this command again with the same models.")
+    watch_gateway(installation)
+    # The keeper holds the policy file as a single-file mount, so it keeps the old file until it is recreated.
+    say("Restarting the keeper so it reads the new policy.")
+    keep_service_log(installation, installation.keeper_compose, "lares-keeper", "keeper")
+    kept = installation.keeper_compose("up", "-d", "--force-recreate", "lares-keeper")
+    if kept.returncode != 0:
+        raise Stop(f"The keeper could not be restarted: {kept.stderr.strip()} Run this command again with the same models.")
+    wait_for_keeper(installation)
+    stage_directory = state.get("stageDirectory")
+    state["stageDirectory"] = None
+    installation.save_state(state)
+    if stage_directory:
+        shutil.rmtree(installation.at(stage_directory), ignore_errors=True)
+    say("The gateway now serves the new models. Moving the spending keys onto them.")
+    options.yes = True
+    # modelsChange stays saved until the key move is under way or done, so a run that stops before then starts the move again.
+    code = replace_keys(installation, options)
+    if code == 0:
+        state = installation.load_state() or state
+        state.pop("modelsChange", None)
+        installation.save_state(state)
+        say("Done: " + ", ".join(f"{purpose} runs {model}" for purpose, model in chosen.items()) + ". Check with: sudo lares doctor")
+    return code
+
+
 class Folder:
     """One agent folder read from disk, or the plain reason it cannot be imported."""
 
@@ -1754,6 +1925,10 @@ def parse_arguments(argv: list[str]) -> argparse.Namespace:
     setup.add_argument("--yes", action="store_true", help="do not ask for confirmation")
     replace = commands.add_parser("replace-keys", help="move every spending key onto the model set the reviewed policy names")
     replace.add_argument("--yes", action="store_true", help="do not ask for confirmation")
+    models = commands.add_parser("models-set", help="move the writer, utility or gate job to another model on the installation's provider")
+    for purpose in PURPOSES:
+        models.add_argument(f"--{purpose}-model", help=f"<provider>/<model> for the {purpose} job")
+    models.add_argument("--yes", action="store_true", help="do not ask for confirmation, and use the table's prices")
     recover = commands.add_parser("recover")
     recover.add_argument("--check", action="store_true", help="report only; changes nothing")
     start = commands.add_parser("agent-start")
@@ -1798,6 +1973,8 @@ def main(argv: list[str]) -> int:
                 return budget_recover(installation, options)
             if options.command == "replace-keys":
                 return replace_keys(installation, options)
+            if options.command == "models-set":
+                return models_set(installation, options)
             if options.command == "agent-refresh":
                 return agent_refresh(installation, options)
             if options.command == "notion-recover":
