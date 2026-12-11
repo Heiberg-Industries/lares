@@ -37,3 +37,19 @@ export async function offeredBy(file: OwnResolverFile, session: Record<string, u
   if (typeof (value as { execute?: unknown }).execute === "function") return [file.name];
   return Object.keys(value as Record<string, unknown>);
 }
+
+/**
+ * The names of the files under a role's `agent/extensions/agent-kit/tools/` that are NOT switched
+ * off. Every one of them exports `disableTool()` today (the catalogue emits the real tools), so the
+ * answer is empty; a file that stops disabling itself shows up here by name. Read from disk.
+ */
+export async function liveKitToolFiles(agentDir: URL): Promise<string[]> {
+  const dir = new URL("extensions/agent-kit/tools/", agentDir);
+  const live: string[] = [];
+  for (const entry of readdirSync(dir).sort()) {
+    if (!entry.endsWith(".ts") || entry.endsWith(".d.ts")) continue;
+    const value = (await import(new URL(entry, dir).href)).default as Record<symbol, unknown> | null | undefined;
+    if (value?.[Symbol.for("eve.disabled-tool")] !== true) live.push(entry.slice(0, -".ts".length));
+  }
+  return live;
+}

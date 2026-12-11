@@ -211,10 +211,11 @@ function serve(fixture) {
       briefMarkerAnywhere: Boolean(settings.briefMarker) && JSON.stringify([parsed.system ?? null, parsed.messages ?? []]).includes(JSON.stringify(settings.briefMarker).slice(1, -1)),
       // The room markers anywhere in the conversation, so a call that only carries a tool result is still tied to its mention.
       roomMarks: [...new Set((parsed.messages ?? []).map(textOf).join("\n").match(/PROOF_ROOM_[A-Z_]+/g) ?? [])],
-      // Two yes/no answers about the system prompt, never the prompt: the room's own text, and the
-      // heading of the standing-facts block.
+      // Yes/no answers about the system prompt, never the prompt: the room's own text, the
+      // heading of the standing-facts block, and the seeded fact's own text.
       system: { roomInstructions: Boolean(settings.roomInstructions) && systemOf(parsed).includes(settings.roomInstructions),
-                standingFacts: Boolean(settings.standingFactsHeading) && systemOf(parsed).includes(settings.standingFactsHeading) },
+                standingFacts: Boolean(settings.standingFactsHeading) && systemOf(parsed).includes(settings.standingFactsHeading),
+                factText: Boolean(settings.standingFactText) && systemOf(parsed).includes(settings.standingFactText) },
       returnedCallers: toolCalls.map((block) => block.caller ?? null), answer });
     const id = `msg_01${randomBytes(11).toString("hex")}`;
     const usage = { input_tokens: 120, cache_creation_input_tokens: 0, cache_read_input_tokens: 0, output_tokens: 18, service_tier: "standard" };
