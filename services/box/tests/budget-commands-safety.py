@@ -1087,7 +1087,7 @@ class BudgetCommandTests(unittest.TestCase):
             code, output = self.run_command("models-set", "--yes", "--utility-model", "anthropic/claude-sonnet-5-5")
         self.assertNotEqual(code, 0, output)
         saved = json.loads((self.prefix / "etc/lares/budget-setup.json").read_text())
-        self.assertEqual(saved["modelsChange"], {"models": {"utility": "anthropic/claude-sonnet-5-5"}})
+        self.assertEqual(saved["modelsChange"], {"models": {"utility": "anthropic/claude-sonnet-5-5"}, "keysStarted": True})
         # The same command again does not say "nothing to do": it carries on and moves the keys.
         code, output = self.run_command("models-set", "--yes", "--utility-model", "anthropic/claude-sonnet-5-5")
         self.assertEqual(code, 0, output)
@@ -1182,6 +1182,41 @@ class BudgetCommandTests(unittest.TestCase):
         self.assertEqual(code, budget.EX_REFUSED, output)
         self.assertIn("same model as the main one", output)
         self.assertEqual((env.read_text(), path.read_text()), before)
+
+    def test_models_set_refuses_different_prices_once_the_keys_are_made_and_says_how_to_finish(self) -> None:
+        self.mark_models_ready()
+        self.replacement_sequence(self.replacement(team="current"))
+        with mock.patch.object(budget, "replace_keys", side_effect=budget.Stop("stopped")):
+            self.run_command("models-set", "--yes", "--gate-model", "anthropic/not-in-the-table", "--gate-prices", "0.2,0.8,0.02,0.25")
+        path = self.prefix / "etc/lares/budget-setup.json"
+        before = path.read_text()
+        self.assertTrue(json.loads(before)["modelsChange"]["keysStarted"])
+        self.keeper.requests.clear()
+        code, output = self.run_command("models-set", "--yes", "--gate-model", "anthropic/not-in-the-table", "--gate-prices", "2,8,0.2,2.5")
+        self.assertEqual(code, budget.EX_REFUSED, output)
+        self.assertIn("without --gate-prices", output)
+        self.assertEqual(path.read_text(), before)
+        self.assertEqual(self.keeper.actions(), [])
+        # Without price flags the same change still finishes, on the prices saved.
+        code, output = self.run_command("models-set", "--yes", "--gate-model", "anthropic/not-in-the-table")
+        self.assertEqual(code, 0, output)
+        self.assertEqual(json.loads(path.read_text())["aliasPrices"]["lares-gate"]["input"], "0.2")
+
+    def test_models_set_says_already_in_use_when_the_typed_prices_are_the_saved_ones(self) -> None:
+        path, before = self.first_gate_prices()
+        code, output = self.run_command("models-set", "--yes", "--gate-model", "anthropic/not-in-the-table", "--gate-prices", "0.2,0.8,0.02,0.25")
+        self.assertEqual(code, 0, output)
+        self.assertIn("already run those", output)
+        self.assertEqual(path.read_text(), before)
+
+    def test_models_set_moves_a_job_back_to_a_main_model_that_is_not_in_the_price_table(self) -> None:
+        self.mark_models_ready()
+        env = self.prefix / "etc/lares/installation.env"
+        env.write_text(env.read_text().replace("LARES_MODEL=anthropic/claude-opus-5", "LARES_MODEL=anthropic/not-in-the-table")
+                       + "LARES_MODEL_GATE=anthropic/claude-sonnet-5-5\n")
+        self.replacement_sequence(self.replacement(team="current"))
+        code, output = self.run_command("models-set", "--yes", "--gate-model", "anthropic/not-in-the-table")
+        self.assertNotIn("not in the price table", output)
 
     def test_models_set_asks_before_anything_changes_and_stops_on_no(self) -> None:
         self.mark_models_ready()
