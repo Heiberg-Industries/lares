@@ -55,7 +55,15 @@ export interface ConnectorDeclaration {
   loadsKeyAtStart?: boolean;
   /** One harmless call with the candidate values. */
   check(input: CheckInput): Promise<CheckOutcome>;
+  /** The environment name the owner's field choices are handed to the agents under. Set only for a connector whose
+   * service has fields the owner maps (the CRM). */
+  mappingEnv?: 'CRM_FIELD_MAP';
+  /** The service's real fields, read by the same route and key as the Check. Absent: nothing to map. */
+  listFields?(input: CheckInput): Promise<ConnectorField[] | null>;
 }
+
+/** A field of the connected service, for the owner's drop-downs. Names and labels only, never a value from a record. */
+export interface ConnectorField { object: 'person' | 'company' | 'deal'; name: string; label: string; kind: string; options?: { value: string; label: string }[] }
 
 export const CHECK_TIMEOUT_MS = 5_000;
 const BODY_LIMIT = 4096;
@@ -145,11 +153,41 @@ async function checkCrm(input: CheckInput): Promise<CheckOutcome> {
   return run ? run(input) : 'unexpected';
 }
 
+/** Twenty's field metadata: `GET /rest/metadata/fields`, the same address, key and route the Check uses. The answer is
+ * read for names, labels, kinds and select options only. Null when it could not be read as that. */
+async function fieldsTwenty(input: CheckInput): Promise<ConnectorField[] | null> {
+  const send = input.send ?? undiciSend;
+  const dispatcher = input.kind === 'public' && input.proxyUrl ? new ProxyAgent(input.proxyUrl) : undefined;
+  try {
+    const answer = await send(`${input.address}/rest/metadata/fields`, {
+      method: 'GET', headers: { authorization: `Bearer ${input.key}`, accept: 'application/json' }, body: '',
+      ...(dispatcher ? { dispatcher } : {}), timeoutMs: CHECK_TIMEOUT_MS });
+    if (answer.status !== 200) return null;
+    const fields = (JSON.parse(answer.body) as { data?: { fields?: unknown } } | null)?.data?.fields;
+    if (!Array.isArray(fields)) return null;
+    const out: ConnectorField[] = [];
+    for (const f of fields as any[]) {
+      const object = String(f?.objectMetadata?.nameSingular ?? f?.objectName ?? '').toLowerCase();
+      const kind = object === 'person' ? 'person' : object === 'company' ? 'company' : object === 'opportunity' ? 'deal' : null;
+      if (!kind || typeof f?.name !== 'string') continue;
+      const options = Array.isArray(f?.options) ? f.options.filter((o: any) => typeof o?.value === 'string').map((o: any) => ({ value: String(o.value), label: String(o?.label ?? o.value) })) : undefined;
+      out.push({ object: kind, name: f.name, label: String(f?.label ?? f.name), kind: String(f?.type ?? ''), ...(options ? { options } : {}) });
+    }
+    return out;
+  } catch { return null; }
+  finally { await dispatcher?.close().catch(() => undefined); }
+}
+const CRM_FIELDS: Record<string, (input: CheckInput) => Promise<ConnectorField[] | null>> = { twenty: fieldsTwenty };
+async function fieldsCrm(input: CheckInput): Promise<ConnectorField[] | null> {
+  const run = input.choice ? CRM_FIELDS[input.choice] : undefined;
+  return run ? run(input) : null;
+}
+
 export const CONNECTORS: readonly ConnectorDeclaration[] = [
   { id: 'readability', label: 'Readability', addressEnv: 'READABILITY_URL', keyFile: 'readability-token', consumers: { capability: 'read_url' }, disconnectable: false, loadsKeyAtStart: true, check: checkReadability },
   { id: 'karakeep', label: 'Karakeep', addressEnv: 'KARAKEEP_URL', keyFile: 'karakeep-api-key', consumers: { keyBinding: 'KARAKEEP_API_KEY_FILE', roles: ['chief-of-staff'] }, disconnectable: true, keepKeyFile: true, check: checkKarakeep },
   { id: 'crm', label: 'CRM', addressEnv: 'CRM_BASE_URL', keyFile: 'crm-key', consumers: { capability: 'crm', keyBinding: 'CRM_KEY_FILE' }, choices: [{ id: 'twenty', label: 'Twenty' }],
-    restartsSync: true, disconnectable: true, keepKeyFile: true, check: checkCrm },
+    restartsSync: true, disconnectable: true, keepKeyFile: true, check: checkCrm, mappingEnv: 'CRM_FIELD_MAP', listFields: fieldsCrm },
 ];
 export function connectorById(id: string): ConnectorDeclaration | undefined { return CONNECTORS.find(c => c.id === id); }
 

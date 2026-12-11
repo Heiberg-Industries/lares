@@ -1,0 +1,34 @@
+// The owner's CRM field choices, as the keeper stores them (ADR-0038, Decision 4). The same shape the agents' CRM
+// adapter reads from CRM_FIELD_MAP (packages/crm/src/field-mapping.ts); the keeper keeps its own copy of the shape so
+// it does not depend on the agents' packages. Field names and option values only, never a value from a record.
+import { z } from 'zod';
+import type { ConnectorField } from './connectors.js';
+
+/** Lares's six outreach states. */
+export const OUTREACH_STATES = ['NEVER_CONTACTED', 'EMAIL_SENT', 'REPLIED_POSITIVE', 'REPLIED_NEGATIVE', 'BOUNCED', 'DO_NOT_CONTACT'] as const;
+const name = z.string().trim().min(1).max(100);
+export const mappingSchema = z.strictObject({
+  orgNumber: name.optional(),
+  doNotContact: name.optional(),
+  doNotContactReason: name.optional(),
+  outreachState: z.strictObject({ field: name, values: z.partialRecord(z.enum(OUTREACH_STATES), z.string().min(1).max(200)) }).optional(),
+});
+export type FieldMapping = z.infer<typeof mappingSchema>;
+
+/** What is wrong with a choice, in plain words, or undefined when every chosen field is really there. */
+export function mappingProblem(mapping: FieldMapping, fields: readonly ConnectorField[]): string | undefined {
+  const find = (object: ConnectorField['object'], field: string) => fields.find(f => f.object === object && f.name === field);
+  const need = (what: string, object: 'person' | 'company', field: string | undefined) =>
+    field !== undefined && !find(object, field) ? `${what}: the CRM has no field called "${field}" on ${object === 'person' ? 'people' : 'companies'}.` : undefined;
+  const problem = need('Organisation number', 'company', mapping.orgNumber) ?? need('Do not contact', 'person', mapping.doNotContact)
+    ?? need('Reason', 'person', mapping.doNotContactReason) ?? need('Outreach state', 'person', mapping.outreachState?.field);
+  if (problem) return problem;
+  if (mapping.doNotContactReason && !mapping.doNotContact) return 'Reason: choose the do-not-contact field too, or leave the reason empty.';
+  const out = mapping.outreachState;
+  if (out) {
+    const options = find('person', out.field)?.options;
+    if (options?.length) for (const [state, value] of Object.entries(out.values))
+      if (!options.some(o => o.value === value)) return `Outreach state: "${value}" is not one of the options of "${out.field}" (${state}).`;
+  }
+  return undefined;
+}

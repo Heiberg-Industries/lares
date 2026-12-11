@@ -85,7 +85,9 @@ export interface CrmNoteInput {
 
 export type OutreachStateResult =
   | { ok: true; skipped?: true; reason?: "rep_edit_detected" }
-  | { ok: false; reason: "not_found" };
+  | { ok: false; reason: "not_found" }
+  /** No CRM field is chosen for this on the CRM page, or the chosen one is gone. `message` says so in plain words. */
+  | { ok: false; reason: "not_mapped"; message: string };
 
 export interface ContactsHome {
   /** Find people and companies by name, email or the part before the @. At most ten people. */
@@ -104,7 +106,9 @@ export interface ContactsHome {
 export interface CrmExtras {
   /** Set a person's outreach state (read-before-write). */
   outreachState?: { set(recordId: string, state: string, expectedPrevious?: string | null): Promise<OutreachStateResult> };
-  doNotContact?: { flag(recordId: string, reason: string): Promise<{ ok: true }> };
+  doNotContact?: {
+    flag(recordId: string, reason: string): Promise<{ ok: true } | { ok: false; reason: "not_mapped"; message: string }>;
+  };
   /** Deals created and staged by their own exact ids (the gated deal tools). */
   deals?: {
     create(input: { name: string; brand: string; stage: string; pointOfContactId?: string; companyId?: string }): Promise<{ id: string }>;
@@ -161,6 +165,8 @@ export interface CrmField {
   name: string;
   label: string;
   kind: string;
+  /** A select field's options, as the CRM stores them. Absent for any other kind of field. */
+  options?: { value: string; label: string }[];
 }
 
 /** The connected CRM. */

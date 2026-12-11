@@ -6,7 +6,8 @@ import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { z } from 'zod';
 import { KeeperRefusedError } from './actions.js';
-import { classifyAddress, connectorById, keyProblem, AddressRefused, CONNECTORS, type CheckOutcome, type ClassifiedAddress, type ConnectorDeclaration } from './connectors.js';
+import { classifyAddress, connectorById, keyProblem, AddressRefused, CONNECTORS, type CheckOutcome, type ClassifiedAddress, type ConnectorDeclaration, type ConnectorField } from './connectors.js';
+import { mappingProblem, mappingSchema, type FieldMapping } from './field-mapping.js';
 
 export const STATE_FILE = 'connectors.json';
 const entrySchema = z.strictObject({
@@ -14,6 +15,9 @@ const entrySchema = z.strictObject({
   address: z.strictObject({ kind: z.enum(['public', 'private']), address: z.string(), host: z.string(), port: z.number().int(), ip: z.string().optional() }).nullable(),
   /** Which service, for a connector with a choice (the CRM row). Saved and put back with the address and key. */
   choice: z.string().max(40).optional(),
+  /** The owner's field choices for a connector that has them (the CRM row). Absent: never chosen, the installation's own
+   * starting values stand. An empty one: chosen to use none, which is how a switch to another CRM starts. */
+  mapping: mappingSchema.optional(),
   changedAt: z.string(), changedBy: z.string().max(200),
 });
 const stateSchema = z.strictObject({ version: z.literal(1), connectors: z.record(z.string(), entrySchema) });
@@ -28,6 +32,8 @@ export interface ConnectorStatus {
   /** The saved choice and the choices on offer; empty for a connector with no choice. */
   choice: string | null; choices: { id: string; label: string }[];
   changedAt: string | null; changedBy: string | null;
+  /** The owner's field choices (the CRM row); null while none were saved. */
+  mapping?: FieldMapping | null;
   /** One plain line for put-back / not-working. */
   note?: string;
 }
@@ -78,6 +84,8 @@ export interface ConnectorDeps {
   now?(): Date;
   /** Test seam for a Check. */
   check?: ConnectorDeclaration['check'];
+  /** Test seam for reading the service's fields. */
+  listFields?: ConnectorDeclaration['listFields'];
   /** Ownership of a key file that does not exist yet. */
   newKeyFile?: { uid: number; gid: number; mode: number };
   log?(line: string): void;
@@ -193,7 +201,7 @@ export class ConnectorSettings {
       try { hasKey = this.readKey(c) !== null; } catch { /* reported as no key */ }
       const choice = entry ? entry.choice ?? null : start && c.choices ? c.choices[0]!.id : null;
       return { id: c.id, label: c.label, state: row?.state ?? (address && hasKey ? 'connected' : 'not-connected'),
-        address, addressKind, hasKey, disconnectable: c.disconnectable, choice, choices: [...(c.choices ?? [])], changedAt: entry?.changedAt ?? null, changedBy: entry ? actorNames(c.id) : null,
+        address, addressKind, hasKey, disconnectable: c.disconnectable, choice, choices: [...(c.choices ?? [])], changedAt: entry?.changedAt ?? null, changedBy: entry ? actorNames(c.id) : null, ...(c.mappingEnv ? { mapping: entry?.mapping ?? null } : {}),
         ...(row?.note ? { note: row.note } : {}) } satisfies ConnectorStatus;
     });
   }
@@ -261,6 +269,51 @@ export class ConnectorSettings {
       const done = this.apply(c, { address: target, key: input.key ?? null, ...(input.choice ? { choice: input.choice } : {}) }, actor, 'saved').finally(() => { this.busy.delete(id); this.locked = false; });
       this.busy.set(id, done);
       return { state: 'restarting', private: target.kind === 'private' };
+    } catch (error) { if (!this.busy.has(id)) this.locked = false; throw error; }
+  }
+  /** The connected service's address, key and choice as saved (or the installation's starting address), for a call that
+   * changes nothing about the connection itself. */
+  private async currentConnection(c: ConnectorDeclaration): Promise<{ target: ClassifiedAddress; key: string; choice: string }> {
+    const entry = this.readState().connectors[c.id];
+    const address = entry ? entry.address?.address ?? null : this.deps.startingAddress(c.id) ?? null;
+    const key = this.readKey(c);
+    if (!address || key === null) throw new KeeperRefusedError(`${c.label} is not connected.`);
+    let target: ClassifiedAddress;
+    try { target = await classifyAddress(address, this.deps.resolve); }
+    catch (error) { if (error instanceof AddressRefused) throw new KeeperRefusedError(error.message); throw error; }
+    return { target, key, choice: entry?.choice ?? c.choices?.[0]?.id ?? '' };
+  }
+  /** The connected service's real fields, with select options, by the same route and key as the Check. */
+  async fields(id: string): Promise<ConnectorField[]> {
+    const c = this.connector(id);
+    const list = this.deps.listFields ?? c.listFields;
+    if (!list) throw new KeeperRefusedError('This service has no fields to choose.');
+    this.refuseIfPutBackPending(c);
+    const { target, key, choice } = await this.currentConnection(c);
+    let fields: ConnectorField[] | null;
+    try { fields = await this.deps.withCheckRoute(target, () => list({ address: target.address, key, kind: target.kind, ...(choice ? { choice } : {}), ...(this.deps.proxyUrl ? { proxyUrl: this.deps.proxyUrl } : {}) })); }
+    catch { fields = null; }
+    if (!fields) throw new KeeperRefusedError('Could not read the fields of the service. Check that it is reachable, then try again.');
+    return fields;
+  }
+  /** Saves the owner's field choices. Every chosen field must really be there. The address and key stay as they are;
+   * the agents that use the service restart, and the change is put back if they do not come up. */
+  async setMapping(id: string, mapping: FieldMapping, actor: string): Promise<{ state: 'restarting' }> {
+    const c = this.connector(id);
+    if (!c.mappingEnv) throw new KeeperRefusedError('This service has no fields to choose.');
+    this.refuseIfPutBackPending(c);
+    if (this.anyBusy()) throw new KeeperRefusedError('Another connector change is still in progress.');
+    this.refuseIfStateUnreadable();
+    this.locked = true;
+    try {
+      const parsed = mappingSchema.parse(mapping);
+      const { target, choice } = await this.currentConnection(c);
+      const problem = mappingProblem(parsed, await this.fields(id));
+      if (problem) throw new KeeperRefusedError(problem);
+      await this.holdBeforeChange(c);
+      const done = this.apply(c, { address: target, key: null, ...(choice ? { choice } : {}), mapping: parsed }, actor, 'field choices saved').finally(() => { this.busy.delete(id); this.locked = false; });
+      this.busy.set(id, done);
+      return { state: 'restarting' };
     } catch (error) { if (!this.busy.has(id)) this.locked = false; throw error; }
   }
   async disconnect(id: string, actor: string): Promise<{ state: 'restarting' }> {
@@ -446,13 +499,28 @@ export class ConnectorSettings {
     }
   }
 
-  private async apply(c: ConnectorDeclaration, next: { address: ClassifiedAddress | null; key: string | null; choice?: string; disconnect?: boolean }, actor: string, word: string): Promise<ConnectorOutcome> {
+  /** The field choices that go with the new entry. Chosen now: those. A switch to another service or address, or a
+   * disconnect, starts empty (ADR-0038, Decision 6); the same service and address keep what was chosen. A failed
+   * change never gets here: it puts the whole previous entry back. */
+  private mappingAfter(c: ConnectorDeclaration, previous: ConnectorEntry | undefined, next: { address: ClassifiedAddress | null; choice?: string; mapping?: FieldMapping; disconnect?: boolean }): FieldMapping | undefined {
+    if (!c.mappingEnv) return undefined;
+    if (next.mapping) return next.mapping;
+    const same = (a: string | null | undefined) => (a ?? '').replace(/\/+$/, '').toLowerCase();
+    const was = previous ? previous.address?.address : this.deps.startingAddress(c.id);
+    const wasChoice = previous?.choice ?? c.choices?.[0]?.id;
+    const unchanged = !next.disconnect && next.address !== null && same(was) === same(next.address.address) && wasChoice === (next.choice ?? c.choices?.[0]?.id);
+    if (unchanged) return previous?.mapping;
+    return {};
+  }
+
+  private async apply(c: ConnectorDeclaration, next: { address: ClassifiedAddress | null; key: string | null; choice?: string; mapping?: FieldMapping; disconnect?: boolean }, actor: string, word: string): Promise<ConnectorOutcome> {
     this.rows.set(c.id, { state: 'restarting' });
     // A save of a connector startup left "Not working" is a repair: its previous values are not known to be good.
     const repairing = this.heldAtStart.has(c.id) || existsSync(this.notWorkingPath(c.id));
     const before = this.readState();
     let previousKey: string | null = null;
-    const fields = [next.disconnect ? 'disconnect' : 'address', ...(next.key !== null ? ['key'] : [])].join('+');
+    const fields = [next.mapping ? 'fields' : next.disconnect ? 'disconnect' : 'address', ...(next.key !== null ? ['key'] : [])].join('+');
+    const mapping = this.mappingAfter(c, before.connectors[c.id], next);
     try {
       previousKey = this.readKey(c);
       // The consumers were kept from starting by themselves before the change was accepted (holdBeforeChange).
@@ -462,7 +530,7 @@ export class ConnectorSettings {
       // because once the saved entry exists the consumers mount that file, not the one the old bindings named.
       else if (!next.disconnect && previousKey !== null && !existsSync(this.keyPath(c))) this.writeKey(c, previousKey);
       if (next.disconnect) this.writeKey(c, null);
-      const state: State = { version: 1, connectors: { ...before.connectors, [c.id]: { address: next.address, ...(next.choice ? { choice: next.choice } : {}), changedAt: (this.deps.now?.() ?? new Date()).toISOString(), changedBy: actor } } };
+      const state: State = { version: 1, connectors: { ...before.connectors, [c.id]: { address: next.address, ...(next.choice ? { choice: next.choice } : {}), ...(mapping ? { mapping } : {}), changedAt: (this.deps.now?.() ?? new Date()).toISOString(), changedBy: actor } } };
       this.writeState(state);
       await this.deps.reseal();
       const { failed } = await this.deps.restartConsumers(c);
