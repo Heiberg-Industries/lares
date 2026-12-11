@@ -995,6 +995,7 @@ class BudgetCommandTests(unittest.TestCase):
         before = (env.read_text(), (self.prefix / "etc/lares/budget-setup.json").read_text())
         for flags, words in ((("--utility-model", "openai/gpt-5"), "another provider"),
                              (("--gate-model", "anthropic/claude-made-up-9"), "not in the price table"),
+                             (("--gate-model", "anthropic/claude-made-up-9"), "--gate-prices input,output,cacheRead,cacheWrite"),
                              (("--gate-model", "claude-sonnet-5-5"), "<provider>/<model>")):
             code, output = self.run_command("models-set", "--yes", *flags)
             self.assertEqual(code, budget.EX_REFUSED, output)
@@ -1003,6 +1004,31 @@ class BudgetCommandTests(unittest.TestCase):
         self.assertEqual((env.read_text(), (self.prefix / "etc/lares/budget-setup.json").read_text()), before)
         self.assertEqual(self.keeper.actions(), [])
         self.assertEqual(self.docker_calls(), [])
+
+    def test_models_set_takes_owner_typed_prices_for_a_model_outside_the_table_and_leaves_the_table_alone(self) -> None:
+        self.mark_models_ready()
+        self.replacement_sequence(self.replacement(team="current"))
+        table = json.dumps(budget.SUGGESTED_PRICES, sort_keys=True)
+        code, output = self.run_command("models-set", "--yes", "--gate-model", "anthropic/claude-made-up-9", "--gate-prices", "7,35,0.7,8.75")
+        self.assertEqual(code, 0, output)
+        sent = json.loads((self.prefix / "last-policy-request.json").read_text())
+        self.assertEqual(sent["aliasPrices"]["lares-gate"], {"input": "7", "output": "35", "cacheRead": "0.7", "cacheWrite": "8.75"})
+        saved = json.loads((self.prefix / "etc/lares/budget-setup.json").read_text())
+        self.assertEqual(saved["aliasPrices"]["lares-gate"], {"input": "7", "output": "35", "cacheRead": "0.7", "cacheWrite": "8.75"})
+        self.assertIn("LARES_MODEL_GATE=anthropic/claude-made-up-9\n", (self.prefix / "etc/lares/installation.env").read_text())
+        self.assertIn("highest rate", output)
+        self.assertEqual(json.dumps(budget.SUGGESTED_PRICES, sort_keys=True), table)
+        self.assertNotIn("anthropic/claude-made-up-9", budget.SUGGESTED_PRICES)
+
+    def test_models_set_refuses_typed_prices_for_a_job_that_is_not_moving_and_changes_nothing(self) -> None:
+        self.mark_models_ready()
+        state = (self.prefix / "etc/lares/budget-setup.json").read_text()
+        code, output = self.run_command("models-set", "--yes", "--utility-model", "anthropic/claude-sonnet-5-5", "--gate-prices", "1,2,3,4")
+        self.assertEqual(code, budget.EX_REFUSED, output)
+        self.assertIn("--gate-prices", output)
+        self.assertIn("Nothing was changed.", output)
+        self.assertEqual((self.prefix / "etc/lares/budget-setup.json").read_text(), state)
+        self.assertEqual(self.keeper.actions(), [])
 
     def test_models_set_moves_utility_and_gate_rewrites_the_gateway_config_and_restarts_only_the_gateway(self) -> None:
         self.mark_models_ready()

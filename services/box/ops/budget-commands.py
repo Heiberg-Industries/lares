@@ -1200,8 +1200,10 @@ def replace_keys(installation: Installation, options: argparse.Namespace) -> int
 MODEL_NAME = re.compile(r"[A-Za-z0-9._:-]+/[A-Za-z0-9._:/-]+")
 
 
-def check_models(settings: dict[str, str], chosen: dict[str, str]) -> None:
-    """Every model asked for is on the installation's own provider and priced in the table. Nothing is written here."""
+def check_models(settings: dict[str, str], chosen: dict[str, str], typed: dict[str, str] | None = None) -> None:
+    """Every model asked for is on the installation's own provider and priced: in the table, or by the owner typing the prices
+    in (`typed`, by purpose). Typed prices never enter the table. Nothing is written here."""
+    typed = typed or {}
     provider = settings.get("LARES_MODEL", "").split("/", 1)[0]
     if not provider:
         raise Stop("installation.env does not name the main model. Nothing was changed.")
@@ -1211,9 +1213,12 @@ def check_models(settings: dict[str, str], chosen: dict[str, str]) -> None:
         if model.split("/", 1)[0] != provider:
             raise Stop(f"{model} is on another provider. This installation's key is for {provider}, so --{purpose}-model must be written "
                        f"{provider}/<model>. Nothing was changed.")
+        if purpose in typed:
+            continue
         suggested = SUGGESTED_PRICES.get(model)
         if suggested is None or set(suggested) != {name for name, _ in PRICE_NAMES}:
-            raise Stop(f"{model} is not in the price table, so its spending cannot be counted. Nothing was changed.")
+            raise Stop(f"{model} is not in the price table, so its spending cannot be counted. Type its prices in with "
+                       f"--{purpose}-prices input,output,cacheRead,cacheWrite (US dollars per million tokens). Nothing was changed.")
 
 
 def write_model_settings(installation: Installation, changes: dict[str, str]) -> None:
@@ -1278,7 +1283,12 @@ def models_set(installation: Installation, options: argparse.Namespace) -> int:
             installation.save_state(state)
         raise Stop("A change of the spending keys is not finished yet. Run sudo lares budget replace-keys first. Nothing was changed.")
     settings = installation.read_settings("/etc/lares/installation.env")
-    check_models(settings, chosen)
+    typed = {purpose: getattr(options, f"{purpose}_prices") for purpose in PURPOSES if getattr(options, f"{purpose}_prices")}
+    if set(typed) - set(chosen):
+        raise Stop("Prices were typed for a job that is not being moved: "
+                   + ", ".join(f"--{purpose}-prices" for purpose in PURPOSES if purpose in typed and purpose not in chosen)
+                   + ". Name its model too. Nothing was changed.")
+    check_models(settings, chosen, typed)
     main_model = settings.get("LARES_MODEL", "")
     current = {purpose: settings.get(f"LARES_MODEL_{purpose.upper()}") or main_model for purpose in chosen}
     if not resuming and all(current[purpose] == model for purpose, model in chosen.items()):
@@ -1295,7 +1305,11 @@ def models_set(installation: Installation, options: argparse.Namespace) -> int:
             alias_prices[entry["alias"]] = old_prices[entry["alias"]]
         else:
             say(f"{entry['alias']} will run {entry['key']}.")
-            alias_prices[entry["alias"]] = choose_prices(entry["key"], entry["names"], options)
+            purpose = next((name for name in PURPOSES if entry["alias"].endswith(f"-{name}")), "")
+            if purpose in typed:
+                say("Using the prices you typed. Spending limits count against exactly these, so type the highest rate this model "
+                    "is charged for any prompt length or region.")
+            alias_prices[entry["alias"]] = choose_prices(entry["key"], entry["names"], options, typed.get(purpose))
     answers = {"installationLimit": state["installationLimit"], "personLimit": state["personLimit"], "prices": state["prices"]}
     try:
         rendered = render_policy(installation, new_settings, answers, alias_prices)
@@ -1928,6 +1942,7 @@ def parse_arguments(argv: list[str]) -> argparse.Namespace:
     models = commands.add_parser("models-set", help="move the writer, utility or gate job to another model on the installation's provider")
     for purpose in PURPOSES:
         models.add_argument(f"--{purpose}-model", help=f"<provider>/<model> for the {purpose} job")
+        models.add_argument(f"--{purpose}-prices", help=f"input,output,cacheRead,cacheWrite in US dollars per million tokens, for a {purpose} model that is not in the price table")
     models.add_argument("--yes", action="store_true", help="do not ask for confirmation, and use the table's prices")
     recover = commands.add_parser("recover")
     recover.add_argument("--check", action="store_true", help="report only; changes nothing")
