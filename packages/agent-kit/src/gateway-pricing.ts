@@ -13,6 +13,9 @@ export const gatewayPricingSchema=z.object({
   // Rates are USD per million tokens, canonical decimal strings. A supported tariff has
   // fixed rates for the complete reviewed context range; tiered/extra fees are unsupported.
   usdPerMillionTokens:z.object({input:rate,output:rate,cacheRead:rate,cacheWrite:rate}).strict(),
+  // Present (true) only when this alias runs a vendor other than the installation's main one. An agent's own key belongs to the
+  // main vendor, so such a job is refused before anything is reserved. Absent on every other alias, so their hashes do not move.
+  otherVendor:z.literal(true).optional(),
 }).strict().superRefine((p,ctx)=>{
   if(p.format==='openai'&&p.usdPerMillionTokens.cacheWrite!=='0')ctx.addIssue({code:'custom',message:'OpenAI cache writes are unsupported'});
   // An embedding is charged on input tokens alone; any other rate is not a real tariff of one.

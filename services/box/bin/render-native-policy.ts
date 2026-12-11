@@ -116,7 +116,7 @@ export function renderNativePolicy(request: NativePolicyRequest): NativePolicyRe
   // One policy per served alias, the brain's first. They share the team, user and membership blocks and differ in the key's
   // alias, the model's rates and the limits one call may hold.
   const entries = capability.aliases.map(alias => {
-    let aliasPrices: AliasPrices, format: "openai" | "anthropic" | "embedding", limits: { inputTokens: number; outputTokens: number }, model: string;
+    let aliasPrices: AliasPrices, format: "openai" | "anthropic" | "embedding", limits: { inputTokens: number; outputTokens: number }, model: string, otherVendor = false;
     if (embedding && alias === embedding.alias) {
       const given = extraPrices[alias];
       if (!given || given.input === undefined) throw new Error(`The embedding model ${embedding.model} (${alias}) needs an input price.`);
@@ -141,9 +141,10 @@ export function renderNativePolicy(request: NativePolicyRequest): NativePolicyRe
         model = `${vendor}/${own}`;
       }
       format = vendor === "anthropic" ? "anthropic" : "openai";
+      otherVendor = vendor !== capability.provider;
       limits = { inputTokens: REVIEWED_INPUT_TOKENS, outputTokens: capability.maxOutputTokens };
     }
-    const pricing = gatewayPricingSchema.parse({ version: 1, capabilityHash, format, limits, usdPerMillionTokens: aliasPrices });
+    const pricing = gatewayPricingSchema.parse({ version: 1, capabilityHash, format, limits, usdPerMillionTokens: aliasPrices, ...(otherVendor ? { otherVendor: true } : {}) });
     let maximumLiability: string;
     try { maximumLiability = gatewayMaximumLiability(pricing); }
     catch { throw new Error(`The prices for ${alias} must not all be zero.`); }

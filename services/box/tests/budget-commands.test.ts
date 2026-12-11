@@ -538,6 +538,9 @@ describe("the reviewed budget policy", () => {
     expect(writer!.pricing.format).toBe("openai");
     expect(utility!.pricing.format).toBe("openai");
     expect(moved.policy.policies[0]!.pricing.format).toBe("anthropic");
+    // Only the moved jobs say so; the brain's pricing, and so its hash, is unchanged.
+    expect([writer, utility].map(entry => (entry!.pricing as { otherVendor?: boolean }).otherVendor)).toEqual([true, true]);
+    expect("otherVendor" in moved.policy.policies[0]!.pricing).toBe(false);
     expect(moved.pricedAliases.map(entry => entry.model)).toEqual(
       ["anthropic/claude-opus-5", "openai/gpt-5", "mistral/mistral-small-latest", "anthropic/claude-opus-5"]);
     // A job needs its price: a vendor change does not borrow the brain's.
