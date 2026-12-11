@@ -250,6 +250,28 @@ class HostHelperTests(unittest.TestCase):
         self.assertIn("put back", done["message"])
         self.assertEqual(Path(rig.prefix, "etc/lares/native-policy.json").read_text(), "{\"old\":true}")
 
+    def test_a_keeper_failure_before_the_keys_moved_is_put_back(self) -> None:
+        rig = self.rig
+        Path(rig.prefix, "etc/lares/native-policy.json").write_text("{\"old\":true}")
+        rig.installation.save_state({"complete": True, "installationLimit": "1"})
+        rig.installation.keeper_compose = lambda *a: SimpleNamespace(returncode=0, stdout="", stderr="")
+        budget.wait_for_keeper = lambda installation: None
+        self.addCleanup(setattr, budget, "models_set", budget.models_set)
+        self.addCleanup(setattr, budget, "wait_for_keeper", budget.wait_for_keeper)
+        self.addCleanup(setattr, budget, "keep_service_log", budget.keep_service_log)
+        budget.keep_service_log = lambda installation, run, service, name: None
+
+        def unclear(installation, options):
+            Path(rig.prefix, "etc/lares/native-policy.json").write_text("{\"new\":true}")
+            raise budget.KeeperUnclear("The keeper did not answer (TimeoutError).")
+
+        budget.models_set = unclear
+        rig.ask(self.request("models.set", {"models": {"utility": "anthropic/claude-sonnet-5-5"}}))
+        done = rig.wait()
+        self.assertEqual(done["state"], "failed")
+        self.assertIn("put back", done["message"])
+        self.assertEqual(Path(rig.prefix, "etc/lares/native-policy.json").read_text(), "{\"old\":true}")
+
     def test_an_earlier_request_asked_again_is_never_repeated(self) -> None:
         self.rig.ask(self.request(id="request-000a"))
         self.rig.wait()

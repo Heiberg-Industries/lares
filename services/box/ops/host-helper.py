@@ -197,8 +197,13 @@ def change_models(installation: Any, chosen: dict[str, str]) -> str:
             raise Failed("The change did not finish: some agents that were running could not be started again. "
                          "Run `sudo lares models set` with the same models to finish it, or check with `sudo lares doctor`.")
         return "The models are changed and the spending keys are on them: " + ", ".join(f"{p} runs {m}" for p, m in chosen.items()) + "."
-    except (budget.Stop, subprocess.TimeoutExpired) as error:
-        message = str(error) if isinstance(error, budget.Stop) else "A step took too long."
+    except (budget.Stop, subprocess.TimeoutExpired, budget.KeeperRefused, budget.KeeperUnclear) as error:
+        if isinstance(error, subprocess.TimeoutExpired):
+            message = "A step took too long."
+        elif isinstance(error, (budget.KeeperRefused, budget.KeeperUnclear)):
+            message = f"The change did not finish: {error}."
+        else:
+            message = str(error)
         moved = (installation.load_state() or {}).get("replacement")
         if moved or kept[budget.STATE_FILE] is None:
             # Spending keys have begun to move, or there was no setup to go back to: going back would leave keys that match
@@ -223,8 +228,6 @@ def change_models(installation: Any, chosen: dict[str, str]) -> str:
             pass
         suffix = " Everything is put back as it was." if not problem else f" Everything is put back, but {problem}. Check with: sudo lares doctor"
         raise Failed(f"The models were not changed: {message}{suffix}") from None
-    except (budget.KeeperRefused, budget.KeeperUnclear) as error:
-        raise Failed(f"The change did not finish: {error}. Run `sudo lares models set` with the same models to finish it.") from None
 
 
 class Helper:
