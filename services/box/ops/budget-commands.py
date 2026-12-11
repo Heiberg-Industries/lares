@@ -1288,7 +1288,11 @@ def models_set(installation: Installation, options: argparse.Namespace) -> int:
         raise Stop("Prices were typed for a job that is not being moved: "
                    + ", ".join(f"--{purpose}-prices" for purpose in PURPOSES if purpose in typed and purpose not in chosen)
                    + ". Name its model too. Nothing was changed.")
-    check_models(settings, chosen, typed)
+    # A resumed change already has its prices confirmed and saved, so a model with saved prices needs no price flag again.
+    saved = state.get("aliasPrices") or {}
+    alias = settings.get("LARES_MODEL_ALIAS", "")
+    prefix = alias[:-len("-brain")] if alias.endswith("-brain") else alias
+    check_models(settings, chosen, {**{purpose: "" for purpose in chosen if resuming and f"{prefix}-{purpose}" in saved}, **typed})
     main_model = settings.get("LARES_MODEL", "")
     current = {purpose: settings.get(f"LARES_MODEL_{purpose.upper()}") or main_model for purpose in chosen}
     if not resuming and all(current[purpose] == model for purpose, model in chosen.items()):

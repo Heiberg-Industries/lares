@@ -1110,6 +1110,19 @@ class BudgetCommandTests(unittest.TestCase):
         self.assertEqual(code, 0, output)
         self.assertEqual(json.loads(path.read_text())["aliasPrices"]["lares-utility"], custom)
 
+    def test_models_set_resumes_a_stopped_change_to_a_typed_price_model_without_the_price_flag(self) -> None:
+        self.mark_models_ready()
+        self.replacement_sequence(self.replacement(team="current"))
+        with mock.patch.object(budget, "write_model_settings", side_effect=budget.Stop("stopped")):
+            code, output = self.run_command("models-set", "--yes", "--gate-model", "anthropic/not-in-the-table",
+                                            "--gate-prices", "2,8,0.2,2.5")
+        self.assertNotEqual(code, 0, output)
+        path = self.prefix / "etc/lares/budget-setup.json"
+        typed = json.loads(path.read_text())["aliasPrices"]["lares-gate"]
+        code, output = self.run_command("models-set", "--yes", "--gate-model", "anthropic/not-in-the-table")
+        self.assertEqual(code, 0, output)
+        self.assertEqual(json.loads(path.read_text())["aliasPrices"]["lares-gate"], typed)
+
     def test_models_set_asks_before_anything_changes_and_stops_on_no(self) -> None:
         self.mark_models_ready()
         env = self.prefix / "etc/lares/installation.env"
