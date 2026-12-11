@@ -261,6 +261,16 @@ class HostHelperTests(unittest.TestCase):
         self.assertEqual(self.rig.restarts, before)
         self.assertEqual(self.rig.key_text(), "sk-test-SECOND-1234567")
 
+    def test_a_running_record_left_by_a_stopped_helper_is_reported_as_interrupted(self) -> None:
+        self.rig.helper.record("request-00or", "provider-key.swap", "running", "")
+        restarted = helper.Helper(self.rig.installation, Path(self.rig.prefix, "run/lares-host-helper"))
+        answer = restarted.handle((json.dumps(self.request(id="request-00or")) + "\n").encode())
+        self.assertEqual(answer["result"]["state"], "failed")
+        self.assertIn("interrupted", answer["result"]["message"])
+        self.assertEqual(self.rig.restarts, [])
+        self.assertEqual(self.rig.key_text(), OLD)
+        self.assertEqual(restarted.handle((json.dumps(self.request(id="request-00or")) + "\n").encode())["result"]["state"], "failed")
+
 
 if __name__ == "__main__":
     unittest.main()

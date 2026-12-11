@@ -299,6 +299,13 @@ class Helper:
                     return {"ok": True, "result": {"state": "running"}}
                 if self.running is not None:
                     raise Refused("Another change is being made. Try again when it is done.")
+                if last and last.get("state") == "running":
+                    # A "running" record with no worker in this process: the helper stopped mid-change.
+                    last = {"state": "failed", "message": (
+                        "The change was interrupted when the helper stopped, so it may be partly done. "
+                        "Check with `sudo lares doctor`, then run the matching `sudo lares provider-key set` "
+                        "or `sudo lares models set` to finish it.")}
+                    self.record(request_id, action, last["state"], last["message"])
                 if last:
                     # The same request again is a question about how it went, never a second change.
                     return {"ok": True, "result": {"state": last["state"], "message": last["message"]}}
