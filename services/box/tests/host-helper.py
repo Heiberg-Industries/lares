@@ -8,6 +8,7 @@ import json
 import os
 import socket
 import stat
+import subprocess
 import sys
 import tempfile
 import threading
@@ -226,6 +227,39 @@ class HostHelperTests(unittest.TestCase):
         done = rig.wait()
         self.assertEqual(done["state"], "failed")
         self.assertIn("sudo lares models set", done["message"])
+
+    def test_a_timeout_before_the_keys_moved_is_put_back(self) -> None:
+        rig = self.rig
+        Path(rig.prefix, "etc/lares/native-policy.json").write_text("{\"old\":true}")
+        rig.installation.save_state({"complete": True, "installationLimit": "1"})
+        rig.installation.keeper_compose = lambda *a: SimpleNamespace(returncode=0, stdout="", stderr="")
+        budget.wait_for_keeper = lambda installation: None
+        self.addCleanup(setattr, budget, "models_set", budget.models_set)
+        self.addCleanup(setattr, budget, "wait_for_keeper", budget.wait_for_keeper)
+        self.addCleanup(setattr, budget, "keep_service_log", budget.keep_service_log)
+        budget.keep_service_log = lambda installation, run, service, name: None
+
+        def slow(installation, options):
+            Path(rig.prefix, "etc/lares/native-policy.json").write_text("{\"new\":true}")
+            raise subprocess.TimeoutExpired("docker", 1)
+
+        budget.models_set = slow
+        rig.ask(self.request("models.set", {"models": {"utility": "anthropic/claude-sonnet-5-5"}}))
+        done = rig.wait()
+        self.assertEqual(done["state"], "failed")
+        self.assertIn("put back", done["message"])
+        self.assertEqual(Path(rig.prefix, "etc/lares/native-policy.json").read_text(), "{\"old\":true}")
+
+    def test_an_earlier_request_asked_again_is_never_repeated(self) -> None:
+        self.rig.ask(self.request(id="request-000a"))
+        self.rig.wait()
+        self.rig.ask(self.request(id="request-000b", payload={"key": "sk-test-SECOND-1234567"}))
+        self.rig.wait()
+        before = list(self.rig.restarts)
+        again = self.rig.ask(self.request(id="request-000a"))
+        self.assertEqual(again["result"]["state"], "done")
+        self.assertEqual(self.rig.restarts, before)
+        self.assertEqual(self.rig.key_text(), "sk-test-SECOND-1234567")
 
 
 if __name__ == "__main__":

@@ -51,6 +51,8 @@ spec.loader.exec_module(budget)
 SOCKET_DIRECTORY = "/run/lares-host-helper"
 SOCKET_NAME = "helper.sock"
 RESULT_NAME = "result.json"
+HISTORY_NAME = "history.json"
+HISTORY_KEPT = 50
 MAX_REQUEST_BYTES = 16_384
 READ_SECONDS = 5
 QUIET_WAIT_SECONDS = 120
@@ -195,8 +197,8 @@ def change_models(installation: Any, chosen: dict[str, str]) -> str:
             raise Failed("The change did not finish: some agents that were running could not be started again. "
                          "Run `sudo lares models set` with the same models to finish it, or check with `sudo lares doctor`.")
         return "The models are changed and the spending keys are on them: " + ", ".join(f"{p} runs {m}" for p, m in chosen.items()) + "."
-    except budget.Stop as error:
-        message = str(error)
+    except (budget.Stop, subprocess.TimeoutExpired) as error:
+        message = str(error) if isinstance(error, budget.Stop) else "A step took too long."
         moved = (installation.load_state() or {}).get("replacement")
         if moved or kept[budget.STATE_FILE] is None:
             # Spending keys have begun to move, or there was no setup to go back to: going back would leave keys that match
@@ -242,9 +244,31 @@ class Helper:
         except (OSError, ValueError):
             return None
 
+    def history(self) -> dict[str, Any]:
+        try:
+            value = json.loads((self.directory / HISTORY_NAME).read_text(encoding="utf-8"))
+            return value if isinstance(value, dict) else {}
+        except (OSError, ValueError):
+            return {}
+
+    def recorded(self, request_id: str) -> dict[str, Any] | None:
+        """How a finished request went, even when later requests have finished since."""
+        last = self.last()
+        if last and last.get("id") == request_id:
+            return last
+        found = self.history().get(request_id)
+        return found if isinstance(found, dict) else None
+
     def record(self, request_id: str, action: str, state: str, message: str) -> None:
         body = {"id": request_id, "action": action, "state": state, "message": message, "at": int(time.time())}
         budget.write_atomic(self.result_file(), (json.dumps(body) + "\n").encode(), 0o600)
+        if state != "running":
+            kept = self.history()
+            kept.pop(request_id, None)
+            kept[request_id] = {"state": state, "message": message}
+            while len(kept) > HISTORY_KEPT:
+                kept.pop(next(iter(kept)))
+            budget.write_atomic(self.directory / HISTORY_NAME, (json.dumps(kept) + "\n").encode(), 0o600)
 
     def parse(self, line: bytes) -> tuple[str, str, dict[str, Any]]:
         try:
@@ -270,12 +294,12 @@ class Helper:
         try:
             action, request_id, payload = self.parse(line)
             with self.guard:
-                last = self.last()
+                last = self.recorded(request_id)
                 if self.running == request_id:
                     return {"ok": True, "result": {"state": "running"}}
                 if self.running is not None:
                     raise Refused("Another change is being made. Try again when it is done.")
-                if last and last.get("id") == request_id:
+                if last:
                     # The same request again is a question about how it went, never a second change.
                     return {"ok": True, "result": {"state": last["state"], "message": last["message"]}}
                 if action == "provider-key.swap":
