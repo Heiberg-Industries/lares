@@ -190,13 +190,42 @@ class HostHelperTests(unittest.TestCase):
         self.addCleanup(setattr, budget, "models_set", budget.models_set)
         self.addCleanup(setattr, budget, "wait_for_keeper", budget.wait_for_keeper)
         budget.models_set = broken
+        saved: list[str] = []
+        self.addCleanup(setattr, budget, "keep_service_log", budget.keep_service_log)
+        budget.keep_service_log = lambda installation, run, service, name: saved.append(name)
         rig.ask(self.request("models.set", {"models": {"utility": "anthropic/claude-sonnet-5-5"}}))
         done = rig.wait()
         self.assertEqual(done["state"], "failed")
         self.assertIn("put back", done["message"])
+        self.assertEqual(saved, ["gateway", "keeper"])
         self.assertEqual(Path(rig.prefix, "etc/lares/installation.env").read_text(), "LARES_MODEL=anthropic/claude-sonnet-5-5\n")
         self.assertEqual(Path(rig.prefix, "etc/lares/native-policy.json").read_text(), "{\"old\":true}")
         self.assertIn("up -d --force-recreate lares-gateway", rig.restarts)
+
+    def test_a_refusal_before_anything_moved_restarts_nothing(self) -> None:
+        rig = self.rig
+        rig.installation.save_state({"complete": True, "installationLimit": "1"})
+        self.addCleanup(setattr, budget, "models_set", budget.models_set)
+
+        def refuse(installation, options):
+            raise budget.Stop("That model is not in the price table. Nothing was changed.")
+
+        budget.models_set = refuse
+        rig.ask(self.request("models.set", {"models": {"utility": "anthropic/claude-sonnet-5-5"}}))
+        done = rig.wait()
+        self.assertEqual(done["state"], "failed")
+        self.assertIn("price table", done["message"])
+        self.assertEqual(rig.restarts, [])
+
+    def test_a_change_that_ends_unfinished_is_not_reported_as_done(self) -> None:
+        rig = self.rig
+        rig.installation.save_state({"complete": True, "installationLimit": "1"})
+        self.addCleanup(setattr, budget, "models_set", budget.models_set)
+        budget.models_set = lambda installation, options: budget.EX_REFUSED
+        rig.ask(self.request("models.set", {"models": {"utility": "anthropic/claude-sonnet-5-5"}}))
+        done = rig.wait()
+        self.assertEqual(done["state"], "failed")
+        self.assertIn("sudo lares models set", done["message"])
 
 
 if __name__ == "__main__":

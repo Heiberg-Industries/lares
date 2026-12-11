@@ -190,7 +190,10 @@ def change_models(installation: Any, chosen: dict[str, str]) -> str:
     wait_until_quiet(installation)
     options = argparse.Namespace(yes=True, **{f"{purpose}_model": chosen.get(purpose) for purpose in budget.PURPOSES})
     try:
-        budget.models_set(installation, options)
+        finished = budget.models_set(installation, options)
+        if finished:
+            raise Failed("The change did not finish: some agents that were running could not be started again. "
+                         "Run `sudo lares models set` with the same models to finish it, or check with `sudo lares doctor`.")
         return "The models are changed and the spending keys are on them: " + ", ".join(f"{p} runs {m}" for p, m in chosen.items()) + "."
     except budget.Stop as error:
         message = str(error)
@@ -200,10 +203,15 @@ def change_models(installation: Any, chosen: dict[str, str]) -> str:
             # no policy. The terminal command carries on from here and says what is left.
             raise Failed(f"{message} The change is unfinished; run `sudo lares models set` with the same models to finish it, "
                          "or check with `sudo lares doctor`.") from None
+        if snapshot(installation, MODEL_FILES) == kept:
+            # The request was refused before anything moved: there is nothing to put back and no reason to restart a service.
+            raise Failed(message) from None
         put_back(installation, kept)
         shutil.rmtree(installation.at(budget.STAGE_PARENT), ignore_errors=True)
         problem = "the gateway or the keeper did not come back"
         try:
+            budget.keep_service_log(installation, installation.stack_compose, "lares-gateway", "gateway")
+            budget.keep_service_log(installation, installation.keeper_compose, "lares-keeper", "keeper")
             installation.stack_compose("up", "-d", "--force-recreate", "lares-gateway")
             budget.watch_gateway(installation)
             installation.keeper_compose("up", "-d", "--force-recreate", "lares-keeper")
