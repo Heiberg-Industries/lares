@@ -25,7 +25,7 @@ export interface CheckInput {
   /** Test seam. Production uses undici. */
   send?: CheckSender;
 }
-export type CheckSender = (url: string, init: { method?: 'GET' | 'POST'; headers: Record<string, string>; body: string; dispatcher?: Dispatcher; timeoutMs: number })
+export type CheckSender = (url: string, init: { method?: 'GET' | 'POST'; headers: Record<string, string>; body: string; dispatcher?: Dispatcher; timeoutMs: number; maxBytes?: number })
   => Promise<{ status: number; body: string }>;
 
 export interface ConnectorDeclaration {
@@ -67,6 +67,8 @@ export interface ConnectorField { object: 'person' | 'company' | 'deal'; name: s
 
 export const CHECK_TIMEOUT_MS = 5_000;
 const BODY_LIMIT = 4096;
+/** A field-metadata answer is far longer than a Check's: read up to this much, and a longer one counts as unreadable. */
+const METADATA_BODY_LIMIT = 4 * 1024 * 1024;
 
 const undiciSend: CheckSender = async (url, init) => {
   const method = init.method ?? 'POST';
@@ -75,7 +77,7 @@ const undiciSend: CheckSender = async (url, init) => {
   let text = '';
   for await (const chunk of response.body) {
     text += Buffer.from(chunk).toString('utf8');
-    if (text.length > BODY_LIMIT) { response.body.destroy(); break; }
+    if (text.length > (init.maxBytes ?? BODY_LIMIT)) { response.body.destroy(); break; }
   }
   return { status: response.statusCode, body: text };
 };
@@ -161,7 +163,7 @@ async function fieldsTwenty(input: CheckInput): Promise<ConnectorField[] | null>
   try {
     const answer = await send(`${input.address}/rest/metadata/fields`, {
       method: 'GET', headers: { authorization: `Bearer ${input.key}`, accept: 'application/json' }, body: '',
-      ...(dispatcher ? { dispatcher } : {}), timeoutMs: CHECK_TIMEOUT_MS });
+      ...(dispatcher ? { dispatcher } : {}), timeoutMs: CHECK_TIMEOUT_MS, maxBytes: METADATA_BODY_LIMIT });
     if (answer.status !== 200) return null;
     const fields = (JSON.parse(answer.body) as { data?: { fields?: unknown } } | null)?.data?.fields;
     if (!Array.isArray(fields)) return null;

@@ -95,5 +95,10 @@ describe('the owner\'s CRM field choices', () => {
   it('names each problem in plain words', () => {
     expect(mappingProblem({ doNotContactReason: 'doNotContactReason' }, FIELDS)).toMatch(/choose the do-not-contact field too/);
     expect(mappingProblem({ orgNumber: 'orgNumber' }, FIELDS)).toBeUndefined();
+    expect(mappingProblem({ doNotContact: 'orgNumber' }, FIELDS)).toMatch(/no field called/);
+    expect(mappingProblem({ doNotContact: 'doNotContactReason' }, FIELDS)).toMatch(/must be a yes\/no field/);
+    expect(mappingProblem({ orgNumber: 'orgNumber', outreachState: { field: 'doNotContactReason', values: {} } }, FIELDS)).toMatch(/must be a choice-list field/);
+    expect(mappingProblem({ outreachState: { field: 'stage', values: { EMAIL_SENT: 'Nope' } } }, FIELDS)).toMatch(/not one of the options/);
+    expect(mappingProblem({ outreachState: { field: 'stage', values: { EMAIL_SENT: 'Mailed' } } }, [{ object: 'person', name: 'stage', label: 'S', kind: 'SELECT' }])).toMatch(/not one of the options/);
   });
 });

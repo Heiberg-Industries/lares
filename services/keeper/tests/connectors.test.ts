@@ -256,3 +256,16 @@ describe('the CRM key mount (capability holders only)', () => {
     expect(result.secrets).toEqual({});
   });
 });
+
+describe('reading the CRM field metadata', () => {
+  it('asks for a longer answer than a Check does, and reads a long one', async () => {
+    const fields = Array.from({ length: 300 }, (_, i) => ({ name: `f${i}`, label: `F${i}`, type: 'TEXT', objectMetadata: { nameSingular: 'person' } }));
+    const body = JSON.stringify({ data: { fields } });
+    let maxBytes: number | undefined;
+    const crm = CONNECTORS.find(c => c.id === 'crm')!;
+    const out = await crm.listFields!({ address: 'https://c.example.com', key: 'k', kind: 'public', choice: 'twenty', send: async (_u, init) => { maxBytes = init.maxBytes; return { status: 200, body }; } });
+    expect(body.length).toBeGreaterThan(4096);
+    expect(maxBytes).toBeGreaterThan(body.length);
+    expect(out).toHaveLength(300);
+  });
+});

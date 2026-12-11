@@ -18,16 +18,22 @@ export type FieldMapping = z.infer<typeof mappingSchema>;
 /** What is wrong with a choice, in plain words, or undefined when every chosen field is really there. */
 export function mappingProblem(mapping: FieldMapping, fields: readonly ConnectorField[]): string | undefined {
   const find = (object: ConnectorField['object'], field: string) => fields.find(f => f.object === object && f.name === field);
-  const need = (what: string, object: 'person' | 'company', field: string | undefined) =>
-    field !== undefined && !find(object, field) ? `${what}: the CRM has no field called "${field}" on ${object === 'person' ? 'people' : 'companies'}.` : undefined;
-  const problem = need('Organisation number', 'company', mapping.orgNumber) ?? need('Do not contact', 'person', mapping.doNotContact)
-    ?? need('Reason', 'person', mapping.doNotContactReason) ?? need('Outreach state', 'person', mapping.outreachState?.field);
+  const need = (what: string, object: 'person' | 'company', field: string | undefined, kind: string, kindWords: string) => {
+    if (field === undefined) return undefined;
+    const found = find(object, field);
+    if (!found) return `${what}: the CRM has no field called "${field}" on ${object === 'person' ? 'people' : 'companies'}.`;
+    return found.kind.toUpperCase() === kind ? undefined : `${what}: "${field}" must be ${kindWords} field.`;
+  };
+  const problem = need('Organisation number', 'company', mapping.orgNumber, 'TEXT', 'a text')
+    ?? need('Do not contact', 'person', mapping.doNotContact, 'BOOLEAN', 'a yes/no')
+    ?? need('Reason', 'person', mapping.doNotContactReason, 'TEXT', 'a text')
+    ?? need('Outreach state', 'person', mapping.outreachState?.field, 'SELECT', 'a choice-list');
   if (problem) return problem;
   if (mapping.doNotContactReason && !mapping.doNotContact) return 'Reason: choose the do-not-contact field too, or leave the reason empty.';
   const out = mapping.outreachState;
   if (out) {
-    const options = find('person', out.field)?.options;
-    if (options?.length) for (const [state, value] of Object.entries(out.values))
+    const options = find('person', out.field)?.options ?? [];
+    for (const [state, value] of Object.entries(out.values))
       if (!options.some(o => o.value === value)) return `Outreach state: "${value}" is not one of the options of "${out.field}" (${state}).`;
   }
   return undefined;
