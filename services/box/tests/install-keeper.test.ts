@@ -726,7 +726,8 @@ describe("the keeper the installer configures and starts", () => {
     }, 60_000);
   });
 
-  describe("outside custody", () => {
+  // These run the installer two or three times each; a slow runner takes longer than the file's 20 s.
+  describe("outside custody", { timeout: 60_000 }, () => {
     const keyFile = () => join(prefix, "var", "lib", "lares", "outside-custody", "key");
 
     it("a fresh install switches outside custody on: a key, a custody block bound to it, a route of its own with no hosts, and a pinned keeper", () => {
