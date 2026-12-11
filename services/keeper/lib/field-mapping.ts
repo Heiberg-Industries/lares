@@ -33,8 +33,13 @@ export function mappingProblem(mapping: FieldMapping, fields: readonly Connector
   const out = mapping.outreachState;
   if (out) {
     const options = find('person', out.field)?.options ?? [];
-    for (const [state, value] of Object.entries(out.values))
+    const used = new Map<string, string>();
+    for (const [state, value] of Object.entries(out.values)) {
       if (!options.some(o => o.value === value)) return `Outreach state: "${value}" is not one of the options of "${out.field}" (${state}).`;
+      const other = used.get(value);
+      if (other) return `Outreach state: "${value}" is chosen for both ${other} and ${state}. Give each state its own option.`;
+      used.set(value, state);
+    }
   }
   return undefined;
 }

@@ -99,6 +99,7 @@ describe('the owner\'s CRM field choices', () => {
     expect(mappingProblem({ doNotContact: 'doNotContactReason' }, FIELDS)).toMatch(/must be a yes\/no field/);
     expect(mappingProblem({ orgNumber: 'orgNumber', outreachState: { field: 'doNotContactReason', values: {} } }, FIELDS)).toMatch(/must be a choice-list field/);
     expect(mappingProblem({ outreachState: { field: 'stage', values: { EMAIL_SENT: 'Nope' } } }, FIELDS)).toMatch(/not one of the options/);
+    expect(mappingProblem({ outreachState: { field: 'stage', values: { EMAIL_SENT: 'Mailed', REPLIED_POSITIVE: 'Mailed' } } }, [{ object: 'person', name: 'stage', label: 'S', kind: 'SELECT', options: [{ value: 'Mailed', label: 'Mailed' }] }])).toMatch(/for both/);
     expect(mappingProblem({ outreachState: { field: 'stage', values: { EMAIL_SENT: 'Mailed' } } }, [{ object: 'person', name: 'stage', label: 'S', kind: 'SELECT' }])).toMatch(/not one of the options/);
   });
 });
