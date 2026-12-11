@@ -75,10 +75,13 @@ const undiciSend: CheckSender = async (url, init) => {
   const response = await request(url, { method, headers: init.headers, ...(method === 'POST' ? { body: init.body } : {}),
     ...(init.dispatcher ? { dispatcher: init.dispatcher } : {}), signal: AbortSignal.timeout(init.timeoutMs) });
   let text = '';
+  // A streaming decoder keeps a character that a chunk boundary splits in two.
+  const decoder = new TextDecoder('utf-8');
   for await (const chunk of response.body) {
-    text += Buffer.from(chunk).toString('utf8');
+    text += decoder.decode(chunk, { stream: true });
     if (text.length > (init.maxBytes ?? BODY_LIMIT)) { response.body.destroy(); break; }
   }
+  text += decoder.decode();
   return { status: response.statusCode, body: text };
 };
 

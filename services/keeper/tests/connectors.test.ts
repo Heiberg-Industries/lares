@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
+import { createServer } from 'node:http';
 import { join } from 'node:path';
 import { classifyAddress, AddressRefused, CONNECTORS, keyProblem } from '../lib/connectors.js';
 import { generateEgress } from '../lib/egress.js';
@@ -267,5 +268,22 @@ describe('reading the CRM field metadata', () => {
     expect(body.length).toBeGreaterThan(4096);
     expect(maxBytes).toBeGreaterThan(body.length);
     expect(out).toHaveLength(300);
+  });
+
+  it('keeps a non-ASCII option value whole when a chunk ends inside the character', async () => {
+    const body = Buffer.from(JSON.stringify({ data: { fields: [{ name: 'state', label: 'State', type: 'SELECT', objectMetadata: { nameSingular: 'person' }, options: [{ value: 'Intéressé', label: 'Intéressé' }] }] } }));
+    const cut = body.indexOf(Buffer.from('é')) + 1;
+    const server = createServer((_req, res) => {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.write(body.subarray(0, cut));
+      setTimeout(() => res.end(body.subarray(cut)), 50);
+    });
+    await new Promise<void>(r => server.listen(0, '127.0.0.1', r));
+    try {
+      const { port } = server.address() as { port: number };
+      const crm = CONNECTORS.find(c => c.id === 'crm')!;
+      const out = await crm.listFields!({ address: `http://127.0.0.1:${port}`, key: 'k', kind: 'private', choice: 'twenty' } as any);
+      expect(out?.[0]?.options).toEqual([{ value: 'Intéressé', label: 'Intéressé' }]);
+    } finally { server.close(); }
   });
 });
