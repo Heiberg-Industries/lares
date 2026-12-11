@@ -1123,6 +1123,55 @@ class BudgetCommandTests(unittest.TestCase):
         self.assertEqual(code, 0, output)
         self.assertEqual(json.loads(path.read_text())["aliasPrices"]["lares-gate"], typed)
 
+    def test_models_set_applies_prices_typed_again_when_a_stopped_change_is_resumed(self) -> None:
+        self.mark_models_ready()
+        self.replacement_sequence(self.replacement(team="current"))
+        with mock.patch.object(budget, "write_model_settings", side_effect=budget.Stop("stopped")):
+            code, output = self.run_command("models-set", "--yes", "--gate-model", "anthropic/not-in-the-table",
+                                            "--gate-prices", "0.2,0.8,0.02,0.25")
+        self.assertNotEqual(code, 0, output)
+        code, output = self.run_command("models-set", "--yes", "--gate-model", "anthropic/not-in-the-table",
+                                        "--gate-prices", "2,8,0.2,2.5")
+        self.assertEqual(code, 0, output)
+        saved = json.loads((self.prefix / "etc/lares/budget-setup.json").read_text())
+        self.assertEqual(saved["aliasPrices"]["lares-gate"], {"input": "2", "output": "8", "cacheRead": "0.2", "cacheWrite": "2.5"})
+
+    def test_models_set_resume_with_typed_prices_still_asks_unless_told_yes(self) -> None:
+        self.mark_models_ready()
+        self.replacement_sequence(self.replacement(team="current"))
+        with mock.patch.object(budget, "write_model_settings", side_effect=budget.Stop("stopped")):
+            self.run_command("models-set", "--yes", "--gate-model", "anthropic/not-in-the-table", "--gate-prices", "0.2,0.8,0.02,0.25")
+        path = self.prefix / "etc/lares/budget-setup.json"
+        before = path.read_text()
+        with mock.patch.object(budget, "input", return_value="n", create=True):
+            code, output = self.run_command("models-set", "--gate-model", "anthropic/not-in-the-table", "--gate-prices", "2,8,0.2,2.5")
+        self.assertEqual(code, budget.EX_REFUSED, output)
+        self.assertEqual(path.read_text(), before)
+
+    def test_models_set_applies_typed_prices_for_a_job_that_stays_while_another_moves(self) -> None:
+        self.mark_models_ready()
+        self.replacement_sequence(self.replacement(team="current"))
+        code, output = self.run_command("models-set", "--yes", "--gate-model", "anthropic/not-in-the-table", "--gate-prices", "0.2,0.8,0.02,0.25")
+        self.assertEqual(code, 0, output)
+        self.replacement_sequence(self.replacement(team="current"))
+        code, output = self.run_command("models-set", "--yes", "--utility-model", "anthropic/claude-sonnet-5-5",
+                                        "--gate-model", "anthropic/not-in-the-table", "--gate-prices", "2,8,0.2,2.5")
+        self.assertEqual(code, 0, output)
+        saved = json.loads((self.prefix / "etc/lares/budget-setup.json").read_text())
+        self.assertEqual(saved["aliasPrices"]["lares-gate"], {"input": "2", "output": "8", "cacheRead": "0.2", "cacheWrite": "2.5"})
+
+    def test_models_set_corrects_a_wrong_price_without_moving_the_job_away_and_back(self) -> None:
+        self.mark_models_ready()
+        self.replacement_sequence(self.replacement(team="current"))
+        code, output = self.run_command("models-set", "--yes", "--gate-model", "anthropic/not-in-the-table", "--gate-prices", "0.2,0.8,0.02,0.25")
+        self.assertEqual(code, 0, output)
+        self.replacement_sequence(self.replacement(team="current"))
+        code, output = self.run_command("models-set", "--yes", "--gate-model", "anthropic/not-in-the-table", "--gate-prices", "2,8,0.2,2.5")
+        self.assertEqual(code, 0, output)
+        self.assertNotIn("already run", output)
+        saved = json.loads((self.prefix / "etc/lares/budget-setup.json").read_text())
+        self.assertEqual(saved["aliasPrices"]["lares-gate"], {"input": "2", "output": "8", "cacheRead": "0.2", "cacheWrite": "2.5"})
+
     def test_models_set_asks_before_anything_changes_and_stops_on_no(self) -> None:
         self.mark_models_ready()
         env = self.prefix / "etc/lares/installation.env"

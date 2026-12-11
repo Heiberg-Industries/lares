@@ -1295,7 +1295,8 @@ def models_set(installation: Installation, options: argparse.Namespace) -> int:
     check_models(settings, chosen, {**{purpose: "" for purpose in chosen if resuming and f"{prefix}-{purpose}" in saved}, **typed})
     main_model = settings.get("LARES_MODEL", "")
     current = {purpose: settings.get(f"LARES_MODEL_{purpose.upper()}") or main_model for purpose in chosen}
-    if not resuming and all(current[purpose] == model for purpose, model in chosen.items()):
+    # Typed prices are never ignored: with them the run goes on even if no model moves, so a wrong price can be corrected.
+    if not resuming and not typed and all(current[purpose] == model for purpose, model in chosen.items()):
         say("Those jobs already run those models. Nothing was changed.")
         return 0
 
@@ -1304,12 +1305,12 @@ def models_set(installation: Installation, options: argparse.Namespace) -> int:
     old_models = {entry["alias"]: entry["key"] for entry in own_model_aliases(settings)}
     alias_prices: dict[str, dict[str, str]] = {}
     for entry in own_model_aliases(new_settings):
-        # A resumed change keeps the prices already confirmed and saved for it, not the table's.
-        if entry["alias"] in old_prices and (resuming or old_models.get(entry["alias"]) == entry["key"]):
+        purpose = next((name for name in PURPOSES if entry["alias"].endswith(f"-{name}")), "")
+        # A resumed change keeps the prices already confirmed and saved for it, not the table's. Prices typed now replace them.
+        if purpose not in typed and entry["alias"] in old_prices and (resuming or old_models.get(entry["alias"]) == entry["key"]):
             alias_prices[entry["alias"]] = old_prices[entry["alias"]]
         else:
             say(f"{entry['alias']} will run {entry['key']}.")
-            purpose = next((name for name in PURPOSES if entry["alias"].endswith(f"-{name}")), "")
             if purpose in typed:
                 say("Using the prices you typed. Spending limits count against exactly these, so type the highest rate this model "
                     "is charged for any prompt length or region.")
@@ -1324,7 +1325,7 @@ def models_set(installation: Installation, options: argparse.Namespace) -> int:
     say("")
     say_prices(rendered)
     say("Limits and what was spent this month stay as they are. Agents cannot use a model while their keys move.")
-    if not resuming and not options.yes and ask("Move these jobs now? [y/N] ").lower() not in ("y", "yes"):
+    if (not resuming or typed) and not options.yes and ask("Move these jobs now? [y/N] ").lower() not in ("y", "yes"):
         raise Stop("Nothing was changed.")
 
     # Saved before anything is written, so a run after an interruption carries on with the same answer.
