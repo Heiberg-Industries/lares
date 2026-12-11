@@ -1202,6 +1202,14 @@ class BudgetCommandTests(unittest.TestCase):
         self.assertEqual(code, 0, output)
         self.assertEqual(json.loads(path.read_text())["aliasPrices"]["lares-gate"]["input"], "0.2")
 
+    def test_models_set_keeps_the_saved_prices_of_a_job_that_stays_on_an_owner_priced_model(self) -> None:
+        path, _ = self.first_gate_prices()
+        code, output = self.run_command("models-set", "--yes", "--utility-model", "anthropic/claude-sonnet-5-5",
+                                        "--gate-model", "anthropic/not-in-the-table")
+        self.assertNotIn("not in the price table", output)
+        self.assertEqual(code, 0, output)
+        self.assertEqual(json.loads(path.read_text())["aliasPrices"]["lares-gate"]["input"], "0.2")
+
     def test_models_set_says_already_in_use_when_the_typed_prices_are_the_saved_ones(self) -> None:
         path, before = self.first_gate_prices()
         code, output = self.run_command("models-set", "--yes", "--gate-model", "anthropic/not-in-the-table", "--gate-prices", "0.2,0.8,0.02,0.25")

@@ -1293,9 +1293,11 @@ def models_set(installation: Installation, options: argparse.Namespace) -> int:
     saved = state.get("aliasPrices") or {}
     alias = settings.get("LARES_MODEL_ALIAS", "")
     prefix = alias[:-len("-brain")] if alias.endswith("-brain") else alias
-    check_models(settings, chosen, {**{purpose: "" for purpose in chosen if resuming and f"{prefix}-{purpose}" in saved}, **typed})
     main_model = settings.get("LARES_MODEL", "")
     current = {purpose: settings.get(f"LARES_MODEL_{purpose.upper()}") or main_model for purpose in chosen}
+    # A job that stays on its current model keeps the prices saved for it, so it needs no price flag either.
+    check_models(settings, chosen, {**{purpose: "" for purpose in chosen if f"{prefix}-{purpose}" in saved
+                                       and (resuming or current[purpose] == chosen[purpose])}, **typed})
     # Prices typed again that are exactly the saved ones change nothing: running the same command again stays safe.
     for purpose in list(typed):
         alias_name = f"{prefix}-{purpose}"
