@@ -67,8 +67,8 @@ export interface ConnectorField { object: 'person' | 'company' | 'deal'; name: s
 
 export const CHECK_TIMEOUT_MS = 5_000;
 const BODY_LIMIT = 4096;
-/** A field-metadata answer is far longer than a Check's: read up to this much, and a longer one counts as unreadable. */
-const METADATA_BODY_LIMIT = 4 * 1024 * 1024;
+/** A field-metadata answer is far longer than a Check's: read up to this much (the objects answer carries every field of every object), and a longer one counts as unreadable. */
+const METADATA_BODY_LIMIT = 16 * 1024 * 1024;
 
 const undiciSend: CheckSender = async (url, init) => {
   const method = init.method ?? 'POST';
@@ -158,25 +158,36 @@ async function checkCrm(input: CheckInput): Promise<CheckOutcome> {
   return run ? run(input) : 'unexpected';
 }
 
-/** Twenty's field metadata: `GET /rest/metadata/fields`, the same address, key and route the Check uses. The answer is
- * read for names, labels, kinds and select options only. Null when it could not be read as that. */
+/** Twenty's field metadata: `GET /rest/metadata/objects`, the same address, key and route the Check uses. The answer is
+ * `{ data: [object, ...], pageInfo }`; each object carries `nameSingular` and its `fields`. It is paged, so `pageInfo` is
+ * followed. Read for names, labels, kinds and select options only. Null when it could not be read as that. */
 async function fieldsTwenty(input: CheckInput): Promise<ConnectorField[] | null> {
   const send = input.send ?? undiciSend;
   const dispatcher = input.kind === 'public' && input.proxyUrl ? new ProxyAgent(input.proxyUrl) : undefined;
   try {
-    const answer = await send(`${input.address}/rest/metadata/fields`, {
-      method: 'GET', headers: { authorization: `Bearer ${input.key}`, accept: 'application/json' }, body: '',
-      ...(dispatcher ? { dispatcher } : {}), timeoutMs: CHECK_TIMEOUT_MS, maxBytes: METADATA_BODY_LIMIT });
-    if (answer.status !== 200) return null;
-    const fields = (JSON.parse(answer.body) as { data?: { fields?: unknown } } | null)?.data?.fields;
-    if (!Array.isArray(fields)) return null;
     const out: ConnectorField[] = [];
-    for (const f of fields as any[]) {
-      const object = String(f?.objectMetadata?.nameSingular ?? f?.objectName ?? '').toLowerCase();
-      const kind = object === 'person' ? 'person' : object === 'company' ? 'company' : object === 'opportunity' ? 'deal' : null;
-      if (!kind || typeof f?.name !== 'string') continue;
-      const options = Array.isArray(f?.options) ? f.options.filter((o: any) => typeof o?.value === 'string').map((o: any) => ({ value: String(o.value), label: String(o?.label ?? o.value) })) : undefined;
-      out.push({ object: kind, name: f.name, label: String(f?.label ?? f.name), kind: String(f?.type ?? ''), ...(options ? { options } : {}) });
+    let cursor: string | null = null;
+    for (let page = 0; page < 20; page++) {
+      const url: string = `${input.address}/rest/metadata/objects${cursor ? `?starting_after=${encodeURIComponent(cursor)}` : ''}`;
+      const answer = await send(url, {
+        method: 'GET', headers: { authorization: `Bearer ${input.key}`, accept: 'application/json' }, body: '',
+        ...(dispatcher ? { dispatcher } : {}), timeoutMs: CHECK_TIMEOUT_MS, maxBytes: METADATA_BODY_LIMIT });
+      if (answer.status !== 200) return null;
+      const body = JSON.parse(answer.body) as { data?: unknown; pageInfo?: { hasNextPage?: boolean; endCursor?: string | null } } | null;
+      if (!Array.isArray(body?.data)) return null;
+      for (const obj of body.data as any[]) {
+        const name = String(obj?.nameSingular ?? '').toLowerCase();
+        const object = name === 'person' ? 'person' : name === 'company' ? 'company' : name === 'opportunity' ? 'deal' : null;
+        if (!object || !Array.isArray(obj?.fields)) continue;
+        for (const f of obj.fields as any[]) {
+          if (typeof f?.name !== 'string') continue;
+          const options = Array.isArray(f?.options) ? f.options.filter((o: any) => typeof o?.value === 'string').map((o: any) => ({ value: String(o.value), label: String(o?.label ?? o.value) })) : undefined;
+          out.push({ object, name: f.name, label: String(f?.label ?? f.name), kind: String(f?.type ?? ''), ...(options ? { options } : {}) });
+        }
+      }
+      const next = body?.pageInfo?.hasNextPage ? body.pageInfo.endCursor : null;
+      if (!next) break;
+      cursor = next;
     }
     return out;
   } catch { return null; }
