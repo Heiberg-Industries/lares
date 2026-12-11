@@ -501,7 +501,7 @@ describe("the reviewed budget policy", () => {
       expect(() => renderNativePolicy({ ...request, personLimit: bad }), bad).toThrow(/per-person limit/);
     }
     expect(() => renderNativePolicy({ ...request, prices: { ...request.prices, input: "cheap" } })).toThrow(/input price/);
-    expect(() => renderNativePolicy({ ...request, providerModel: "local/some-model" })).toThrow(/OpenAI or Anthropic/);
+    expect(() => renderNativePolicy({ ...request, providerModel: "local/some-model" })).toThrow(/Anthropic, OpenAI or Mistral/);
   });
 
 
@@ -526,6 +526,34 @@ describe("the reviewed budget policy", () => {
       ["lares-brain", "anthropic/claude-opus-5"], ["lares-writer", "anthropic/claude-opus-5"],
       ["lares-utility", "anthropic/claude-opus-5"], ["lares-gate", "anthropic/claude-opus-5"],
     ]);
+  });
+
+  it("prices a job moved to another vendor on that vendor's wire, and leaves every virtual key's shape as it was", () => {
+    const plain = renderNativePolicy(request);
+    const purposeModels = { writer: "openai/gpt-5", utility: "mistral/mistral-small-latest" };
+    const openai = { input: "1.25", output: "10", cacheRead: "0.125", cacheWrite: "0" };
+    const mistral = { input: "0.2", output: "0.6", cacheRead: "0", cacheWrite: "0" };
+    const moved = renderNativePolicy({ ...request, purposeModels, aliasPrices: { "lares-writer": openai, "lares-utility": mistral } });
+    const [, writer, utility] = moved.policy.policies;
+    expect(writer!.pricing.format).toBe("openai");
+    expect(utility!.pricing.format).toBe("openai");
+    expect(moved.policy.policies[0]!.pricing.format).toBe("anthropic");
+    // Only the moved jobs say so; the brain's pricing, and so its hash, is unchanged.
+    expect([writer, utility].map(entry => (entry!.pricing as { otherVendor?: boolean }).otherVendor)).toEqual([true, true]);
+    expect("otherVendor" in moved.policy.policies[0]!.pricing).toBe(false);
+    expect(moved.pricedAliases.map(entry => entry.model)).toEqual(
+      ["anthropic/claude-opus-5", "openai/gpt-5", "mistral/mistral-small-latest", "anthropic/claude-opus-5"]);
+    // A job needs its price: a vendor change does not borrow the brain's.
+    expect(() => renderNativePolicy({ ...request, purposeModels })).toThrow(/openai\/gpt-5.*needs its prices/);
+    // Per-agent virtual keys name only job aliases, so moving a job to another vendor changes none of them.
+    moved.policy.policies.forEach((entry, index) => {
+      const before = plain.policy.policies[index]!;
+      expect(entry.key).toEqual(before.key);
+      expect(entry.team).toEqual(before.team);
+      expect(entry.membership).toEqual(before.membership);
+      expect(entry.user).toEqual(before.user);
+    });
+    expect(parseBudgetNativePolicyDocument(JSON.stringify(moved.policy))).toEqual(moved.policy);
   });
 
   it("reviews the exact profile the gateway runs and prices a purpose that has a model of its own from that model's rates", () => {
@@ -554,7 +582,7 @@ describe("the reviewed budget policy", () => {
     expect(() => renderNativePolicy({ ...request, purposeModels: { writer: "anthropic/claude-sonnet-4-5" }, aliasPrices: { "lares-writer": { ...sonnet, input: "cheap" } } })).toThrow(/input price/);
     expect(() => renderNativePolicy({ ...request, aliasPrices: { "lares-embed": { input: "0.1" } } })).toThrow(/does not serve/);
     expect(() => renderNativePolicy({ ...request, aliasPrices: { "lares-brain": sonnet } })).toThrow(/does not serve/);
-    expect(() => renderNativePolicy({ ...request, purposeModels: { writer: "openai/gpt-4o-mini" } })).toThrow(/same provider/);
+    expect(() => renderNativePolicy({ ...request, purposeModels: { writer: "openai/gpt-4o-mini" } })).toThrow(/openai\/gpt-4o-mini.*needs its prices/);
     expect(() => renderNativePolicy({ ...request, purposeModels: { brain: "anthropic/x" } as never })).toThrow(/Only the writer, utility and gate/);
   });
 

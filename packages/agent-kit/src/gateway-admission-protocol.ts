@@ -15,6 +15,11 @@ export type GatewayModelPath=typeof GATEWAY_ANTHROPIC_MODEL_PATH|typeof GATEWAY_
 export function gatewayModelPath(format:unknown):GatewayModelPath|undefined {
   return format==='anthropic'?GATEWAY_ANTHROPIC_MODEL_PATH:format==='openai'?GATEWAY_OPENAI_MODEL_PATH:format==='embedding'?GATEWAY_EMBEDDINGS_MODEL_PATH:undefined;
 }
+/** The request routes an alias of this usage format may be called on. A job moved to another vendor is still called on the
+ * agent's own messages route; the gateway translates, and only the usage shape (`format`) follows the vendor. */
+export function gatewayModelPaths(format:unknown):readonly GatewayModelPath[] {
+  return format==='anthropic'?[GATEWAY_ANTHROPIC_MODEL_PATH]:format==='openai'?[GATEWAY_OPENAI_MODEL_PATH,GATEWAY_ANTHROPIC_MODEL_PATH]:format==='embedding'?[GATEWAY_EMBEDDINGS_MODEL_PATH]:[];
+}
 /** Hash the exact request bytes that the gateway later checks. The method and path
  * are fixed model routes; query strings, redirects and alternate paths are refused. */
 export function gatewayRawRequestHash(method:string,path:string,rawBody:Uint8Array):string {

@@ -140,6 +140,35 @@ describe('Keeper model-purpose dispatch transport',()=>{
     }
   });
 
+  it('sends a job on another vendor on the agent messages route with the messages key header, and still refuses an anthropic-priced job on the chat route',async()=>{
+    const body=Buffer.from('{"model":"fixture-brain"}');
+    const poolFor=(format:string,path:string)=>({query:vi.fn(async()=>({rows:[{agent,incarnation,credential_generation:'4',installation_account_id:installationAccountId,
+      recovery_epoch:'epoch-1',endpoint_generation:'2',binding_id:bindingId,request_hash:gatewayRawRequestHash('POST',path as '/v1/messages',body),
+      profile_hash:profileHash,endpoint_hash:endpointHash,key_fingerprint:keyFingerprint,purpose_alias:'fixture-brain',expires_at_ms:String(Date.now()+20_000),
+      maximum_liability:'3',pricing_profile:{format,capabilityHash:profileHash}}]}))} as unknown as Pool);
+    const restart=async(format:string,path:string)=>{await stop!();stop=await serveModelPurposeTransport({socket:socketPath,runtimeSecretsDir:root,custody,ticketPool:poolFor(format,path),rootUid:uid,socketUid:uid,socketGid:gid});};
+    const policy=operation.reviewedPolicy.pricing,original=policy.format;
+    try{
+      policy.format='openai';
+      await restart('openai','/v1/messages');
+      const messages=await send('/v1/messages',body);
+      expect(messages.status).toBe(200);
+      expect(calls.at(-1)!.url).toBe('https://gateway.fixture.invalid/v1/messages');
+      expect(calls.at(-1)!.headers.get('x-api-key')).toBe(nativeKey);
+      expect(calls.at(-1)!.headers.get('authorization')).toBeNull();
+      await restart('openai','/v1/chat/completions');
+      const chat=await send('/v1/chat/completions',body,randomBytes(32).toString('base64url'));
+      expect(chat.status).toBe(200);
+      expect(calls.at(-1)!.url).toBe('https://gateway.fixture.invalid/v1/chat/completions');
+      expect(calls.at(-1)!.headers.get('authorization')).toBe(`Bearer ${nativeKey}`);
+      policy.format='anthropic';
+      await restart('anthropic','/v1/chat/completions');
+      const before=calls.length;
+      expect((await send('/v1/chat/completions',body,randomBytes(32).toString('base64url'))).status).toBe(403);
+      expect(calls.length).toBe(before);
+    }finally{policy.format=original;}
+  });
+
   it('records only the first local-socket refusal stage and starts at zero requests',async()=>{
     const marker=join(root,'lares-model-purpose-transport.json');
     const before=JSON.parse(await readFile(marker,'utf8'));
