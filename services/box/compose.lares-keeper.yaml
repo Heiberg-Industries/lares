@@ -68,6 +68,14 @@ services:
         read_only: true
         bind:
           create_host_path: false
+      # The host helper's socket folder (ops/lares-host-helper.socket), when `lares host-helper enable` has set it up. Inert
+      # otherwise. The keeper reaches the two fixed requests the helper answers through it, and nothing else of the host.
+      - type: bind
+        source: ${LARES_HOST_HELPER_DIR:-/dev/null}
+        target: ${LARES_HOST_HELPER_TARGET:-/run/lares-unused-host-helper}
+        read_only: true
+        bind:
+          create_host_path: false
       # The dedicated outside credential key is visible only as the exact read-only file;
       # create_host_path:false prevents compose from manufacturing an absent source.
       - type: bind

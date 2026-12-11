@@ -1,0 +1,203 @@
+"""Checks for the host helper (ops/host-helper.py): only two requests are answered, a key is never written down, a change
+that does not hold is put back, and one change runs at a time. Docker and the provider are stubs."""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+import os
+import socket
+import stat
+import sys
+import tempfile
+import threading
+import time
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+
+OPS = Path(__file__).parents[1] / "ops"
+spec = importlib.util.spec_from_file_location("host_helper", OPS / "host-helper.py")
+helper = importlib.util.module_from_spec(spec)
+assert spec and spec.loader
+spec.loader.exec_module(helper)
+budget = helper.budget
+REAL_WRITE_ATOMIC = budget.write_atomic
+KEY = "sk-test-NEW-KEY-12345678"
+OLD = "sk-test-OLD-KEY-87654321"
+
+
+class Rig:
+    def __init__(self) -> None:
+        self.dir = tempfile.TemporaryDirectory()
+        self.prefix = self.dir.name
+        for path in ("etc/lares/secrets", "run/lares-host-helper", "opt/lares"):
+            Path(self.prefix, path).mkdir(parents=True)
+        Path(self.prefix, "etc/lares/installation.env").write_text("LARES_MODEL=anthropic/claude-sonnet-5-5\n")
+        key = Path(self.prefix, "etc/lares/secrets/model-provider-key")
+        key.write_text(OLD + "\n")
+        os.chmod(key, 0o440)
+        self.installation = budget.Installation(self.prefix, "image", "release.json")
+        self.restarts: list[str] = []
+        self.gateway_ok = True
+        self.stub()
+        self.helper = helper.Helper(self.installation, Path(self.prefix, "run/lares-host-helper"))
+        self.verdict = (True, "")
+        helper.check_key = lambda provider, key, opener=None: self._check(key)
+        helper.wait_until_quiet = lambda installation, seconds=0: None
+        # Tests run as an ordinary user, who can only give files to themselves.
+        budget.write_atomic = lambda path, data, mode, uid=None, gid=None: REAL_WRITE_ATOMIC(path, data, mode, os.getuid(), os.getgid())
+
+    def _check(self, key):
+        if not self.verdict[0]:
+            raise helper.Refused(self.verdict[1])
+
+    def stub(self) -> None:
+        rig = self
+
+        def compose(*arguments):
+            rig.restarts.append(" ".join(arguments))
+            return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+        self.installation.stack_compose = compose
+        budget.watch_gateway = lambda installation: (_ for _ in ()).throw(budget.Stop("down")) if not rig.gateway_ok else None
+
+    def key_text(self) -> str:
+        return Path(self.prefix, "etc/lares/secrets/model-provider-key").read_text().strip()
+
+    def ask(self, request: object) -> dict:
+        raw = request if isinstance(request, bytes) else (json.dumps(request) + "\n").encode()
+        return self.helper.handle(raw)
+
+    def wait(self) -> dict:
+        deadline = time.time() + 10
+        while self.helper.running is not None and time.time() < deadline:
+            time.sleep(0.05)
+        return self.helper.last() or {}
+
+
+class HostHelperTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.rig = Rig()
+        self.addCleanup(self.rig.dir.cleanup)
+        self.addCleanup(lambda: self.rig.wait())
+
+    def request(self, action="provider-key.swap", payload=None, id="request-0001"):
+        return {"id": id, "action": action, "input": {"key": KEY} if payload is None else payload}
+
+    def test_swaps_the_key_and_restarts_only_the_gateway(self) -> None:
+        self.assertEqual(self.rig.ask(self.request())["result"]["state"], "running")
+        done = self.rig.wait()
+        self.assertEqual(done["state"], "done")
+        self.assertEqual(self.rig.key_text(), KEY)
+        self.assertEqual(self.rig.restarts, ["restart lares-gateway"])
+        info = os.lstat(Path(self.rig.prefix, "etc/lares/secrets/model-provider-key"))
+        self.assertEqual(stat.S_IMODE(info.st_mode), 0o440)
+
+    def test_the_key_is_in_no_answer_result_or_log(self) -> None:
+        answers = [self.rig.ask(self.request()), self.rig.ask(self.request())]
+        self.rig.wait()
+        text = json.dumps(answers) + Path(self.rig.prefix, "run/lares-host-helper/result.json").read_text()
+        self.assertNotIn(KEY, text)
+        self.assertNotIn(OLD, text)
+
+    def test_a_key_the_provider_refuses_is_not_written(self) -> None:
+        self.rig.verdict = (False, "The model provider refused this key (HTTP 401), so the key was not changed.")
+        self.rig.ask(self.request())
+        done = self.rig.wait()
+        self.assertEqual(done["state"], "refused")
+        self.assertEqual(self.rig.key_text(), OLD)
+        self.assertEqual(self.rig.restarts, [])
+
+    def test_a_gateway_that_does_not_come_up_gets_the_old_key_back(self) -> None:
+        self.rig.gateway_ok = False
+        self.rig.ask(self.request())
+        done = self.rig.wait()
+        self.assertEqual(done["state"], "failed")
+        self.assertEqual(self.rig.key_text(), OLD)
+        self.assertEqual(self.rig.restarts, ["restart lares-gateway", "restart lares-gateway"])
+        self.assertIn("old key is back", done["message"])
+        self.assertNotIn(KEY, done["message"])
+
+    def test_anything_else_is_refused(self) -> None:
+        for body in (b"not json\n", b"[]\n", json.dumps({"id": "request-0002", "action": "shell", "input": {"cmd": "id"}}).encode() + b"\n",
+                     json.dumps({"id": "request-0002", "action": "provider-key.remove", "input": {}}).encode() + b"\n"):
+            answer = self.rig.ask(body)
+            self.assertFalse(answer["ok"], body)
+            self.assertEqual(answer["outcome"], "refused")
+        for extra in ({**self.request(), "run": "id"}, self.request(payload={"key": KEY, "vendor": "openai"}),
+                      self.request(payload={}), self.request(id="x"), self.request(action="models.set", payload={"models": {"admin": "a/b"}}),
+                      self.request(action="models.set", payload={"models": {"utility": 5}}),
+                      self.request(action="models.set", payload={"models": {"utility": "a/b"}, "extra": 1})):
+            self.assertFalse(self.rig.ask(extra)["ok"], extra)
+        self.assertEqual(self.rig.helper.running, None)
+        self.assertEqual(self.rig.key_text(), OLD)
+        self.assertEqual(self.rig.restarts, [])
+
+    def test_the_same_request_again_reports_and_never_repeats(self) -> None:
+        self.rig.ask(self.request())
+        self.rig.wait()
+        again = self.rig.ask(self.request())
+        self.assertEqual(again["result"]["state"], "done")
+        self.assertEqual(self.rig.restarts, ["restart lares-gateway"])
+
+    def test_one_change_at_a_time(self) -> None:
+        gate = threading.Event()
+        original = self.rig.installation.stack_compose
+
+        def slow(*arguments):
+            gate.wait(5)
+            return original(*arguments)
+
+        self.rig.installation.stack_compose = slow
+        self.rig.ask(self.request())
+        busy = self.rig.ask(self.request(id="request-0003", payload={"key": "sk-other-0000000"}))
+        self.assertFalse(busy["ok"])
+        self.assertIn("Another change", busy["error"])
+        self.assertEqual(self.rig.ask(self.request())["result"]["state"], "running")
+        gate.set()
+        self.assertEqual(self.rig.wait()["state"], "done")
+
+    def test_the_socket_answers_a_line_and_closes(self) -> None:
+        path = Path(self.rig.prefix, "run/lares-host-helper/helper.sock")
+        server = helper.listening_socket(path.parent)
+        self.addCleanup(server.close)
+        thread = threading.Thread(target=helper.serve, args=(self.rig.helper, server, 0.2), daemon=True)
+        thread.start()
+        with socket.socket(socket.AF_UNIX) as client:
+            client.connect(str(path))
+            client.sendall((json.dumps({"id": "request-0009", "action": "nope", "input": {}}) + "\n").encode())
+            answer = json.loads(client.makefile().readline())
+        self.assertEqual(answer["outcome"], "refused")
+        self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
+        thread.join(15)
+        self.assertFalse(thread.is_alive())
+
+    def test_models_that_do_not_hold_are_put_back(self) -> None:
+        rig = self.rig
+        for name, text in (("etc/lares/native-policy.json", "{\"old\":true}"), ("opt/lares/compose.yaml", "old-compose\n")):
+            Path(rig.prefix, name).parent.mkdir(parents=True, exist_ok=True)
+            Path(rig.prefix, name).write_text(text)
+        rig.installation.save_state({"complete": True, "installationLimit": "1"})
+        rig.installation.keeper_compose = lambda *a: SimpleNamespace(returncode=0, stdout="", stderr="")
+        budget.wait_for_keeper = lambda installation: None
+
+        def broken(installation, options):
+            Path(rig.prefix, "etc/lares/installation.env").write_text("LARES_MODEL=changed\n")
+            Path(rig.prefix, "etc/lares/native-policy.json").write_text("{\"new\":true}")
+            raise budget.Stop("The gateway did not stay up.")
+
+        self.addCleanup(setattr, budget, "models_set", budget.models_set)
+        self.addCleanup(setattr, budget, "wait_for_keeper", budget.wait_for_keeper)
+        budget.models_set = broken
+        rig.ask(self.request("models.set", {"models": {"utility": "anthropic/claude-sonnet-5-5"}}))
+        done = rig.wait()
+        self.assertEqual(done["state"], "failed")
+        self.assertIn("put back", done["message"])
+        self.assertEqual(Path(rig.prefix, "etc/lares/installation.env").read_text(), "LARES_MODEL=anthropic/claude-sonnet-5-5\n")
+        self.assertEqual(Path(rig.prefix, "etc/lares/native-policy.json").read_text(), "{\"old\":true}")
+        self.assertIn("up -d --force-recreate lares-gateway", rig.restarts)
+
+
+if __name__ == "__main__":
+    unittest.main()

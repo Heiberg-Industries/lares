@@ -111,6 +111,12 @@ export function renderKeeperComposeEnvironment(manifest: ReleaseManifest, input:
     `LARES_KEEPER_CONFIG=${input.keeperConfig}`,
     `LARES_SOCKET_DIR=${input.socketDir}`,
     `LARES_HOST_SOCKET_DIR=${input.hostSocketDir}`,
+    // The host helper's socket folder (ops/lares-host-helper.socket) sits beside the keeper's own; `lares host-helper enable`
+    // makes it. Until then the mount is inert.
+    ...(existsSync(join(dirname(input.hostSocketDir), "lares-host-helper")) ? [
+      `LARES_HOST_HELPER_DIR=${join(dirname(input.hostSocketDir), "lares-host-helper")}`,
+      "LARES_HOST_HELPER_TARGET=/run/lares-host-helper",
+    ] : ["LARES_HOST_HELPER_DIR=/dev/null", "LARES_HOST_HELPER_TARGET=/run/lares-unused-host-helper"]),
     `LARES_EGRESS_DIR=${input.egressDir}`,
     `LARES_DATABASE_PASSWORD_FILE=${join(input.secretsDir, "database-password")}`,
     `LARES_FINANCIAL_DATABASE_PASSWORD_FILE=${join(input.secretsDir, "financial-database-password")}`,

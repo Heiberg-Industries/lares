@@ -100,6 +100,7 @@ Usage: lares update --release <name> [--dry-run] [--yes] [--even-though-the-back
        lares agent provider-key remove <name>
        lares provider-key set --key-file <path>
        lares notion recover
+       lares host-helper enable
 
 <name> is the full release name from the repository's releases folder, for example
 2026-10-19-rc.11. Run as root.
@@ -110,7 +111,7 @@ EOF
 cmd="$1"
 shift
 case "$cmd" in
-  update|rollback|restore|doctor|import-preview|vault|voices|owner-bootstrap|backups|budget|models|agent|provider-key|notion|db) ;;
+  update|rollback|restore|doctor|import-preview|vault|voices|owner-bootstrap|backups|budget|models|agent|provider-key|notion|db|host-helper) ;;
   -h|--help) usage; exit "$EX_USAGE" ;;
   *) printf 'lares: I do not know the command %s.\n' "'$cmd'" >&2; usage; exit "$EX_USAGE" ;;
 esac
@@ -727,6 +728,43 @@ cmd_provider_key() {
   budget_commands provider-key-set "$@"
 }
 
+cmd_host_helper() {
+  case "${1:-}" in
+    serve) shift; exec_host_helper "$@" ;;
+    enable) host_helper_enable ;;
+    *) printf 'lares: the host helper command is: lares host-helper enable\n' >&2; usage; exit "$EX_USAGE" ;;
+  esac
+}
+
+# Started by systemd (lares-host-helper.service): the two fixed changes the keeper may ask for. host-helper.py.
+exec_host_helper() {
+  # shellcheck source=engine-run.sh
+  . "$OPS/engine-run.sh"
+  BOX_DIR="$CUR/services/box"
+  engine_resolve_image "$CUR/release.json" || die "this release has no engine image recorded ($BOX_DIR/engine-image). Nothing was changed." "$EX_USAGE"
+  exec python3 "$OPS/host-helper.py" --prefix "${PREFIX:-/}" --image "$ENGINE_IMAGE" --release "$CUR/release.json" "$@"
+}
+
+# Installs the helper's socket and service, and tells the keeper's compose file where the socket folder is.
+# Safe to run again: it writes the same files and the same two lines.
+host_helper_enable() {
+  local unit dir="$PREFIX/run/lares-host-helper" env="$PREFIX/etc/lares/keeper.env" line
+  for unit in lares-host-helper.socket lares-host-helper.service; do
+    [ -r "$OPS/$unit" ] || die "$OPS/$unit is missing. Nothing was changed." "$EX_REFUSED"
+  done
+  [ -f "$env" ] || die "$env is missing. Is this a finished installation? Nothing was changed." "$EX_REFUSED"
+  for unit in lares-host-helper.socket lares-host-helper.service; do
+    install -m 0644 -o root -g root "$OPS/$unit" "$PREFIX/etc/systemd/system/$unit"
+  done
+  install -d -m 0700 -o root -g root "$dir"
+  for line in "LARES_HOST_HELPER_DIR=$dir" "LARES_HOST_HELPER_TARGET=/run/lares-host-helper"; do
+    grep -qxF "$line" "$env" || { grep -v "^${line%%=*}=" "$env" > "$env.partial" || true; printf '%s\n' "$line" >> "$env.partial"; chmod --reference="$env" "$env.partial"; mv "$env.partial" "$env"; }
+  done
+  systemctl daemon-reload
+  systemctl enable --now lares-host-helper.socket
+  printf 'The host helper is on. The keeper picks up its socket when it is next recreated (the next lares update does that).\n'
+}
+
 cmd_notion() {
   [ "${1:-}" = recover ] && [ "$#" -eq 1 ] || { printf 'lares: the notion command is: lares notion recover\n' >&2; usage; exit "$EX_USAGE"; }
   budget_commands notion-recover
@@ -748,4 +786,5 @@ case "$cmd" in
   db) cmd_db "$@" ;;
   provider-key) cmd_provider_key "$@" ;;
   notion) cmd_notion "$@" ;;
+  host-helper) cmd_host_helper "$@" ;;
 esac
