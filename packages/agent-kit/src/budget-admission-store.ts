@@ -10,6 +10,7 @@ import { payloadFingerprint } from './approval-ledger.js';
 import { currentModelInvocation, MODEL_INVOCATION_REFUSED } from './model-invocation.js';
 import { captureBudgetAuthorityReference, captureOwnerJobAuthorityReference, validateBudgetAuthorityReference, type BudgetAuthorityReference, type ConversationBudgetAuthorityReference, type DoorBudgetAuthorityReference, type DoorOtherBudgetAuthorityReference } from './budget-model-authority.js';
 import {gatewayModelPaths,GATEWAY_INSTALLATION_KEY} from './gateway-admission-protocol.js';
+import {gatewayPricingSchema} from './gateway-pricing.js';
 
 const SCALE=10n**18n;
 /** At most 18 integral and 18 fractional digits, no exponent/sign/nonfinite values. */
@@ -65,7 +66,7 @@ export interface BudgetGatewaySettlement {
 /** Why a call was refused, only when a monthly limit is what refused it. `cap` is the member's own cap (never the installation's);
  * `resetsAt` is the UTC calendar date (YYYY-MM-DD) the active window ends. */
 export type BudgetLimitDenial={scope:'member';cap:string;resetsAt:string}|{scope:'installation';resetsAt:string};
-export type BudgetAdmission = {state:'allowed';permit:BudgetDispatchPermit;attemptId:string}|{state:'denied';reason:string;limit?:BudgetLimitDenial}|{state:'unavailable';reason:string};
+export type BudgetAdmission = {state:'allowed';permit:BudgetDispatchPermit;attemptId:string;notCounted?:true}|{state:'denied';reason:string;limit?:BudgetLimitDenial}|{state:'unavailable';reason:string};
 export type BudgetFinancialOperation='prepare'|'provision'|'native-activation'|'admit'|'grant'|'unknown'|'settle'|'member-remove'|'erase-person'|'native-cleanup-recovery'|'agent-retire';
 export interface BudgetFinancialWriter {
   run<T>(operation:BudgetFinancialOperation,work:(boundary:SourceTransactionBoundary,operationId:string)=>Promise<T>):Promise<T>;
@@ -76,13 +77,17 @@ type Ref=BudgetAuthorityReference;
 /** Owner-job tickets one agent may have outstanding (prepared and unexpired, admitted, or unknown) at once. */
 export const OWNER_JOB_OUTSTANDING_MAX=8;
 const MODEL_PATHS:readonly string[]=['/v1/messages','/v1/chat/completions','/v1/embeddings'];
-const permits=new WeakMap<object,{attemptId:string;bindingId:string;requestHash:string;providerKey:string}>();
+const permits=new WeakMap<object,{attemptId:string;bindingId:string;requestHash:string;providerKey:string;notCounted?:true}>();
 /** Burn synchronously BEFORE the first await/transport call; a thrown transport consumes it. */
-export function consumeDispatchPermit(permit:BudgetDispatchPermit):{attemptId:string;bindingId:string;requestHash:string;providerKey:string}|undefined {
+export function consumeDispatchPermit(permit:BudgetDispatchPermit):{attemptId:string;bindingId:string;requestHash:string;providerKey:string;notCounted?:true}|undefined {
   const result=permits.get(permit);permits.delete(permit);return result;
 }
 const DENIED={state:'denied',reason:'Budget authority is unavailable or changed'} as const;
 type Row=Record<string,any>;
+/** True when the owner chose "not counted" for the job this binding serves. Read only from the reviewed pricing snapshot. */
+const notCounted=(binding:Row|undefined):boolean=>binding?.pricing_profile!=null&&gatewayPricingSchema.parse(binding.pricing_profile).notCounted===true;
+/** What a call to this binding holds against the limits: its largest possible cost, or nothing when it is not counted. */
+const reservedFor=(binding:Row):string=>notCounted(binding)?'0':binding.maximum_liability;
 export class PgBudgetAdmissionStore {
   constructor(private readonly pool:Pool,private readonly env:NodeJS.ProcessEnv=process.env,private readonly intentLifetimeMs=30_000,private readonly financialWriter?:BudgetFinancialWriter,private readonly resolvePurposeClaim?:ModelPurposeClaimResolver) {
     if(!Number.isSafeInteger(intentLifetimeMs)||intentLifetimeMs<1||intentLifetimeMs>30_000)throw new Error('Invalid intent lifetime');
@@ -181,7 +186,7 @@ export class PgBudgetAdmissionStore {
       ])).digest('hex');
       const inserted=await db.query(`INSERT INTO budget_attempts(invocation_hash,id,ticket_hash,installation_account_id,member_account_id,binding_id,live_member_id,installation_window_id,member_window_id,endpoint_hash,credential_generation,installation_policy_generation,member_policy_generation,endpoint_generation,recovery_epoch,request_hash,authority_hash,authority_reference,profile_hash,reserved_amount,installation_cap_snapshot,member_cap_snapshot,created_at,expires_at)
         SELECT $23,$1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17::jsonb,$18,$19,$20,$21,t,t+($22::int*interval '1 millisecond') FROM(SELECT clock_timestamp() AS t) c ON CONFLICT(invocation_hash) DO NOTHING RETURNING id`,
-        [randomUUID(),hash(raw),installation.id,member.id,b.id,member.live_member_id,installation.active_window_id,member.active_window_id,b.endpoint_hash,b.credential_generation,installation.policy_generation,member.policy_generation,installation.endpoint_generation,installation.recovery_epoch,request.requestHash,payloadFingerprint('budget-authority',reference),JSON.stringify(reference),b.profile_hash,b.maximum_liability,iCap,mCap,this.intentLifetimeMs,invocationHash]);
+        [randomUUID(),hash(raw),installation.id,member.id,b.id,member.live_member_id,installation.active_window_id,member.active_window_id,b.endpoint_hash,b.credential_generation,installation.policy_generation,member.policy_generation,installation.endpoint_generation,installation.recovery_epoch,request.requestHash,payloadFingerprint('budget-authority',reference),JSON.stringify(reference),b.profile_hash,reservedFor(b),iCap,mCap,this.intentLifetimeMs,invocationHash]);
       if(inserted.rows.length!==1)throw new Error('Budget authority is unavailable or changed');
       noteBudgetFinancialChange(db,'budget_attempts',inserted.rows[0].id);
     },'prepare');return raw;
@@ -244,7 +249,7 @@ export class PgBudgetAdmissionStore {
       if(requestedExpiry<=Date.now())throw new Error('Budget authority is unavailable or changed');
       const inserted=await db.query(`INSERT INTO budget_attempts(invocation_hash,id,ticket_hash,installation_account_id,member_account_id,binding_id,live_member_id,installation_window_id,member_window_id,endpoint_hash,credential_generation,installation_policy_generation,member_policy_generation,endpoint_generation,recovery_epoch,request_hash,authority_hash,authority_reference,profile_hash,reserved_amount,installation_cap_snapshot,member_cap_snapshot,created_at,expires_at)
         SELECT $23,$1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17::jsonb,$18,$19,$20,$21,t,LEAST(t+($22::int*interval '1 millisecond'),$24::timestamptz) FROM(SELECT clock_timestamp() AS t) c ON CONFLICT(invocation_hash) DO NOTHING RETURNING id,expires_at`,
-        [randomUUID(),hash(raw),installation.id,member.id,b.id,member.live_member_id,installation.active_window_id,member.active_window_id,b.endpoint_hash,b.credential_generation,installation.policy_generation,member.policy_generation,installation.endpoint_generation,installation.recovery_epoch,request.requestHash,payloadFingerprint('budget-authority',reference),JSON.stringify(reference),b.profile_hash,b.maximum_liability,iCap,mCap,Math.max(1,Math.min(this.intentLifetimeMs,requestedExpiry-Date.now())),invocationHash,new Date(requestedExpiry).toISOString()]);
+        [randomUUID(),hash(raw),installation.id,member.id,b.id,member.live_member_id,installation.active_window_id,member.active_window_id,b.endpoint_hash,b.credential_generation,installation.policy_generation,member.policy_generation,installation.endpoint_generation,installation.recovery_epoch,request.requestHash,payloadFingerprint('budget-authority',reference),JSON.stringify(reference),b.profile_hash,reservedFor(b),iCap,mCap,Math.max(1,Math.min(this.intentLifetimeMs,requestedExpiry-Date.now())),invocationHash,new Date(requestedExpiry).toISOString()]);
       if(inserted.rows.length!==1)throw new Error('Budget authority is unavailable or changed');
       noteBudgetFinancialChange(db,'budget_attempts',inserted.rows[0]!.id);
       return {ticket:raw,expiresAt:new Date(inserted.rows[0]!.expires_at).getTime()};
@@ -314,7 +319,7 @@ export class PgBudgetAdmissionStore {
       if(requestedExpiry<=Date.now())throw unavailable();
       const inserted=await db.query(`INSERT INTO budget_attempts(invocation_hash,id,ticket_hash,installation_account_id,member_account_id,binding_id,live_member_id,installation_window_id,member_window_id,endpoint_hash,credential_generation,installation_policy_generation,member_policy_generation,endpoint_generation,recovery_epoch,request_hash,authority_hash,authority_reference,profile_hash,reserved_amount,installation_cap_snapshot,member_cap_snapshot,created_at,expires_at)
         SELECT $23,$1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17::jsonb,$18,$19,$20,$21,t,LEAST(t+($22::int*interval '1 millisecond'),$24::timestamptz) FROM(SELECT clock_timestamp() AS t) c ON CONFLICT(invocation_hash) DO NOTHING RETURNING id,expires_at`,
-        [randomUUID(),hash(raw),installation.id,member.id,b.id,member.live_member_id,installation.active_window_id,member.active_window_id,b.endpoint_hash,b.credential_generation,installation.policy_generation,member.policy_generation,installation.endpoint_generation,installation.recovery_epoch,request.requestHash,payloadFingerprint('budget-authority',reference),JSON.stringify(reference),b.profile_hash,b.maximum_liability,iCap,mCap,Math.max(1,Math.min(this.intentLifetimeMs,requestedExpiry-Date.now())),invocationHash,new Date(requestedExpiry).toISOString()]);
+        [randomUUID(),hash(raw),installation.id,member.id,b.id,member.live_member_id,installation.active_window_id,member.active_window_id,b.endpoint_hash,b.credential_generation,installation.policy_generation,member.policy_generation,installation.endpoint_generation,installation.recovery_epoch,request.requestHash,payloadFingerprint('budget-authority',reference),JSON.stringify(reference),b.profile_hash,reservedFor(b),iCap,mCap,Math.max(1,Math.min(this.intentLifetimeMs,requestedExpiry-Date.now())),invocationHash,new Date(requestedExpiry).toISOString()]);
       if(inserted.rows.length!==1)throw unavailable();
       noteBudgetFinancialChange(db,'budget_attempts',inserted.rows[0]!.id);
       return {ticket:raw,expiresAt:new Date(inserted.rows[0]!.expires_at).getTime()};
@@ -349,7 +354,9 @@ export class PgBudgetAdmissionStore {
         const iCap=await this.cap(db,i),mCap=await this.cap(db,m),iLiability=await this.liability(db,i),mLiability=await this.liability(db,m);
         if(iCap===null||mCap===null||iLiability===null||mLiability===null)return deny();
         // The member is checked first, so a member over their own cap hears the member sentence even when the installation is also full.
-        const overMember=totalUnits(mLiability)+units(a.reserved_amount)>units(mCap),overInstallation=totalUnits(iLiability)+units(a.reserved_amount)>units(iCap);
+        // A job that is not counted holds nothing and is never refused by a spending limit, even when the limits are already full.
+        const uncounted=notCounted(b);
+        const overMember=!uncounted&&totalUnits(mLiability)+units(a.reserved_amount)>units(mCap),overInstallation=!uncounted&&totalUnits(iLiability)+units(a.reserved_amount)>units(iCap);
         if(overMember||overInstallation){
           // Read on this same financial client: budget tables are readable by the financial role only.
           const account=overMember?m:i;
@@ -371,7 +378,7 @@ export class PgBudgetAdmissionStore {
         const keyed=(b.pricing_profile as {format?:unknown}|null)?.format==='embedding'?[]:
           (await db.query("SELECT revision FROM agent_provider_keys WHERE agent=$1 AND state='active'",[b.agent])).rows;
         const providerKey=keyed.length===1&&uuid(keyed[0].revision)?keyed[0].revision as string:GATEWAY_INSTALLATION_KEY;
-        return {attemptId:a.id as string,bindingId:b.id as string,requestHash:a.request_hash as string,providerKey};
+        return {attemptId:a.id as string,bindingId:b.id as string,requestHash:a.request_hash as string,providerKey,...(uncounted?{notCounted:true as const}:{})};
       },'admit');
       if(!admitted)return DENIED;
       if('limit' in admitted)return {...DENIED,limit:admitted.limit};
@@ -379,7 +386,7 @@ export class PgBudgetAdmissionStore {
       // readStatus using its current authenticated context and authorised scope.
       // Only acknowledged COMMIT reaches this statement. An admitted retry NEVER mints again.
       const permit=Object.freeze({kind:'budget-dispatch-permit' as const});permits.set(permit,admitted);
-      return {state:'allowed',permit,attemptId:admitted.attemptId};
+      return {state:'allowed',permit,attemptId:admitted.attemptId,...(admitted.notCounted?{notCounted:true as const}:{})};
     }catch(error){return error instanceof SourceAuthorityDenied?DENIED:{state:'unavailable',reason:'Budget admission could not be confirmed'};}
   }
   async markUnknown(attemptId:string):Promise<void>{
@@ -389,11 +396,13 @@ export class PgBudgetAdmissionStore {
   /** Receipt verification/correlation belongs to the trusted gateway adapter. Cancellation,
    * timeouts, missing logs and zero log rows are never affirmative nondispatch evidence. */
   async settle(receipt:BudgetTerminalReceipt):Promise<'settled'|'conflict'|'denied'> {
-    const actual=canonicalBudgetMoney(receipt.actualAmount);
+    let actual=canonicalBudgetMoney(receipt.actualAmount);
     if(!uuid(receipt.attemptId)||!uuid(receipt.bindingId)||!validHash(receipt.receiptHash)||!['terminal-usage','affirmative-nondispatch'].includes(receipt.kind)||receipt.kind==='affirmative-nondispatch'&&actual!=='0')return 'denied';
     return this.transaction(async db=>{
       const found=(await db.query('SELECT * FROM budget_attempts WHERE id=$1',[receipt.attemptId])).rows[0];if(!found)return 'denied';
-      await this.locks(db,found.installation_account_id,found.member_account_id,found.binding_id);
+      const {binding}=await this.locks(db,found.installation_account_id,found.member_account_id,found.binding_id);
+      // Whatever the provider reports, a job that is not counted is charged nothing: it never reaches a limit or the over-reservation freeze.
+      if(notCounted(binding))actual='0';
       const a=(await db.query('SELECT * FROM budget_attempts WHERE id=$1 FOR UPDATE',[found.id])).rows[0];
       if(!['admitted','unknown','settled','conflict'].includes(a.state)||receipt.bindingId!==a.binding_id||receipt.requestHash!==a.request_hash||receipt.endpointHash!==a.endpoint_hash||receipt.credentialGeneration!==a.credential_generation||receipt.profileHash!==a.profile_hash)return 'denied';
       const same=a.settlement_hash===receipt.receiptHash&&a.actual_amount!==null&&units(a.actual_amount)===units(actual);
