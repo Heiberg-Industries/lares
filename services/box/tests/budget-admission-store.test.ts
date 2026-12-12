@@ -27,6 +27,7 @@ import {runErase} from '../lib/run-erase.js';
 import {scopeOf} from '../lib/member-scope.js';
 import {quiet} from './helpers/quiet-pool.js';
 import {OUTSIDE_CUSTODY_FIXTURE_POLICY_HASH,OUTSIDE_CUSTODY_FIXTURE_POLICY_JSON} from './helpers/three-spellings.js';
+import {NOT_COUNTED_MARKER} from '../../../packages/agent-kit/src/gateway-pricing.js';
 import {GatewayBudgetAuthority,productionGatewayBudgetAuthority,type GatewayRecoveryWitness,journalRecoveryWitness} from '../../keeper/lib/gateway-budget.js';
 import {GATEWAY_ADMIT_PATH,GATEWAY_SETTLE_PATH,gatewayCanonical,gatewaySignature,gatewayHash,gatewayGrantHash,gatewayRawRequestHash,verifyGatewaySignature} from '../../../packages/agent-kit/src/gateway-admission-protocol.js';
 import {consoleSourceTransaction,noteBudgetFinancialChange,retainConsoleSourceDeadline,sourceTransactionBoundary,type SourceDatabase,type SourcePool} from '../../../packages/agent-kit/src/console-source-transaction.js';
@@ -384,7 +385,7 @@ describe('signed keeper gateway admission on the one-connection PostgreSQL pool'
     expect(result.reply.status).toBe(200);expect(result.document.state).toBe('allowed');return {selected,request,grant:result.document,p};
   }
   function terminal(grant:any,outputTokens=100,changes:Record<string,unknown>={}){
-    const {state,validForMs,...echoes}=grant;
+    const {state,validForMs,notCounted,...echoes}=grant;
     const evidence={...echoes,kind:'terminal-usage',format:'openai',usage:{inputTokens:100,outputTokens,cacheReadTokens:40,cacheWriteTokens:0},...changes};
     return {...evidence,receiptHash:gatewayHash(gatewayCanonical(evidence))};
   }
@@ -1202,7 +1203,7 @@ describe('signed keeper gateway admission on the one-connection PostgreSQL pool'
     expect(proposals.at(-1).record.atoms).toEqual(expect.arrayContaining([expect.objectContaining({kind:'attempt',state:'settled',actualAmount:'0.0098'}),expect.objectContaining({kind:'grant',grantHash:gatewayGrantHash(grant)})]));
   });
   function refusal(grant:any,status:number=401,changes:Record<string,unknown>={}){
-    const {state,validForMs,...echoes}=grant;
+    const {state,validForMs,notCounted,...echoes}=grant;
     const evidence={...echoes,kind:'provider-refusal',status,...changes};
     return {...evidence,receiptHash:gatewayHash(gatewayCanonical(evidence))};
   }
@@ -1731,6 +1732,64 @@ describe('signed keeper gateway admission on the one-connection PostgreSQL pool'
     // One ticket is allowed; the other is refused with the signed installation-limit reply, not an unsigned 503.
     expect(results.map(r=>r.reply.status).sort()).toEqual([200,200]);
     expect(results.map(r=>r.document.state).sort()).toEqual(['allowed','denied']);
+  });
+  /** Replaces member-a's key for the helper agent with one for a job the owner chose not to count. */
+  async function useNotCountedBinding(){
+    const old=bindings['member-a:helper'],next=randomUUID(),uncounted={...pricing,usdPerMillionTokens:{input:'0',output:'0',cacheRead:'0',cacheWrite:'0'},notCounted:true};
+    await journalGatewayFixture(files.writer,async source=>{
+      await source.query("UPDATE budget_gateway_bindings SET state='revoked' WHERE id=$1",[old]);noteBudgetFinancialChange(source,'budget_gateway_bindings',old);
+      await source.query(`INSERT INTO budget_gateway_bindings SELECT(jsonb_populate_record(NULL::budget_gateway_bindings,to_jsonb(b)||jsonb_build_object('id',$2::text,'state','active','pricing_profile',$3::jsonb,'maximum_liability',$4::text))).* FROM budget_gateway_bindings b WHERE id=$1`,[old,next,JSON.stringify(uncounted),NOT_COUNTED_MARKER]);noteBudgetFinancialChange(source,'budget_gateway_bindings',next);
+    });
+    bindings['member-a:helper']=next;
+  }
+  async function installationLimitFilledByAPricedCall(){
+    await journalGatewayFixture(files.writer,async source=>{
+      await source.query('UPDATE budget_accounts SET installation_cap=0.1 WHERE id=$1',[installation]);
+      noteBudgetFinancialChange(source,'budget_accounts',installation);
+    });
+    // member-b's priced call holds the whole 0.1 limit.
+    const filler=await prepared('member-b');
+    expect((await rpc(authority(),GATEWAY_ADMIT_PATH,admitDocument(filler))).document.state).toBe('allowed');
+  }
+  it('still refuses a priced job that would go over the installation limit',async()=>{
+    await installationLimitFilledByAPricedCall();
+    const over=await prepared(),result=await rpc(authority(),GATEWAY_ADMIT_PATH,admitDocument(over));
+    expect(result.reply.status).toBe(200);expect(result.document.state).toBe('denied');expect(result.document.reason).toBe('installation-limit');
+  });
+  it('lets a job that is not counted through when the installation limit is full, holds and charges nothing, and tells the gateway',async()=>{
+    await installationLimitFilledByAPricedCall();
+    const liability=async()=>(await store.readStatus(context(),'installation')).liability;
+    const before=await liability();
+    await useNotCountedBinding();
+    const a=await allowed();
+    expect(a.grant.notCounted).toBe(true);
+    const row=async()=>(await db.query('SELECT state,reserved_amount::text AS reserved,actual_amount::text AS actual,conflict_reason FROM budget_attempts WHERE id=$1',[a.grant.attemptId])).rows[0];
+    expect(await row()).toMatchObject({state:'admitted',reserved:'0'});
+    expect(await liability()).toBe(before);
+    // Far more than any reviewed bound: a counted call this large would be an over-reservation and freeze the installation.
+    const receipt=terminal(a.grant,1_000_000_000,{usage:{inputTokens:1_000_000_000,outputTokens:1_000_000_000,cacheReadTokens:0,cacheWriteTokens:0}});
+    expect((await rpc(a.selected,GATEWAY_SETTLE_PATH,receipt)).document.state).toBe('settled');
+    expect(await row()).toMatchObject({state:'settled',reserved:'0',actual:'0',conflict_reason:null});
+    expect(await liability()).toBe(before);
+    expect((await store.readStatus(context(),'installation')).state).not.toBe('frozen');
+    // A call the provider refused settles the same way, at zero.
+    const b=await allowed();
+    expect((await rpc(b.selected,GATEWAY_SETTLE_PATH,refusal(b.grant,401))).document.state).toBe('settled');
+    expect(await liability()).toBe(before);
+  });
+  it('lets a job that is not counted through when the person limit is reached, while a priced job of that person is refused',async()=>{
+    await cap('member-a','0.05');
+    const priced=await prepared(),denied=await rpc(authority(),GATEWAY_ADMIT_PATH,admitDocument(priced));
+    expect(denied.document).toMatchObject({state:'denied',reason:'member-limit'});
+    await useNotCountedBinding();
+    const a=await allowed();
+    expect(a.grant.notCounted).toBe(true);
+    expect((await rpc(a.selected,GATEWAY_SETTLE_PATH,terminal(a.grant))).document.state).toBe('settled');
+  });
+  it('never marks an ordinary priced call as not counted',async()=>{
+    const a=await allowed();
+    expect('notCounted' in a.grant).toBe(false);
+    expect((await db.query('SELECT reserved_amount::text AS reserved FROM budget_attempts WHERE id=$1',[a.grant.attemptId])).rows[0].reserved).toBe('0.1');
   });
   it('freshly denies revoked authority rather than trusting ticket discovery',async()=>{
     const p=await prepared();await db.query("UPDATE console_session_bindings SET revoked_at=clock_timestamp() WHERE member_id='member-a'");

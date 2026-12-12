@@ -445,7 +445,8 @@ def choose_prices(key: str, names: tuple[tuple[str, str], ...], options: argpars
     return {name: ask(f"  {label}: ") for name, label in names}
 
 
-def render_policy(installation: Installation, settings: dict[str, str], answers: dict[str, Any], alias_prices: dict[str, dict[str, str]]) -> dict[str, Any]:
+def render_policy(installation: Installation, settings: dict[str, str], answers: dict[str, Any], alias_prices: dict[str, dict[str, str]],
+                  not_counted: list[str] | None = None) -> dict[str, Any]:
     """The reviewed policy for the gateway as installation.env describes it, built inside the engine image."""
     try:
         return json.loads(installation.run_box_program("bin/render-native-policy.ts", json.dumps({
@@ -453,6 +454,7 @@ def render_policy(installation: Installation, settings: dict[str, str], answers:
             "gatewayUrl": settings.get("GATEWAY_URL", ""),
             "installationLimit": answers["installationLimit"], "personLimit": answers["personLimit"], "prices": answers["prices"],
             **({"aliasPrices": alias_prices} if alias_prices else {}),
+            **({"notCounted": sorted(not_counted)} if not_counted else {}),
             **gateway_fields(settings),
         })))
     except ValueError:
@@ -464,8 +466,31 @@ def say_prices(rendered: dict[str, Any]) -> None:
     labels = dict(PRICE_NAMES)
     say("Prices per million tokens, for each model name the gateway serves:")
     for entry in rendered["pricedAliases"]:
+        if entry.get("notCounted"):
+            say(f"  {entry['alias']} ({entry['model']}): NOT COUNTED. Spending for this job is not limited or counted.")
+            continue
         charged = ", ".join(f"{labels[name]} ${value}" for name, value in entry["prices"].items() if value != "0" or name in ("input", "output"))
         say(f"  {entry['alias']} ({entry['model']}): {charged}")
+
+
+NOT_COUNTED_WARNING = (
+    "Not counted means Lares does not limit or count the spending of the {jobs} job. It can spend any amount, and that amount will "
+    "not show in the monthly totals or count against the installation limit or anyone's limit. Your provider still bills you for it. "
+    "Reports will show the job as \"not counted\", never as $0.")
+NOT_COUNTED_PHRASE = "not counted"
+
+
+def confirm_not_counted(options: argparse.Namespace, jobs: list[str]) -> None:
+    """The warning, and an explicit yes that --yes alone does not give. Nothing is changed unless it is given."""
+    say("")
+    say("WARNING: " + NOT_COUNTED_WARNING.format(jobs=" and ".join(jobs)))
+    if options.confirm_not_counted:
+        return
+    if options.yes:
+        raise Stop("--yes does not accept Not counted. To leave a job out of the spending limits, run this again in a terminal and type the "
+                   "confirmation, or add --confirm-not-counted. Nothing was changed.")
+    if ask(f"To go on, type \"{NOT_COUNTED_PHRASE}\" and press Return: ").lower() != NOT_COUNTED_PHRASE:
+        raise Stop("Nothing was changed.")
 
 
 def ask_for_answers(installation: Installation, options: argparse.Namespace, settings: dict[str, str]) -> dict[str, Any]:
@@ -769,18 +794,20 @@ def top_up_policy(installation: Installation, options: argparse.Namespace, state
     same_as_saved = lambda rendered: json.dumps(rendered["policy"]["policies"][0], separators=(",", ":")) == json.dumps(saved_policies[0], separators=(",", ":"))
     try:
         # The brain's policy does not depend on the other names' prices, so check it before asking for any.
-        stand_ins = {entry["alias"]: ({"input": "0.01"} if entry["names"] is EMBED_PRICE_NAMES else dict(state["prices"])) for entry in own}
-        if not same_as_saved(render_policy(installation, settings, answers, stand_ins)):
+        owner_uncounted = [name for name in state.get("notCounted") or [] if any(entry["alias"] == name for entry in own)]
+        stand_ins = {entry["alias"]: ({"input": "0.01"} if entry["names"] is EMBED_PRICE_NAMES else dict(state["prices"]))
+                     for entry in own if entry["alias"] not in owner_uncounted}
+        if not same_as_saved(render_policy(installation, settings, answers, stand_ins, owner_uncounted)):
             say(changed)
             return
         alias_prices = dict(state.get("aliasPrices") or {})
         if own:
             say("Some of this installation's model names run models of their own, and are not priced yet.")
         for entry in own:
-            if entry["alias"] not in alias_prices:
+            if entry["alias"] not in alias_prices and entry["alias"] not in owner_uncounted:
                 say(f"{entry['alias']} runs {entry['key']}.")
                 alias_prices[entry["alias"]] = choose_prices(entry["key"], entry["names"], options)
-        rendered = render_policy(installation, settings, answers, alias_prices)
+        rendered = render_policy(installation, settings, answers, alias_prices, owner_uncounted)
     except KeeperRefused:
         say(changed)
         return
@@ -1289,35 +1316,50 @@ def models_set(installation: Installation, options: argparse.Namespace) -> int:
         raise Stop("Prices were typed for a job that is not being moved: "
                    + ", ".join(f"--{purpose}-prices" for purpose in PURPOSES if purpose in typed and purpose not in chosen)
                    + ". Name its model too. Nothing was changed.")
+    uncounted = [purpose for purpose in PURPOSES if getattr(options, f"{purpose}_not_counted")]
+    if set(uncounted) - set(chosen):
+        raise Stop("Not counted was chosen for a job that is not being moved: "
+                   + ", ".join(f"--{purpose}-not-counted" for purpose in uncounted if purpose not in chosen)
+                   + ". Name its model too. Nothing was changed.")
+    if set(uncounted) & set(typed):
+        raise Stop("A job is either given prices or not counted, not both: "
+                   + ", ".join(f"--{purpose}-prices and --{purpose}-not-counted" for purpose in uncounted if purpose in typed) + ". Nothing was changed.")
     # A resumed change already has its prices confirmed and saved, so a model with saved prices needs no price flag again.
     saved = state.get("aliasPrices") or {}
+    saved_uncounted = set(state.get("notCounted") or [])
     alias = settings.get("LARES_MODEL_ALIAS", "")
     prefix = alias[:-len("-brain")] if alias.endswith("-brain") else alias
     main_model = settings.get("LARES_MODEL", "")
     current = {purpose: settings.get(f"LARES_MODEL_{purpose.upper()}") or main_model for purpose in chosen}
     # A job that stays on its current model keeps the prices saved for it, so it needs no price flag either.
-    check_models(settings, chosen, {**{purpose: "" for purpose in chosen if f"{prefix}-{purpose}" in saved
-                                       and (resuming or current[purpose] == chosen[purpose])}, **typed})
+    check_models(settings, chosen, {**{purpose: "" for purpose in chosen if (f"{prefix}-{purpose}" in saved or f"{prefix}-{purpose}" in saved_uncounted)
+                                       and (resuming or current[purpose] == chosen[purpose])}, **typed, **{purpose: "" for purpose in uncounted}})
     # Prices typed again that are exactly the saved ones change nothing: running the same command again stays safe.
     for purpose in list(typed):
         alias_name = f"{prefix}-{purpose}"
         if (resuming or current[purpose] == chosen[purpose]) and saved.get(alias_name) == choose_prices(chosen[purpose], PRICE_NAMES, options, typed[purpose]):
             del typed[purpose]
-    if typed and (resuming or {}).get("keysStarted"):
-        raise Stop("The spending keys were already made under the saved prices, and a key cannot be moved to other prices for the same model "
-                   "here, so the prices you typed were not used. To finish this change, run the same command again without "
-                   + ", ".join(f"--{purpose}-prices" for purpose in typed) + " (or with the prices saved before). "
-                   "To correct a price after that, move the job to another model and back with the right prices. Nothing was changed.")
+    # Not counted chosen again for a job that is already saved as not counted changes nothing, so running the same command again stays safe.
+    for purpose in list(uncounted):
+        if (resuming or current[purpose] == chosen[purpose]) and f"{prefix}-{purpose}" in saved_uncounted:
+            uncounted.remove(purpose)
+    if (typed or uncounted) and (resuming or {}).get("keysStarted"):
+        raise Stop("The spending keys were already made under the saved prices or choice, and a key cannot be moved to other prices for the same model "
+                   "here, so the prices or choice you gave were not used. To finish this change, run the same command again without "
+                   + ", ".join([f"--{purpose}-prices" for purpose in typed] + [f"--{purpose}-not-counted" for purpose in uncounted])
+                   + " (or with the prices or choice saved before). "
+                   "To correct a price after that, move the job to another model and back. Nothing was changed.")
     # Typed prices are never ignored, and never half-applied: where they cannot be applied here, the command says so and changes nothing.
-    shared = [purpose for purpose in typed if chosen[purpose] == main_model]
+    asked = [purpose for purpose in PURPOSES if purpose in typed or purpose in uncounted]
+    shared = [purpose for purpose in asked if chosen[purpose] == main_model]
     if shared:
         raise Stop("The " + ", ".join(shared) + " job runs the same model as the main one, and the main model's prices apply to it. "
-                   "A price for it cannot be set separately here, so the prices you typed were not used. Nothing was changed.")
-    unmoved = [purpose for purpose in typed if not resuming and current[purpose] == chosen[purpose]]
+                   "A price or a Not counted choice for it cannot be set separately here, so the prices or choice you gave were not used. Nothing was changed.")
+    unmoved = [purpose for purpose in asked if not resuming and current[purpose] == chosen[purpose]]
     if unmoved:
         raise Stop("The " + ", ".join(unmoved) + " job already runs that model. The spending keys already issued cannot be moved to new prices "
-                   "for the same model here, so the prices you typed were not used. To correct a wrong price, move the job to another model "
-                   "and back with the right prices. Nothing was changed.")
+                   "or to Not counted for the same model here, so the prices or choice you gave were not used. To change it, move the job to another model "
+                   "and back with the right prices or choice. Nothing was changed.")
     if not resuming and all(current[purpose] == model for purpose, model in chosen.items()):
         say("Those jobs already run those models. Nothing was changed.")
         return 0
@@ -1326,10 +1368,16 @@ def models_set(installation: Installation, options: argparse.Namespace) -> int:
     old_prices = state.get("aliasPrices") or {}
     old_models = {entry["alias"]: entry["key"] for entry in own_model_aliases(settings)}
     alias_prices: dict[str, dict[str, str]] = {}
+    not_counted: list[str] = []
     for entry in own_model_aliases(new_settings):
         purpose = next((name for name in PURPOSES if entry["alias"].endswith(f"-{name}")), "")
+        kept = resuming or old_models.get(entry["alias"]) == entry["key"]
+        # A job that stays on its model, or a resumed change, keeps what the owner confirmed for it: prices or Not counted.
+        if purpose in uncounted or (purpose not in typed and entry["alias"] in saved_uncounted and kept):
+            say(f"{entry['alias']} will run {entry['key']}, and is NOT COUNTED.")
+            not_counted.append(entry["alias"])
         # A resumed change keeps the prices already confirmed and saved for it, not the table's. Prices typed now replace them.
-        if purpose not in typed and entry["alias"] in old_prices and (resuming or old_models.get(entry["alias"]) == entry["key"]):
+        elif purpose not in typed and entry["alias"] in old_prices and kept:
             alias_prices[entry["alias"]] = old_prices[entry["alias"]]
         else:
             say(f"{entry['alias']} will run {entry['key']}.")
@@ -1339,7 +1387,7 @@ def models_set(installation: Installation, options: argparse.Namespace) -> int:
             alias_prices[entry["alias"]] = choose_prices(entry["key"], entry["names"], options, typed.get(purpose))
     answers = {"installationLimit": state["installationLimit"], "personLimit": state["personLimit"], "prices": state["prices"]}
     try:
-        rendered = render_policy(installation, new_settings, answers, alias_prices)
+        rendered = render_policy(installation, new_settings, answers, alias_prices, not_counted)
     except KeeperRefused as error:
         raise Stop(f"{error} Nothing was changed.") from None
     if (rendered["installationLimit"], rendered["personLimit"], rendered["prices"]) != (state["installationLimit"], state["personLimit"], state["prices"]):
@@ -1347,11 +1395,14 @@ def models_set(installation: Installation, options: argparse.Namespace) -> int:
     say("")
     say_prices(rendered)
     say("Limits and what was spent this month stay as they are. Agents cannot use a model while their keys move.")
-    if (not resuming or typed) and not options.yes and ask("Move these jobs now? [y/N] ").lower() not in ("y", "yes"):
+    if uncounted:
+        confirm_not_counted(options, uncounted)
+    if (not resuming or typed or uncounted) and not options.yes and ask("Move these jobs now? [y/N] ").lower() not in ("y", "yes"):
         raise Stop("Nothing was changed.")
 
     # Saved before anything is written, so a run after an interruption carries on with the same answer.
     state["policy"], state["aliasPrices"] = rendered["policy"], alias_prices
+    state["notCounted"] = sorted(not_counted)
     state["modelsChange"] = {**(resuming or {}), "models": chosen}
     installation.save_state(state)
     say("Saving the new reviewed policy and the gateway's model settings.")
@@ -1973,6 +2024,9 @@ def parse_arguments(argv: list[str]) -> argparse.Namespace:
     for purpose in PURPOSES:
         models.add_argument(f"--{purpose}-model", help=f"<provider>/<model> for the {purpose} job")
         models.add_argument(f"--{purpose}-prices", help=f"input,output,cacheRead,cacheWrite in US dollars per million tokens, for a {purpose} model that is not in the price table")
+        models.add_argument(f"--{purpose}-not-counted", action="store_true",
+                            help=f"do not count or limit the {purpose} job's spending at all (asks you to confirm; no price needed)")
+    models.add_argument("--confirm-not-counted", action="store_true", help="confirm a Not counted choice without being asked; --yes alone does not")
     models.add_argument("--yes", action="store_true", help="do not ask for confirmation, and use the table's prices")
     recover = commands.add_parser("recover")
     recover.add_argument("--check", action="store_true", help="report only; changes nothing")

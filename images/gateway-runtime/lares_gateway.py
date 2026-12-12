@@ -346,7 +346,9 @@ class NativePolicy:
                 cap = entity.get("max_budget")
                 spend = entity.get("spend", m["spend"] if entity is b else None)
                 if isinstance(cap, bool) or not isinstance(cap, (int, float)) or not math.isfinite(cap) or cap <= 0: raise Refused()
-                if isinstance(spend, bool) or not isinstance(spend, (int, float)) or not math.isfinite(spend) or spend < 0 or spend >= cap: raise Refused()
+                if isinstance(spend, bool) or not isinstance(spend, (int, float)) or not math.isfinite(spend) or spend < 0: raise Refused()
+                # A job the owner chose not to count is never held to a spending cap, the gateway's own daily ones included.
+                if spend >= cap and not request.not_counted: raise Refused()
             # These native settings could override the fixed route or create subcalls.
             for entity in (k, t):
                 for field in ("config", "router_settings", "aliases", "budget_fallbacks"):

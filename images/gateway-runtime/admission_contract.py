@@ -417,6 +417,8 @@ class RequestState:
         self.pre_seen = False
         self.deployment_phases = []
         self.allow = None
+        # True when the keeper said the owner chose not to count this job, so native spending caps do not refuse it.
+        self.not_counted = False
         self.policy = None
         self.clients = []
         self.terminal = False
@@ -460,6 +462,10 @@ class RequestState:
             self.deny(request, reply)
             raise Refused()
         keys = {"version", "state", "nonce", "requestHash", "profileHash", "endpointHash", "keyFingerprint", "purposeAlias", "attemptId", "bindingId", "providerKey", "validForMs"}
+        # A job the owner chose not to count is allowed with one extra flag, which can only ever be true.
+        if "notCounted" in reply:
+            if reply["notCounted"] is not True: raise Refused()
+            keys = keys | {"notCounted"}
         if set(reply) != keys or reply["state"] != "allowed": raise Refused()
         if type(reply["version"]) is not int: raise Refused()
         for name in ("version", "nonce", "requestHash", "profileHash", "endpointHash", "keyFingerprint", "purposeAlias"):
@@ -475,6 +481,7 @@ class RequestState:
         if type(reply["validForMs"]) is not int or not 1 <= reply["validForMs"] <= RPC_TIMEOUT * 1000: raise Refused()
         self.selector = selector
         self.allow = reply
+        self.not_counted = reply.get("notCounted") is True
         self.arm(rpc_started + reply["validForMs"] / 1000)
         self.fresh()
 
