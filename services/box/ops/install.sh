@@ -2013,7 +2013,7 @@ run_keeper() {
       "$LARES_NETWORK" "$LARES_SUBNET" "$LARES_PROXY_ADDRESS" "$gateway_url" \
       "$db_name" "$OWNER_ID" "$(read_setting LARES_OWNER_EMAIL "$INSTALL_ENV")" \
       "$(read_setting LARES_DOMAIN "$INSTALL_ENV")" "$(read_setting OWNER_HOME_TZ "$INSTALL_ENV")" "${PREFIX:-/}" \
-      "$outside_key_fingerprint"; then
+      "$outside_key_fingerprint" "$([ -d "$(dirname "$host_socket_dir")/lares-host-helper" ] && echo 1 || echo 0)"; then
     rm -f "$tmp" "$env_tmp" "$tmp.rendered"
     drop_new_outside_key
     die "the keeper's configuration could not be rendered from '$RELEASE_FILE' and the keeper.json already on this box (the reason is printed above; $keeper_config itself is untouched). The keeper has not been configured or started, and everything written before this — every secret, $INSTALL_ENV, the stack and its containers, the database, the owner — is left exactly as it is." "$EX_REFUSED"

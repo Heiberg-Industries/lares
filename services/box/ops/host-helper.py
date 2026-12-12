@@ -1,0 +1,450 @@
+#!/usr/bin/env python3
+"""The host helper: the two changes the keeper may ask the server for, and nothing else.
+
+The keeper runs in a container and cannot write the main model-provider key file or restart the model
+gateway. This helper runs as root on the host, started by systemd when something connects to its socket
+(ops/lares-host-helper.socket). The socket lives in a root-owned folder that is mounted into the keeper
+container only. It answers exactly two requests (docs/decisions/0043-the-host-helper.md):
+
+  {"id": "<request id>", "action": "provider-key.swap", "input": {"key": "<the new key>"}}
+  {"id": "<request id>", "action": "models.set", "input": {"models": {"utility": "<provider/model>", ...}}}
+
+Anything else is refused and logged by its action name only, never its content. A key is never written to a log,
+to the result file, or to an answer.
+
+The work runs in this process after a short answer ({"state": "running"}), because a change of models recreates
+the keeper and the keeper cannot wait for an answer from a process it is restarting. The keeper asks again with
+the same id to learn how it went; the last outcome is kept in result.json beside the socket. One change at a time:
+a second request with another id while one is running is refused as busy.
+
+Each change checks first, writes, restarts the gateway, waits for it to be healthy and, if that fails, puts back
+what it replaced. It runs the same code as `lares provider-key set` and `lares models set` (budget-commands.py),
+under the same lock, so the terminal commands keep working and never interleave with this.
+"""
+
+from __future__ import annotations
+
+import argparse
+import importlib.util
+import json
+import os
+import re
+import shutil
+import socket
+import stat
+import subprocess
+import sys
+import threading
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+from typing import Any
+
+HERE = Path(__file__).resolve().parent
+spec = importlib.util.spec_from_file_location("budget_commands", HERE / "budget-commands.py")
+budget = importlib.util.module_from_spec(spec)
+assert spec and spec.loader
+sys.modules.setdefault("budget_commands", budget)
+spec.loader.exec_module(budget)
+
+SOCKET_DIRECTORY = "/run/lares-host-helper"
+SOCKET_NAME = "helper.sock"
+RESULT_NAME = "result.json"
+HISTORY_NAME = "history.json"
+HISTORY_KEPT = 50
+MAX_REQUEST_BYTES = 16_384
+READ_SECONDS = 5
+QUIET_WAIT_SECONDS = 120
+CHECK_SECONDS = 15
+REQUEST_ID = re.compile(r"[A-Za-z0-9-]{8,64}")
+ACTIONS = ("provider-key.swap", "models.set")
+# The cheapest call each provider has that proves a key: its model list. Same calls as `lares doctor --test-model`.
+KEY_CHECKS = {
+    "anthropic": ("https://api.anthropic.com/v1/models?limit=1", lambda key: {"x-api-key": key, "anthropic-version": "2023-06-01"}),
+    "openai": ("https://api.openai.com/v1/models", lambda key: {"authorization": f"Bearer {key}"}),
+    "mistral": ("https://api.mistral.ai/v1/models", lambda key: {"authorization": f"Bearer {key}"}),
+}
+
+
+class Refused(Exception):
+    """The request is not one the helper does, or cannot be done now. The message is safe to send back."""
+
+
+class Failed(Exception):
+    """The change was tried and did not hold. The message is safe to send back and to log."""
+
+
+def log(message: str) -> None:
+    print(f"lares-host-helper: {message}", file=sys.stderr, flush=True)
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    """The key is sent to the provider's own address only; a redirect is an answer, not somewhere to follow it."""
+
+    def redirect_request(self, *arguments: Any, **keywords: Any) -> None:
+        return None
+
+
+def check_key(provider: str, key: str, opener: Any = None) -> None:
+    """Ask the provider for its model list with the new key. Only a 2xx with a list is accepted."""
+    if provider not in KEY_CHECKS:
+        raise Refused(f"There is no key check for the provider '{provider}', so its key was not changed.")
+    url, headers = KEY_CHECKS[provider]
+    request = urllib.request.Request(url, headers={**headers(key), "Accept-Encoding": "identity"}, method="GET")
+    try:
+        with (opener or urllib.request.build_opener(NoRedirect)).open(request, timeout=CHECK_SECONDS) as answer:
+            status, body = answer.status, answer.read(65_536)
+    except urllib.error.HTTPError as error:
+        status, body = error.code, b""
+    except (OSError, ValueError):
+        raise Refused(f"The model provider ({provider}) could not be reached to check the key, so the key was not changed.") from None
+    if status == 401:
+        raise Refused("The model provider refused this key (HTTP 401), so the key was not changed.")
+    if status in (404, 405):
+        raise Refused(f"The model provider has no model list to check the key against (HTTP {status}), so the key was not changed.")
+    try:
+        listed = isinstance(json.loads(body).get("data"), list)
+    except (ValueError, AttributeError):
+        listed = False
+    if not 200 <= status < 300 or not listed:
+        raise Refused(f"The model provider's answer (HTTP {status}) says nothing about the key, so the key was not changed.")
+
+
+def wait_until_quiet(installation: Any, seconds: float = QUIET_WAIT_SECONDS) -> None:
+    """An agent in the middle of a reply finishes first, up to two minutes. Reads the keeper's own count of replies in progress;
+    a keeper that does not report one (an older release) counts as quiet, so a change is never held up by a missing signal."""
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        try:
+            busy = (installation.host_action("replies.in-progress", {}) or {}).get("count", 0)
+        except (budget.KeeperRefused, budget.KeeperUnclear):
+            return
+        if not busy:
+            return
+        time.sleep(2)
+
+
+def snapshot(installation: Any, paths: list[str]) -> dict[str, tuple[bytes, int, int, int] | None]:
+    kept: dict[str, tuple[bytes, int, int, int] | None] = {}
+    for logical in paths:
+        target = installation.at(logical)
+        try:
+            info = target.lstat()
+            kept[logical] = (target.read_bytes(), stat.S_IMODE(info.st_mode), info.st_uid, info.st_gid)
+        except FileNotFoundError:
+            kept[logical] = None
+    return kept
+
+
+def put_back(installation: Any, kept: dict[str, tuple[bytes, int, int, int] | None]) -> None:
+    for logical, held in kept.items():
+        target = installation.at(logical)
+        if held is None:
+            target.unlink(missing_ok=True)
+        else:
+            budget.write_atomic(target, held[0], held[1], held[2], held[3])
+
+
+def swap_provider_key(installation: Any, key: str) -> str:
+    settings = installation.read_settings("/etc/lares/installation.env")
+    provider = settings.get("LARES_MODEL", "").split("/", 1)[0]
+    if not provider:
+        raise Refused("installation.env does not name the main model, so the key was not changed.")
+    if not budget.PROVIDER_KEY_BYTES or not 1 <= len(key) <= budget.PROVIDER_KEY_BYTES or re.fullmatch(r"[\x21-\x7e]+", key) is None:
+        raise Refused("That is not a usable key. It must be one line, up to 4096 characters, with no spaces. The key was not changed.")
+    target = installation.at(budget.INSTALLATION_PROVIDER_KEY_FILE)
+    try:
+        info = os.lstat(target)
+    except OSError:
+        raise Refused("There is no main provider key file to replace, so the key was not changed.") from None
+    if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+        raise Refused("The main provider key file is not a plain file, so the key was not changed.")
+    check_key(provider, key)
+    old = target.read_bytes()
+    wait_until_quiet(installation)
+    budget.write_atomic(target, (key + "\n").encode("ascii"), budget.PROVIDER_KEY_MODE, budget.ROOT_UID, info.st_gid)
+    problem = ""
+    try:
+        restarted = installation.stack_compose("restart", "lares-gateway")
+        if restarted.returncode != 0:
+            problem = "the model gateway could not be restarted"
+        else:
+            budget.watch_gateway(installation)
+    except budget.Stop:
+        problem = "the model gateway did not stay up with the new key"
+    except subprocess.TimeoutExpired:
+        problem = "restarting the model gateway took too long"
+    if not problem:
+        return "The main AI key is replaced and the model gateway is running with it."
+    budget.write_atomic(target, old, budget.PROVIDER_KEY_MODE, budget.ROOT_UID, info.st_gid)
+    old = b""
+    try:
+        installation.stack_compose("restart", "lares-gateway")
+        budget.watch_gateway(installation)
+    except (budget.Stop, subprocess.TimeoutExpired):
+        raise Failed(f"The key was not changed: {problem}. The old key is back in place, but the model gateway did not "
+                     "come up again either. Check it on the server with: sudo lares doctor") from None
+    raise Failed(f"The key was not changed: {problem}. The old key is back and the model gateway is running with it.")
+
+
+MODEL_FILES = ["/etc/lares/installation.env", budget.POLICY_FILE, budget.STATE_FILE, "/opt/lares/compose.yaml",
+               "/etc/lares/litellm-config.yaml", "/etc/lares/litellm-config.yaml.profile.json"]
+
+
+def change_models(installation: Any, chosen: dict[str, str]) -> str:
+    if not chosen or any(purpose not in budget.PURPOSES for purpose in chosen):
+        raise Refused("Say which jobs move: writer, utility or gate. Nothing was changed.")
+    kept = snapshot(installation, MODEL_FILES)
+    wait_until_quiet(installation)
+    # Built by the terminal command's own parser, so every option models_set reads (prices included) exists.
+    arguments = ["--prefix", str(installation.prefix), "--image", str(installation.image), "--release", str(installation.release),
+                 "models-set", "--yes"]
+    for purpose in budget.PURPOSES:
+        if chosen.get(purpose):
+            arguments += [f"--{purpose}-model", chosen[purpose]]
+    options = budget.parse_arguments(arguments)
+    try:
+        finished = budget.models_set(installation, options)
+        if finished:
+            raise Failed("The change did not finish: some agents that were running could not be started again. "
+                         "Run `sudo lares models set` with the same models to finish it, or check with `sudo lares doctor`.")
+        return "The models are changed and the spending keys are on them: " + ", ".join(f"{p} runs {m}" for p, m in chosen.items()) + "."
+    except (budget.Stop, subprocess.TimeoutExpired, budget.KeeperRefused, budget.KeeperUnclear, OSError) as error:
+        if isinstance(error, subprocess.TimeoutExpired):
+            message = "A step took too long."
+        elif isinstance(error, (budget.KeeperRefused, budget.KeeperUnclear)):
+            message = f"The change did not finish: {error}."
+        elif isinstance(error, OSError):
+            message = "A file or program the change needed could not be used."
+        else:
+            message = str(error)
+        moved = (installation.load_state() or {}).get("replacement")
+        if moved or kept[budget.STATE_FILE] is None:
+            # Spending keys have begun to move, or there was no setup to go back to: going back would leave keys that match
+            # no policy. The terminal command carries on from here and says what is left.
+            message = message.replace(" Nothing was changed.", "")
+            raise Failed(f"{message} The change is unfinished; run `sudo lares models set` with the same models to finish it, "
+                         "or check with `sudo lares doctor`.") from None
+        if snapshot(installation, MODEL_FILES) == kept:
+            # The request was refused before anything moved: there is nothing to put back and no reason to restart a service.
+            raise Failed(message) from None
+        put_back(installation, kept)
+        shutil.rmtree(installation.at(budget.STAGE_PARENT), ignore_errors=True)
+        problem = "the gateway or the keeper did not come back"
+        try:
+            budget.keep_service_log(installation, installation.stack_compose, "lares-gateway", "gateway")
+            budget.keep_service_log(installation, installation.keeper_compose, "lares-keeper", "keeper")
+            if installation.stack_compose("up", "-d", "--force-recreate", "lares-gateway").returncode != 0:
+                raise budget.Stop("gateway recreate failed")
+            budget.watch_gateway(installation)
+            if installation.keeper_compose("up", "-d", "--force-recreate", "lares-keeper").returncode != 0:
+                raise budget.Stop("keeper recreate failed")
+            budget.wait_for_keeper(installation)
+            problem = ""
+        except (budget.Stop, subprocess.TimeoutExpired, OSError):
+            pass
+        suffix = " Everything is put back as it was." if not problem else f" Everything is put back, but {problem}. Check with: sudo lares doctor"
+        raise Failed(f"The models were not changed: {message}{suffix}") from None
+
+
+class Helper:
+    def __init__(self, installation: Any, directory: Path) -> None:
+        self.installation = installation
+        self.directory = directory
+        self.running: str | None = None
+        self.guard = threading.Lock()
+
+    def result_file(self) -> Path:
+        return self.directory / RESULT_NAME
+
+    def last(self) -> dict[str, Any] | None:
+        try:
+            value = json.loads(self.result_file().read_text(encoding="utf-8"))
+            return value if isinstance(value, dict) else None
+        except (OSError, ValueError):
+            return None
+
+    def history(self) -> dict[str, Any]:
+        try:
+            value = json.loads((self.directory / HISTORY_NAME).read_text(encoding="utf-8"))
+            return value if isinstance(value, dict) else {}
+        except (OSError, ValueError):
+            return {}
+
+    def recorded(self, request_id: str) -> dict[str, Any] | None:
+        """How a finished request went, even when later requests have finished since."""
+        last = self.last()
+        if last and last.get("id") == request_id:
+            return last
+        found = self.history().get(request_id)
+        return found if isinstance(found, dict) else None
+
+    def record(self, request_id: str, action: str, state: str, message: str) -> None:
+        body = {"id": request_id, "action": action, "state": state, "message": message, "at": int(time.time())}
+        budget.write_atomic(self.result_file(), (json.dumps(body) + "\n").encode(), 0o600)
+        if state != "running":
+            kept = self.history()
+            kept.pop(request_id, None)
+            kept[request_id] = {"state": state, "message": message}
+            while len(kept) > HISTORY_KEPT:
+                kept.pop(next(iter(kept)))
+            budget.write_atomic(self.directory / HISTORY_NAME, (json.dumps(kept) + "\n").encode(), 0o600)
+
+    def parse(self, line: bytes) -> tuple[str, str, dict[str, Any]]:
+        try:
+            request = json.loads(line.decode("utf-8"))
+        except (ValueError, UnicodeDecodeError):
+            raise Refused("The request could not be read.") from None
+        if not isinstance(request, dict):
+            raise Refused("The request could not be read.")
+        action = request.get("action")
+        if action not in ACTIONS:
+            # Only a short, fixed description: the action's own text may be anything, so it is not repeated.
+            log("refused a request that is not one of the two the helper does")
+            raise Refused("The helper does two things only: swap the main AI key and change a job's model.")
+        request_id = request.get("id")
+        if not isinstance(request_id, str) or REQUEST_ID.fullmatch(request_id) is None:
+            raise Refused("A request needs an id of 8 to 64 letters, digits and dashes.")
+        payload = request.get("input")
+        if not isinstance(payload, dict) or set(request) - {"id", "action", "input"}:
+            raise Refused("The request has parts the helper does not take.")
+        return action, request_id, payload
+
+    def handle(self, line: bytes) -> dict[str, Any]:
+        try:
+            action, request_id, payload = self.parse(line)
+            with self.guard:
+                last = self.recorded(request_id)
+                if self.running == request_id:
+                    return {"ok": True, "result": {"state": "running"}}
+                if self.running is not None:
+                    raise Refused("Another change is being made. Try again when it is done.")
+                if last and last.get("state") == "running":
+                    # A "running" record with no worker in this process: the helper stopped mid-change.
+                    last = {"state": "failed", "message": (
+                        "The change was interrupted when the helper stopped, so it may be partly done. "
+                        "Check with `sudo lares doctor`, then run the matching `sudo lares provider-key set` "
+                        "or `sudo lares models set` to finish it.")}
+                    self.record(request_id, action, last["state"], last["message"])
+                if last:
+                    # The same request again is a question about how it went, never a second change.
+                    return {"ok": True, "result": {"state": last["state"], "message": last["message"]}}
+                if action == "provider-key.swap":
+                    if set(payload) != {"key"} or not isinstance(payload["key"], str):
+                        raise Refused("Swapping the main key takes exactly the new key. Other vendors' keys are not changed here yet.")
+                    work: Any = lambda: swap_provider_key(self.installation, payload["key"])
+                else:
+                    models = payload.get("models")
+                    if set(payload) != {"models"} or not isinstance(models, dict) or not all(
+                            isinstance(k, str) and isinstance(v, str) for k, v in models.items()):
+                        raise Refused("Changing models takes exactly {models: {job: provider/model}}.")
+                    if not models or set(models) - set(budget.PURPOSES) or not all(budget.MODEL_NAME.fullmatch(v) for v in models.values()):
+                        raise Refused("Say which jobs move (writer, utility or gate), each to a model written provider/model.")
+                    work = lambda: change_models(self.installation, dict(models))
+                self.running = request_id
+                self.record(request_id, action, "running", "")
+            threading.Thread(target=self.work, args=(request_id, action, work), daemon=False).start()
+            return {"ok": True, "result": {"state": "running"}}
+        except Refused as error:
+            return {"ok": False, "outcome": "refused", "error": str(error)}
+
+    def work(self, request_id: str, action: str, work: Any) -> None:
+        state, message = "failed", "The change stopped before it finished."
+        try:
+            beside_update = budget.hold_beside_update(self.installation.prefix)
+            try:
+                lock = self.installation.lock()
+            except budget.Stop as error:
+                state, message = "refused", f"{error} Nothing was changed."
+            else:
+                try:
+                    state, message = "done", work()
+                finally:
+                    os.close(lock)
+            finally:
+                if beside_update is not None:
+                    os.close(beside_update)
+        except Refused as error:
+            state, message = "refused", str(error)
+        except Failed as error:
+            state, message = "failed", str(error)
+        except budget.Stop as error:
+            state, message = "failed", str(error)
+        except Exception as error:  # the message is the type only: nothing in an unexpected error is known to be free of the key
+            state, message = "failed", f"The change stopped with an unexpected error ({type(error).__name__}). Check with: sudo lares doctor"
+        finally:
+            with self.guard:
+                try:
+                    self.record(request_id, action, state, message)
+                except OSError:
+                    log(f"{action} {state}: the result could not be written")
+                finally:
+                    self.running = None
+        log(f"{action} {state}")
+
+    def serve_connection(self, client: socket.socket) -> None:
+        with client:
+            client.settimeout(READ_SECONDS)
+            data = b""
+            try:
+                while not data.endswith(b"\n") and len(data) <= MAX_REQUEST_BYTES:
+                    chunk = client.recv(4096)
+                    if not chunk:
+                        break
+                    data += chunk
+                if len(data) > MAX_REQUEST_BYTES:
+                    answer = {"ok": False, "outcome": "refused", "error": "The request is too large."}
+                else:
+                    answer = self.handle(data)
+                client.sendall((json.dumps(answer) + "\n").encode())
+            except OSError:
+                pass
+
+
+def listening_socket(directory: Path) -> socket.socket:
+    """The socket systemd hands over (LISTEN_FDS), or, run by hand for a test, one made in the directory."""
+    if os.environ.get("LISTEN_FDS") == "1" and os.environ.get("LISTEN_PID") == str(os.getpid()):
+        return socket.fromfd(3, socket.AF_UNIX, socket.SOCK_STREAM)
+    path = directory / SOCKET_NAME
+    path.unlink(missing_ok=True)
+    server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    server.bind(str(path))
+    os.chmod(path, 0o600)
+    server.listen(4)
+    return server
+
+
+def serve(helper: Helper, server: socket.socket, idle_seconds: float = 60) -> None:
+    """Take one connection at a time. Leave when idle and nothing is running; systemd starts this again on the next connection."""
+    server.settimeout(5)
+    quiet_since = time.monotonic()
+    while True:
+        try:
+            client, _ = server.accept()
+        except socket.timeout:
+            if helper.running is None and time.monotonic() - quiet_since > idle_seconds:
+                return
+            continue
+        helper.serve_connection(client)
+        quiet_since = time.monotonic()
+
+
+def main(argv: list[str]) -> int:
+    parser = argparse.ArgumentParser(prog="lares-host-helper")
+    parser.add_argument("--prefix", required=True)
+    parser.add_argument("--image", required=True)
+    parser.add_argument("--release", required=True)
+    options = parser.parse_args(argv)
+    if os.geteuid() != budget.ROOT_UID:
+        print("lares-host-helper: this needs to run as root.", file=sys.stderr)
+        return budget.EX_NOTROOT
+    installation = budget.Installation(options.prefix, options.image, options.release)
+    directory = installation.at(SOCKET_DIRECTORY)
+    helper = Helper(installation, directory)
+    serve(helper, listening_socket(directory))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

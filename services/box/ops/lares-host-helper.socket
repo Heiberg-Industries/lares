@@ -1,0 +1,14 @@
+[Unit]
+Description=Lares host helper socket (the keeper asks for two fixed changes here)
+
+[Socket]
+# Root-only, in a root-owned folder that is mounted into the keeper container and nothing else.
+ListenStream=/run/lares-host-helper/helper.sock
+DirectoryMode=0700
+SocketMode=0600
+SocketUser=root
+SocketGroup=root
+Accept=no
+
+[Install]
+WantedBy=sockets.target

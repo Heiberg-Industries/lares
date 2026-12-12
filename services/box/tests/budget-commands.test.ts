@@ -22,6 +22,10 @@ describe("lares budget commands", () => {
     execFileSync("python3", ["-B", join(here, "budget-commands-safety.py")], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
   }, 60_000);
 
+  it("the host helper answers two fixed requests, never writes a key down and puts back a change that does not hold", () => {
+    execFileSync("python3", ["-B", join(here, "host-helper.py")], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+  }, 60_000);
+
   // An update that upgrades the agents' stores stops the agents and leaves a note of which ones
   // (update.sh). `lares agent refresh` is what starts them again, and only when the note says
   // every store was verified. Run on the same stub docker and keeper as the checks above.
