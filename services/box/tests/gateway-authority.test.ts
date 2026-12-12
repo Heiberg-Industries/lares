@@ -112,8 +112,8 @@ describe("a model per purpose in the gateway's own settings", () => {
       expect(gatewayOptionsFor(config, base.alias, base.providerModel)).toEqual({ ...base, purposeModels: { writer: "anthropic/claude-opus-4-5" } });
       expect(() => gatewayOptionsFor(config, base.alias, "anthropic/claude-haiku-4-5")).toThrow(/do not match installation.env/);
       expect(() => gatewayOptionsFor(config, "other-brain", base.providerModel)).toThrow(/do not match installation.env/);
-      writeFileSync(join(directory, "installation.env"), [...required, "LARES_MODEL_WRITER=openai/gpt-4o-mini"].join("\n") + "\n");
-      expect(() => gatewayAdmissionProfile(gatewayOptionsFor(config, base.alias, base.providerModel))).toThrow(/LARES_MODEL_WRITER.*same provider/);
+      writeFileSync(join(directory, "installation.env"), [...required, "LARES_MODEL_WRITER=cohere/command"].join("\n") + "\n");
+      expect(() => gatewayAdmissionProfile(gatewayOptionsFor(config, base.alias, base.providerModel))).toThrow(/LARES_MODEL_WRITER.*vendor/);
     } finally { rmSync(directory, { recursive: true, force: true }); }
   });
 });

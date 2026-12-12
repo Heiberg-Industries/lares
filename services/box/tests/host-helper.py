@@ -203,6 +203,20 @@ class HostHelperTests(unittest.TestCase):
         self.assertEqual(Path(rig.prefix, "etc/lares/native-policy.json").read_text(), "{\"old\":true}")
         self.assertIn("up -d --force-recreate lares-gateway", rig.restarts)
 
+    def test_a_model_change_reaches_the_real_price_check(self) -> None:
+        rig = self.rig
+        Path(rig.prefix, "etc/lares/installation.env").write_text("LARES_MODEL=anthropic/claude-sonnet-5-5\nLARES_MODEL_ALIAS=x-brain\n")
+        rig.installation.save_state({"complete": True, "installationLimit": "1"})
+        rig.ask(self.request("models.set", {"models": {"utility": "anthropic/not-a-priced-model", "gate": "anthropic/claude-sonnet-5-5"}}))
+        done = rig.wait()
+        self.assertEqual(done["state"], "failed")
+        self.assertNotIn("unexpected error", done["message"])
+        self.assertNotIn("AttributeError", done["message"])
+
+    def test_a_redirect_is_not_followed_with_the_key(self) -> None:
+        handler = helper.NoRedirect()
+        self.assertIsNone(handler.redirect_request())
+
     def test_a_refusal_before_anything_moved_restarts_nothing(self) -> None:
         rig = self.rig
         rig.installation.save_state({"complete": True, "installationLimit": "1"})

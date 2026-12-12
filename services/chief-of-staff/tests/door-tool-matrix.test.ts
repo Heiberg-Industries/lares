@@ -220,7 +220,7 @@ import salesOutreachSkill from "../agent/skills/sales-outreach.js";
 import signalsSkill from "../agent/skills/signals.js";
 import { CATALOGUE } from "../catalogue/index.js";
 import { runDynamic, type MemoStore } from "../../../packages/agent-kit/tests/helpers/eve-dynamic.js";
-import { offeredBy, ownResolverFiles } from "../../../packages/agent-kit/tests/helpers/own-resolvers.js";
+import { liveKitToolFiles, offeredBy, ownResolverFiles } from "../../../packages/agent-kit/tests/helpers/own-resolvers.js";
 import { frameworkMentionAuth } from "./helpers/slack-mention.js";
 import { clearSessionVaultTurnCapabilities } from "../agent/lib/vault-turn.js";
 import { VaultBrokerError } from "@lares/agent-kit/vault-broker-client";
@@ -752,6 +752,12 @@ describe("tools with their own resolver", () => {
     }
     // Not an empty check: the same files offer a direct message names the room rule does not list.
     expect([...inDirect].filter((name) => !sharedRoomAllows(name))).toEqual(expect.arrayContaining(["commercial_who_to_contact", "sales-outreach", "signals"]));
+  });
+  // The files under agent/extensions/agent-kit/tools/ are meant to stay switched off (the catalogue
+  // emits the real tools). One that goes live must be a name the room rule has decided.
+  it("every kit tool file under agent/extensions is switched off or a name the room rule lists", async () => {
+    const live = await liveKitToolFiles(new URL("../agent/", import.meta.url));
+    expect(live.filter((name) => !sharedRoomAllows(name) && !sharedRoomAllows(`agent-kit__${name}`))).toEqual([]);
   });
   const SEEN: Readonly<Record<string, (session: Session) => Promise<boolean>>> = {
     commercial_who_to_contact: async (session) => (await started(commercialResolver, session)) !== null,

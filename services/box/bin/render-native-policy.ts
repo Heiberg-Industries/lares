@@ -108,13 +108,15 @@ export function renderNativePolicy(request: NativePolicyRequest): NativePolicyRe
     throw new Error("A price was given for an alias this gateway does not serve.");
   const embedding = capability.embedding;
   const ownModels = (capability.purposeModels ?? {}) as Record<string, string>;
+  // A job moved to another vendor is priced and counted on that vendor's own wire, like any model of its own.
+  const routed = ((capability as { routes?: Record<string, { provider: string; model: string }> }).routes ?? {});
   const gatewayOrigin = new URL(request.gatewayUrl).origin;
   const endpointHash = createHash("sha256").update(`lares.native-endpoint.v1\0${gatewayOrigin}\0${capability.providerBaseUrl}`).digest("hex");
 
   // One policy per served alias, the brain's first. They share the team, user and membership blocks and differ in the key's
   // alias, the model's rates and the limits one call may hold.
   const entries = capability.aliases.map(alias => {
-    let aliasPrices: AliasPrices, format: "openai" | "anthropic" | "embedding", limits: { inputTokens: number; outputTokens: number }, model: string;
+    let aliasPrices: AliasPrices, format: "openai" | "anthropic" | "embedding", limits: { inputTokens: number; outputTokens: number }, model: string, otherVendor = false;
     if (embedding && alias === embedding.alias) {
       const given = extraPrices[alias];
       if (!given || given.input === undefined) throw new Error(`The embedding model ${embedding.model} (${alias}) needs an input price.`);
@@ -123,24 +125,26 @@ export function renderNativePolicy(request: NativePolicyRequest): NativePolicyRe
       limits = { inputTokens: embedding.maxInputs * embedding.maxInputTokens, outputTokens: 1 };
       model = embedding.model;
     } else {
-      const own = ownModels[alias];
+      const own = routed[alias]?.model ?? ownModels[alias];
+      const vendor = routed[alias]?.provider ?? capability.provider;
       if (own === undefined) {
         // This alias runs the brain's model, so it is priced as the brain is.
         aliasPrices = prices;
         model = `${capability.provider}/${capability.model}`;
       } else {
         const given = extraPrices[alias];
-        if (!given) throw new Error(`The model ${capability.provider}/${own} (${alias}) needs its prices.`);
+        if (!given) throw new Error(`The model ${vendor}/${own} (${alias}) needs its prices.`);
         aliasPrices = {
           input: price(given.input, `${alias} input`), output: price(given.output, `${alias} output`),
           cacheRead: price(given.cacheRead, `${alias} cache read`), cacheWrite: price(given.cacheWrite, `${alias} cache write`),
         };
-        model = `${capability.provider}/${own}`;
+        model = `${vendor}/${own}`;
       }
-      format = capability.provider as "openai" | "anthropic";
+      format = vendor === "anthropic" ? "anthropic" : "openai";
+      otherVendor = vendor !== capability.provider;
       limits = { inputTokens: REVIEWED_INPUT_TOKENS, outputTokens: capability.maxOutputTokens };
     }
-    const pricing = gatewayPricingSchema.parse({ version: 1, capabilityHash, format, limits, usdPerMillionTokens: aliasPrices });
+    const pricing = gatewayPricingSchema.parse({ version: 1, capabilityHash, format, limits, usdPerMillionTokens: aliasPrices, ...(otherVendor ? { otherVendor: true } : {}) });
     let maximumLiability: string;
     try { maximumLiability = gatewayMaximumLiability(pricing); }
     catch { throw new Error(`The prices for ${alias} must not all be zero.`); }

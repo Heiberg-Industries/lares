@@ -1,4 +1,4 @@
-# ADR 0042 — The host helper
+# ADR 0043 — The host helper
 
 **Date:** 2026-12-11
 **Status:** Accepted

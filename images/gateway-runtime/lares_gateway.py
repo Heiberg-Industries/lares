@@ -33,7 +33,7 @@ from admission_contract import (
     NATIVE_MASTER_ROUTES, MAX_NATIVE_LOOKUP_BODY, native_lookup_query, native_lookup_key_hash, native_unblock_key_hash,
     RPC_TIMEOUT, TICKET, VERSION, Profile, Refused, RequestState, TerminalEvidence, WireEvidence, canonical,
     https_url, native_route_allowed, parse_json, protected_key, sign, valid_anthropic_safety_metadata, verify,
-    PHYSICAL_HEADER_SECONDS, PHYSICAL_BODY_SECONDS, TERMINAL_TAIL_SECONDS, CLEANUP_SECONDS, NATIVE_POLICY_SECONDS,
+    MAIN_KEY_ENV, PHYSICAL_HEADER_SECONDS, PHYSICAL_BODY_SECONDS, TERMINAL_TAIL_SECONDS, CLEANUP_SECONDS, NATIVE_POLICY_SECONDS,
 )
 
 current_request = contextvars.ContextVar("lares_gateway_request", default=None)
@@ -174,7 +174,7 @@ def model_request_shape_checks(raw, profile, headers, path):
             "modelAliasAllowed": type(parsed) is dict and parsed.get("model") in profile.document["aliases"],
             "messagesIsList": type(parsed) is dict and type(parsed.get("messages")) is list,
             "maxTokensAllowed": type(maximum) is int and 1 <= maximum <= profile.document["maxOutputTokens"],
-            "anthropicSafetyMetadataValid": "metadata" in parsed and valid_anthropic_safety_metadata(parsed["metadata"], path, profile.document["provider"])}
+            "anthropicSafetyMetadataValid": "metadata" in parsed and valid_anthropic_safety_metadata(parsed["metadata"], path, profile.route(parsed["model"]).provider)}
         return checks, unknown_fields
     except Exception:
         return {}, 0
@@ -787,7 +787,7 @@ class AdmissionHook(CustomLogger):
             update_native_request_progress(request, "bridge-rpc", nativeBridgeRpcAttempted=True)
             reply = await runtime.rpc(ADMIT_PATH, observation)
             update_native_request_progress(request, "bridge-reply", nativeBridgeReplyReceived=True)
-            request.accept(observation, reply, started)
+            request.accept(observation, reply, started, other_vendor=runtime.profile.route(request.alias).key_env != MAIN_KEY_ENV)
             update_native_request_progress(request, "bridge-accepted", nativeBridgeReplyAccepted=True)
             # The agent's own key, when the keeper selected one. A missing or unsafe file is the fixed refusal, never a fallback.
             update_native_request_progress(request, "bridge-accepted", nativeAgentKeySelected=request.load_provider_key())
@@ -817,7 +817,7 @@ class AdmissionHook(CustomLogger):
             if request.path == "/v1/embeddings": expected = list(self.EMBEDDING_DEPLOYMENT_CALL_TYPES)
             else:
                 expected = ["anthropic_messages"] if request.path == "/v1/messages" else ["acompletion"]
-                if request.path == "/v1/messages" and p["provider"] == "openai": expected.append("acompletion")
+                if request.path == "/v1/messages" and route.format == "openai": expected.append("acompletion")
             if phases != expected[:len(phases)] or len(phases) >= len(expected) or kind != expected[len(phases)]: raise Refused()
             phases.append(kind)
             # An approved translation envelope does not dispatch. Its one leaf gets

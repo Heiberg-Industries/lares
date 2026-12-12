@@ -31,17 +31,27 @@ const keyPolicy=z.object({maxBudget:money,models,budgetDuration:z.literal('1d'),
 const writeAttempt=z.enum(['not-attempted','attempted','verified']);
 // Same bounded capability document and canonical hash as the gateway's Profile. Prices
 // and native caps remain explicit reviewed inputs; neither this schema nor the store defaults them.
-const capability=z.object({version:z.literal(1),provider:z.enum(['openai','anthropic']),model:z.string().regex(/^[A-Za-z0-9_.:-]{1,160}$/),providerBaseUrl:z.string().max(512).refine(value=>{try{const u=new URL(value);return u.protocol==='https:'&&!u.username&&!u.password&&!u.search&&!u.hash&&!value.endsWith('/');}catch{return false;}}),aliases:models.refine(values=>values.length===4||values.length===5),maxBodyBytes:z.number().int().min(1).max(1_048_576),maxOutputTokens:z.number().int().min(1).max(1_000_000),
+const httpsBase=z.string().max(512).refine(value=>{try{const u=new URL(value);return u.protocol==='https:'&&!u.username&&!u.password&&!u.search&&!u.hash&&!value.endsWith('/');}catch{return false;}});
+// Version 1 serves one vendor (openai or anthropic). Version 2 adds mistral and per-alias routes to another vendor, as the gateway's Profile does.
+const capability=z.object({version:z.union([z.literal(1),z.literal(2)]),provider:z.enum(['openai','anthropic','mistral']),model:z.string().regex(/^[A-Za-z0-9_.:-]{1,160}$/),providerBaseUrl:z.string().max(512).refine(value=>{try{const u=new URL(value);return u.protocol==='https:'&&!u.username&&!u.password&&!u.search&&!u.hash&&!value.endsWith('/');}catch{return false;}}),aliases:models.refine(values=>values.length===4||values.length===5),maxBodyBytes:z.number().int().min(1).max(1_048_576),maxOutputTokens:z.number().int().min(1).max(1_000_000),
   // Optional: a model of its own for the writer, utility or gate alias. Absent means the brain's model serves all four, and the document hashes as it always did.
   purposeModels:z.record(alias,z.string().regex(/^[A-Za-z0-9_.:-]{1,160}$/)).refine(value=>Object.keys(value).length>0).optional(),
+  // Optional (version 2 only): the writer, utility or gate alias on a vendor, address and model of its own.
+  routes:z.record(alias,z.object({provider:z.enum(['openai','anthropic','mistral']),model:z.string().regex(/^[A-Za-z0-9_.:-]{1,160}$/),providerBaseUrl:httpsBase}).strict()).refine(value=>Object.keys(value).length>0).optional(),
   // Optional: an embedding model served as a fifth alias on the OpenAI-compatible embeddings wire, with its own address.
   embedding:z.object({alias,provider:z.literal('openai'),model:z.string().regex(/^[A-Za-z0-9_.:-]{1,160}$/),providerBaseUrl:z.string().max(512).refine(value=>{try{const u=new URL(value);return u.protocol==='https:'&&!u.username&&!u.password&&!u.search&&!u.hash&&!value.endsWith('/');}catch{return false;}}),maxInputs:z.literal(32),maxInputTokens:z.number().int().min(1).max(1_000_000)}).strict().optional()}).strict().superRefine((c,ctx)=>{
   if(c.purposeModels&&Object.entries(c.purposeModels).some(([a,m])=>!c.aliases.slice(1,4).includes(a)||m===c.model))ctx.addIssue({code:'custom',message:'Purpose model mismatch'});
+  if(c.version===1?(c.provider==='mistral'||c.routes!==undefined):(c.routes===undefined&&c.provider!=='mistral'))ctx.addIssue({code:'custom',message:'Profile version mismatch'});
+  if(c.routes&&Object.entries(c.routes).some(([a,r])=>!c.aliases.slice(1,4).includes(a)||c.purposeModels?.[a]!==undefined||(r.provider===c.provider&&r.providerBaseUrl===c.providerBaseUrl)))ctx.addIssue({code:'custom',message:'Route mismatch'});
   // The fifth alias exists exactly when the embedding block does, and is that block's alias.
   if((c.aliases.length===5)!==(c.embedding!==undefined)||(c.embedding&&c.embedding.alias!==c.aliases[4]))ctx.addIssue({code:'custom',message:'Embedding alias mismatch'});
 });
 /** Which wire format a served alias speaks: its pricing must be of the same kind. */
-const routeFormat=(c:z.infer<typeof capability>,aliasName:string|undefined)=>c.embedding&&aliasName===c.embedding.alias?'embedding':c.provider;
+const routeFormat=(c:z.infer<typeof capability>,aliasName:string|undefined)=>{
+  if(c.embedding&&aliasName===c.embedding.alias)return 'embedding';
+  // Mistral speaks the OpenAI chat wire; only Anthropic speaks its own.
+  return ((aliasName===undefined?undefined:c.routes?.[aliasName]?.provider)??c.provider)==='anthropic'?'anthropic':'openai';
+};
 export const budgetNativeReviewedPolicySchema=z.object({capability,pricing:gatewayPricingSchema,maximumLiability:money,team:teamPolicy,user:userPolicy,membership:membershipPolicy,key:keyPolicy}).strict().superRefine((p,ctx)=>{
   if(gatewayHash(gatewayCanonical(p.capability))!==p.pricing.capabilityHash||p.pricing.format!==routeFormat(p.capability,p.key.models[0])||p.pricing.limits.outputTokens>p.capability.maxOutputTokens||gatewayMaximumLiability(p.pricing)!==p.maximumLiability||[...p.team.models,...p.membership.allowedModels,...p.key.models].some(a=>!p.capability.aliases.includes(a)))ctx.addIssue({code:'custom',message:'Reviewed policy mismatch'});
 });

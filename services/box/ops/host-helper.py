@@ -4,7 +4,7 @@
 The keeper runs in a container and cannot write the main model-provider key file or restart the model
 gateway. This helper runs as root on the host, started by systemd when something connects to its socket
 (ops/lares-host-helper.socket). The socket lives in a root-owned folder that is mounted into the keeper
-container only. It answers exactly two requests (docs/decisions/0042-the-host-helper.md):
+container only. It answers exactly two requests (docs/decisions/0043-the-host-helper.md):
 
   {"id": "<request id>", "action": "provider-key.swap", "input": {"key": "<the new key>"}}
   {"id": "<request id>", "action": "models.set", "input": {"models": {"utility": "<provider/model>", ...}}}
@@ -79,6 +79,13 @@ def log(message: str) -> None:
     print(f"lares-host-helper: {message}", file=sys.stderr, flush=True)
 
 
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    """The key is sent to the provider's own address only; a redirect is an answer, not somewhere to follow it."""
+
+    def redirect_request(self, *arguments: Any, **keywords: Any) -> None:
+        return None
+
+
 def check_key(provider: str, key: str, opener: Any = None) -> None:
     """Ask the provider for its model list with the new key. Only a 2xx with a list is accepted."""
     if provider not in KEY_CHECKS:
@@ -86,7 +93,7 @@ def check_key(provider: str, key: str, opener: Any = None) -> None:
     url, headers = KEY_CHECKS[provider]
     request = urllib.request.Request(url, headers={**headers(key), "Accept-Encoding": "identity"}, method="GET")
     try:
-        with (opener or urllib.request.build_opener()).open(request, timeout=CHECK_SECONDS) as answer:
+        with (opener or urllib.request.build_opener(NoRedirect)).open(request, timeout=CHECK_SECONDS) as answer:
             status, body = answer.status, answer.read(65_536)
     except urllib.error.HTTPError as error:
         status, body = error.code, b""
@@ -190,24 +197,33 @@ def change_models(installation: Any, chosen: dict[str, str]) -> str:
         raise Refused("Say which jobs move: writer, utility or gate. Nothing was changed.")
     kept = snapshot(installation, MODEL_FILES)
     wait_until_quiet(installation)
-    options = argparse.Namespace(yes=True, **{f"{purpose}_model": chosen.get(purpose) for purpose in budget.PURPOSES})
+    # Built by the terminal command's own parser, so every option models_set reads (prices included) exists.
+    arguments = ["--prefix", str(installation.prefix), "--image", str(installation.image), "--release", str(installation.release),
+                 "models-set", "--yes"]
+    for purpose in budget.PURPOSES:
+        if chosen.get(purpose):
+            arguments += [f"--{purpose}-model", chosen[purpose]]
+    options = budget.parse_arguments(arguments)
     try:
         finished = budget.models_set(installation, options)
         if finished:
             raise Failed("The change did not finish: some agents that were running could not be started again. "
                          "Run `sudo lares models set` with the same models to finish it, or check with `sudo lares doctor`.")
         return "The models are changed and the spending keys are on them: " + ", ".join(f"{p} runs {m}" for p, m in chosen.items()) + "."
-    except (budget.Stop, subprocess.TimeoutExpired, budget.KeeperRefused, budget.KeeperUnclear) as error:
+    except (budget.Stop, subprocess.TimeoutExpired, budget.KeeperRefused, budget.KeeperUnclear, OSError) as error:
         if isinstance(error, subprocess.TimeoutExpired):
             message = "A step took too long."
         elif isinstance(error, (budget.KeeperRefused, budget.KeeperUnclear)):
             message = f"The change did not finish: {error}."
+        elif isinstance(error, OSError):
+            message = "A file or program the change needed could not be used."
         else:
             message = str(error)
         moved = (installation.load_state() or {}).get("replacement")
         if moved or kept[budget.STATE_FILE] is None:
             # Spending keys have begun to move, or there was no setup to go back to: going back would leave keys that match
             # no policy. The terminal command carries on from here and says what is left.
+            message = message.replace(" Nothing was changed.", "")
             raise Failed(f"{message} The change is unfinished; run `sudo lares models set` with the same models to finish it, "
                          "or check with `sudo lares doctor`.") from None
         if snapshot(installation, MODEL_FILES) == kept:
@@ -219,12 +235,14 @@ def change_models(installation: Any, chosen: dict[str, str]) -> str:
         try:
             budget.keep_service_log(installation, installation.stack_compose, "lares-gateway", "gateway")
             budget.keep_service_log(installation, installation.keeper_compose, "lares-keeper", "keeper")
-            installation.stack_compose("up", "-d", "--force-recreate", "lares-gateway")
+            if installation.stack_compose("up", "-d", "--force-recreate", "lares-gateway").returncode != 0:
+                raise budget.Stop("gateway recreate failed")
             budget.watch_gateway(installation)
-            installation.keeper_compose("up", "-d", "--force-recreate", "lares-keeper")
+            if installation.keeper_compose("up", "-d", "--force-recreate", "lares-keeper").returncode != 0:
+                raise budget.Stop("keeper recreate failed")
             budget.wait_for_keeper(installation)
             problem = ""
-        except (budget.Stop, subprocess.TimeoutExpired):
+        except (budget.Stop, subprocess.TimeoutExpired, OSError):
             pass
         suffix = " Everything is put back as it was." if not problem else f" Everything is put back, but {problem}. Check with: sudo lares doctor"
         raise Failed(f"The models were not changed: {message}{suffix}") from None
@@ -357,8 +375,12 @@ class Helper:
             state, message = "failed", f"The change stopped with an unexpected error ({type(error).__name__}). Check with: sudo lares doctor"
         finally:
             with self.guard:
-                self.record(request_id, action, state, message)
-                self.running = None
+                try:
+                    self.record(request_id, action, state, message)
+                except OSError:
+                    log(f"{action} {state}: the result could not be written")
+                finally:
+                    self.running = None
         log(f"{action} {state}")
 
     def serve_connection(self, client: socket.socket) -> None:

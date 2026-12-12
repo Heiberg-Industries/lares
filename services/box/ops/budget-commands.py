@@ -464,7 +464,7 @@ def say_prices(rendered: dict[str, Any]) -> None:
     labels = dict(PRICE_NAMES)
     say("Prices per million tokens, for each model name the gateway serves:")
     for entry in rendered["pricedAliases"]:
-        charged = ", ".join(f"{labels[name]} ${value}" for name, value in entry["prices"].items() if value != "0" or name == "input")
+        charged = ", ".join(f"{labels[name]} ${value}" for name, value in entry["prices"].items() if value != "0" or name in ("input", "output"))
         say(f"  {entry['alias']} ({entry['model']}): {charged}")
 
 
@@ -1200,8 +1200,10 @@ def replace_keys(installation: Installation, options: argparse.Namespace) -> int
 MODEL_NAME = re.compile(r"[A-Za-z0-9._:-]+/[A-Za-z0-9._:/-]+")
 
 
-def check_models(settings: dict[str, str], chosen: dict[str, str]) -> None:
-    """Every model asked for is on the installation's own provider and priced in the table. Nothing is written here."""
+def check_models(settings: dict[str, str], chosen: dict[str, str], typed: dict[str, str] | None = None) -> None:
+    """Every model asked for is on the installation's own provider and priced: in the table, or by the owner typing the prices
+    in (`typed`, by purpose). Typed prices never enter the table. Nothing is written here."""
+    typed = typed or {}
     provider = settings.get("LARES_MODEL", "").split("/", 1)[0]
     if not provider:
         raise Stop("installation.env does not name the main model. Nothing was changed.")
@@ -1211,9 +1213,13 @@ def check_models(settings: dict[str, str], chosen: dict[str, str]) -> None:
         if model.split("/", 1)[0] != provider:
             raise Stop(f"{model} is on another provider. This installation's key is for {provider}, so --{purpose}-model must be written "
                        f"{provider}/<model>. Nothing was changed.")
+        if purpose in typed or model == settings.get("LARES_MODEL"):
+            # The main model's prices are the ones budget setup saved; a job moving back to it needs no entry of its own.
+            continue
         suggested = SUGGESTED_PRICES.get(model)
         if suggested is None or set(suggested) != {name for name, _ in PRICE_NAMES}:
-            raise Stop(f"{model} is not in the price table, so its spending cannot be counted. Nothing was changed.")
+            raise Stop(f"{model} is not in the price table, so its spending cannot be counted. Type its prices in with "
+                       f"--{purpose}-prices input,output,cacheRead,cacheWrite (US dollars per million tokens). Nothing was changed.")
 
 
 def write_model_settings(installation: Installation, changes: dict[str, str]) -> None:
@@ -1278,9 +1284,40 @@ def models_set(installation: Installation, options: argparse.Namespace) -> int:
             installation.save_state(state)
         raise Stop("A change of the spending keys is not finished yet. Run sudo lares budget replace-keys first. Nothing was changed.")
     settings = installation.read_settings("/etc/lares/installation.env")
-    check_models(settings, chosen)
+    typed = {purpose: getattr(options, f"{purpose}_prices") for purpose in PURPOSES if getattr(options, f"{purpose}_prices")}
+    if set(typed) - set(chosen):
+        raise Stop("Prices were typed for a job that is not being moved: "
+                   + ", ".join(f"--{purpose}-prices" for purpose in PURPOSES if purpose in typed and purpose not in chosen)
+                   + ". Name its model too. Nothing was changed.")
+    # A resumed change already has its prices confirmed and saved, so a model with saved prices needs no price flag again.
+    saved = state.get("aliasPrices") or {}
+    alias = settings.get("LARES_MODEL_ALIAS", "")
+    prefix = alias[:-len("-brain")] if alias.endswith("-brain") else alias
     main_model = settings.get("LARES_MODEL", "")
     current = {purpose: settings.get(f"LARES_MODEL_{purpose.upper()}") or main_model for purpose in chosen}
+    # A job that stays on its current model keeps the prices saved for it, so it needs no price flag either.
+    check_models(settings, chosen, {**{purpose: "" for purpose in chosen if f"{prefix}-{purpose}" in saved
+                                       and (resuming or current[purpose] == chosen[purpose])}, **typed})
+    # Prices typed again that are exactly the saved ones change nothing: running the same command again stays safe.
+    for purpose in list(typed):
+        alias_name = f"{prefix}-{purpose}"
+        if (resuming or current[purpose] == chosen[purpose]) and saved.get(alias_name) == choose_prices(chosen[purpose], PRICE_NAMES, options, typed[purpose]):
+            del typed[purpose]
+    if typed and (resuming or {}).get("keysStarted"):
+        raise Stop("The spending keys were already made under the saved prices, and a key cannot be moved to other prices for the same model "
+                   "here, so the prices you typed were not used. To finish this change, run the same command again without "
+                   + ", ".join(f"--{purpose}-prices" for purpose in typed) + " (or with the prices saved before). "
+                   "To correct a price after that, move the job to another model and back with the right prices. Nothing was changed.")
+    # Typed prices are never ignored, and never half-applied: where they cannot be applied here, the command says so and changes nothing.
+    shared = [purpose for purpose in typed if chosen[purpose] == main_model]
+    if shared:
+        raise Stop("The " + ", ".join(shared) + " job runs the same model as the main one, and the main model's prices apply to it. "
+                   "A price for it cannot be set separately here, so the prices you typed were not used. Nothing was changed.")
+    unmoved = [purpose for purpose in typed if not resuming and current[purpose] == chosen[purpose]]
+    if unmoved:
+        raise Stop("The " + ", ".join(unmoved) + " job already runs that model. The spending keys already issued cannot be moved to new prices "
+                   "for the same model here, so the prices you typed were not used. To correct a wrong price, move the job to another model "
+                   "and back with the right prices. Nothing was changed.")
     if not resuming and all(current[purpose] == model for purpose, model in chosen.items()):
         say("Those jobs already run those models. Nothing was changed.")
         return 0
@@ -1290,12 +1327,16 @@ def models_set(installation: Installation, options: argparse.Namespace) -> int:
     old_models = {entry["alias"]: entry["key"] for entry in own_model_aliases(settings)}
     alias_prices: dict[str, dict[str, str]] = {}
     for entry in own_model_aliases(new_settings):
-        # A resumed change keeps the prices already confirmed and saved for it, not the table's.
-        if entry["alias"] in old_prices and (resuming or old_models.get(entry["alias"]) == entry["key"]):
+        purpose = next((name for name in PURPOSES if entry["alias"].endswith(f"-{name}")), "")
+        # A resumed change keeps the prices already confirmed and saved for it, not the table's. Prices typed now replace them.
+        if purpose not in typed and entry["alias"] in old_prices and (resuming or old_models.get(entry["alias"]) == entry["key"]):
             alias_prices[entry["alias"]] = old_prices[entry["alias"]]
         else:
             say(f"{entry['alias']} will run {entry['key']}.")
-            alias_prices[entry["alias"]] = choose_prices(entry["key"], entry["names"], options)
+            if purpose in typed:
+                say("Using the prices you typed. Spending limits count against exactly these, so type the highest rate this model "
+                    "is charged for any prompt length or region.")
+            alias_prices[entry["alias"]] = choose_prices(entry["key"], entry["names"], options, typed.get(purpose))
     answers = {"installationLimit": state["installationLimit"], "personLimit": state["personLimit"], "prices": state["prices"]}
     try:
         rendered = render_policy(installation, new_settings, answers, alias_prices)
@@ -1306,12 +1347,12 @@ def models_set(installation: Installation, options: argparse.Namespace) -> int:
     say("")
     say_prices(rendered)
     say("Limits and what was spent this month stay as they are. Agents cannot use a model while their keys move.")
-    if not resuming and not options.yes and ask("Move these jobs now? [y/N] ").lower() not in ("y", "yes"):
+    if (not resuming or typed) and not options.yes and ask("Move these jobs now? [y/N] ").lower() not in ("y", "yes"):
         raise Stop("Nothing was changed.")
 
     # Saved before anything is written, so a run after an interruption carries on with the same answer.
     state["policy"], state["aliasPrices"] = rendered["policy"], alias_prices
-    state["modelsChange"] = {"models": chosen}
+    state["modelsChange"] = {**(resuming or {}), "models": chosen}
     installation.save_state(state)
     say("Saving the new reviewed policy and the gateway's model settings.")
     write_policy(installation, json.dumps(rendered["policy"], separators=(",", ":")).encode())
@@ -1341,6 +1382,9 @@ def models_set(installation: Installation, options: argparse.Namespace) -> int:
         shutil.rmtree(installation.at(stage_directory), ignore_errors=True)
     say("The gateway now serves the new models. Moving the spending keys onto them.")
     options.yes = True
+    # From here keys may be made under these prices, so a later run may not change them.
+    state["modelsChange"]["keysStarted"] = True
+    installation.save_state(state)
     # modelsChange stays saved until the key move is under way or done, so a run that stops before then starts the move again.
     code = replace_keys(installation, options)
     if code == 0:
@@ -1928,6 +1972,7 @@ def parse_arguments(argv: list[str]) -> argparse.Namespace:
     models = commands.add_parser("models-set", help="move the writer, utility or gate job to another model on the installation's provider")
     for purpose in PURPOSES:
         models.add_argument(f"--{purpose}-model", help=f"<provider>/<model> for the {purpose} job")
+        models.add_argument(f"--{purpose}-prices", help=f"input,output,cacheRead,cacheWrite in US dollars per million tokens, for a {purpose} model that is not in the price table")
     models.add_argument("--yes", action="store_true", help="do not ask for confirmation, and use the table's prices")
     recover = commands.add_parser("recover")
     recover.add_argument("--check", action="store_true", help="report only; changes nothing")

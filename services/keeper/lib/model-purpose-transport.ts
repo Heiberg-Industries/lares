@@ -7,7 +7,7 @@ import {tmpdir} from 'node:os';
 import {dirname,isAbsolute,join} from 'node:path';
 import type {Pool} from 'pg';
 import {PgBudgetAdmissionStore,type BudgetGatewayTicket} from '@lares/agent-kit/budget-admission-store';
-import {gatewayRawRequestHash,GATEWAY_ANTHROPIC_MODEL_PATH,GATEWAY_EMBEDDINGS_MODEL_PATH,GATEWAY_OPENAI_MODEL_PATH,type GatewayModelPath} from '@lares/agent-kit/gateway-admission-protocol';
+import {gatewayRawRequestHash,gatewayModelPaths,GATEWAY_ANTHROPIC_MODEL_PATH,GATEWAY_EMBEDDINGS_MODEL_PATH,GATEWAY_OPENAI_MODEL_PATH,type GatewayModelPath} from '@lares/agent-kit/gateway-admission-protocol';
 import {modelPurposeDispatchMac,MODEL_PURPOSE_DISPATCH_BODY_MAX,type ModelPurposeDispatchFields} from '@lares/agent-kit/model-purpose-protocol';
 import {BudgetNativeCustodyStore,type NativeCustodyGate,type NativeOperation} from './budget-native-custody.js';
 import {readModelPurposeRuntimeControlKey} from './model-purpose-broker.js';
@@ -122,7 +122,7 @@ function matchNative(gate:NativeCustodyGate,ticket:BudgetGatewayTicket,path:Gate
     user.endpoint.hash!==ticket.endpointHash||team.endpoint.hash!==ticket.endpointHash||
     team.capabilityHash!==ticket.profileHash||user.endpoint.origin!==team.endpoint.origin)return undefined;
   const expectedFormat=formatOfPath(path);
-  if(operation.reviewedPolicy.pricing.format!==expectedFormat)return undefined;
+  if(!gatewayModelPaths(operation.reviewedPolicy.pricing.format).includes(path))return undefined;
   const key=gate.readKey(operation.operationId);
   if(createHash('sha256').update(key).digest('hex')!==ticket.keyFingerprint)return undefined;
   return {endpoint:user.endpoint.origin,key,format:expectedFormat};
@@ -228,8 +228,7 @@ export async function serveModelPurposeTransport(options:ModelPurposeTransportOp
     const raw=Buffer.concat(chunks,bytes);
     if(gatewayRawRequestHash(fields.method,fields.path,raw)!==ticket.requestHash||fields.requestHash!==ticket.requestHash){refuse(req,res,403);return;}
     recordStage(req,'profile');
-    const format=formatOfPath(fields.path);
-    try{if((ticket.pricingProfile as {format?:unknown})?.format!==format||!validBodyModel(raw,ticket.purposeAlias)){refuse(req,res,403);return;}}catch{refuse(req,res,403);return;}
+    try{if(!gatewayModelPaths((ticket.pricingProfile as {format?:unknown})?.format).includes(fields.path as GatewayModelPath)||!validBodyModel(raw,ticket.purposeAlias)){refuse(req,res,403);return;}}catch{refuse(req,res,403);return;}
     // One host dispatch is reserved per ticket even if the same authenticated runtime
     // retries with a fresh nonce while gateway admission is in flight or uncertain.
     if(!dispatchTickets.burn(fields.ticket,ticket.expiresAt,now())){refuse(req,res,409);return;}

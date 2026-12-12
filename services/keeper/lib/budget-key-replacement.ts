@@ -36,6 +36,8 @@ export function aliasRoute(capability:Capability,alias:string):string|undefined 
   if(capability.embedding&&capability.embedding.alias===alias)
     return gatewayCanonical(['embedding',capability.embedding.provider,capability.embedding.providerBaseUrl,capability.embedding.model,capability.embedding.maxInputs,capability.embedding.maxInputTokens]).toString('utf8');
   if(!capability.aliases.includes(alias))return undefined;
+  const routed=(capability.routes as Record<string,{provider:string;model:string;providerBaseUrl:string}>|undefined)?.[alias];
+  if(routed)return gatewayCanonical(['chat',routed.provider,routed.providerBaseUrl,routed.model,capability.maxOutputTokens,capability.maxBodyBytes]).toString('utf8');
   const own=(capability.purposeModels as Record<string,string>|undefined)?.[alias];
   return gatewayCanonical(['chat',capability.provider,capability.providerBaseUrl,own??capability.model,capability.maxOutputTokens,capability.maxBodyBytes]).toString('utf8');
 }

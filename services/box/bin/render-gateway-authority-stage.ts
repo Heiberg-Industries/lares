@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { parse as parseYaml } from "yaml";
 import { parseReleaseManifest } from "../lib/release-manifest.js";
 import { assertDatabaseAuthDirectory, renderStackCompose } from "../lib/stack-compose.js";
-import { gatewayAdmissionProfile, gatewayOptionsFromSettings, renderGatewayConfig } from "../lib/gateway-config.js";
+import { extraVendors, gatewayAdmissionProfile, gatewayOptionsFromSettings, renderGatewayConfig } from "../lib/gateway-config.js";
 import { renderKeeperConfig } from "../lib/keeper-config.js";
 import { renderKeeperComposeEnvironment, validateMaintenanceAdmissionIdentity } from "./render-keeper-config.js";
 import { assertSafeAuthorityAncestors, readProtectedInstallationSettings, resolveGatewayAuthority, recheckGatewayAuthoritySources } from "../lib/gateway-authority.js";
@@ -490,6 +490,7 @@ function stageOutput(request: GatewayAuthorityStageRequest): StageBuild {
     pgDatabase: request.pgDatabase,
     deadlineCalendarFile,
     ...(gateway.embedding ? { embeddingKey: true } : {}),
+    ...(extraVendors(gateway).length ? { extraVendorKeys: extraVendors(gateway) } : {}),
     gatewayAuthority: { origin: authority.origin, endpointHash: authority.endpointHash, serviceKeyFile: authority.serviceKeyFile },
   });
   const keeperEnv = renderKeeperComposeEnvironment(manifest, {

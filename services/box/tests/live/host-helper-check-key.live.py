@@ -17,7 +17,7 @@ It prints the provider and the verdict. Never a key, never a body.
 
 LAST RUN: 2026-12-11, invalid key only, from a sandbox that could reach only Anthropic. anthropic: HTTP 401, refused,
 as expected. openai and mistral could not be reached, so they are NOT yet checked; run it from a machine that can
-reach them, then record the result here.
+reach them, then record the result here. Not run again since check_key stopped following redirects (2026-12-12).
 """
 import importlib.util
 import os
