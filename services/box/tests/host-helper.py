@@ -325,6 +325,26 @@ class HostHelperTests(unittest.TestCase):
         self.assertNotIn(KEY, done["message"])
         self.assertNotIn(OLD, done["message"])
 
+    def test_a_put_back_restart_that_fails_says_recovery_is_incomplete(self) -> None:
+        calls = []
+
+        def compose(*arguments):
+            calls.append(arguments)
+            return SimpleNamespace(returncode=0 if len(calls) == 1 else 1, stdout="", stderr="")
+
+        self.rig.installation.stack_compose = compose
+        budget.watch_gateway = lambda installation: (_ for _ in ()).throw(budget.Stop("down"))
+        self.rig.ask(self.request())
+        done = self.rig.wait()
+        self.assertEqual(done["state"], "failed")
+        self.assertEqual(self.rig.key_text(), OLD)
+        self.assertEqual(len(calls), 2)
+        self.assertIn("Recovery is incomplete", done["message"])
+        self.assertIn("may still be running with the new key", done["message"])
+        self.assertNotIn("running with it", done["message"])
+        self.assertNotIn(KEY, done["message"])
+        self.assertNotIn(OLD, done["message"])
+
     def test_a_key_that_cannot_be_written_back_is_said_plainly_without_the_key(self) -> None:
         self.rig.gateway_ok = False
         def write(path, data, mode, uid=None, gid=None):

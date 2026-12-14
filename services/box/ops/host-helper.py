@@ -186,12 +186,16 @@ def swap_provider_key(installation: Any, key: str) -> str:
         raise Failed(f"The key was not changed: {problem}. The old key could not be written back, so the key file now holds "
                      "the new key. Set the key you want with: sudo lares provider-key set. Then check: sudo lares doctor") from None
     old = b""
+    incomplete = (f"The key was not changed: {problem}. Recovery is incomplete: the old key is back on disk, but the model "
+                  "gateway may still be running with the new key. Restart the model gateway by hand, "
+                  "then check it with: sudo lares doctor")
     try:
-        installation.stack_compose("restart", "lares-gateway")
+        again = installation.stack_compose("restart", "lares-gateway")
+        if again.returncode != 0:
+            raise Failed(incomplete)
         budget.watch_gateway(installation)
     except (budget.Stop, subprocess.TimeoutExpired, OSError):
-        raise Failed(f"The key was not changed: {problem}. The old key is back in place, but the model gateway did not "
-                     "come up again either. Check it on the server with: sudo lares doctor") from None
+        raise Failed(incomplete) from None
     raise Failed(f"The key was not changed: {problem}. The old key is back and the model gateway is running with it.")
 
 
