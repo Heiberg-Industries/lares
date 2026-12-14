@@ -359,6 +359,32 @@ describe("staged gateway authority transaction", () => {
     expect(env.LARES_MAINTENANCE_EPOCH).toBe("1");
   });
 
+  it("mounts the host helper's folder only when the installer says the host has it", () => {
+    const manifest = parseReleaseManifest(JSON.stringify({
+      release: "neutral-test",
+      images: Object.fromEntries(["db", "console", "lares-gateway", "caddy", "lares-keeper", "lares-egress-proxy"]
+        .map(name => [name, `example.invalid/${name}@sha256:${"a".repeat(64)}`])),
+      migrations: { box: "001_baseline.sql" }, breaking: [],
+    }));
+    const render = (hostHelperEnabled?: boolean) => parseStageEnvironment(renderKeeperComposeEnvironment(manifest, {
+      root: "/srv/lares/srv/lares", keeperConfig: "/srv/lares/etc/lares/keeper.json",
+      socketDir: "/srv/lares/run/lares", hostSocketDir: "/srv/lares/run/lares-host",
+      egressDir: "/srv/lares/srv/lares/egress", secretsDir: "/srv/lares/etc/lares/secrets",
+      proxyAddress: "172.29.0.250", network: "lares", hostHelperEnabled,
+      maintenanceAdmission: {
+        directory: "/srv/lares/var/lib/lares-maintenance/admission",
+        installationId: "11111111-1111-4111-8111-111111111111", epoch: 1,
+      },
+    }, { lifecycle: { subnet: "172.29.0.0/24", maintenanceAdmission: {
+      hostDirectory: "/srv/lares/var/lib/lares-maintenance/admission",
+      installationId: "11111111-1111-4111-8111-111111111111", epoch: 1,
+    } } } as Parameters<typeof renderKeeperComposeEnvironment>[2]));
+    expect(render().LARES_HOST_HELPER_DIR).toBe("/dev/null");
+    expect(render(false).LARES_HOST_HELPER_DIR).toBe("/dev/null");
+    expect(render(true).LARES_HOST_HELPER_DIR).toBe("/srv/lares/run/lares-host-helper");
+    expect(render(true).LARES_HOST_HELPER_TARGET).toBe("/run/lares-host-helper");
+  });
+
   it("refuses dotenv quoting, comments, whitespace, and escape or interpolation syntax", () => {
     for (const value of [
       "'/srv/lares/etc/lares/secrets'",

@@ -1,0 +1,14 @@
+[Unit]
+Description=Lares host helper (swap the main AI key, change a job's model)
+Requires=lares-host-helper.socket
+After=lares-host-helper.socket docker.service
+
+[Service]
+Type=simple
+User=root
+# Same code as `lares provider-key set` and `lares models set`. It leaves by itself when idle; the socket starts it again.
+ExecStart=/usr/local/bin/lares host-helper serve
+# A change waits up to two minutes for a reply in progress, then a gateway restart and health check.
+TimeoutStopSec=600
+NoNewPrivileges=yes
+PrivateTmp=yes

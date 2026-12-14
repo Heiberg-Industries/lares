@@ -54,6 +54,8 @@ export interface KeeperComposeEnvironmentInput {
   readonly network: string;
   readonly maintenanceAdmission: ValidatedMaintenanceAdmission;
   readonly gatewayAuthority?: { readonly serviceKeyFile: string; readonly policyFile: string };
+  /** Decided on the host by the installer: the renderer runs in a container that cannot see the helper's folder. */
+  readonly hostHelperEnabled?: boolean;
 }
 
 export interface ValidatedMaintenanceAdmission {
@@ -111,6 +113,12 @@ export function renderKeeperComposeEnvironment(manifest: ReleaseManifest, input:
     `LARES_KEEPER_CONFIG=${input.keeperConfig}`,
     `LARES_SOCKET_DIR=${input.socketDir}`,
     `LARES_HOST_SOCKET_DIR=${input.hostSocketDir}`,
+    // The host helper's socket folder (ops/lares-host-helper.socket) sits beside the keeper's own; `lares host-helper enable`
+    // makes it. Until then the mount is inert.
+    ...(input.hostHelperEnabled === true ? [
+      `LARES_HOST_HELPER_DIR=${join(dirname(input.hostSocketDir), "lares-host-helper")}`,
+      "LARES_HOST_HELPER_TARGET=/run/lares-host-helper",
+    ] : ["LARES_HOST_HELPER_DIR=/dev/null", "LARES_HOST_HELPER_TARGET=/run/lares-unused-host-helper"]),
     `LARES_EGRESS_DIR=${input.egressDir}`,
     `LARES_DATABASE_PASSWORD_FILE=${join(input.secretsDir, "database-password")}`,
     `LARES_FINANCIAL_DATABASE_PASSWORD_FILE=${join(input.secretsDir, "financial-database-password")}`,
@@ -200,7 +208,9 @@ export function main(argv: readonly string[], out: (s: string) => void, gatewayA
     out(HELP_TEXT);
     return 0;
   }
-  if (argv.length !== ARGUMENTS.length) {
+  // One optional trailing argument after the named ones: "1" when the host helper's folder exists on the host.
+  const hostHelperArg = argv.length === ARGUMENTS.length + 1 ? argv[ARGUMENTS.length] : undefined;
+  if (argv.length !== ARGUMENTS.length && hostHelperArg === undefined) {
     out(
       `render-keeper-config needs ${ARGUMENTS.length} arguments and was given ${argv.length}.\n\n${HELP_TEXT}`,
     );
@@ -308,7 +318,7 @@ export function main(argv: readonly string[], out: (s: string) => void, gatewayA
     hostSocketDir: at("hostSocketDir"), egressDir: at("egressDir"), secretsDir: at("secretsDir"),
     privateStateHostDir: join(at("maintenancePrefix"), "var/lib/lares"),
     proxyAddress: at("proxyAddress"), network: at("network"), gatewayAuthority: keptAuthority,
-    maintenanceAdmission,
+    maintenanceAdmission, hostHelperEnabled: hostHelperArg === "1",
   }, config);
 
   // 0600, and chmod'd as well as passed as a mode: `mode:` is masked by the caller's umask, and
