@@ -1778,7 +1778,8 @@ describe('signed keeper gateway admission on the one-connection PostgreSQL pool'
     expect(await liability()).toBe(before);
   });
   it('lets a job that is not counted through when the person limit is reached, while a priced job of that person is refused',async()=>{
-    await cap('member-a','0.05');
+    // Fill the person's limit with real priced calls. Changing the cap by a plain write would put the database and the ledger out of step.
+    for(let call=0;call<10;call++){const filler=await prepared();expect((await rpc(authority(),GATEWAY_ADMIT_PATH,admitDocument(filler))).document.state).toBe('allowed');}
     const priced=await prepared(),denied=await rpc(authority(),GATEWAY_ADMIT_PATH,admitDocument(priced));
     expect(denied.document).toMatchObject({state:'denied',reason:'member-limit'});
     await useNotCountedBinding();
