@@ -307,6 +307,53 @@ class HostHelperTests(unittest.TestCase):
         self.assertEqual(self.rig.key_text(), OLD)
         self.assertEqual(restarted.handle((json.dumps(self.request(id="request-00or")) + "\n").encode())["result"]["state"], "failed")
 
+    def test_a_system_error_while_restarting_puts_the_old_key_back(self) -> None:
+        calls = []
+
+        def broken(*arguments):
+            calls.append(arguments)
+            if len(calls) == 1:
+                raise FileNotFoundError("docker")
+            return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+        self.rig.installation.stack_compose = broken
+        self.rig.ask(self.request())
+        done = self.rig.wait()
+        self.assertEqual(done["state"], "failed")
+        self.assertEqual(self.rig.key_text(), OLD)
+        self.assertEqual(len(calls), 2)
+        self.assertNotIn(KEY, done["message"])
+        self.assertNotIn(OLD, done["message"])
+
+    def test_a_key_that_cannot_be_written_back_is_said_plainly_without_the_key(self) -> None:
+        self.rig.gateway_ok = False
+        def write(path, data, mode, uid=None, gid=None):
+            if data == (OLD + "\n").encode():
+                raise OSError("disk full")
+            return REAL_WRITE_ATOMIC(path, data, mode, os.getuid(), os.getgid())
+
+        budget.write_atomic = write
+        self.rig.ask(self.request())
+        done = self.rig.wait()
+        self.assertEqual(done["state"], "failed")
+        self.assertIn("could not be written back", done["message"])
+        self.assertIn("lares provider-key set", done["message"])
+        self.assertNotIn(KEY, done["message"])
+        self.assertNotIn(OLD, done["message"])
+
+    def test_a_failing_first_write_does_not_leave_the_helper_busy(self) -> None:
+        def write(path, data, mode, uid=None, gid=None):
+            raise OSError("read-only")
+
+        budget.write_atomic = write
+        refused = self.rig.ask(self.request())
+        self.assertFalse(refused["ok"])
+        self.assertIsNone(self.rig.helper.running)
+        budget.write_atomic = lambda path, data, mode, uid=None, gid=None: REAL_WRITE_ATOMIC(path, data, mode, os.getuid(), os.getgid())
+        accepted = self.rig.ask(self.request(id="request-0009"))
+        self.assertEqual(accepted["result"]["state"], "running")
+        self.assertEqual(self.rig.wait()["state"], "done")
+
 
 if __name__ == "__main__":
     unittest.main()

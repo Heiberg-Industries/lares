@@ -175,14 +175,21 @@ def swap_provider_key(installation: Any, key: str) -> str:
         problem = "the model gateway did not stay up with the new key"
     except subprocess.TimeoutExpired:
         problem = "restarting the model gateway took too long"
+    except OSError:
+        problem = "the model gateway could not be restarted on this server"
     if not problem:
         return "The main AI key is replaced and the model gateway is running with it."
-    budget.write_atomic(target, old, budget.PROVIDER_KEY_MODE, budget.ROOT_UID, info.st_gid)
+    try:
+        budget.write_atomic(target, old, budget.PROVIDER_KEY_MODE, budget.ROOT_UID, info.st_gid)
+    except OSError:
+        old = b""
+        raise Failed(f"The key was not changed: {problem}. The old key could not be written back, so the key file now holds "
+                     "the new key. Set the key you want with: sudo lares provider-key set. Then check: sudo lares doctor") from None
     old = b""
     try:
         installation.stack_compose("restart", "lares-gateway")
         budget.watch_gateway(installation)
-    except (budget.Stop, subprocess.TimeoutExpired):
+    except (budget.Stop, subprocess.TimeoutExpired, OSError):
         raise Failed(f"The key was not changed: {problem}. The old key is back in place, but the model gateway did not "
                      "come up again either. Check it on the server with: sudo lares doctor") from None
     raise Failed(f"The key was not changed: {problem}. The old key is back and the model gateway is running with it.")
@@ -342,12 +349,14 @@ class Helper:
                     if not models or set(models) - set(budget.PURPOSES) or not all(budget.MODEL_NAME.fullmatch(v) for v in models.values()):
                         raise Refused("Say which jobs move (writer, utility or gate), each to a model written provider/model.")
                     work = lambda: change_models(self.installation, dict(models))
-                self.running = request_id
                 self.record(request_id, action, "running", "")
+                self.running = request_id
             threading.Thread(target=self.work, args=(request_id, action, work), daemon=False).start()
             return {"ok": True, "result": {"state": "running"}}
         except Refused as error:
             return {"ok": False, "outcome": "refused", "error": str(error)}
+        except OSError:
+            return {"ok": False, "outcome": "failed", "error": "The helper could not write its record, so nothing was started. Try again."}
 
     def work(self, request_id: str, action: str, work: Any) -> None:
         state, message = "failed", "The change stopped before it finished."
