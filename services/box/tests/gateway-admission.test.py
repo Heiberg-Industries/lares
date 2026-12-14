@@ -1910,6 +1910,69 @@ class NativeRpcProgressTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn(b"keeper.example.invalid",raw)
         self.assertNotIn(b"private",raw)
 
+class NativeCapTests(unittest.IsolatedAsyncioTestCase):
+    """The gateway's own daily caps refuse a counted call that has reached them, and never a job the owner chose not to count."""
+    def setUp(self):
+        source = ast.parse((ROOT / "images/gateway-runtime/lares_gateway.py").read_text())
+        native_policy = next(node for node in source.body if isinstance(node, ast.ClassDef) and node.name == "NativePolicy")
+        from datetime import timedelta
+        import math
+        self.namespace = {"Refused": Refused, "timedelta": timedelta, "math": math, "asyncio": asyncio, "native_route_allowed": native_route_allowed,
+                          "NATIVE_POLICY_SECONDS": 5, "CLEANUP_SECONDS": 2}
+        exec(compile(ast.Module(body=[native_policy], type_ignores=[]), "gateway-native-policy", "exec"), self.namespace)
+        self.rows = []
+        outer = self
+
+        class Transaction:
+            async def execute_raw(self, sql): return None
+            async def query_raw(self, sql, fingerprint): return outer.rows
+
+        class Context:
+            async def __aenter__(self): return Transaction()
+            async def __aexit__(self, *details): return None
+
+        proxy_server = types.SimpleNamespace(prisma_client=types.SimpleNamespace(db=types.SimpleNamespace(tx=lambda **kwargs: Context())))
+        patched = {"litellm": types.ModuleType("litellm"), "litellm.proxy": types.ModuleType("litellm.proxy"), "litellm.proxy.proxy_server": proxy_server}
+        patched["litellm"].proxy = patched["litellm.proxy"]
+        patched["litellm.proxy"].proxy_server = proxy_server
+        patcher = mock.patch.dict(sys.modules, patched)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def row(self, key_spend=0, cap=100):
+        entity = {"max_budget": cap, "models": [], "metadata": {}, "config": None, "router_settings": None, "aliases": None, "budget_fallbacks": None,
+                  "model_max_budget": None, "budget_limits": None, "organization_id": None}
+        key = {**entity, "spend": key_spend, "blocked": False, "user_id": "u", "team_id": "t", "allowed_routes": ["/v1/messages"], "budget_id": None, "project_id": None}
+        return {"key": key, "member": {**entity, "spend": 0, "user_role": "internal_user"}, "team": {**entity, "spend": 0, "blocked": False},
+                "membership": {"spend": 0}, "budget": {"max_budget": cap, "allowed_models": []}, "fresh": True}
+
+    async def acquire(self, row, not_counted=False):
+        self.rows = [row]
+        request = types.SimpleNamespace(allow=True, dispatched=False, fresh=lambda: None, key_fingerprint="f" * 64, native_user="u", native_team="t",
+                                        path="/v1/messages", not_counted=not_counted)
+        policy = self.namespace["NativePolicy"]()
+        await policy.acquire(request, "standard")
+        await policy.release()
+
+    async def test_a_counted_call_is_refused_once_a_native_cap_is_reached(self):
+        await self.acquire(self.row(key_spend=99.99))
+        for spend in (100, 250.5):
+            with self.subTest(spend=spend), self.assertRaises(Refused): await self.acquire(self.row(key_spend=spend))
+
+    async def test_a_not_counted_call_is_not_refused_by_a_native_cap_that_is_reached(self):
+        await self.acquire(self.row(key_spend=100), not_counted=True)
+        await self.acquire(self.row(key_spend=100000), not_counted=True)
+
+    async def test_a_not_counted_call_still_meets_every_other_native_check(self):
+        for name, row in (("negative spend", self.row(key_spend=-1)), ("not a number", self.row(key_spend=float("nan"))),
+                          ("no cap", self.row(cap=None)), ("zero cap", self.row(cap=0))):
+            with self.subTest(name), self.assertRaises(Refused): await self.acquire(row, not_counted=True)
+        blocked = self.row(); blocked["key"]["blocked"] = True
+        with self.assertRaises(Refused): await self.acquire(blocked, not_counted=True)
+        wrong_model = self.row(); wrong_model["key"]["models"] = ["other"]
+        with self.assertRaises(Refused): await self.acquire(wrong_model, not_counted=True)
+
+
 class FirstUseProbeTests(unittest.TestCase):
     def test_first_use_failure_collects_before_cleanup_and_preserves_error(self):
         source=ast.parse((ROOT / "services/keeper/tests/native-first-use-image.probe.py").read_text())
@@ -2311,6 +2374,20 @@ class AgentProviderKeyTests(unittest.TestCase):
         missing = self.reply(request); del missing["providerKey"]
         with self.assertRaises(Refused): request.accept(observation, missing, time.monotonic())
         with self.assertRaises(Refused): request.accept(observation, self.reply(request, extra="x"), time.monotonic())
+
+    def test_a_job_the_owner_chose_not_to_count_is_flagged_by_the_keeper_alone_and_only_as_true(self):
+        def accept(**changes):
+            request = RequestState("POST", "/v1/chat/completions", b"{}", "a" * 64, "sk-fixture")
+            observation = {"version": 1, "nonce": request.nonce, "requestHash": request.request_hash, "profileHash": "b" * 64,
+                           "endpointHash": request.endpoint_hash, "keyFingerprint": request.key_fingerprint, "purposeAlias": "standard"}
+            request.accept(observation, self.reply(request, **changes), time.monotonic())
+            return request
+        self.assertFalse(accept().not_counted)
+        self.assertTrue(accept(notCounted=True).not_counted)
+        for bad in (False, None, 1, "true", [], {}):
+            with self.subTest(flag=bad), self.assertRaises(Refused): accept(notCounted=bad)
+        # The flag is the only extra word the reply may carry.
+        with self.assertRaises(Refused): accept(notCounted=True, extra="x")
 
     def test_embeddings_never_take_an_agent_key(self):
         self.assertEqual(self.accepted("installation", "/v1/embeddings").selector, "installation")

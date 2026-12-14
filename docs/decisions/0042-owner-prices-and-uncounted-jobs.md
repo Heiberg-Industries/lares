@@ -1,7 +1,7 @@
 # ADR 0042 — Owner-entered prices for any model, and an explicit "Not counted" choice per job
 
 **Date:** 2026-12-11
-**Status:** Accepted 2026-12-11 (owner ruling). Owner-entered prices are built. The "Not counted" enforcement is accepted and **not yet built**; see Build state.
+**Status:** Accepted 2026-12-11 (owner ruling). Owner-entered prices and "Not counted" are built; see Build state.
 **Amends:** ADR-0034 decision 5 ("Every job is counted. 'Not counted' is not offered."). Reconciles with ADR-0026, ADR-0027 and ADR-0040, which stay in force for every counted job.
 
 ## In plain language
@@ -21,10 +21,13 @@
 
 ## Build state
 
-- Built now: typed prices per job on `lares models set`, kept in `aliasPrices`, with the table untouched and carry-over unchanged for jobs whose model did not change.
-- Not built yet: the Not counted field in the reviewed policy, its handling at the keeper and the gateway (a call for such a job needs its provider key without a ledger hold), and the "not counted" label in reports. This touches the grant protocol and the gateway image, so it ships as its own change with its own live probe and the money-path review.
+- Built: typed prices per job on `lares models set`, kept in `aliasPrices`, with the table untouched and carry-over unchanged for jobs whose model did not change.
+- Built: Not counted. `lares models set --<job>-model <provider/model> --<job>-not-counted` shows the warning and needs the owner to type "not counted" in a terminal, or to pass `--confirm-not-counted`; `--yes` alone is refused. It is allowed only for a job being moved in the same command, never together with typed prices, and never for the main model's own name or the embedding name. The choice is kept in the budget state (`notCounted`) and carried over for a job that stays on its model; moving the job to another model counts it again.
+- How it is enforced: the reviewed policy for that job carries `notCounted` in its pricing, with all rates zero. A call to it still goes through the keeper's grant so the right provider key is chosen, but it reserves $0, is never refused by a person or installation limit, and settles at $0 whatever usage the provider reports, so it can never trip the over-reservation freeze. The keeper tells the gateway in the signed grant reply, and the gateway then does not apply its own native daily caps to that call either. Every other check on the call (identity, key, route, recovery, endpoint) is unchanged.
+- The ledger still needs a positive figure on every key it records, so a not counted key carries the smallest ledger unit (`NOT_COUNTED_MARKER`) as its largest cost. It is a marker only and is never reserved or charged. No SQL file changed.
+- Reports: `lares models set` and `lares budget setup` list the job as "NOT COUNTED", never as a price or as $0. A key replacement refuses to flip the same model between counted and not counted, as it refuses any change of price for an unchanged model.
 
 ## Consequences
 
 - An uncounted job can spend without limit. That is the owner's choice and the reason for the required warning.
-- The change that builds Not counted must prove, in CI, that an uncounted job holds and charges nothing and that every counted job is unaffected.
+- The change that built Not counted proves in CI that an uncounted job holds and charges nothing and that every counted job is unaffected (the keeper admission tests and the image check).

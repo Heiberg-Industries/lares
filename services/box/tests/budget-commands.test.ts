@@ -7,6 +7,7 @@ import { describe, expect, it } from "vitest";
 import { main, renderNativePolicy, REVIEWED_INPUT_TOKENS } from "../bin/render-native-policy.js";
 import { parseBudgetNativePolicyDocument, selectBudgetNativeReviewedPolicy } from "../../keeper/lib/budget-native-host.js";
 import { NATIVE_CUSTODY_POLICY_BYTES } from "../../keeper/lib/budget-native-custody.js";
+import { replacementRefusal } from "../../keeper/lib/budget-key-replacement.js";
 import { createHash } from "node:crypto";
 import { gatewayAdmissionProfile } from "../lib/gateway-config.js";
 
@@ -526,6 +527,60 @@ describe("the reviewed budget policy", () => {
       ["lares-brain", "anthropic/claude-opus-5"], ["lares-writer", "anthropic/claude-opus-5"],
       ["lares-utility", "anthropic/claude-opus-5"], ["lares-gate", "anthropic/claude-opus-5"],
     ]);
+  });
+
+  it("renders a job the owner chose not to count with no price, no hold, and every other job exactly as before", () => {
+    const purposeModels = { writer: "anthropic/claude-sonnet-4-5", gate: "anthropic/claude-made-up-9" };
+    const counted = renderNativePolicy({ ...request, purposeModels, aliasPrices: { "lares-writer": sonnet, "lares-gate": haiku } });
+    const result = renderNativePolicy({ ...request, purposeModels, aliasPrices: { "lares-writer": sonnet }, notCounted: ["lares-gate"] });
+    const gate = result.policy.policies[3]!;
+    expect(gate.pricing.notCounted).toBe(true);
+    expect(gate.pricing.usdPerMillionTokens).toEqual({ input: "0", output: "0", cacheRead: "0", cacheWrite: "0" });
+    expect(gate.maximumLiability).toBe("0.000000000000000001");
+    expect(gate.key.models).toEqual(["lares-gate"]);
+    expect(result.pricedAliases[3]).toEqual({ alias: "lares-gate", model: "anthropic/claude-made-up-9", prices: gate.pricing.usdPerMillionTokens, notCounted: true });
+    // Every other job is byte for byte what it is without the choice.
+    for (const index of [0, 1, 2]) {
+      expect(JSON.stringify(result.policy.policies[index]).replace(/"capabilityHash":"[a-f0-9]{64}"/, "")).toBe(JSON.stringify(counted.policy.policies[index]).replace(/"capabilityHash":"[a-f0-9]{64}"/, ""));
+      expect(result.pricedAliases[index]).not.toHaveProperty("notCounted");
+    }
+    expect(parseBudgetNativePolicyDocument(JSON.stringify(result.policy))).toEqual(result.policy);
+    // An ordinary priced job has no flag at all, so its policy does not move.
+    expect(JSON.stringify(counted.policy.policies[3])).not.toContain("notCounted");
+  });
+
+  it("does not hold a not counted job to the per-person limit that a priced job at the same size must fit under", () => {
+    const dear = { input: "500", output: "2500", cacheRead: "50", cacheWrite: "625" };
+    const tight = { ...request, purposeModels: { writer: "anthropic/claude-opus-5-5" } };
+    expect(() => renderNativePolicy({ ...tight, aliasPrices: { "lares-writer": dear } })).toThrow(/more than the per-person limit/);
+    expect(renderNativePolicy({ ...tight, notCounted: ["lares-writer"] }).policy.policies[1]!.pricing.notCounted).toBe(true);
+  });
+
+  it("only lets a job become not counted by moving it to another model, never by flipping the same model", () => {
+    const gateOn = (model: string) => ({ ...request, purposeModels: { gate: model } });
+    const before = renderNativePolicy({ ...gateOn("anthropic/claude-made-up-9"), aliasPrices: { "lares-gate": haiku } });
+    const held = new Map(before.policy.policies.map(policy => [policy.key.models[0]!, policy]));
+    const sameModel = renderNativePolicy({ ...gateOn("anthropic/claude-made-up-9"), notCounted: ["lares-gate"] });
+    expect(replacementRefusal(sameModel.policy, held, undefined)).toMatch(/changes the prices of lares-gate/);
+    // The other direction too: a job that was not counted cannot get a price for the model it already runs.
+    const uncounted = new Map(sameModel.policy.policies.map(policy => [policy.key.models[0]!, policy]));
+    expect(replacementRefusal(before.policy, uncounted, undefined)).toMatch(/changes the prices of lares-gate/);
+    const moved = renderNativePolicy({ ...gateOn("anthropic/claude-made-up-10"), notCounted: ["lares-gate"] });
+    expect(replacementRefusal(moved.policy, held, undefined)).toBeUndefined();
+    // An unchanged policy is never refused.
+    expect(replacementRefusal(before.policy, held, undefined)).toBeUndefined();
+  });
+
+  it("refuses Not counted for anything but a job's own model name, for prices given as well, and for a name given twice", () => {
+    const purposeModels = { writer: "anthropic/claude-sonnet-4-5" };
+    expect(() => renderNativePolicy({ ...request, notCounted: ["lares-brain"] })).toThrow(/only a job's own model name/i);
+    expect(() => renderNativePolicy({ ...request, notCounted: ["lares-gate"] })).not.toThrow();
+    expect(() => renderNativePolicy({ ...request, notCounted: ["lares-nope"] })).toThrow(/only a job's own model name/i);
+    expect(() => renderNativePolicy({ ...request, embedding, aliasPrices: { "lares-embed": { input: "0.1" } }, notCounted: ["lares-embed"] })).toThrow(/only a job's own model name/i);
+    expect(() => renderNativePolicy({ ...request, purposeModels, aliasPrices: { "lares-writer": sonnet }, notCounted: ["lares-writer"] })).toThrow(/either given prices or not counted/);
+    expect(() => renderNativePolicy({ ...request, purposeModels, notCounted: ["lares-writer", "lares-writer"] })).toThrow(/at most once/);
+    // A job that is not counted needs no price, but a counted job without one is still refused.
+    expect(() => renderNativePolicy({ ...request, purposeModels })).toThrow(/needs its prices/);
   });
 
   it("prices a job moved to another vendor on that vendor's wire, and leaves every virtual key's shape as it was", () => {

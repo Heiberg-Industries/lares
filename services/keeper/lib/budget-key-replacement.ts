@@ -66,7 +66,7 @@ export function replacementRefusal(document:BudgetNativePolicyDocument,old:Reado
       !same(after.key.budgetDuration,before.key.budgetDuration))return 'The reviewed policy changes the per-person limit. Only the models and their prices may change.';
     const route=aliasRoute(after.capability,alias),earlier=aliasRoute(before.capability,alias);
     if(route!==undefined&&route===earlier&&(!same(after.pricing.usdPerMillionTokens,before.pricing.usdPerMillionTokens)||!same(after.pricing.limits,before.pricing.limits)||
-      after.pricing.format!==before.pricing.format||after.maximumLiability!==before.maximumLiability))
+      after.pricing.format!==before.pricing.format||after.pricing.notCounted!==before.pricing.notCounted||after.maximumLiability!==before.maximumLiability))
       return `The reviewed policy changes the prices of ${alias}, whose model did not change. Only a job whose model changed may get new prices.`;
   }
   return undefined;

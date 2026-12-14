@@ -35,6 +35,9 @@ export interface NativePolicyRequest {
   /** Prices by served alias (for example "lares-writer") for each alias that runs a model of its own. The embedding alias
    *  needs only `input`; its other rates are always zero. */
   readonly aliasPrices?: Readonly<Record<string, Partial<AliasPrices>>>;
+  /** Served aliases the owner chose not to count (a job's own model name, never the brain's and never the embedding one). They have no
+   *  price: a call to them holds and charges nothing and no spending limit refuses it. */
+  readonly notCounted?: readonly string[];
 }
 
 export interface AliasPrices { readonly input: string; readonly output: string; readonly cacheRead: string; readonly cacheWrite: string }
@@ -44,6 +47,8 @@ export interface PricedAlias {
   /** `provider/model` for a chat alias, the bare model name for the embedding alias. */
   readonly model: string;
   readonly prices: AliasPrices;
+  /** True for a job the owner chose not to count. Its `prices` are all zero and must never be shown as what it costs. */
+  readonly notCounted?: true;
 }
 
 export interface NativePolicyResult {
@@ -104,9 +109,17 @@ export function renderNativePolicy(request: NativePolicyRequest): NativePolicyRe
   };
   const capabilityHash = gatewayHash(gatewayCanonical(capability));
   const extraPrices = request.aliasPrices ?? {};
+  const uncounted = request.notCounted ?? [];
+  if (!Array.isArray(uncounted) || new Set(uncounted).size !== uncounted.length)
+    throw new Error("Not counted must name each served alias at most once.");
   if (typeof extraPrices !== "object" || Object.keys(extraPrices).some(name => !capability.aliases.includes(name) || name === request.alias))
     throw new Error("A price was given for an alias this gateway does not serve.");
   const embedding = capability.embedding;
+  const jobAliases = capability.aliases.filter(name => name !== request.alias && name !== capability.embedding?.alias);
+  if (uncounted.some(name => !jobAliases.includes(name)))
+    throw new Error("Only a job's own model name can be not counted.");
+  if (uncounted.some(name => extraPrices[name] !== undefined))
+    throw new Error("A job is either given prices or not counted, not both.");
   const ownModels = (capability.purposeModels ?? {}) as Record<string, string>;
   // A job moved to another vendor is priced and counted on that vendor's own wire, like any model of its own.
   const routed = ((capability as { routes?: Record<string, { provider: string; model: string }> }).routes ?? {});
@@ -116,6 +129,7 @@ export function renderNativePolicy(request: NativePolicyRequest): NativePolicyRe
   // One policy per served alias, the brain's first. They share the team, user and membership blocks and differ in the key's
   // alias, the model's rates and the limits one call may hold.
   const entries = capability.aliases.map(alias => {
+    const notCounted = uncounted.includes(alias);
     let aliasPrices: AliasPrices, format: "openai" | "anthropic" | "embedding", limits: { inputTokens: number; outputTokens: number }, model: string, otherVendor = false;
     if (embedding && alias === embedding.alias) {
       const given = extraPrices[alias];
@@ -127,7 +141,11 @@ export function renderNativePolicy(request: NativePolicyRequest): NativePolicyRe
     } else {
       const own = routed[alias]?.model ?? ownModels[alias];
       const vendor = routed[alias]?.provider ?? capability.provider;
-      if (own === undefined) {
+      if (notCounted) {
+        // No price, and no hold: the owner chose to leave this job out of the spending limits.
+        aliasPrices = { input: "0", output: "0", cacheRead: "0", cacheWrite: "0" };
+        model = `${vendor}/${own ?? capability.model}`;
+      } else if (own === undefined) {
         // This alias runs the brain's model, so it is priced as the brain is.
         aliasPrices = prices;
         model = `${capability.provider}/${capability.model}`;
@@ -144,16 +162,16 @@ export function renderNativePolicy(request: NativePolicyRequest): NativePolicyRe
       otherVendor = vendor !== capability.provider;
       limits = { inputTokens: REVIEWED_INPUT_TOKENS, outputTokens: capability.maxOutputTokens };
     }
-    const pricing = gatewayPricingSchema.parse({ version: 1, capabilityHash, format, limits, usdPerMillionTokens: aliasPrices, ...(otherVendor ? { otherVendor: true } : {}) });
+    const pricing = gatewayPricingSchema.parse({ version: 1, capabilityHash, format, limits, usdPerMillionTokens: aliasPrices, ...(otherVendor ? { otherVendor: true } : {}), ...(notCounted ? { notCounted: true } : {}) });
     let maximumLiability: string;
     try { maximumLiability = gatewayMaximumLiability(pricing); }
     catch { throw new Error(`The prices for ${alias} must not all be zero.`); }
     // Every call first holds its largest possible cost. Setup does not otherwise check this, and a
     // limit below the hold would refuse every call.
-    if (units(maximumLiability) > units(personLimit))
+    if (!notCounted && units(maximumLiability) > units(personLimit))
       throw new Error(`One model call${alias === request.alias ? "" : ` to ${alias}`} can cost up to $${maximumLiability} at these prices, which is more than the per-person limit of $${personLimit}. Raise the limit.`);
     return {
-      alias, model, aliasPrices,
+      alias, model, aliasPrices, notCounted,
       policy: {
         capability, pricing, maximumLiability,
         team: { maxBudget: installationLimit, models: capability.aliases, budgetDuration: "1d" },
@@ -168,7 +186,7 @@ export function renderNativePolicy(request: NativePolicyRequest): NativePolicyRe
   const policy = parseBudgetNativePolicyDocument(JSON.stringify({ endpointHash, policies: entries.map(entry => entry.policy) }));
   return {
     policy, maximumLiability: policy.policies[0]!.maximumLiability, model: `${capability.provider}/${capability.model}`,
-    pricedAliases: entries.map(({ alias, model, aliasPrices }) => ({ alias, model, prices: aliasPrices })),
+    pricedAliases: entries.map(({ alias, model, aliasPrices, notCounted }) => ({ alias, model, prices: aliasPrices, ...(notCounted ? { notCounted: true as const } : {}) })),
     installationLimit, personLimit, prices,
   };
 }

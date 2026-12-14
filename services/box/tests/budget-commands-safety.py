@@ -57,7 +57,12 @@ if "render-native-policy.ts" in text:
     served = [(stem + "-brain", request["providerModel"], request["prices"])]
     for purpose in ("writer", "utility", "gate"):
         own = request.get("purposeModels", {}).get(purpose)
-        if own and own != request["providerModel"]:
+        if own and own != request["providerModel"] and stem + "-" + purpose in request.get("notCounted", []):
+            if stem + "-" + purpose in request.get("aliasPrices", {}):
+                print("prices and not counted", file=sys.stderr)
+                sys.exit(1)
+            served.append((stem + "-" + purpose, own, {"input": "0", "output": "0", "cacheRead": "0", "cacheWrite": "0"}))
+        elif own and own != request["providerModel"]:
             if stem + "-" + purpose not in request.get("aliasPrices", {}):
                 print("needs its prices", file=sys.stderr)
                 sys.exit(1)
@@ -72,7 +77,8 @@ if "render-native-policy.ts" in text:
     brain_policy = {"key": {"models": [stem + "-brain"]}, "model": os.environ.get("FAKE_BRAIN_MODEL", request["providerModel"])}
     print(json.dumps({"policy": {"endpointHash": "e" * 64, "policies": [brain_policy] + [{"key": {"models": [alias]}, "model": model} for alias, model, _ in served[1:]]},
                       "maximumLiability": "1.0346", "model": request["providerModel"],
-                      "pricedAliases": [{"alias": alias, "model": model, "prices": prices} for alias, model, prices in served],
+                      "pricedAliases": [{"alias": alias, "model": model, "prices": prices, **({"notCounted": True} if alias in request.get("notCounted", []) else {})}
+                                        for alias, model, prices in served],
                       "installationLimit": request["installationLimit"], "personLimit": request["personLimit"], "prices": request["prices"]}))
 elif "recover" in args:
     report = os.environ["FAKE_RECOVER_" + ("APPLY" if "--apply" in args else "CHECK")]
@@ -1029,6 +1035,94 @@ class BudgetCommandTests(unittest.TestCase):
         self.assertIn("Nothing was changed.", output)
         self.assertEqual((self.prefix / "etc/lares/budget-setup.json").read_text(), state)
         self.assertEqual(self.keeper.actions(), [])
+
+    NOT_COUNTED = ("models-set", "--gate-model", "anthropic/claude-made-up-9", "--gate-not-counted")
+
+    def test_models_set_not_counted_warns_and_needs_the_typed_confirmation(self) -> None:
+        self.mark_models_ready()
+        self.replacement_sequence(self.replacement(team="current"))
+        with mock.patch("builtins.input", side_effect=["not counted", "y"]):
+            code, output = self.run_command(*self.NOT_COUNTED)
+        self.assertEqual(code, 0, output)
+        self.assertIn("does not limit or count the spending of the gate job", output)
+        self.assertIn("can spend any amount", output)
+        self.assertIn("NOT COUNTED. Spending for this job is not limited or counted.", output)
+        sent = json.loads((self.prefix / "last-policy-request.json").read_text())
+        self.assertEqual(sent["notCounted"], ["lares-gate"])
+        self.assertNotIn("lares-gate", sent.get("aliasPrices", {}))
+        saved = json.loads((self.prefix / "etc/lares/budget-setup.json").read_text())
+        self.assertEqual(saved["notCounted"], ["lares-gate"])
+        self.assertNotIn("lares-gate", saved["aliasPrices"])
+        self.assertIn("LARES_MODEL_GATE=anthropic/claude-made-up-9\n", (self.prefix / "etc/lares/installation.env").read_text())
+        self.assertNotIn("anthropic/claude-made-up-9", budget.SUGGESTED_PRICES)
+
+    def test_models_set_not_counted_is_never_accepted_by_yes_alone_or_a_wrong_answer(self) -> None:
+        self.mark_models_ready()
+        state = (self.prefix / "etc/lares/budget-setup.json").read_text()
+        env = (self.prefix / "etc/lares/installation.env").read_text()
+        code, output = self.run_command(*self.NOT_COUNTED, "--yes")
+        self.assertEqual(code, budget.EX_REFUSED, output)
+        self.assertIn("--yes does not accept Not counted", output)
+        self.assertIn("does not limit or count the spending of the gate job", output)
+        with mock.patch("builtins.input", side_effect=["yes"]):
+            code, output = self.run_command(*self.NOT_COUNTED)
+        self.assertEqual(code, budget.EX_REFUSED, output)
+        self.assertIn("Nothing was changed.", output)
+        self.assertEqual(((self.prefix / "etc/lares/budget-setup.json").read_text(), (self.prefix / "etc/lares/installation.env").read_text()), (state, env))
+        # Only the read-only policy build ran: nothing was restarted and no key was touched.
+        self.assertEqual(self.keeper.actions(), [])
+        self.assertFalse(self.called("up -d"))
+
+    def test_models_set_not_counted_with_the_explicit_flag_runs_without_a_prompt(self) -> None:
+        self.mark_models_ready()
+        self.replacement_sequence(self.replacement(team="current"))
+        code, output = self.run_command(*self.NOT_COUNTED, "--yes", "--confirm-not-counted")
+        self.assertEqual(code, 0, output)
+        self.assertEqual(json.loads((self.prefix / "etc/lares/budget-setup.json").read_text())["notCounted"], ["lares-gate"])
+
+    def test_models_set_not_counted_refuses_what_cannot_be_applied_and_changes_nothing(self) -> None:
+        self.mark_models_ready()
+        state = (self.prefix / "etc/lares/budget-setup.json").read_text()
+        for flags, words in (
+                (("--utility-model", "anthropic/claude-sonnet-5-5", "--gate-not-counted"), "--gate-not-counted"),
+                (("--gate-model", "anthropic/claude-made-up-9", "--gate-not-counted", "--gate-prices", "1,2,3,4"), "either given prices or not counted"),
+                (("--gate-model", "anthropic/claude-opus-5", "--gate-not-counted"), "same model as the main one")):
+            code, output = self.run_command("models-set", "--yes", "--confirm-not-counted", *flags)
+            self.assertEqual(code, budget.EX_REFUSED, output)
+            self.assertIn(words, output)
+            self.assertIn("Nothing was changed.", output)
+        self.assertEqual((self.prefix / "etc/lares/budget-setup.json").read_text(), state)
+        self.assertEqual(self.keeper.actions(), [])
+
+    def test_models_set_keeps_not_counted_for_a_job_that_stays_and_other_jobs_prices_unchanged(self) -> None:
+        self.mark_models_ready()
+        path = self.prefix / "etc/lares/budget-setup.json"
+        self.replacement_sequence(self.replacement(team="current"))
+        code, output = self.run_command(*self.NOT_COUNTED, "--yes", "--confirm-not-counted", "--utility-model", "anthropic/claude-sonnet-5-5")
+        self.assertEqual(code, 0, output)
+        priced = json.loads(path.read_text())["aliasPrices"]["lares-utility"]
+        self.replacement_sequence(self.replacement(team="current"))
+        # Moving only the writer: the gate stays not counted without being asked or confirmed again, the utility keeps its prices.
+        code, output = self.run_command("models-set", "--yes", "--writer-model", "anthropic/claude-sonnet-4-5", "--gate-model", "anthropic/claude-made-up-9",
+                                        "--utility-model", "anthropic/claude-sonnet-5-5")
+        self.assertEqual(code, 0, output)
+        saved = json.loads(path.read_text())
+        self.assertEqual(saved["notCounted"], ["lares-gate"])
+        self.assertEqual(saved["aliasPrices"]["lares-utility"], priced)
+        self.assertEqual(saved["aliasPrices"]["lares-writer"], budget.SUGGESTED_PRICES["anthropic/claude-sonnet-4-5"])
+        self.assertNotIn("WARNING", output)
+
+    def test_models_set_moving_a_not_counted_job_to_a_priced_model_counts_it_again(self) -> None:
+        self.mark_models_ready()
+        path = self.prefix / "etc/lares/budget-setup.json"
+        self.replacement_sequence(self.replacement(team="current"))
+        self.assertEqual(self.run_command(*self.NOT_COUNTED, "--yes", "--confirm-not-counted")[0], 0)
+        self.replacement_sequence(self.replacement(team="current"))
+        code, output = self.run_command("models-set", "--yes", "--gate-model", "anthropic/claude-sonnet-5-5")
+        self.assertEqual(code, 0, output)
+        saved = json.loads(path.read_text())
+        self.assertEqual(saved["notCounted"], [])
+        self.assertEqual(saved["aliasPrices"]["lares-gate"], budget.SUGGESTED_PRICES["anthropic/claude-sonnet-5-5"])
 
     def test_models_set_moves_utility_and_gate_rewrites_the_gateway_config_and_restarts_only_the_gateway(self) -> None:
         self.mark_models_ready()

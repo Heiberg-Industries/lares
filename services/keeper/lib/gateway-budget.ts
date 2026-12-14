@@ -93,7 +93,8 @@ export class GatewayBudgetAuthority {
         if(!await selected.recordGatewayGrant(consumed,gatewayGrantHash(grant)))return refused();
         fresh();
         // The gateway counts this from when it sent the request, so time spent here is not taken off again.
-        result={...grant,state:'allowed',validForMs:Math.max(1,Math.floor(deadline-received))};
+        // A job the owner chose not to count says so, so the gateway does not hold its calls to the native daily caps either.
+        result={...grant,state:'allowed',validForMs:Math.max(1,Math.floor(deadline-received)),...(consumed.notCounted?{notCounted:true}:{})};
       }else{
         const receipt=gatewaySettleSchema.parse(document);
         const {receiptHash,...evidence}=receipt;
