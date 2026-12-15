@@ -29,4 +29,10 @@ describe("the probe's failure printout", () => {
   it("checks its own redaction before the run starts", () => {
     expect(functionBody("main")).toContain("redaction_self_check()");
   });
+  it("proves its redaction check can fail, and never prints any part of a value", () => {
+    const check = functionBody("redaction_self_check");
+    expect(check).toContain("leaked_labels(raw, samples)");
+    expect(check).not.toMatch(/leaked\[:/);
+    expect(check).not.toMatch(/\{leaked\}|\{value/);
+  });
 });
