@@ -265,8 +265,10 @@ export class BudgetNativeProvisioner {
           if(read.kind==='match')gate.verifyTeamCreated(stuck.ownershipId);
           else if(read.kind==='absent')gate.clearTeamCreate(stuck.ownershipId);
           else return {kind:'refused-clean' as const,message:TEAM_STATE_UNCONFIRMED};
-          for(const o of gate.inventory().operations)if(o.kind==='operation'&&o.phase==='uncertain'&&o.keyCreateAttempt==='not-attempted')gate.releaseUnsentUncertain(o.operationId);
         }
+        // Run on every start, not only after a repair: if the keeper stopped between the repair and this release, the team is no
+        // longer marked attempted, and the release still has to happen.
+        for(const o of gate.inventory().operations)if(o.kind==='operation'&&o.phase==='uncertain'&&o.keyCreateAttempt==='not-attempted')gate.releaseUnsentUncertain(o.operationId);
         const full=gate.inventory();
         // While a replacement waits for keys to make, the room it checked is held for them: only one of those keys is made.
         const held=await replacementHold(this.pool,full,{account:first.memberAccountId,agent:request.agent,incarnation:request.incarnation,alias});
