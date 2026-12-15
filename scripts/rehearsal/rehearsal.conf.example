@@ -58,3 +58,5 @@ PUBLIC_LOOKUP_TOOL_FILE=/path/to/public-tool-name
 OUTSIDE_TOOL_FILE=/path/to/tool-name
 # plain setting: the keeper's container name
 KEEPER_CONTAINER=<keeper container name>
+# plain setting (optional): the gateway's health address on the server, waited for before the test agent is started
+# GATEWAY_HEALTH_URL=http://127.0.0.1:4000/health/readiness
