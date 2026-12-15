@@ -15,4 +15,12 @@ grants = json.load(open(sys.argv[1])).get("grants", [])
 sys.exit(0 if any(g.get("capability") == "outside" for g in grants) else 1)
 EOF
 # The imported agent has no owner yet; the connect step (browser/connect-outside-server.mts) adopts it before connecting.
-sudo lares agent import "$dir" --yes
+# A rerun on the same server finds the agent already there: the import then skips it and reports nothing to import,
+# which is not a failure for the rehearsal. Any other refusal still stops the run.
+out=$(sudo lares agent import "$dir" --yes 2>&1) && { printf '%s\n' "$out"; exit 0; }
+printf '%s\n' "$out"
+if printf '%s\n' "$out" | grep -q 'already exists on this server' && printf '%s\n' "$out" | grep -q 'nothing to import'; then
+  echo "create-agent: the test agent is already on this server from an earlier run; using it as it is"
+  exit 0
+fi
+exit 1
