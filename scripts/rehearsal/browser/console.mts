@@ -105,7 +105,9 @@ export async function connectServer(s: Session, server: { name: string; url: str
     .catch(() => { throw new CheckFailed('adding the server did not reach its page (the console said no, or the server could not be reached)'); });
   const access = page.getByRole('region', { name: 'Give agents access' });
   await access.waitFor({ timeout: 30_000 }).catch(() => { throw new CheckFailed('the new server\'s page has no "Give agents access" section'); });
-  if (agentDisplayName) await access.getByLabel(agentDisplayName, { exact: true }).check();
+  // The console labels the agent by its name or its display name, in whatever case it was written: match either, ignoring case.
+  if (agentDisplayName) await access.getByLabel(new RegExp(`^\\s*${agentDisplayName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*$`, 'i')).first().check({ timeout: 30_000 })
+    .catch(() => { throw new CheckFailed('the "Give agents access" section does not offer the test agent (by its display name, ignoring case)'); });
   else await access.getByRole('checkbox').first().check();
   await access.getByLabel(/^Token/).fill(server.token);
   await access.getByLabel(/I allow Lares to send this token/).check();
