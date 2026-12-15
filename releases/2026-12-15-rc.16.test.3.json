@@ -1,0 +1,31 @@
+{
+  "release": "2026-12-15-rc.16.test.3",
+  "images": {
+    "db": "docker.io/pgvector/pgvector@sha256:484e838076e04939d27d3e176e91c86eea96236126023be8d3059761122e579f",
+    "console": "ghcr.io/heiberg-industries/lares-engine-console@sha256:aeeddf3d3c7dc57c7b65677353c789081101b4a2374c70f1908ba088a36f2acb",
+    "lares-gateway": "ghcr.io/berriai/litellm@sha256:fc0e36a0965e4ffe75bc509b3a1085f5d6c6b78b16efa2ffbb525e122e51f83b",
+    "caddy": "docker.io/library/caddy@sha256:4851e54a46b206517c574821bb5cc67f170d2156041e9fbc4c9193b45e84a75b",
+    "lares-keeper": "ghcr.io/heiberg-industries/lares-engine-keeper@sha256:353f80619938a3899a1b50ed22da9851caa088641514624af320cacb1531c1e4",
+    "lares-egress-proxy": "ghcr.io/heiberg-industries/lares-engine-egress-proxy@sha256:db4a56b81c7c440e5c8a8a77f49634c11559132324eef29c54f3e44305b32606",
+    "lares-firewall-helper": "ghcr.io/heiberg-industries/lares-engine-firewall-helper@sha256:1aec1d5bb77008f20273da64d82ba0de64c4fc75f5aae23bf67f7c430edeedd0",
+    "chief-of-staff": "ghcr.io/heiberg-industries/lares-engine-chief-of-staff-runtime@sha256:e57a0b27cf96eb0f2466b58c8430236038bcfc746eb362a97a180c3646127a8b",
+    "creative": "ghcr.io/heiberg-industries/lares-engine-creative-runtime@sha256:370b9f053d52efe1f0f519cdc89c5f64ba421da1785eb48e1093bc0a2795569a",
+    "sync-jobs": "ghcr.io/heiberg-industries/lares-sync-jobs@sha256:84e94965e17d8e5ddea767793f9c939fe72cf0e7cb9547f80f05dd34e1fba509"
+  },
+  "sources": {
+    "console": "c4f756d08a1754aa34ba6393274b8380ae59c980",
+    "lares-keeper": "c4f756d08a1754aa34ba6393274b8380ae59c980",
+    "lares-egress-proxy": "c4f756d08a1754aa34ba6393274b8380ae59c980",
+    "lares-firewall-helper": "c4f756d08a1754aa34ba6393274b8380ae59c980",
+    "chief-of-staff": "c4f756d08a1754aa34ba6393274b8380ae59c980",
+    "creative": "c4f756d08a1754aa34ba6393274b8380ae59c980",
+    "sync-jobs": "c4f756d08a1754aa34ba6393274b8380ae59c980"
+  },
+  "migrations": {
+    "box": "047_crm_neutral_names.sql",
+    "chiefOfStaff": "006-eve-workflow-beta32-to-beta42-upgrade.sql"
+  },
+  "breaking": [
+    "TO BE WRITTEN BY A PERSON: replace this line with one sentence for each change an operator updating from the previous release must know, or delete it if there is none."
+  ]
+}
