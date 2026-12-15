@@ -86,7 +86,10 @@ export async function adoptAgent(s: Session, agentName: string): Promise<void> {
 /** True while the agent's page still says it has not been started (it is then not offered for connectors). */
 export async function agentNotStarted(s: Session, agentName: string): Promise<boolean> {
   await visit(s, `/settings/personality/${encodeURIComponent(agentName)}`);
-  return s.page.getByText('Not started yet.').isVisible({ timeout: 10_000 }).catch(() => false);
+  // isVisible() does not wait, so wait for the page's status section to render before reading it.
+  await s.page.getByText('About this agent').first().waitFor({ timeout: 30_000 })
+    .catch(() => { throw new CheckFailed('the agent page did not show its status section'); });
+  return s.page.getByText('Not started yet.').first().isVisible();
 }
 
 /** Add a custom connector (name, address, token) and give access to one agent. Works on the previous release's console. */
