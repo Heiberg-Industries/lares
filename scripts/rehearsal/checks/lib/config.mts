@@ -51,7 +51,8 @@ export async function runCheck(body: () => Promise<void>): Promise<never> {
     console.log('pass');
     process.exit(0);
   } catch (error) {
-    console.log(error instanceof CheckFailed ? error.message : 'the check could not finish (see its log)');
+    if (!(error instanceof CheckFailed)) console.error(error instanceof Error ? (error.stack ?? error.message).split('\n').slice(0, 12).join('\n') : String(error));
+    console.log(error instanceof CheckFailed ? error.message : 'the check could not finish (its error is printed above)');
     process.exit(1);
   }
 }
