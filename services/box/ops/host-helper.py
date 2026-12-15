@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
-"""The host helper: the two changes the keeper may ask the server for, and nothing else.
+"""The host helper: the four changes the keeper may ask the server for, and nothing else.
 
 The keeper runs in a container and cannot write the main model-provider key file or restart the model
 gateway. This helper runs as root on the host, started by systemd when something connects to its socket
 (ops/lares-host-helper.socket). The socket lives in a root-owned folder that is mounted into the keeper
-container only. It answers exactly two requests (docs/decisions/0043-the-host-helper.md):
+container only. It answers exactly four requests (docs/decisions/0043-the-host-helper.md):
 
   {"id": "<request id>", "action": "provider-key.swap", "input": {"key": "<the new key>"}}
   {"id": "<request id>", "action": "models.set", "input": {"models": {"utility": "<provider/model>", ...}}}
+  {"id": "<request id>", "action": "vendor-key.set", "input": {"vendor": "openai" | "mistral", "key": "<the key>"}}
+  {"id": "<request id>", "action": "vendor-key.remove", "input": {"vendor": "openai" | "mistral"}}
 
 Anything else is refused and logged by its action name only, never its content. A key is never written to a log,
 to the result file, or to an answer.
@@ -58,7 +60,13 @@ READ_SECONDS = 5
 QUIET_WAIT_SECONDS = 120
 CHECK_SECONDS = 15
 REQUEST_ID = re.compile(r"[A-Za-z0-9-]{8,64}")
-ACTIONS = ("provider-key.swap", "models.set")
+ACTIONS = ("provider-key.swap", "models.set", "vendor-key.set", "vendor-key.remove")
+# The vendors whose extra key the helper may write or remove: the key file is `<vendor>-provider-key`, as the gateway's
+# stack file expects (lib/gateway-config.ts, vendorKeySecret). The main key stays with provider-key.swap.
+VENDORS = ("openai", "mistral")
+VENDOR_NAMES = {"openai": "OpenAI", "mistral": "Mistral"}
+JOB_NAMES = {"brain": "the main model", "writer": "Writer", "utility": "Utility", "gate": "Gate"}
+VENDOR_KEY_DIRECTORY = "/etc/lares/secrets"
 # The cheapest call each provider has that proves a key: its model list. Same calls as `lares doctor --test-model`.
 KEY_CHECKS = {
     "anthropic": ("https://api.anthropic.com/v1/models?limit=1", lambda key: {"x-api-key": key, "anthropic-version": "2023-06-01"}),
@@ -199,6 +207,132 @@ def swap_provider_key(installation: Any, key: str) -> str:
     raise Failed(f"The key was not changed: {problem}. The old key is back and the model gateway is running with it.")
 
 
+def vendor_key_path(installation: Any, vendor: str) -> Path:
+    return installation.at(f"{VENDOR_KEY_DIRECTORY}/{vendor}-provider-key")
+
+
+def jobs_on_vendor(installation: Any, vendor: str) -> list[str]:
+    """The jobs that run on a vendor, read from installation.env (the setting the gateway's config is built from), never from
+    the request. A job with no model of its own runs on the main model. Returns the main provider as a vendor too."""
+    settings = installation.read_settings("/etc/lares/installation.env")
+    brain = settings.get("LARES_MODEL", "")
+    if not brain:
+        raise Refused("installation.env does not name the main model, so no key was changed.")
+    found = []
+    if brain.split("/", 1)[0] == vendor:
+        found.append("brain")
+    for purpose in budget.PURPOSES:
+        chosen = settings.get(f"LARES_MODEL_{purpose.upper()}") or brain
+        if chosen.split("/", 1)[0] == vendor and chosen != brain:
+            found.append(purpose)
+    return found
+
+
+def restart_gateway_or_problem(installation: Any) -> str:
+    """Restart the gateway and watch it. Returns what went wrong, or an empty string."""
+    try:
+        restarted = installation.stack_compose("restart", "lares-gateway")
+        if restarted.returncode != 0:
+            return "the model gateway could not be restarted"
+        budget.watch_gateway(installation)
+    except budget.Stop:
+        return "the model gateway did not stay up"
+    except subprocess.TimeoutExpired:
+        return "restarting the model gateway took too long"
+    except OSError:
+        return "the model gateway could not be restarted on this server"
+    return ""
+
+
+def put_back_vendor_key(installation: Any, target: Path, old: bytes | None, uid_gid: tuple[int, int], what: str, problem: str) -> None:
+    """Put the previous key file back (or remove the new one), restart the gateway again and say how it ended. Always raises Failed."""
+    try:
+        if old is None:
+            target.unlink(missing_ok=True)
+        else:
+            budget.write_atomic(target, old, budget.PROVIDER_KEY_MODE, budget.ROOT_UID, uid_gid[1])
+    except OSError:
+        old = None
+        raise Failed(f"The {what} was not changed: {problem}. The previous setting could not be put back. "
+                     "Check with: sudo lares doctor") from None
+    old = None
+    incomplete = (f"The {what} was not changed: {problem}. Recovery is incomplete: the previous setting is back on disk, but the model "
+                  "gateway may still be running with the new one. Restart the model gateway by hand, then check it with: sudo lares doctor")
+    if restart_gateway_or_problem(installation):
+        raise Failed(incomplete)
+    raise Failed(f"The {what} was not changed: {problem}. The previous setting is back and the model gateway is running with it.")
+
+
+def set_vendor_key(installation: Any, vendor: str, key: str) -> str:
+    name = VENDOR_NAMES[vendor]
+    if not 1 <= len(key) <= budget.PROVIDER_KEY_BYTES or re.fullmatch(r"[\x21-\x7e]+", key) is None:
+        raise Refused("That is not a usable key. It must be one line, up to 4096 characters, with no spaces. The key was not changed.")
+    main = installation.read_settings("/etc/lares/installation.env").get("LARES_MODEL", "").split("/", 1)[0]
+    if not main:
+        raise Refused("installation.env does not name the main model, so no key was changed.")
+    if main == vendor:
+        raise Refused(f"{name} is the main model's provider, so its key is the main AI key. Change that one instead. The key was not changed.")
+    main_file = installation.at(budget.INSTALLATION_PROVIDER_KEY_FILE)
+    target = vendor_key_path(installation, vendor)
+    try:
+        group = os.lstat(main_file).st_gid
+    except OSError:
+        raise Refused("There is no main provider key file, so this is not a finished installation. The key was not changed.") from None
+    old: bytes | None = None
+    try:
+        info = os.lstat(target)
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+            raise Refused(f"The {name} key file is not a plain file, so the key was not changed.")
+        old, group = target.read_bytes(), info.st_gid
+    except FileNotFoundError:
+        pass
+    except OSError:
+        raise Refused(f"The {name} key file could not be read, so the key was not changed.") from None
+    check_key(vendor, key)
+    wait_until_quiet(installation)
+    try:
+        budget.write_atomic(target, (key + "\n").encode("ascii"), budget.PROVIDER_KEY_MODE, budget.ROOT_UID, group)
+    except OSError:
+        raise Failed(f"The {name} key was not changed: it could not be written. Check with: sudo lares doctor") from None
+    problem = restart_gateway_or_problem(installation)
+    if not problem:
+        return f"The {name} key is saved and the model gateway is running with it."
+    put_back_vendor_key(installation, target, old, (0, group), f"{name} key", problem)
+    return ""
+
+
+def remove_vendor_key(installation: Any, vendor: str) -> str:
+    name = VENDOR_NAMES[vendor]
+    on = jobs_on_vendor(installation, vendor)
+    if "brain" in on:
+        raise Refused(f"{name} is the main model's provider, so its key is the main AI key and cannot be removed. The key was not removed.")
+    if on:
+        jobs = [JOB_NAMES[job] for job in on]
+        raise Refused(f"Move {' and '.join(jobs)} off {name} first. The {name} key was not removed.")
+    target = vendor_key_path(installation, vendor)
+    try:
+        info = os.lstat(target)
+    except FileNotFoundError:
+        return f"There was no {name} key. Nothing was changed."
+    except OSError:
+        raise Refused(f"The {name} key file could not be read, so the key was not removed.") from None
+    if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+        raise Refused(f"The {name} key file is not a plain file, so the key was not removed.")
+    old = target.read_bytes()
+    wait_until_quiet(installation)
+    try:
+        target.unlink()
+    except OSError:
+        old = b""
+        raise Failed(f"The {name} key was not removed: the file could not be deleted. Check with: sudo lares doctor") from None
+    problem = restart_gateway_or_problem(installation)
+    if not problem:
+        old = b""
+        return f"The {name} key is removed and the model gateway is running without it. Revoke it at {name} as well: removing it here does not cancel it there."
+    put_back_vendor_key(installation, target, old, (0, info.st_gid), f"{name} key", problem)
+    return ""
+
+
 MODEL_FILES = ["/etc/lares/installation.env", budget.POLICY_FILE, budget.STATE_FILE, "/opt/lares/compose.yaml",
                "/etc/lares/litellm-config.yaml", "/etc/lares/litellm-config.yaml.profile.json"]
 
@@ -312,8 +446,8 @@ class Helper:
         action = request.get("action")
         if action not in ACTIONS:
             # Only a short, fixed description: the action's own text may be anything, so it is not repeated.
-            log("refused a request that is not one of the two the helper does")
-            raise Refused("The helper does two things only: swap the main AI key and change a job's model.")
+            log("refused a request that is not one of the four the helper does")
+            raise Refused("The helper does four things only: swap the main AI key, change a job's model, and set or remove an OpenAI or Mistral key.")
         request_id = request.get("id")
         if not isinstance(request_id, str) or REQUEST_ID.fullmatch(request_id) is None:
             raise Refused("A request needs an id of 8 to 64 letters, digits and dashes.")
@@ -345,6 +479,15 @@ class Helper:
                     if set(payload) != {"key"} or not isinstance(payload["key"], str):
                         raise Refused("Swapping the main key takes exactly the new key. Other vendors' keys are not changed here yet.")
                     work: Any = lambda: swap_provider_key(self.installation, payload["key"])
+                elif action in ("vendor-key.set", "vendor-key.remove"):
+                    vendor = payload.get("vendor")
+                    wanted = {"vendor", "key"} if action == "vendor-key.set" else {"vendor"}
+                    if set(payload) != wanted or vendor not in VENDORS or (action == "vendor-key.set" and not isinstance(payload["key"], str)):
+                        raise Refused("Say which vendor (openai or mistral)" + (", with its key." if action == "vendor-key.set" else "."))
+                    if action == "vendor-key.set":
+                        work = lambda: set_vendor_key(self.installation, vendor, payload["key"])
+                    else:
+                        work = lambda: remove_vendor_key(self.installation, vendor)
                 else:
                     models = payload.get("models")
                     if set(payload) != {"models"} or not isinstance(models, dict) or not all(
