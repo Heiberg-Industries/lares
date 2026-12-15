@@ -13,6 +13,7 @@ import {registerInitialMemberBudgetActions} from '../lib/initial-member-budget.j
 import {KeeperRefusedError,resetActions,runAction} from '../lib/actions.js';
 import {provisionEngineDatabasePrivileges} from '../../box/lib/database-privileges.js';
 import {verifyFinancialContinuity} from '../lib/financial-continuity.js';
+import {GATEWAY_NOT_READY,TEAM_STATE_UNCONFIRMED} from '../lib/budget-key-replacement.js';
 import {BudgetNativeProvisioner,NATIVE_KEY_STORE_BUSY_NOT_MADE} from '../lib/budget-native-provisioning.js';
 import {BudgetNativeActivator,NATIVE_KEY_STORE_BUSY_NOT_SWITCHED_ON} from '../lib/budget-native-activation.js';
 import {createNativeRuntimeAuthority} from '../lib/budget-native-runtime-authority.js';
@@ -49,8 +50,8 @@ const applicationPassword=Buffer.from('native-later-application-role-test-passwo
 const outsideCustodyPassword=Buffer.from('native-later-outside-custody-role-test-password');
 
 function nativeFake(options:{extraListFingerprint?:boolean;afterCreateTeam?:()=>Promise<void>;afterCreateUser?:()=>Promise<void>;afterAddMember?:()=>Promise<void>|void;
-  afterUnblock?:()=>Promise<void>|void;loseUnblockAck?:boolean;rejectUnblockedReadback?:boolean}={}){
-  let team:Record<string,unknown>|undefined;const users=new Map<string,Record<string,unknown>>();
+  afterUnblock?:()=>Promise<void>|void;loseUnblockAck?:boolean;rejectUnblockedReadback?:boolean;notReady?:boolean;reportAbsentTeam?:boolean;dropTeamCreate?:boolean;preexistingTeam?:{teamId:string;teamMaxBudget:number;teamBudgetDuration:string;teamModels:readonly string[]}}={}){
+  let team:Record<string,unknown>|undefined=options.preexistingTeam;const users=new Map<string,Record<string,unknown>>();
   let afterCreateUser=options.afterCreateUser,afterAddMember=options.afterAddMember;
   let rejectUnblockedReadback=options.rejectUnblockedReadback===true;
   let mismatchTeamPolicy=false,mismatchNextUnblock=false;
@@ -58,9 +59,11 @@ function nativeFake(options:{extraListFingerprint?:boolean;afterCreateTeam?:()=>
   const keys=new Map<string,{userId:string;alias:string;teamId:string;maxBudget:number;budgetDuration:string;models:readonly string[];blocked:boolean}>();
   const activationCalls={unblock:0,unblockedRead:0};
   const calls={team:0,user:0,membership:0,key:0,teamRead:0,userRead:0,membershipRead:0,keyRead:0};
+  let readyChecks=0;
   const native={gatewayOrigin:nativeTestTarget.origin,
-    async createTeam(input:{teamId:string;maxBudget:number;budgetDuration:string;models:readonly string[]}){calls.team++;team={teamId:input.teamId,teamMaxBudget:input.maxBudget,teamBudgetDuration:input.budgetDuration,teamModels:input.models};await options.afterCreateTeam?.();return {kind:'acknowledged'};},
-    async readTeamPolicy(expected:{teamId:string;teamMaxBudget:number;teamBudgetDuration:string;teamModels:readonly string[]}){calls.teamRead++;return !mismatchTeamPolicy&&team&&gatewayCanonical(team).equals(gatewayCanonical(expected))?{kind:'match',value:true}:{kind:'mismatch'};},
+    async gatewayReady(){readyChecks++;return options.notReady!==true;},
+    async createTeam(input:{teamId:string;maxBudget:number;budgetDuration:string;models:readonly string[]}){calls.team++;if(options.dropTeamCreate)return {kind:'acknowledged'};team={teamId:input.teamId,teamMaxBudget:input.maxBudget,teamBudgetDuration:input.budgetDuration,teamModels:input.models};await options.afterCreateTeam?.();return {kind:'acknowledged'};},
+    async readTeamPolicy(expected:{teamId:string;teamMaxBudget:number;teamBudgetDuration:string;teamModels:readonly string[]}){calls.teamRead++;if(!team&&options.reportAbsentTeam)return {kind:'absent'};return !mismatchTeamPolicy&&team&&gatewayCanonical(team).equals(gatewayCanonical(expected))?{kind:'match',value:true}:{kind:'mismatch'};},
     async createUser(input:{userId:string;maxBudget:number;userRole:'internal_user'}){calls.user++;users.set(input.userId,{...input});await afterCreateUser?.();return {kind:'acknowledged'};},
     async readUser(expected:{userId:string;maxBudget:number;userRole:'internal_user'}){calls.userRead++;const user=users.get(expected.userId);return user&&gatewayCanonical(user).equals(gatewayCanonical(expected))?{kind:'match',value:true}:{kind:'mismatch'};},
     async addMember(input:{teamId:string;userId:string;maxBudget:number;budgetDuration:string;models:readonly string[];role:'user'}){calls.membership++;memberships.set(input.userId,{maxBudget:input.maxBudget,budgetDuration:input.budgetDuration,models:input.models,role:input.role});await afterAddMember?.();return {kind:'acknowledged'};},
@@ -78,7 +81,7 @@ function nativeFake(options:{extraListFingerprint?:boolean;afterCreateTeam?:()=>
     async unblockKey(fingerprint:string){activationCalls.unblock++;const actual=keys.get(fingerprint);if(!actual)return {kind:'refused'};actual.blocked=false;if(mismatchNextUnblock){mismatchNextUnblock=false;mismatchTeamPolicy=true;}await options.afterUnblock?.();return options.loseUnblockAck?{kind:'uncertain'}:{kind:'acknowledged'};},
     async lookupUnblockedKey(fingerprint:string,expected:{keyAlias:string;teamId:string;userId:string;maxBudget:number;budgetDuration:string;models:readonly string[]}){activationCalls.unblockedRead++;if(rejectUnblockedReadback)return {kind:'mismatch'};const actual=keys.get(fingerprint);return actual?.blocked===false&&actual.alias===expected.keyAlias&&actual.teamId===expected.teamId&&actual.userId===expected.userId&&actual.maxBudget===expected.maxBudget&&actual.budgetDuration===expected.budgetDuration&&gatewayCanonical(actual.models).equals(gatewayCanonical(expected.models))?{kind:'match',value:true}:{kind:'mismatch'};},
   };
-  return {native:native as unknown as BudgetNativeCredentialClient,calls,activationCalls,
+  return {native:native as unknown as BudgetNativeCredentialClient,calls,readyChecks:()=>readyChecks,activationCalls,
     rosterSnapshot(){return [...memberships].map(([userId,value])=>({userId,...value})).sort((a,b)=>a.userId.localeCompare(b.userId));},
     changeMembership(userId:string,change:Partial<{maxBudget:number;budgetDuration:string;models:readonly string[];role:'user'}>){const membership=memberships.get(userId);if(!membership)throw new Error('Native fixture membership is missing');memberships.set(userId,{...membership,...change});},
     setAfterCreateUser(callback:()=>Promise<void>){afterCreateUser=callback;},setAfterAddMember(callback:()=>Promise<void>|void){afterAddMember=callback;},
@@ -319,11 +322,40 @@ it('reuses verified team and membership, reconciles exact reads, and freezes amb
   const reopened=(await import('../lib/budget-native-custody.js')).BudgetNativeCustodyStore.openExisting(custodyPath,{ownershipUid:testJournalUid,ownershipGid:process.getgid!(),lock});
   const secondFake=nativeFake(),secondService=new BudgetNativeProvisioner(pool,journal,reopened,secondFake.native,nativeTestTarget,policy);
   try{
-    await expect(secondService.provision({bindingId:id(),credentialGeneration:'0',memberId:secondMember,agent:agentC,incarnation,purposeAlias:'lares-brain'})).rejects.toThrow();
-    expect(secondFake.calls).toEqual({team:0,user:0,membership:0,key:0,teamRead:0,userRead:0,membershipRead:0,keyRead:0});
+    await expect(secondService.provision({bindingId:id(),credentialGeneration:'0',memberId:secondMember,agent:agentC,incarnation,purposeAlias:'lares-brain'})).rejects.toThrow(TEAM_STATE_UNCONFIRMED);
+    expect(secondFake.calls).toEqual({team:0,user:0,membership:0,key:0,teamRead:1,userRead:0,membershipRead:0,keyRead:0});
     await expect(reopened.withGate(gate=>Promise.resolve(gate.inventory()))).resolves.toMatchObject({teams:[{createAttempt:'attempted'}],users:[],operations:[]});
     expect((await pool.query('SELECT count(*)::int AS count FROM budget_gateway_bindings')).rows[0]!.count).toBe(2);
   }finally{reopened.close();}
+
+  // A gateway that does not answer: refused before anything is claimed or sent, the key store stays open, nothing is uncertain.
+  const attemptedTeamStore=(name:string)=>{
+    const path=join(root,name),made=createNativeTestCustody(path);
+    return made.withGate(async gate=>{const team=gate.reserveTeam(installation,nativeTestTarget,policy);gate.claimTeamCreate(team.ownershipId);}).then(()=>{made.close();
+      return {path,open:()=>BudgetNativeCustodyStore.openExisting(path,{ownershipUid:testJournalUid,ownershipGid:process.getgid!(),lock})};});
+  };
+  const request=()=>({bindingId:id(),credentialGeneration:'0',memberId:secondMember,agent:agentC,incarnation,purposeAlias:'lares-brain'});
+  const notReady=await attemptedTeamStore('native-not-ready'),notReadyStore=notReady.open(),notReadyFake=nativeFake({notReady:true});
+  try{
+    await expect(new BudgetNativeProvisioner(pool,journal,notReadyStore,notReadyFake.native,nativeTestTarget,policy).provision(request())).rejects.toThrow(GATEWAY_NOT_READY);
+    expect(notReadyFake.readyChecks()).toBe(1);
+    expect(notReadyFake.calls).toEqual({team:0,user:0,membership:0,key:0,teamRead:0,userRead:0,membershipRead:0,keyRead:0});
+    await expect(notReadyStore.withGate(gate=>Promise.resolve(gate.inventory()))).resolves.toMatchObject({teams:[{createAttempt:'attempted'}],operations:[]});
+  }finally{notReadyStore.close();}
+  // An attempted spending group the gateway proves absent is cleared and made again.
+  const absent=await attemptedTeamStore('native-attempt-absent'),absentStore=absent.open(),absentFake=nativeFake({reportAbsentTeam:true,dropTeamCreate:true});
+  try{
+    await expect(new BudgetNativeProvisioner(pool,journal,absentStore,absentFake.native,nativeTestTarget,policy).provision(request())).rejects.toThrow();
+    expect(absentFake.calls.team).toBe(1);
+  }finally{absentStore.close();}
+  // An attempted spending group the gateway has, with the reviewed limits, is adopted: it is not made a second time.
+  const adopted=await attemptedTeamStore('native-attempt-present'),adoptedTeamId=JSON.parse(readFileSync(join(adopted.path,'snapshot.json'),'utf8')).teams[0].nativeTeamId as string;
+  const adoptedStore=adopted.open(),adoptedFake=nativeFake({extraListFingerprint:true,preexistingTeam:{teamId:adoptedTeamId,teamMaxBudget:Number(policy.team.maxBudget),teamBudgetDuration:policy.team.budgetDuration,teamModels:policy.team.models}});
+  try{
+    await expect(new BudgetNativeProvisioner(pool,journal,adoptedStore,adoptedFake.native,nativeTestTarget,policy).provision(request())).rejects.toThrow();
+    expect(adoptedFake.calls.team).toBe(0);
+    expect(JSON.parse(readFileSync(join(adopted.path,'snapshot.json'),'utf8')).teams[0].createAttempt).toBe('verified');
+  }finally{adoptedStore.close();}
 
   const attemptedBinding=id(),attemptedPath=join(root,'native-key-attempt'),attempted=createNativeTestCustody(attemptedPath);
   const memberAccount=(await pool.query("SELECT id FROM budget_accounts WHERE kind='member' AND live_member_id=$1",[secondMember])).rows[0]!.id;

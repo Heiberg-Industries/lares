@@ -93,6 +93,15 @@ function exactNativeUserNotFound(value:unknown,userId:string):boolean {
   return value.error.message===`User ${userId} not found`&&(value.error.code===404||value.error.code==='404');
 }
 
+/** The gateway's answer for a spending group it does not have. Only an exact 404 naming the asked-for id counts as absent. */
+function exactNativeTeamNotFound(value:unknown,teamId:string):boolean {
+  if(!isObject(value))return false;
+  const texts:unknown[]=[];
+  if(isObject(value.error))texts.push(value.error.message);
+  if(isObject(value.detail))texts.push(value.detail.error,value.detail.message);else texts.push(value.detail);
+  return texts.some(text=>typeof text==='string'&&text.includes('Team not found')&&text.includes(teamId));
+}
+
 function validOrigin(value:string):boolean {
   try{const url=new URL(value);return ['http:','https:'].includes(url.protocol)&&url.origin===value&&!url.username&&!url.password&&url.pathname==='/'&&!url.search&&!url.hash;}
   catch{return false;}
@@ -229,6 +238,16 @@ export class BudgetNativeCredentialClient {
   /** The configured native origin, for trusted provisioning preflight only. */
   get gatewayOrigin():string{return this.origin;}
 
+  /** Whether the gateway answers its own unauthenticated readiness route. Reads nothing and writes nothing: a gateway that does
+   *  not answer yet has seen none of a request, so the caller may stop before any write and nothing is uncertain. */
+  async gatewayReady():Promise<boolean>{
+    try{
+      const response=await this.request(`${this.origin}/health/readiness`,{method:'GET',redirect:'manual',signal:AbortSignal.timeout(this.timeoutMs)});
+      void response.body?.cancel().catch(()=>{});
+      return response.status===200;
+    }catch{return false;}
+  }
+
   async createTeam(input:NativeTeamCreate):Promise<NativeWrite>{
     if(!validId(input.teamId)||!validateBudgetPolicy(input))return {kind:'malformed'};
     return this.write('/team/new',{team_id:input.teamId,max_budget:input.maxBudget,models:input.models,budget_duration:input.budgetDuration},'ack');
@@ -266,7 +285,7 @@ export class BudgetNativeCredentialClient {
 
   async readTeamPolicy(expected:NativeTeamPolicyExpectation):Promise<NativeRead<true>>{
     if(!validId(expected.teamId)||!validBudget(expected.teamMaxBudget)||!validDuration(expected.teamBudgetDuration)||!validModels(expected.teamModels))return {kind:'malformed'};
-    const result=await this.read(`/team/info?team_id=${expected.teamId}`);
+    const result=await this.read(`/team/info?team_id=${expected.teamId}`,undefined,undefined,expected.teamId);
     if(result.kind!=='body')return result;
     if(!isObject(result.value.team_info))return {kind:'malformed'};
     return exactTeamPolicy(result.value.team_info,expected)?{kind:'match',value:true}:{kind:'mismatch'};
@@ -387,13 +406,17 @@ export class BudgetNativeCredentialClient {
     return this.write('/key/delete',{keys:[hash]},'ack');
   }
 
-  private async read(path:string,body?:unknown,missingUserId?:string):Promise<{kind:'body';value:RecordValue}|Exclude<NativeRead<never>,{kind:'match'}>>{
+  private async read(path:string,body?:unknown,missingUserId?:string,missingTeamId?:string):Promise<{kind:'body';value:RecordValue}|Exclude<NativeRead<never>,{kind:'match'}>>{
     const response=await this.send(path,body);
     if(response.kind!=='response')return {kind:'unavailable'};
     if(response.value.status===401||response.value.status===403){void response.value.body?.cancel().catch(()=>{});return {kind:'refused'};}
     if(response.value.status===404&&missingUserId!==undefined){
       try{const parsed=await jsonBody(response.value);return exactNativeUserNotFound(parsed,missingUserId)?{kind:'absent'}:{kind:'malformed'};}
       catch(error){return error instanceof BodyUnavailable?{kind:'unavailable'}:{kind:'malformed'};}
+    }
+    if(response.value.status===404&&missingTeamId!==undefined){
+      try{const parsed=await jsonBody(response.value);return exactNativeTeamNotFound(parsed,missingTeamId)?{kind:'absent'}:{kind:'unavailable'};}
+      catch{return {kind:'unavailable'};}
     }
     if(response.value.status!==200){void response.value.body?.cancel().catch(()=>{});return {kind:'unavailable'};}
     try{const parsed=await jsonBody(response.value);return isObject(parsed)?{kind:'body',value:parsed}:{kind:'malformed'};}
