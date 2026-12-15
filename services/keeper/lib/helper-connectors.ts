@@ -20,14 +20,18 @@ export function socketTransport(directory: string, timeoutMs = 10_000): HelperTr
   return request => new Promise((resolve, reject) => {
     const socket = createConnection(join(directory, HELPER_SOCKET_NAME));
     let data = '';
+    let done = false;
     const fail = () => { socket.destroy(); reject(new Error('host helper unreachable')); };
     socket.setTimeout(timeoutMs, fail);
     socket.on('error', fail);
+    // A clean close with no complete answer (the helper dropped the connection) must not leave this waiting forever.
+    socket.on('close', () => { if (!done) fail(); });
     socket.on('connect', () => socket.write(JSON.stringify(request) + '\n'));
     socket.on('data', chunk => {
       data += chunk.toString('utf8');
       if (data.length > MAX_ANSWER_BYTES) return fail();
       if (!data.endsWith('\n')) return;
+      done = true;
       socket.destroy();
       try { resolve(JSON.parse(data) as HelperAnswer); } catch { reject(new Error('host helper unreadable')); }
     });

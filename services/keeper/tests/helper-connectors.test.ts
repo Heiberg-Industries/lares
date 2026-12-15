@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { CONNECTORS, HELPER_CONNECTORS } from '../lib/connectors.js';
-import { HelperConnectors, type HelperRequest } from '../lib/helper-connectors.js';
+import { mkdtempSync } from 'node:fs';
+import { createServer } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { HELPER_SOCKET_NAME, HelperConnectors, socketTransport, type HelperRequest } from '../lib/helper-connectors.js';
 
 const KEY = 'sk-test-secret-key-123';
 
@@ -45,5 +49,14 @@ describe('helper connectors', () => {
     expect(String((error as Error).message) + lines.join('\n')).not.toContain(KEY);
     const refused = new HelperConnectors({ transport: async () => ({ ok: false, error: 'The request could not be read.' }) });
     await expect(refused.set('openai', KEY)).rejects.toThrow('could not be read');
+  });
+
+  it('rejects when the helper closes the socket without a complete answer', async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'helper-eof-'));
+    const server = createServer(socket => { socket.on('data', () => socket.end()); });
+    await new Promise<void>(resolve => server.listen(join(directory, HELPER_SOCKET_NAME), resolve));
+    try {
+      await expect(socketTransport(directory, 5_000)({ id: 'x', action: 'vendor-key.remove', input: { vendor: 'openai' } })).rejects.toThrow('unreachable');
+    } finally { server.close(); }
   });
 });
