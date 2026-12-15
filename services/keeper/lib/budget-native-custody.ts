@@ -151,7 +151,7 @@ export interface NativeCustodyGate {
   claimTeamCreate(ownershipId:string):NativeTeamOwnership;
   verifyTeamCreated(ownershipId:string):void;
   /** A team creation marked attempted that the gateway has proven absent goes back to not attempted, so a later start makes it
-   *  again. Refused while any user hangs on the team. */
+   *  again. Refused while any user on the team has had its creation or membership sent. */
   clearTeamCreate(ownershipId:string):void;
   /** A key recorded as uncertain that was never sent to the gateway (its create was never attempted) goes back to prepared. */
   releaseUnsentUncertain(operationId:string):void;
@@ -594,7 +594,7 @@ export class BudgetNativeCustodyStore {
   private readKey(id:string):string {const op=this.operation(id);if(op.plaintext!=='present')throw refused();const file=this.openFile(this.keyName(id),KEY_BYTES);try{if(file.bytes.length!==KEY_BYTES||digest(file.bytes)!==op.keyFingerprint)throw unavailable();return file.bytes.toString('ascii');}finally{file.bytes.fill(0);closeSync(file.fd);}}
   private claimTeamCreate(id:string):NativeTeamOwnership {const t=this.teamOwnership(id);if(t.createAttempt!=='not-attempted')throw refused();const next={...t,createAttempt:'attempted' as const};this.publish({...this.snapshot,teams:this.snapshot.teams.map(v=>v.ownershipId===id?next:v)});return frozenClone(next);}
   private verifyTeamCreated(id:string):void {const t=this.teamOwnership(id);if(t.createAttempt!=='attempted')throw refused();this.publish({...this.snapshot,teams:this.snapshot.teams.map(v=>v.ownershipId===id?{...v,createAttempt:'verified' as const}:v)});}
-  private clearTeamCreate(id:string):void {const t=this.teamOwnership(id);if(t.createAttempt!=='attempted'||this.snapshot.users.some(u=>u.kind==='user'&&u.teamOwnershipId===id))throw refused();this.publish({...this.snapshot,teams:this.snapshot.teams.map(v=>v.ownershipId===id?{...v,createAttempt:'not-attempted' as const}:v)});}
+  private clearTeamCreate(id:string):void {const t=this.teamOwnership(id);if(t.createAttempt!=='attempted'||this.snapshot.users.some(u=>u.kind==='user'&&u.teamOwnershipId===id&&(u.userCreateAttempt!=='not-attempted'||u.membershipCreateAttempt!=='not-attempted')))throw refused();this.publish({...this.snapshot,teams:this.snapshot.teams.map(v=>v.ownershipId===id?{...v,createAttempt:'not-attempted' as const}:v)});}
   private releaseUnsentUncertain(id:string):void {const op=this.operation(id);if(op.phase!=='uncertain'||op.keyCreateAttempt!=='not-attempted')throw refused();this.updateOperation({...op,phase:'prepared'});}
   private claimUserCreate(id:string):NativeUserOwnership {const u=this.userOwnership(id),t=this.teamOwnership(u.teamOwnershipId);if(t.createAttempt!=='verified'||u.userCreateAttempt!=='not-attempted')throw refused();const next={...u,userCreateAttempt:'attempted' as const};this.publish({...this.snapshot,users:this.snapshot.users.map(v=>v.kind==='user'&&v.ownershipId===id?next:v)});return frozenClone(next);}
   private verifyUserCreated(id:string):void {const u=this.userOwnership(id);if(u.userCreateAttempt!=='attempted'||this.teamOwnership(u.teamOwnershipId).createAttempt!=='verified')throw refused();this.publish({...this.snapshot,users:this.snapshot.users.map(v=>v.kind==='user'&&v.ownershipId===id?{...v,userCreateAttempt:'verified' as const}:v)});}

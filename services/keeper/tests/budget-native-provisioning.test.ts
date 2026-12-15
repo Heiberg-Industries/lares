@@ -329,11 +329,12 @@ it('reuses verified team and membership, reconciles exact reads, and freezes amb
   }finally{reopened.close();}
 
   // A gateway that does not answer: refused before anything is claimed or sent, the key store stays open, nothing is uncertain.
-  const attemptedTeamStore=(name:string)=>{
+  const attemptedTeamStore=(name:string,withUser=false)=>{
     const path=join(root,name),made=createNativeTestCustody(path);
-    return made.withGate(async gate=>{const team=gate.reserveTeam(installation,nativeTestTarget,policy);gate.claimTeamCreate(team.ownershipId);}).then(()=>{made.close();
+    return made.withGate(async gate=>{const team=gate.reserveTeam(installation,nativeTestTarget,policy);if(withUser)gate.reserveUser(memberAccountForRepair,team.ownershipId,policy);gate.claimTeamCreate(team.ownershipId);}).then(()=>{made.close();
       return {path,open:()=>BudgetNativeCustodyStore.openExisting(path,{ownershipUid:testJournalUid,ownershipGid:process.getgid!(),lock})};});
   };
+  const memberAccountForRepair=(await pool.query("SELECT id FROM budget_accounts WHERE kind='member' AND live_member_id=$1",[secondMember])).rows[0]!.id;
   const request=()=>({bindingId:id(),credentialGeneration:'0',memberId:secondMember,agent:agentC,incarnation,purposeAlias:'lares-brain'});
   const notReady=await attemptedTeamStore('native-not-ready'),notReadyStore=notReady.open(),notReadyFake=nativeFake({notReady:true});
   try{
@@ -343,7 +344,7 @@ it('reuses verified team and membership, reconciles exact reads, and freezes amb
     await expect(notReadyStore.withGate(gate=>Promise.resolve(gate.inventory()))).resolves.toMatchObject({teams:[{createAttempt:'attempted'}],operations:[]});
   }finally{notReadyStore.close();}
   // An attempted spending group the gateway proves absent is cleared and made again.
-  const absent=await attemptedTeamStore('native-attempt-absent'),absentStore=absent.open(),absentFake=nativeFake({reportAbsentTeam:true,dropTeamCreate:true});
+  const absent=await attemptedTeamStore('native-attempt-absent',true),absentStore=absent.open(),absentFake=nativeFake({reportAbsentTeam:true,dropTeamCreate:true});
   try{
     await expect(new BudgetNativeProvisioner(pool,journal,absentStore,absentFake.native,nativeTestTarget,policy).provision(request())).rejects.toThrow();
     expect(absentFake.calls.team).toBe(1);
