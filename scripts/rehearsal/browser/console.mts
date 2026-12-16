@@ -61,14 +61,35 @@ export async function withConsole(body: (s: Session) => Promise<void>): Promise<
   try { await body(s); } finally { await s.browser.close().catch(() => undefined); }
 }
 
-/** Adopt the agent under the signed-in owner (a freshly imported agent has no owner, and connecting is refused until it has one). */
+/** Adopt the agent under the signed-in owner (a freshly imported agent has no owner, and connecting is refused until it has one).
+ *  The adopt button is on the agent page's Access tab, whose content is only rendered once the tab is open. Never assumes:
+ *  it fails unless the Access tab ends up showing the agent's access settings, which only an adopted agent has. */
 export async function adoptAgent(s: Session, agentName: string): Promise<void> {
   await visit(s, `/settings/personality/${encodeURIComponent(agentName)}`);
+  const tab = s.page.getByRole('tab', { name: 'Access', exact: true });
+  await tab.click({ timeout: 30_000 }).catch(() => { throw new CheckFailed('the agent page has no Access tab (is the agent imported?)'); });
   const adopt = s.page.getByRole('button', { name: 'Adopt under my identity' });
-  if (!(await adopt.isVisible({ timeout: 15_000 }).catch(() => false))) return; // already adopted
-  await adopt.click();
-  await s.page.getByText('Agent access saved.').waitFor({ timeout: 30_000 })
-    .catch(() => { throw new CheckFailed('adopting the agent did not finish (the session may not be the installation owner\'s)'); });
+  const adopted = s.page.getByText('Who may use this agent');
+  await adopt.or(adopted).first().waitFor({ timeout: 30_000 })
+    .catch(() => { throw new CheckFailed('the Access tab shows neither the adopt button nor the agent\'s access settings'); });
+  if (await adopt.isVisible().catch(() => false)) {
+    await adopt.click();
+    await s.page.getByText('Agent access saved.').waitFor({ timeout: 30_000 })
+      .catch(() => { throw new CheckFailed('adopting the agent did not finish (the session may not be the installation owner\'s)'); });
+  }
+  await s.page.reload({ waitUntil: 'domcontentloaded' });
+  await s.page.getByRole('tab', { name: 'Access', exact: true }).click();
+  await adopted.waitFor({ timeout: 30_000 })
+    .catch(() => { throw new CheckFailed('the agent is still not adopted: its Access tab shows no access settings after adopting'); });
+}
+
+/** True while the agent's page still says it has not been started (it is then not offered for connectors). */
+export async function agentNotStarted(s: Session, agentName: string): Promise<boolean> {
+  await visit(s, `/settings/personality/${encodeURIComponent(agentName)}`);
+  // isVisible() does not wait, so wait for the page's status section to render before reading it.
+  await s.page.getByText('About this agent').first().waitFor({ timeout: 30_000 })
+    .catch(() => { throw new CheckFailed('the agent page did not show its status section'); });
+  return s.page.getByText('Not started yet.').first().isVisible();
 }
 
 /** Add a custom connector (name, address, token) and give access to one agent. Works on the previous release's console. */
@@ -84,7 +105,9 @@ export async function connectServer(s: Session, server: { name: string; url: str
     .catch(() => { throw new CheckFailed('adding the server did not reach its page (the console said no, or the server could not be reached)'); });
   const access = page.getByRole('region', { name: 'Give agents access' });
   await access.waitFor({ timeout: 30_000 }).catch(() => { throw new CheckFailed('the new server\'s page has no "Give agents access" section'); });
-  if (agentDisplayName) await access.getByLabel(agentDisplayName, { exact: true }).check();
+  // The console labels the agent by its name or its display name, in whatever case it was written: match either, ignoring case.
+  if (agentDisplayName) await access.getByLabel(new RegExp(`^\\s*${agentDisplayName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*$`, 'i')).first().check({ timeout: 30_000 })
+    .catch(() => { throw new CheckFailed('the "Give agents access" section does not offer the test agent (by its display name, ignoring case)'); });
   else await access.getByRole('checkbox').first().check();
   await access.getByLabel(/^Token/).fill(server.token);
   await access.getByLabel(/I allow Lares to send this token/).check();

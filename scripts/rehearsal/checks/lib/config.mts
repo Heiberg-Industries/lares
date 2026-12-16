@@ -44,6 +44,25 @@ export function fileValue(key: string): string {
   }
 }
 
+/** Every value the config names or holds (each file's text, each line, each KEY=value value), replaced in TEXT.
+ * An unexpected error (a browser call log, say) can quote what was typed into a page; nothing read from a file is printed. */
+function redact(text: string): string {
+  const values = new Set<string>();
+  const add = (v: string | undefined): void => { const t = v?.trim(); if (t && t.length >= 4) values.add(t); };
+  let entries: [string, string][] = [];
+  try { entries = Object.entries(config()); } catch { /* no config: nothing to redact */ }
+  for (const [, v] of entries) {
+    add(v);
+    let body = '';
+    try { body = readFileSync(v, 'utf8'); } catch { continue; }
+    add(body);
+    for (const line of body.split('\n')) { add(line); const at = line.indexOf('='); if (at > 0) add(line.slice(at + 1)); }
+  }
+  let out = text;
+  for (const v of [...values].sort((a, b) => b.length - a.length)) out = out.split(v).join('<redacted>');
+  return out;
+}
+
 /** Run a check body: exit 0 on pass; on failure print one plain line and exit 1. */
 export async function runCheck(body: () => Promise<void>): Promise<never> {
   try {
@@ -51,7 +70,8 @@ export async function runCheck(body: () => Promise<void>): Promise<never> {
     console.log('pass');
     process.exit(0);
   } catch (error) {
-    console.log(error instanceof CheckFailed ? error.message : 'the check could not finish (see its log)');
+    if (!(error instanceof CheckFailed)) console.error(redact(error instanceof Error ? (error.stack ?? error.message).split('\n').slice(0, 12).join('\n') : String(error)));
+    console.log(error instanceof CheckFailed ? error.message : 'the check could not finish (its error is printed above)');
     process.exit(1);
   }
 }
