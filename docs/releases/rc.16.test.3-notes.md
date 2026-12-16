@@ -32,7 +32,7 @@ Commit titles from 5b5f2b2fc22927610c56d58fe90ba5a10133f7e1 to c4f756d08a1754aa3
 
 - fix: move protobufjs to 7.6.6 and record the rc.16 test.3 dependency and price check (#598)
 - feat: a root helper lets the keeper swap the main AI key and change a job's model (#594)
-- feat: explicit Not counted choice per job in lares models set (LAR-528) (#597)
+- feat: explicit Not counted choice per job in lares models set (#597)
 - feat: owner-typed prices for any model in lares models set (#593)
 - test: give the installer's outside-custody tests a minute (#596)
 - test: close three gaps in the checks (kit tools, standing facts, redacted failure log) (#589)
@@ -65,7 +65,20 @@ Commit titles from 5b5f2b2fc22927610c56d58fe90ba5a10133f7e1 to c4f756d08a1754aa3
 
 ## What changed, and what breaks
 
-TO BE WRITTEN BY A PERSON. Replace this paragraph with what changed in plain words, one short paragraph or bullet for each change a person using the release would notice. Then write each breaking change as one sentence in the `breaking` list of the release file, or delete the placeholder line if nothing breaks. The tests refuse to pass while this marker is still in a release file or in these notes.
+- **Each job can use its own AI service.** The built-in gateway now serves Anthropic, OpenAI and Mistral. The writer, utility and gate jobs can each use a different one, with its own key. An installation that stays on one service runs exactly as before.
+- **Move a job to another model from the terminal.** `sudo lares models set` moves the writer, utility or gate job to another model. It refuses, and changes nothing, if the model is badly named or has no known price.
+- **A model with no known price can still be used.** You can type its price yourself with `--writer-prices`, `--utility-prices` or `--gate-prices`. Or you can mark the job "Not counted": its spending is then neither limited nor counted, and you must confirm that by typing "not counted".
+- **A small root helper on the server** can swap the main AI key and change a job's model when the keeper asks. A new install gets it. An updated server turns it on with `sudo lares host-helper enable`. The terminal commands work the same with or without it.
+- **Home names every agent you cannot chat with,** with the reason (stopped, not started, changes waiting and so on), a link to where it is fixed, and the button to press.
+- **Connector cards tell the truth.** They show Waiting, Failed, Needs attention or Status unavailable instead of looking connected. Replace key refuses an empty field. A save stops and asks you to review again if the outside service removed a tool in the meantime.
+- **Fewer surprises during an update.** The start-up CRM rename no longer stops agents. Each agent keeps its own connector setup. The agent no longer claims the mailbox and CRM are connected when they are not.
+- **The morning and evening messages say why a source could not be read.** A shared room with an outsider no longer shows the contacts line.
+
+Nothing breaks for an installation updating from 2026-12-09-rc.16.test.2. An installation still on rc.15 updates to 2026-12-08-rc.16.test.1 first.
+
+Known problems found while trying this release, not fixed in it: after an update, an agent can start before the gateway is ready, and an interrupted first start can leave a spending group half made. The fix is in review. An update can also stop halfway on a server short of disk space.
+
+Model prices were last checked on 15 December 2026 (the price re-check for this release, #598, recorded in `rc.16.test.3-dependency-check.md`).
 
 ## Security scan
 
