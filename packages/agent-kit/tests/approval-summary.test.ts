@@ -50,9 +50,15 @@ describe("summarizeApproval — what owner-1 reads before authorising a write", 
   });
 
   it("a field cut to fit says the title is shortened", () => {
+    const summary = summarizeApproval("approve_thing_nobody_summarised", { a: "m".repeat(200) })!;
+    expect(summary.endsWith(SUMMARY_SHORTENED)).toBe(true);
+  });
+
+  it("a reminder's cut message is not marked shortened, because its details show it whole", () => {
     const summary = summarizeApproval("remind_set", { message: "m".repeat(200) })!;
     expect(summary).toContain("…");
-    expect(summary.endsWith(SUMMARY_SHORTENED)).toBe(true);
+    expect(summary).not.toContain("shortened");
+    expect(approvalCardShape("remind_set", { message: "m".repeat(200) }).body[0]!.text).toContain("m".repeat(200));
   });
 
   it("the generic title says when it left fields out: past the third, or a list it cannot show", () => {
@@ -770,16 +776,15 @@ describe("approvalCardShape — one card shape for every door", () => {
     expect(shape.body.map((p) => p.text).join("\n")).toContain(address);
   });
 
-  it("a summarised tool whose title was cut gets the whole request as JSON under it", () => {
+  it("a reminder with a cut title shows its text whole in the details", () => {
     const message = "m".repeat(120);
     const input = { message, dueAt: "2026-09-01T08:00:00Z", door: "telegram" };
     const shape = approvalCardShape("remind_set", input);
-    expect(shape.title).toContain("(shortened)");
+    expect(shape.title).not.toContain("shortened");
     expect(shape.title).toContain("via Telegram");
-    // The whole reminder text is under the card, and the cut title still brings the whole request.
-    expect(shape.body[0]).toMatchObject({ kind: "text" });
+    // The whole reminder text is under the card, so the title's cut needs no JSON copy.
+    expect(shape.body.length).toBe(1);
     expect(shape.body[0]!.text).toContain(message);
-    expect(shape.body[1]).toEqual({ kind: "json", text: JSON.stringify(input, null, 2) });
   });
 
   it("a summarised tool whose title says everything still shows its details", () => {
