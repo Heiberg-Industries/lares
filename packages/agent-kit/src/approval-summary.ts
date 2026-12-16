@@ -536,6 +536,10 @@ export function summarizeApproval(toolName: unknown, input: unknown, tz: string 
     const trimmed = formatted.trim();
     if (trimmed === "") return undefined;
     // `outsideTool` already says it, in its own words.
+    // A tool whose details show every cut value whole does not need its title marked: the card
+    // as a whole shows everything, and Telegram takes Approve off a card that says "(shortened)".
+    // If the details themselves are cut, they carry their own marker.
+    if (TITLE_CUT_SHOWN_IN_DETAILS.has(name)) return trimmed;
     return cutSomething && !trimmed.includes("(shortened") ? `${trimmed}${SUMMARY_SHORTENED}` : trimmed;
   } catch {
     // Deliberately swallowed: see invariant 1 in the module header. A cosmetic title is
@@ -914,6 +918,10 @@ export const CARD_TITLE_SHOWN_MAX = 200;
 /** The tools whose details carry every field their title can cut (recipients, subject), so a cut
  *  title adds nothing the body does not say. */
 const DETAILS_COVER_TITLE = new Set(["gmail_send", "gmail_draft", "meeting_followup_send"]);
+
+/** Tools whose title may cut a value (a reminder's text) that their details always show whole, so the
+ *  cut does not mark the card shortened. Not mail: a cut subject still takes Approve away. */
+const TITLE_CUT_SHOWN_IN_DETAILS = new Set(["remind_set"]);
 
 /** Every detail of the card for this tool, nothing cut; `undefined` when it has no details text. */
 function wholeDetails(toolName: string, obj: Record<string, unknown>, tz: string): string | undefined {
