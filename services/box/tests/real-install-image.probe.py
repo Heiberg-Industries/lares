@@ -2400,18 +2400,32 @@ def older_backup_restores(work: pathlib.Path, home: pathlib.Path, tls: dict[str,
     passed("older-backup-restored-onto-a-reinstalled-server-in-image-mode")
 
 
+def leaked_labels(printed: str, samples: dict[str, str]) -> list[str]:
+    """Names (never values) of the samples that appear in `printed`."""
+    return [label for label, value in samples.items() if value in printed]
+
+
 def redaction_self_check() -> None:
     """Fails before anything is built if redact() would let a known secret value or a token through, so the
-    failure printout (diagnostics) and the saved logs cannot print one."""
-    known = "throwaway-secret-value-0123456789"
-    proof_secrets.add(known)
+    failure printout (diagnostics) and the saved logs cannot print one. It also feeds the detector text that
+    is NOT redacted and requires it to complain, so the check is shown able to fail. The error names the
+    sample, never any part of its value: this text goes to a public job log."""
+    samples = {
+        "known value": "throwaway-secret-value-0123456789",
+        "slack token": "xoxb-1234-abcd-efgh",
+        "anthropic key": "sk-ant-abc123-def456",
+    }
+    raw = "line one " + samples["known value"] + " line two " + samples["slack token"] + " and " + samples["anthropic key"] + " end"
+    if leaked_labels(raw, samples) != list(samples):
+        raise RuntimeError("redaction self-check is broken: it did not notice unredacted samples")
+    proof_secrets.add(samples["known value"])
     try:
-        printed = redact(f"line one {known} line two xoxb-1234-abcd-efgh and sk-ant-abc123-def456 end")
+        printed = redact(raw)
     finally:
-        proof_secrets.discard(known)
-    for leaked in (known, "xoxb-1234-abcd-efgh", "sk-ant-abc123-def456"):
-        if leaked in printed:
-            raise RuntimeError(f"redaction self-check failed: {leaked[:6]}... was printed unredacted")
+        proof_secrets.discard(samples["known value"])
+    leaked = leaked_labels(printed, samples)
+    if leaked:
+        raise RuntimeError(f"redaction self-check failed: printed unredacted: {', '.join(leaked)}")
 
 
 def main(argv: list[str]) -> int:
