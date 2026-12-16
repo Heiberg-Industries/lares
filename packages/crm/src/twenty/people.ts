@@ -11,13 +11,15 @@
  */
 import { twentyGet } from "./client.js";
 import type { CrmListedPerson } from "../contract.js";
+import { onRecord, resolveMapping, type ResolvedMapping } from "./mapping.js";
 
 interface ListPeoplePage {
   data?: { people?: Record<string, unknown>[] };
   pageInfo?: { hasNextPage?: boolean; endCursor?: string | null };
 }
 
-function mapPerson(r: Record<string, any>): CrmListedPerson {
+function mapPerson(r: Record<string, any>, map: ResolvedMapping): CrmListedPerson {
+  const rawState = map.outreach && onRecord(r, map.outreach.field, "Outreach state") ? r?.[map.outreach.field] : null;
   const fn = r?.name?.firstName ?? "";
   const ln = r?.name?.lastName ?? "";
   return {
@@ -29,8 +31,8 @@ function mapPerson(r: Record<string, any>): CrmListedPerson {
     warmth: r?.strength ?? null,
     lastContactedAt: r?.lastContactedAt ?? null,
     brand: r?.brand ?? null,
-    outreachState: r?.commState ?? null,
-    doNotContact: r?.doNotContact === true,
+    outreachState: typeof rawState === "string" ? (map.outreach?.fromCrm.get(rawState) ?? rawState) : null,
+    doNotContact: map.doNotContact && onRecord(r, map.doNotContact, "Do-not-contact") ? r?.[map.doNotContact] === true : false,
     source: r?.createdBy?.source ?? null,
     hasLinkedin: !!r?.linkedinLink?.primaryLinkUrl,
     hasPhone: !!r?.phones?.primaryPhoneNumber,
@@ -47,6 +49,7 @@ function mapPerson(r: Record<string, any>): CrmListedPerson {
 export async function listPeopleCapped(opts: { cap?: number; pageSize?: number } = {}): Promise<CrmListedPerson[]> {
   const cap = opts.cap ?? 2000;
   const pageSize = opts.pageSize ?? 60;
+  const map = resolveMapping();
   const all: CrmListedPerson[] = [];
   let cursor: string | undefined;
   for (;;) {
@@ -55,7 +58,7 @@ export async function listPeopleCapped(opts: { cap?: number; pageSize?: number }
       : `/people?limit=${pageSize}`;
     const page = await twentyGet<ListPeoplePage>(path);
     const records = page?.data?.people ?? [];
-    for (const r of records) all.push(mapPerson(r));
+    for (const r of records) all.push(mapPerson(r, map));
     const nextCursor = page?.pageInfo?.hasNextPage && page?.pageInfo?.endCursor ? page.pageInfo.endCursor : null;
     if (!nextCursor || all.length >= cap) break;
     cursor = nextCursor;

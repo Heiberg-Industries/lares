@@ -127,9 +127,11 @@ export class AgentLifecycle {
             if (!entry) continue;
             delete all[c.addressEnv]; delete publicOnly[c.addressEnv];
             if (c.choices) delete all[CHOICE_ENV[c.id]!];
+            if (c.mappingEnv) delete all[c.mappingEnv];
             if (!entry.address) continue;
             all[c.addressEnv] = entry.address.address;
             if (c.choices) all[CHOICE_ENV[c.id]!] = entry.choice ?? c.choices[0]!.id;
+            if (c.mappingEnv && entry.mapping) all[c.mappingEnv] = JSON.stringify(entry.mapping);
             if (entry.address.kind === 'public') publicOnly[c.addressEnv] = entry.address.address;
             else if (entry.address.ip) direct.push({ ip: entry.address.ip, port: entry.address.port });
         }

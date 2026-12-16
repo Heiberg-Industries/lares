@@ -28,13 +28,13 @@
  * Read-only: one GET of up to five companies.
  */
 import { twentyGet } from "../../src/twenty/client.js";
-import { orgNumberField } from "../../src/twenty/contacts.js";
+import { fieldMapping } from "../../src/field-mapping.js";
 
-const field = orgNumberField();
+const field = fieldMapping().orgNumber ?? "";
 const body = await twentyGet<{ data?: { companies?: Array<Record<string, unknown>> } }>("/companies?limit=5");
 const companies = body?.data?.companies ?? [];
 
-console.log(`configured field: ${field} (TWENTY_ORG_NUMBER_FIELD ${process.env["TWENTY_ORG_NUMBER_FIELD"] ? "set" : "unset, default"})`);
+console.log(`configured field: ${field} (CRM_FIELD_MAP ${process.env["CRM_FIELD_MAP"] ? "set" : "unset, starting value"})`);
 console.log(`companies read  : ${companies.length}`);
 for (const c of companies) {
   const value = c[field];

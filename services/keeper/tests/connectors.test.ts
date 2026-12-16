@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
+import { createServer } from 'node:http';
 import { join } from 'node:path';
 import { classifyAddress, AddressRefused, CONNECTORS, keyProblem } from '../lib/connectors.js';
 import { generateEgress } from '../lib/egress.js';
@@ -254,5 +255,35 @@ describe('the CRM key mount (capability holders only)', () => {
     const bound = { ...(base as object), secrets: { CRM_KEY_FILE: '/x' } } as never;
     const result = proto().withConsoleKeyMounts!.call({ connectors: { saved: () => ({ address: null }) }, paths: { secretsDir: '/srv/secrets' } }, 'chief-of-staff', bound, holder) as { secrets: Record<string, string> };
     expect(result.secrets).toEqual({});
+  });
+});
+
+describe('reading the CRM field metadata', () => {
+  it('asks for a longer answer than a Check does, and reads a long one', async () => {
+    const fields = Array.from({ length: 300 }, (_, i) => ({ name: `f${i}`, label: `F${i}`, type: 'TEXT', objectMetadata: { nameSingular: 'person' } }));
+    const body = JSON.stringify({ data: { fields } });
+    let maxBytes: number | undefined;
+    const crm = CONNECTORS.find(c => c.id === 'crm')!;
+    const out = await crm.listFields!({ address: 'https://c.example.com', key: 'k', kind: 'public', choice: 'twenty', send: async (_u, init) => { maxBytes = init.maxBytes; return { status: 200, body }; } });
+    expect(body.length).toBeGreaterThan(4096);
+    expect(maxBytes).toBeGreaterThan(body.length);
+    expect(out).toHaveLength(300);
+  });
+
+  it('keeps a non-ASCII option value whole when a chunk ends inside the character', async () => {
+    const body = Buffer.from(JSON.stringify({ data: { fields: [{ name: 'state', label: 'State', type: 'SELECT', objectMetadata: { nameSingular: 'person' }, options: [{ value: 'Intéressé', label: 'Intéressé' }] }] } }));
+    const cut = body.indexOf(Buffer.from('é')) + 1;
+    const server = createServer((_req, res) => {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.write(body.subarray(0, cut));
+      setTimeout(() => res.end(body.subarray(cut)), 50);
+    });
+    await new Promise<void>(r => server.listen(0, '127.0.0.1', r));
+    try {
+      const { port } = server.address() as { port: number };
+      const crm = CONNECTORS.find(c => c.id === 'crm')!;
+      const out = await crm.listFields!({ address: `http://127.0.0.1:${port}`, key: 'k', kind: 'private', choice: 'twenty' } as any);
+      expect(out?.[0]?.options).toEqual([{ value: 'Intéressé', label: 'Intéressé' }]);
+    } finally { server.close(); }
   });
 });

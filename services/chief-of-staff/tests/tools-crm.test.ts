@@ -70,6 +70,11 @@ const TRACK_METADATA = { data: { fields: [
   ] },
 ] } };
 
+const PERSON_FIELDS = { status: 200, body: { data: { fields: [
+  { name: "doNotContact", objectMetadata: { nameSingular: "person" } },
+  { name: "doNotContactReason", objectMetadata: { nameSingular: "person" } },
+] } } };
+
 /** A stub Twenty that records every request it receives and answers with `responses`,
  *  consumed in call order. A request past the end of the list gets a harmless 200/{} —
  *  tests that care about call count assert `requests.length` directly rather than relying
@@ -377,7 +382,7 @@ describe("crm_company_for_person", () => {
     expect(requests.map((r) => r.url)).toEqual(["/rest/people/p1", "/rest/companies/c1"]);
   });
 
-  it("reads the org number from the field the installation names in TWENTY_ORG_NUMBER_FIELD", async () => {
+  it("reads the org number from the field the installation names in TWENTY_ORG_NUMBER_FIELD (the starting value)", async () => {
     process.env["TWENTY_ORG_NUMBER_FIELD"] = "registryNumber";
     try {
       await listen([
@@ -395,6 +400,48 @@ describe("crm_company_for_person", () => {
       expect(result).toEqual({ recordId: "c1", name: "Acme", domain: "acme.com", orgNumber: "987654321" });
     } finally {
       delete process.env["TWENTY_ORG_NUMBER_FIELD"];
+    }
+  });
+
+  it("reads the org number from the field the owner chose (CRM_FIELD_MAP), not the starting value", async () => {
+    process.env["CRM_FIELD_MAP"] = JSON.stringify({ orgNumber: "registryNumber" });
+    process.env["TWENTY_ORG_NUMBER_FIELD"] = "ignored";
+    try {
+      await listen([
+        { status: 200, body: { data: { person: { id: "p1", name: {}, emails: {}, companyId: "c1" } } } },
+        { status: 200, body: { data: { company: { id: "c1", name: "Acme", orgNumber: "old", ignored: "x", registryNumber: "555" } } } },
+      ]);
+      const result = await crmCompanyForPerson.execute({ recordId: "p1" }, READ_CTX);
+      expect(result).toMatchObject({ orgNumber: "555" });
+    } finally {
+      delete process.env["CRM_FIELD_MAP"];
+      delete process.env["TWENTY_ORG_NUMBER_FIELD"];
+    }
+  });
+
+  it("an empty choice switches the org number off; the company is still returned", async () => {
+    process.env["CRM_FIELD_MAP"] = "{}";
+    try {
+      await listen([
+        { status: 200, body: { data: { person: { id: "p1", name: {}, emails: {}, companyId: "c1" } } } },
+        { status: 200, body: { data: { company: { id: "c1", name: "Acme", orgNumber: "123" } } } },
+      ]);
+      expect(await crmCompanyForPerson.execute({ recordId: "p1" }, READ_CTX)).toMatchObject({ name: "Acme", orgNumber: null });
+    } finally {
+      delete process.env["CRM_FIELD_MAP"];
+    }
+  });
+
+  it("a chosen org number field that has gone from the CRM reads as none and the CRM keeps working", async () => {
+    process.env["CRM_FIELD_MAP"] = JSON.stringify({ orgNumber: "removedField" });
+    try {
+      await listen([
+        { status: 200, body: { data: { person: { id: "p1", name: {}, emails: {}, companyId: "c1" } } } },
+        { status: 200, body: { data: { company: { id: "c1", name: "Acme", orgNumber: "123" } } } },
+      ]);
+      expect(await crmCompanyForPerson.execute({ recordId: "p1" }, READ_CTX)).toMatchObject({ name: "Acme", orgNumber: null });
+    } finally {
+      delete process.env["CRM_FIELD_MAP"];
     }
   });
 
@@ -548,6 +595,38 @@ describe("crm_comm_state", () => {
     ]);
   });
 
+  it("writes the owner's field and the CRM's own value for the state, and reads the previous one back through the same map", async () => {
+    process.env["CRM_FIELD_MAP"] = JSON.stringify({ outreachState: { field: "stage", values: { EMAIL_SENT: "Mailed", REPLIED_POSITIVE: "Warm" } } });
+    try {
+      await listen([{ status: 200, body: { data: { person: { id: "p1", stage: "Mailed" } } } }, { status: 200, body: {} }]);
+      const result = await twentyCommState.execute(
+        { recordId: "p1", state: "REPLIED_POSITIVE", expectedPrevious: "EMAIL_SENT" },
+        ctx(slackAuth(OWNER_SLACK_ID)),
+      );
+      expect(result).toEqual({ ok: true });
+      expect(requests.at(-1)).toEqual({ method: "PATCH", url: "/rest/people/p1", body: { stage: "Warm" } });
+    } finally {
+      delete process.env["CRM_FIELD_MAP"];
+    }
+  });
+
+  it("a state with no value chosen is not written, and no field chosen switches the feature off", async () => {
+    process.env["CRM_FIELD_MAP"] = JSON.stringify({ outreachState: { field: "stage", values: { EMAIL_SENT: "Mailed" } } });
+    try {
+      await listen([]);
+      expect(await twentyCommState.execute({ recordId: "p1", state: "bounced" }, ctx(slackAuth(OWNER_SLACK_ID)))).toMatchObject({ ok: false, reason: "not_mapped" });
+      process.env["CRM_FIELD_MAP"] = "{}";
+      expect(await twentyCommState.execute({ recordId: "p1", state: "email_sent" }, ctx(slackAuth(OWNER_SLACK_ID)))).toMatchObject({
+        ok: false,
+        reason: "not_mapped",
+        message: expect.stringContaining("no CRM field is chosen"),
+      });
+      expect(requests).toHaveLength(0);
+    } finally {
+      delete process.env["CRM_FIELD_MAP"];
+    }
+  });
+
   it("skips the write, without error, when a human changed the state first", async () => {
     await listen([{ status: 200, body: { data: { person: { id: "p1", commState: "replied_negative" } } } }]);
     const result = await twentyCommState.execute(
@@ -642,11 +721,46 @@ describe("crm_do_not_contact", () => {
   });
 
   it("on a valid approver, PATCHes doNotContact and the reason", async () => {
-    await listen([{ status: 200, body: { data: { person: { id: "p1" } } } }]);
+    await listen([PERSON_FIELDS, { status: 200, body: { data: { person: { id: "p1" } } } }]);
     const result = await twentyDoNotContact.execute({ recordId: "p1", reason: "bounced" }, ctx(slackAuth(OWNER_SLACK_ID)));
     expect(result).toEqual({ ok: true });
-    expect(requests).toEqual([
+    expect(requests.at(-1)).toEqual(
       { method: "PATCH", url: "/rest/people/p1", body: { doNotContact: true, doNotContactReason: "bounced" } },
-    ]);
+    );
+  });
+
+  it("writes the fields the owner chose, and only a reason field when one is chosen", async () => {
+    process.env["CRM_FIELD_MAP"] = JSON.stringify({ doNotContact: "optedOut" });
+    try {
+      await listen([{ status: 200, body: { data: { fields: [{ name: "optedOut", objectMetadata: { nameSingular: "person" } }] } } }, { status: 200, body: {} }]);
+      expect(await twentyDoNotContact.execute({ recordId: "p1", reason: "bounced" }, ctx(slackAuth(OWNER_SLACK_ID)))).toEqual({ ok: true });
+      expect(requests.at(-1)).toEqual({ method: "PATCH", url: "/rest/people/p1", body: { optedOut: true } });
+    } finally {
+      delete process.env["CRM_FIELD_MAP"];
+    }
+  });
+
+  it("with no field chosen it writes nothing and says so in plain words", async () => {
+    process.env["CRM_FIELD_MAP"] = "{}";
+    try {
+      await listen([]);
+      const result = await twentyDoNotContact.execute({ recordId: "p1", reason: "bounced" }, ctx(slackAuth(OWNER_SLACK_ID)));
+      expect(result).toMatchObject({ ok: false, reason: "not_mapped", message: expect.stringContaining("no CRM field is chosen") });
+      expect(requests).toHaveLength(0);
+    } finally {
+      delete process.env["CRM_FIELD_MAP"];
+    }
+  });
+
+  it("a chosen do-not-contact field that has gone switches only that feature off", async () => {
+    process.env["CRM_FIELD_MAP"] = JSON.stringify({ doNotContact: "gone" });
+    try {
+      await listen([PERSON_FIELDS]);
+      const result = await twentyDoNotContact.execute({ recordId: "p1", reason: "bounced" }, ctx(slackAuth(OWNER_SLACK_ID)));
+      expect(result).toMatchObject({ ok: false, reason: "not_mapped", message: expect.stringContaining("no longer there") });
+      expect(requests.map((r) => r.method)).toEqual(["GET"]);
+    } finally {
+      delete process.env["CRM_FIELD_MAP"];
+    }
   });
 });

@@ -19,3 +19,4 @@ export function connectedCrm(): Crm {
 
 /** Twenty's outreach-state enum, for the tool that sets it. */
 export { COMM_STATES, commStateSchema, opportunityStageSchema, opportunityBrandSchema } from "./twenty/enums.js";
+export { OUTREACH_STATES, fieldMappingSchema, FIELD_MAP_ENV, type FieldMapping, type OutreachState } from "./field-mapping.js";

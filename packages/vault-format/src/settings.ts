@@ -1384,6 +1384,16 @@ export const SETTINGS: readonly SettingDef[] = [
     readAt: ["packages/crm/src/connection.ts:34"],
   },
   {
+    name: "CRM_FIELD_MAP",
+    readers: ["chief-of-staff"],
+    source: "integration",
+    requiredFor: [],
+    fallback: null,
+    secret: false,
+    breaksWithout: "Nothing breaks — the CRM fields the owner chose for the organisation number, do-not-contact and outreach state; unset keeps the starting field names. The keeper sets it when the owner saves the choice.",
+    readAt: ["packages/crm/src/field-mapping.ts:56"],
+  },
+  {
     name: "CRM_BASE_URL",
     readers: ["chief-of-staff", "notion-sync"],
     source: "integration",

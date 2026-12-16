@@ -1943,6 +1943,7 @@ async function crmInstall(options:{grant?:boolean;ownKey?:string}={}){
  const l=lifecycle();
  const settings=new ConnectorSettings({stateDir:l.stateDir,secretsDir:join(root,'secrets'),startingAddress:()=>undefined,resolve:async()=>undefined,
   newKeyFile:{uid:process.getuid!(),gid:process.getgid!(),mode:0o600},check:async()=>'ok',log:()=>{},
+  listFields:async()=>[{object:'company',name:'registry',label:'Registry',kind:'TEXT'}],
   withCheckRoute:(_target,run)=>run(),reseal:()=>l.resealNow(),
   restartConsumers:c=>l.restartConnectorConsumers(c),stopConsumers:c=>l.stopConnectorConsumers(c),
   holdConsumers:(c,hold)=>l.holdConnectorConsumers(c,hold),saveConsumerLogs:c=>l.saveConnectorConsumerLogs(c),
@@ -1980,6 +1981,21 @@ it('connects Twenty from the console with no file edited: key, address and kind 
  expect(proxy()).not.toContain('crm.example.com');
  expect(await row()).toMatchObject({state:'not-connected'});
  expect(l.crmConnection()).toBeNull();
+});
+it('hands the saved CRM field choices to the agent, restarts it, and clears them on a switch of address',async()=>{
+ const {settings,service,save}=await crmInstall();
+ expect(await save()).toBe('ok');
+ expect(service().environment.CRM_FIELD_MAP).toBe('{}'); // a CRM connected from nothing starts with no choices
+ events=[];
+ await settings.setMapping('crm',{orgNumber:'registry'},'Ada');
+ expect(await settings.settled('crm')).toBe('ok');
+ expect(JSON.parse(service().environment.CRM_FIELD_MAP)).toEqual({orgNumber:'registry'});
+ expect(events).toContain('start:bookkeeper');
+ await settings.save('crm',{address:'https://other-crm.example.com',choice:'twenty'},'Ada');
+ expect(await settings.settled('crm')).toBe('ok');
+ expect(service().environment.CRM_FIELD_MAP).toBe('{}'); // a new connection starts with no choices
+ await settings.disconnect('crm','Ada');await settings.settled('crm');
+ expect(service().environment.CRM_FIELD_MAP).toBeUndefined();
 });
 it('puts the agent back with no CRM when its restart fails',async()=>{
  const {service,proxy,row,save,settings}=await crmInstall();

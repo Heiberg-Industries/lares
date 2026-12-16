@@ -3,6 +3,7 @@ import type { Pool } from 'pg';
 import { z } from 'zod';
 import { KeeperRefusedError, registerAction, type ActionContext } from './actions.js';
 import { CONNECTORS } from './connectors.js';
+import { mappingSchema } from './field-mapping.js';
 import { PRIVATE_NOTE, type ConnectorOutcome, type ConnectorSettings } from './connector-settings.js';
 
 const RESULT: Record<ConnectorOutcome, string> = {
@@ -68,6 +69,22 @@ export function registerConnectorActions(options: { pool: Pool; settings: Connec
       return accepted;
     },
     successDetail: () => 'connector change accepted from the console; how it ended follows as connector.save.result',
+  });
+  registerAction({
+    name: 'connector.fields', input: z.strictObject({ sessionToken, id }), secretFields: ['sessionToken'],
+    run: async input => { await requireOwner(input.sessionToken); return { fields: await settings.fields(input.id) }; },
+    successDetail: () => 'connector fields read',
+  });
+  registerAction({
+    name: 'connector.mapping.save', input: z.strictObject({ sessionToken, id, mapping: mappingSchema }), secretFields: ['sessionToken'],
+    run: async (input, ctx) => {
+      const who = await requireOwner(input.sessionToken);
+      const accepted = await settings.setMapping(input.id, input.mapping, who);
+      // Which choices were made, never a value.
+      recordResult(ctx, 'connector.mapping.save', input.id, Object.keys(input.mapping).sort().join('+') || 'none');
+      return accepted;
+    },
+    successDetail: () => 'connector field choices accepted from the console; how it ended follows as connector.mapping.save.result',
   });
   registerAction({
     name: 'connector.disconnect', input: z.strictObject({ sessionToken, id }), secretFields: ['sessionToken'],

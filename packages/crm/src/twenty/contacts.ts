@@ -7,6 +7,9 @@
 import { twentyGet, twentyPatch, twentyPost } from "./client.js";
 import { CrmNotFoundError } from "../errors.js";
 import { crmWrite } from "../write.js";
+import type { OutreachState } from "../field-mapping.js";
+import { onRecord, personFieldNames, resolveMapping, sayOnce } from "./mapping.js";
+import { FIELD_GONE } from "../field-mapping.js";
 import type {
   CrmCompany,
   CrmCompanyLite,
@@ -16,6 +19,7 @@ import type {
   CrmPerson,
   CrmPersonLite,
   CrmPersonNotFound,
+  OutreachStateResult,
 } from "../contract.js";
 
 
@@ -204,15 +208,11 @@ export async function fetchTwentyPerson(
 
 
 
-/** The company field that holds the organisation number. Twenty has no standard one: each CRM
- *  names its own custom field, so the installation says which (`TWENTY_ORG_NUMBER_FIELD`).
- *  Read on every call, like the client's own settings. */
-export function orgNumberField(): string {
-  return process.env["TWENTY_ORG_NUMBER_FIELD"]?.trim() || "orgNumber";
-}
-
-function orgNumberOf(company: any): string | null {
-  const value = company?.[orgNumberField()];
+/** The organisation number, from the company field the owner chose on the CRM page (`field` is null when none is,
+ *  or the chosen one is gone: no number is then read). Twenty has no standard field; each CRM names its own. */
+function orgNumberOf(company: any, field: string | null): string | null {
+  if (!field || !onRecord(company, field, "The organisation number")) return null;
+  const value = company?.[field];
   if (typeof value === "number" && Number.isFinite(value)) return String(value);
   return typeof value === "string" && value.trim() !== "" ? value : null;
 }
@@ -233,11 +233,12 @@ export async function twentyCompanyForPerson(recordId: string): Promise<CrmCompa
   }
   const c = body?.data?.company;
   if (!c) return { ok: false, reason: "no linked company" };
+  const { orgNumber } = resolveMapping();
   return {
     recordId: c?.id ?? person.companyId,
     name: typeof c?.name === "string" ? c.name : (c?.name?.text ?? ""),
     domain: c?.domainName?.primaryLinkUrl ?? c?.domainName ?? null,
-    orgNumber: orgNumberOf(c),
+    orgNumber: orgNumberOf(c, orgNumber),
   };
 }
 
@@ -282,6 +283,7 @@ function hostMatches(stored: string | null | undefined, domain: string): boolean
 export async function twentyCompanyByDomain(domain: string): Promise<CrmCompany | null> {
   const d = domain.trim().toLowerCase();
   if (!d) return null;
+  const { orgNumber } = resolveMapping();
   const body = await twentyGet<{ data?: { companies?: any[] } }>(
     `/companies?filter=domainName.primaryLinkUrl[ilike]:${encodeURIComponent(`%${d}%`)}&limit=5`,
   );
@@ -292,7 +294,7 @@ export async function twentyCompanyByDomain(domain: string): Promise<CrmCompany 
       recordId: c?.id ?? "",
       name: typeof c?.name === "string" ? c.name : (c?.name?.text ?? ""),
       domain: stored,
-      orgNumber: orgNumberOf(c),
+      orgNumber: orgNumberOf(c, orgNumber),
     };
   }
   return null;
@@ -384,12 +386,18 @@ export async function createTwentyNote(
 
 /** Outreach state: read-before-write. `expectedPrevious` OMITTED means "no assertion, just set it";
  *  an explicit `null` asserts "must currently be unset". A mismatch skips the write, so a person's
- *  manual edit is never clobbered. */
+ *  manual edit is never clobbered. The field and its values are the owner's choice on the CRM page; with
+ *  none chosen, or a state with no value, nothing is written and the answer says so in plain words. */
 export async function setOutreachState(
   recordId: string,
   state: string,
   expectedPrevious?: string | null,
-): Promise<{ ok: true; skipped?: true; reason?: "rep_edit_detected" } | { ok: false; reason: "not_found" }> {
+): Promise<OutreachStateResult> {
+  const { outreach, off } = resolveMapping();
+  if (!outreach) return { ok: false, reason: "not_mapped", message: off.outreachState ?? "Outreach state is not used." };
+  const crmValue = outreach.identity ? state : outreach.toCrm[state.toUpperCase() as OutreachState];
+  if (crmValue === undefined)
+    return { ok: false, reason: "not_mapped", message: `The state ${state} has no value chosen for it on the CRM page, so it is not written.` };
   let body: { data?: { person?: any } };
   try {
     body = await twentyGet<{ data?: { person?: any } }>(`/people/${recordId}`);
@@ -399,16 +407,34 @@ export async function setOutreachState(
   }
   const person = body?.data?.person;
   if (!person) return { ok: false, reason: "not_found" };
+  if (!onRecord(person, outreach.field, "Outreach state"))
+    return { ok: false, reason: "not_mapped", message: FIELD_GONE("Outreach state") };
   if (expectedPrevious !== undefined) {
-    const current = (person.commState ?? null) as string | null;
+    const raw = person[outreach.field];
+    const current = typeof raw === "string" ? (outreach.fromCrm.get(raw) ?? raw) : null;
     if (current !== expectedPrevious) return { ok: true, skipped: true, reason: "rep_edit_detected" };
   }
-  await crmWrite(() => twentyPatch(`/people/${recordId}`, { commState: state }));
+  await crmWrite(() => twentyPatch(`/people/${recordId}`, { [outreach.field]: crmValue }));
   return { ok: true };
 }
 
-/** `doNotContactReason` is a TEXT field in Twenty, not a SELECT; `doNotContact` is a BOOLEAN set here. */
-export async function flagDoNotContact(recordId: string, reason: string): Promise<{ ok: true }> {
-  await crmWrite(() => twentyPatch(`/people/${recordId}`, { doNotContact: true, doNotContactReason: reason }));
+/** The do-not-contact flag is a BOOLEAN set here; its reason is a TEXT field, set only when one is chosen. */
+export async function flagDoNotContact(
+  recordId: string,
+  reason: string,
+): Promise<{ ok: true } | { ok: false; reason: "not_mapped"; message: string }> {
+  const { doNotContact, doNotContactReason, off } = resolveMapping();
+  if (!doNotContact) return { ok: false, reason: "not_mapped", message: off.doNotContact ?? "Do-not-contact is not used." };
+  // Nothing is read first, so ask the CRM whether the chosen fields are still there. A gone reason drops only the reason.
+  const there = await personFieldNames();
+  if (there && !there.has(doNotContact)) {
+    sayOnce(FIELD_GONE("Do-not-contact"));
+    return { ok: false, reason: "not_mapped", message: FIELD_GONE("Do-not-contact") };
+  }
+  const reasonField = doNotContactReason && (!there || there.has(doNotContactReason)) ? doNotContactReason : null;
+  if (doNotContactReason && !reasonField) sayOnce(FIELD_GONE("The do-not-contact reason"));
+  await crmWrite(() =>
+    twentyPatch(`/people/${recordId}`, { [doNotContact]: true, ...(reasonField ? { [reasonField]: reason } : {}) }),
+  );
   return { ok: true };
 }
