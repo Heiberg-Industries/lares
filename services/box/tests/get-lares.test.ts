@@ -249,6 +249,8 @@ describe("lares", () => {
     expect(r.code).toBe(78);
     expect(names()).not.toContain("update.sh");
     expect(names()).not.toContain("install.sh");
+    // Refused before anything was pulled or unpacked.
+    expect(calls().some((l) => l.startsWith("docker pull"))).toBe(false);
     expect(current()).toBe(`releases/${RC11}`);
   });
 

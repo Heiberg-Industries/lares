@@ -170,10 +170,10 @@ update_clean_step() {
 # Then, once the release file is here, check the room the new release's images need: about 7 GB plus
 # a margin (LARES_UPDATE_MIN_FREE_MB). Not asked when every image of it is already on the box.
 update_room_step() {
-  local new="$1" running="$2" name="$3" missing=0 refs ref root free_kb free_mb need
+  local relfile="$1" running="$2" name="$3" missing=0 refs ref root free_kb free_mb need
   need="${LARES_UPDATE_MIN_FREE_MB:-10240}"
   case "$need" in ''|*[!0-9]*) die "LARES_UPDATE_MIN_FREE_MB must be a whole number of megabytes. Nothing was changed." "$EX_USAGE" ;; esac
-  refs=$(python3 -I - "$new/release.json" <<'PY'
+  refs=$(python3 -I - "$relfile" <<'PY'
 import json, re, sys
 try:
     images = json.load(open(sys.argv[1])).get("images", {})
@@ -224,11 +224,29 @@ cmd_update() {
   on=$(readlink "$CUR" 2>/dev/null || true)
   on="${on##*/}"
 
-  # Make room first: older releases' images go before the new release is fetched. A dry run changes nothing.
+  # Make room first, before anything is pulled: read the release file (a plain download, no image),
+  # remove older releases' images (the target's stay, so a resumed update keeps what it pulled), then
+  # check the room the new images need. A dry run changes nothing.
   if [ "$dry" -eq 0 ]; then
-    local pending_new=""
-    [ -z "$name" ] || pending_new="$ROOT/releases/$name/release.json"
-    update_clean_step "$on" ${pending_new:+"$pending_new"}
+    local scratch rel
+    scratch=$(mktemp -d "${TMPDIR:-/tmp}/lares-room-XXXXXX")
+    rel="$scratch/release.json"
+    if [ -n "$file" ]; then
+      cp "$file" "$rel" 2>/dev/null || { rm -rf "$scratch"; die "could not read the release file $file. Nothing was changed." "$EX_USAGE"; }
+    elif ! printf '%s' "$name" | grep -Eq '^[0-9]{4}-[0-9]{2}-[0-9]{2}-[A-Za-z0-9][A-Za-z0-9.]*$'; then
+      rm -rf "$scratch"
+      die "'$name' is not a full release name (for example 2026-10-19-rc.11). Nothing was changed." "$EX_USAGE"
+    elif ! curl -fsSL --proto '=https' --tlsv1.2 -o "$rel" "https://raw.githubusercontent.com/Heiberg-Industries/lares/main/releases/$name.json"; then
+      rm -rf "$scratch"
+      die "could not download the release file for '$name'. Check the name against the releases folder of the repository and this server's internet connection. Nothing was changed." "$EX_TEMPFAIL"
+    fi
+    local target
+    target=$(grep -o '"release"[[:space:]]*:[[:space:]]*"[^"]*"' "$rel" | head -n 1 | sed -e 's/^[^:]*:[[:space:]]*"//' -e 's/"$//')
+    if [ -n "$target" ] && [ "$target" != "$on" ]; then
+      update_clean_step "$on" "$ROOT/releases/$target/release.json"
+      update_room_step "$rel" "$on" "$target"
+    fi
+    rm -rf "$scratch"
   fi
   code=0
   bash "$OPS/get-lares.sh" "${fetch[@]}" --fetch-only || code=$?
@@ -249,7 +267,6 @@ cmd_update() {
   fi
 
   if [ "$already_current" -eq 0 ]; then
-  if [ "$dry" -eq 0 ]; then update_room_step "$new" "$on" "$name"; fi
   code=0
   bash "$new/services/box/ops/update.sh" --release "$new/release.json" ${extra[@]+"${extra[@]}"} || code=$?
   if [ "$code" -ne 0 ]; then
