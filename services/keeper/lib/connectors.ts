@@ -208,3 +208,20 @@ export async function classifyAddress(value: string, resolve: (name: string) => 
   try { endpointHost(`https://${host}`); } catch { throw new AddressRefused('That is not a valid public web name.'); }
   return { kind: 'public', address: `https://${host}`, host, port: 443 };
 }
+
+/** A connector with no address of its own: a model vendor's key. Its consumer is the model gateway, and its change goes
+ * through the host helper (which can restart the gateway), not through the keeper's own write (ADR-0043). It is not in
+ * CONNECTORS: those all have an address, a key file the keeper writes and consumers the keeper restarts. */
+export interface HelperConnectorDeclaration {
+  id: string;
+  label: string;
+  vendor: 'openai' | 'mistral';
+  consumers: { gateway: true };
+  /** The helper requests that apply a change. */
+  apply: { set: 'vendor-key.set'; remove: 'vendor-key.remove' };
+}
+export const HELPER_CONNECTORS: readonly HelperConnectorDeclaration[] = [
+  { id: 'openai', label: 'OpenAI', vendor: 'openai', consumers: { gateway: true }, apply: { set: 'vendor-key.set', remove: 'vendor-key.remove' } },
+  { id: 'mistral', label: 'Mistral', vendor: 'mistral', consumers: { gateway: true }, apply: { set: 'vendor-key.set', remove: 'vendor-key.remove' } },
+];
+export function helperConnectorById(id: string): HelperConnectorDeclaration | undefined { return HELPER_CONNECTORS.find(c => c.id === id); }

@@ -375,5 +375,103 @@ class HostHelperTests(unittest.TestCase):
         self.assertEqual(self.rig.wait()["state"], "done")
 
 
+class VendorKeyTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.rig = Rig()
+        self.addCleanup(self.rig.dir.cleanup)
+        self.addCleanup(lambda: self.rig.wait())
+        self.file = Path(self.rig.prefix, "etc/lares/secrets/mistral-provider-key")
+
+    def env(self, text: str) -> None:
+        Path(self.rig.prefix, "etc/lares/installation.env").write_text("LARES_MODEL=anthropic/claude-sonnet-5-5\n" + text)
+
+    def ask(self, action, payload, id="request-0001") -> dict:
+        answer = self.rig.ask({"id": id, "action": action, "input": payload})
+        return answer if not answer["ok"] else (self.rig.wait() or answer)
+
+    def test_sets_a_new_vendor_key_and_restarts_only_the_gateway(self) -> None:
+        done = self.ask("vendor-key.set", {"vendor": "mistral", "key": KEY})
+        self.assertEqual(done["state"], "done")
+        self.assertEqual(self.file.read_text().strip(), KEY)
+        self.assertEqual(stat.S_IMODE(os.lstat(self.file).st_mode), 0o440)
+        self.assertEqual(self.rig.restarts, ["restart lares-gateway"])
+        self.assertNotIn(KEY, json.dumps(done))
+        self.assertEqual(self.rig.key_text(), OLD)
+
+    def test_a_refused_key_changes_nothing(self) -> None:
+        self.file.write_text(OLD + "\n")
+        self.rig.verdict = (False, "refused")
+        self.assertEqual(self.ask("vendor-key.set", {"vendor": "mistral", "key": KEY})["state"], "refused")
+        self.assertEqual(self.file.read_text().strip(), OLD)
+        self.assertEqual(self.rig.restarts, [])
+
+    def test_the_key_goes_only_to_its_own_vendor(self) -> None:
+        seen = []
+        self.rig_check = helper.check_key
+        helper.check_key = lambda provider, key, opener=None: seen.append(provider)
+        self.addCleanup(lambda: setattr(helper, "check_key", self.rig_check))
+        self.ask("vendor-key.set", {"vendor": "mistral", "key": KEY})
+        self.assertEqual(seen, ["mistral"])
+
+    def test_a_gateway_that_fails_gets_the_previous_vendor_key_back(self) -> None:
+        self.file.write_text(OLD + "\n")
+        self.rig.gateway_ok = False
+        done = self.ask("vendor-key.set", {"vendor": "mistral", "key": KEY})
+        self.assertEqual(done["state"], "failed")
+        self.assertEqual(self.file.read_text().strip(), OLD)
+        self.assertEqual(len(self.rig.restarts), 2)
+        self.assertNotIn(KEY, done["message"])
+
+    def test_a_first_key_that_fails_is_removed_again(self) -> None:
+        self.rig.gateway_ok = False
+        self.assertEqual(self.ask("vendor-key.set", {"vendor": "mistral", "key": KEY})["state"], "failed")
+        self.assertFalse(self.file.exists())
+
+    def test_the_main_vendor_is_not_set_here(self) -> None:
+        self.assertEqual(self.ask("vendor-key.set", {"vendor": "openai", "key": KEY}, "request-0002")["state"], "done")
+        self.env("")
+        Path(self.rig.prefix, "etc/lares/installation.env").write_text("LARES_MODEL=mistral/mistral-large-latest\n")
+        self.assertEqual(self.ask("vendor-key.set", {"vendor": "mistral", "key": KEY}, "request-0003")["state"], "refused")
+
+    def test_removes_a_key_nobody_uses(self) -> None:
+        self.file.write_text(OLD + "\n")
+        done = self.ask("vendor-key.remove", {"vendor": "mistral"})
+        self.assertEqual(done["state"], "done")
+        self.assertFalse(self.file.exists())
+        self.assertEqual(self.rig.restarts, ["restart lares-gateway"])
+
+    def test_removing_is_refused_while_a_job_uses_the_vendor(self) -> None:
+        self.file.write_text(OLD + "\n")
+        self.env("LARES_MODEL_GATE=mistral/mistral-small-latest\n")
+        done = self.ask("vendor-key.remove", {"vendor": "mistral"})
+        self.assertEqual(done["state"], "refused")
+        self.assertIn("Move Gate off Mistral first", done["message"])
+        self.assertEqual(self.file.read_text().strip(), OLD)
+        self.assertEqual(self.rig.restarts, [])
+
+    def test_the_main_models_key_cannot_be_removed(self) -> None:
+        Path(self.rig.prefix, "etc/lares/installation.env").write_text("LARES_MODEL=mistral/mistral-large-latest\n")
+        self.file.write_text(OLD + "\n")
+        self.assertEqual(self.ask("vendor-key.remove", {"vendor": "mistral"})["state"], "refused")
+        self.assertTrue(self.file.exists())
+
+    def test_a_failed_removal_puts_the_key_back(self) -> None:
+        self.file.write_text(OLD + "\n")
+        self.rig.gateway_ok = False
+        self.assertEqual(self.ask("vendor-key.remove", {"vendor": "mistral"})["state"], "failed")
+        self.assertEqual(self.file.read_text().strip(), OLD)
+
+    def test_removing_what_is_not_there_changes_nothing(self) -> None:
+        self.assertEqual(self.ask("vendor-key.remove", {"vendor": "mistral"})["state"], "done")
+        self.assertEqual(self.rig.restarts, [])
+
+    def test_bad_requests_are_refused(self) -> None:
+        for action, payload in (("vendor-key.set", {"vendor": "anthropic", "key": KEY}), ("vendor-key.set", {"vendor": "openai"}),
+                                ("vendor-key.set", {"vendor": "openai", "key": KEY, "x": 1}), ("vendor-key.remove", {"vendor": "../x"}),
+                                ("vendor-key.remove", {"vendor": "openai", "key": KEY})):
+            self.assertFalse(self.rig.ask({"id": "request-0009", "action": action, "input": payload})["ok"], payload)
+        self.assertEqual(self.rig.restarts, [])
+
+
 if __name__ == "__main__":
     unittest.main()
