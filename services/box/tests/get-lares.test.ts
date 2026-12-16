@@ -310,6 +310,14 @@ describe("lares", () => {
     expect(existsSync(join(root(), "post-update-pending"))).toBe(true);
   });
 
+  it("update --release with a failed download of the release file says so and exits 75", () => {
+    const r = lares(["update", "--release", RC12, "--yes"], { FAIL_CURL: "1" });
+    expect(r.stderr).toMatch(/could not download the release file for/);
+    expect(r.stderr).not.toMatch(/unbound variable/);
+    expect(r.code).toBe(75);
+    expect(current()).toBe(`releases/${RC11}`);
+  });
+
   it("update --release-file updates from a release file already on the server, downloading nothing", () => {
     const file = join(dir, "offline-release.json");
     writeFileSync(file, releaseJson(RC12, KEEPER12));

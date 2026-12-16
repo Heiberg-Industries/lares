@@ -72,6 +72,7 @@ OPS="$CUR/services/box/ops"
 EX_USAGE=64
 EX_NOTROOT=77
 EX_REFUSED=78
+EX_TEMPFAIL=75
 
 die() { printf 'lares: %s\n' "$1" >&2; exit "$2"; }
 
