@@ -3,7 +3,7 @@ import { notFound } from "next/navigation";
 import { Notice, Page, PageHeader, RunStatus, StatusBadge } from "@lares/ui/patterns";
 import { mayUse, requirePage } from "../../../../../lib/auth";
 import { listConnectors } from "../../../../actions/outside-connectors";
-import { listAgents } from "../../../../../lib/agents";
+import { listAgents, listSavedAgentsNotStarted } from "../../../../../lib/agents";
 import { getOutsideToolEvidence } from "../../../../../lib/outside-tools";
 import { agentUsesByConnector, knownToolNames } from "../../../../../lib/outside-connector-view";
 import { dangerCount, keyLine } from "../../../../../lib/outside-tools-words";
@@ -18,7 +18,7 @@ export const dynamic = "force-dynamic";
 export default async function ConnectorPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ found?: string | string[] }> }) {
   const member = await requirePage("admin");
   const [{ id }, { found }] = await Promise.all([params, searchParams]);
-  const [result, uses, agents] = await Promise.all([listConnectors(), agentUsesByConnector(), listAgents()]);
+  const [result, uses, agents, notStarted] = await Promise.all([listConnectors(), agentUsesByConnector(), listAgents(), listSavedAgentsNotStarted()]);
   if (!result.ok) return <Page width="narrow" className="lares-stack">
     <Link href="/settings/connections">← Connections</Link>
     <Notice tone="error">{result.message}</Notice>
@@ -45,7 +45,7 @@ export default async function ConnectorPage({ params, searchParams }: { params: 
     {uses === null && <Notice tone="needs-you">Could not read which agents use this connector, so changes are switched off here. Reload the page to try again.</Notice>}
     <p className="lares-muted">{authWords(c.authKind)} · {tools} tool{tools === 1 ? "" : "s"} · {mine.length} agent{mine.length === 1 ? "" : "s"}{dangerCount(mine) > 0 && <> · <StatusBadge tone="error">{dangerCount(mine)} run{dangerCount(mine) === 1 ? "s" : ""} without asking and change{dangerCount(mine) === 1 ? "s" : ""} something</StatusBadge></>}</p>
     {uses !== null && <ConnectorAccess known={known} conn={{ id: c.id, slug: c.slug, url: c.url, description: c.description, authKind: c.authKind }} uses={mine}
-      allAgents={agents.map(a => ({ name: a.name, displayName: a.displayName }))} canWiden={mayUse(member, "owner")} keyLines={keyLines} />}
+      allAgents={agents.map(a => ({ name: a.name, displayName: a.displayName }))} canWiden={mayUse(member, "owner")} keyLines={keyLines} notStarted={notStarted.length} />}
     <ConnectorActions id={c.id} displayName={c.displayName} authKind={c.authKind} canRemove={mayUse(member, "owner")} />
     {uses !== null && <DangerZone slug={c.slug} uses={mine} isOwner={mayUse(member, "owner")} />}
   </Page>;
