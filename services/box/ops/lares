@@ -72,6 +72,7 @@ OPS="$CUR/services/box/ops"
 EX_USAGE=64
 EX_NOTROOT=77
 EX_REFUSED=78
+EX_TEMPFAIL=75
 
 die() { printf 'lares: %s\n' "$1" >&2; exit "$2"; }
 
@@ -153,6 +154,57 @@ policy_step_pending() {
   [ "$(python3 "$new/services/box/ops/maintenance-custody.py" policy-pending "${PREFIX:-/}" ${owner[@]+"${owner[@]}"} 2>/dev/null)" = pending ]
 }
 
+# Room for an update. The fresh-install rule (20 GiB free) does not apply to an update: the box
+# already holds the running release's images, and the new release's images are what the update adds.
+# First, before anything is pulled, images of releases older than the running one are removed. The
+# running release's images stay (a rollback needs them), and so do those of every release a
+# half-finished update may have started to pull (they are named in $keep_extra).
+update_clean_step() {
+  local running="$1"; shift
+  local -a prune=("$OPS/prune-images.sh" --releases-dir "$ROOT/releases")
+  local f
+  if [ -n "$running" ] && [ -f "$ROOT/releases/$running/release.json" ]; then prune+=(--keep "$ROOT/releases/$running/release.json"); else return 0; fi
+  for f in "$@"; do [ -f "$f" ] && prune+=(--keep "$f"); done
+  bash "${prune[@]}" || printf 'lares: could not clean up old release images before the update. Going on.\n' >&2
+}
+
+# Then, once the release file is here, check the room the new release's images need: about 7 GB plus
+# a margin (LARES_UPDATE_MIN_FREE_MB). Not asked when every image of it is already on the box.
+update_room_step() {
+  local relfile="$1" running="$2" name="$3" missing=0 refs ref root free_kb free_mb need
+  need="${LARES_UPDATE_MIN_FREE_MB:-10240}"
+  case "$need" in ''|*[!0-9]*) die "LARES_UPDATE_MIN_FREE_MB must be a whole number of megabytes. Nothing was changed." "$EX_USAGE" ;; esac
+  refs=$(python3 -I - "$relfile" <<'PY'
+import json, re, sys
+try:
+    images = json.load(open(sys.argv[1])).get("images", {})
+except Exception:
+    images = {}
+for ref in images.values():
+    if isinstance(ref, str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9./_:-]*@sha256:[0-9a-f]{64}", ref):
+        print(ref)
+PY
+  ) || refs=""
+  while read -r ref; do
+    [ -n "$ref" ] || continue
+    docker image inspect "$ref" >/dev/null 2>&1 || missing=$((missing + 1))
+  done <<<"$refs"
+  [ "$missing" -gt 0 ] || return 0
+
+  root=$(docker info --format '{{.DockerRootDir}}' 2>/dev/null) || root=/
+  [ -d "$root" ] || root=/
+  free_kb=$(df -Pk "$root" 2>/dev/null | awk 'NR == 2 { print $4 }') || free_kb=""
+  case "$free_kb" in
+    ''|*[!0-9]*) die "could not read how much disk is free where Docker keeps its images, so I cannot tell whether $name fits. Nothing was changed." "$EX_REFUSED" ;;
+  esac
+  free_mb=$((free_kb / 1024))
+  if [ "$free_mb" -lt "$need" ]; then
+    printf 'lares: not enough room to update to %s: it needs about %s MB free for its images and %s MB is free, even after removing the images of older releases. Free up space or use a bigger disk, then run the same update again. Nothing was changed; this server is still fully on %s.\n' \
+      "$name" "$need" "$free_mb" "${running:-the running release}" >&2
+    exit "$EX_REFUSED"
+  fi
+}
+
 cmd_update() {
   local name="" file="" extra=() fetch=() new on code dry=0 prune=()
   while [ "$#" -gt 0 ]; do
@@ -173,6 +225,30 @@ cmd_update() {
   on=$(readlink "$CUR" 2>/dev/null || true)
   on="${on##*/}"
 
+  # Make room first, before anything is pulled: read the release file (a plain download, no image),
+  # remove older releases' images (the target's stay, so a resumed update keeps what it pulled), then
+  # check the room the new images need. A dry run changes nothing.
+  if [ "$dry" -eq 0 ]; then
+    local scratch rel
+    scratch=$(mktemp -d "${TMPDIR:-/tmp}/lares-room-XXXXXX")
+    rel="$scratch/release.json"
+    if [ -n "$file" ]; then
+      cp "$file" "$rel" 2>/dev/null || { rm -rf "$scratch"; die "could not read the release file $file. Nothing was changed." "$EX_USAGE"; }
+    elif ! printf '%s' "$name" | grep -Eq '^[0-9]{4}-[0-9]{2}-[0-9]{2}-[A-Za-z0-9][A-Za-z0-9.]*$'; then
+      rm -rf "$scratch"
+      die "'$name' is not a full release name (for example 2026-10-19-rc.11). Nothing was changed." "$EX_USAGE"
+    elif ! curl -fsSL --proto '=https' --tlsv1.2 -o "$rel" "https://raw.githubusercontent.com/Heiberg-Industries/lares/main/releases/$name.json"; then
+      rm -rf "$scratch"
+      die "could not download the release file for '$name'. Check the name against the releases folder of the repository and this server's internet connection. Nothing was changed." "$EX_TEMPFAIL"
+    fi
+    local target
+    target=$(grep -o '"release"[[:space:]]*:[[:space:]]*"[^"]*"' "$rel" | head -n 1 | sed -e 's/^[^:]*:[[:space:]]*"//' -e 's/"$//')
+    if [ -n "$target" ] && [ "$target" != "$on" ]; then
+      update_clean_step "$on" "$ROOT/releases/$target/release.json"
+      update_room_step "$rel" "$on" "$target"
+    fi
+    rm -rf "$scratch"
+  fi
   code=0
   bash "$OPS/get-lares.sh" "${fetch[@]}" --fetch-only || code=$?
   [ "$code" -eq 0 ] || exit "$code"
@@ -205,7 +281,9 @@ cmd_update() {
     return 0
   fi
   code=0
-  bash "$new/services/box/ops/install.sh" --yes --release "$new/release.json" || code=$?
+  # The refresh runs after the new images are pulled, so the fresh-install disk rule (20 GiB free)
+  # does not apply here: update_room_step already checked the room this update needs.
+  LARES_MIN_DISK_MB=0 bash "$new/services/box/ops/install.sh" --yes --release "$new/release.json" || code=$?
   if [ "$code" -ne 0 ]; then
     printf 'lares: the images were updated but refreshing the keeper and its settings stopped (exit %s). This server is still marked as %s; run lares update again with the same release to finish.\n' "$code" "${on:-the previous release}" >&2
     exit "$code"

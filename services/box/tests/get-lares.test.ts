@@ -47,7 +47,7 @@ beforeEach(() => {
   writeFileSync(join(served, `${RC11}.json`), releaseJson(RC11, KEEPER));
   writeFileSync(join(served, `${RC12}.json`), releaseJson(RC12, KEEPER12));
   // the fake engine: stub scripts, plus the real ones under test
-  script(join(fake, "install.sh"), 'if [ -n "${FAIL_INSTALL:-}" ]; then exit 1; fi\ncase " $* " in *" --dry-run "*) exit 0;; esac\ncustody="$(dirname "$0")/maintenance-custody.py"\n[ -r "$custody" ] || { echo "maintenance custody helper is missing" >&2; exit 1; }\nif [ -e "$LARES_PREFIX/var/lib/lares-maintenance" ]; then\n  python3 "$custody" validate "$LARES_PREFIX" "${LARES_SUBNET:-172.30.0.0/24}" --test-owner || exit $?\nelse\n  python3 "$custody" prepare-fresh "$LARES_PREFIX" "${LARES_SUBNET:-172.30.0.0/24}" --confirm-fresh --test-owner || exit $?\nfi\nbash "$(dirname "$0")/refresh-recovery.sh" --prefix "$LARES_PREFIX"');
+  script(join(fake, "install.sh"), 'echo "${LARES_MIN_DISK_MB-unset}" > "$STUB_LOG.disk"\nif [ -n "${FAIL_INSTALL:-}" ]; then exit 1; fi\ncase " $* " in *" --dry-run "*) exit 0;; esac\ncustody="$(dirname "$0")/maintenance-custody.py"\n[ -r "$custody" ] || { echo "maintenance custody helper is missing" >&2; exit 1; }\nif [ -e "$LARES_PREFIX/var/lib/lares-maintenance" ]; then\n  python3 "$custody" validate "$LARES_PREFIX" "${LARES_SUBNET:-172.30.0.0/24}" --test-owner || exit $?\nelse\n  python3 "$custody" prepare-fresh "$LARES_PREFIX" "${LARES_SUBNET:-172.30.0.0/24}" --confirm-fresh --test-owner || exit $?\nfi\nbash "$(dirname "$0")/refresh-recovery.sh" --prefix "$LARES_PREFIX"');
   script(join(fake, "update.sh"), 'if [ -n "${FAIL_UPDATE:-}" ]; then exit 1; fi');
   script(join(fake, "rollback.sh"), 'if [ -n "${FAIL_ROLLBACK:-}" ]; then exit 3; fi');
   script(join(fake, "restore.sh"), "exit 0");
@@ -227,8 +227,31 @@ describe("lares", () => {
     expect(c[refreshed]).toContain(`--release ${root()}/current/release.json agent-refresh`);
     expect(r.stdout).toMatch(/restarts each running agent/);
     // Then old release images go, keeping this release and the one before it.
-    expect(c.findIndex((l) => l.startsWith("docker ps -a -q"))).toBeGreaterThan(refreshed);
+    expect(c.map((l) => l.startsWith("docker ps -a -q")).lastIndexOf(true)).toBeGreaterThan(refreshed);
     expect(r.stdout).toMatch(/no old release images to remove/);
+  });
+
+  it("cleans old release images before fetching, and the refresh step does not apply the fresh-install disk rule", () => {
+    const r = lares(["update", "--release", RC12, "--yes"]);
+    expect(r.code, r.stderr).toBe(0);
+    const c = calls();
+    const firstPrune = c.findIndex((l) => l.startsWith("docker ps -a -q"));
+    expect(firstPrune).toBeGreaterThanOrEqual(0);
+    expect(firstPrune).toBeLessThan(c.findIndex((l) => l.startsWith("docker pull")));
+    expect(readFileSync(`${log}.disk`, "utf8").trim()).toBe("0");
+  });
+
+  it("refuses before update.sh and changes nothing when the new images do not fit", () => {
+    // image inspect fails: the new release's images are not on the box yet
+    stub("docker", 'case "$1" in\n  image) exit 1 ;;\n  pull) exit 0 ;;\n  run) out=""; a=("$@"); for ((i=0;i<${#a[@]};i++)); do [ "${a[i]}" = -v ] && case "${a[i+1]}" in *:/out) out="${a[i+1]%:/out}";; esac; done\n       if [ -n "$out" ]; then n=${a[${#a[@]}-2]}; d=${a[${#a[@]}-1]}; mkdir -p "$out/$n"; cp -R "$FAKE_ENGINE/." "$out/$n/"; echo "$d" > "$out/$n/services/box/engine-image"; fi; exit 0 ;;\n  *) exit 0 ;;\nesac');
+    const r = lares(["update", "--release", RC12, "--yes"], { LARES_UPDATE_MIN_FREE_MB: "999999999" });
+    expect(r.stderr).toMatch(/not enough room to update to .*needs about 999999999 MB free.* MB is free/);
+    expect(r.code).toBe(78);
+    expect(names()).not.toContain("update.sh");
+    expect(names()).not.toContain("install.sh");
+    // Refused before anything was pulled or unpacked.
+    expect(calls().some((l) => l.startsWith("docker pull"))).toBe(false);
+    expect(current()).toBe(`releases/${RC11}`);
   });
 
   it("running the same update again after its last step was left undone runs only the steps after the update, and leaves the update record alone", () => {
@@ -273,7 +296,8 @@ describe("lares", () => {
   it("update does not clean up images when an agent stayed behind", () => {
     const r = lares(["update", "--release", RC12, "--yes"], { FAIL_REFRESH: "1" });
     expect(r.code).toBe(78);
-    expect(calls().some((l) => l.startsWith("docker ps -a -q"))).toBe(false);
+    // The clean-up before the update ran once; the one after the refresh did not.
+    expect(calls().filter((l) => l.startsWith("docker ps -a -q")).length).toBe(1);
   });
 
   it("update says which agents stayed behind, after the release is already current", () => {
@@ -284,6 +308,14 @@ describe("lares", () => {
     expect(r.stderr).toContain(`sudo lares update --release ${RC12}`);
     // The note stays, so that the rerun it names resumes the steps after the link.
     expect(existsSync(join(root(), "post-update-pending"))).toBe(true);
+  });
+
+  it("update --release with a failed download of the release file says so and exits 75", () => {
+    const r = lares(["update", "--release", RC12, "--yes"], { FAIL_CURL: "1" });
+    expect(r.stderr).toMatch(/could not download the release file for/);
+    expect(r.stderr).not.toMatch(/unbound variable/);
+    expect(r.code).toBe(75);
+    expect(current()).toBe(`releases/${RC11}`);
   });
 
   it("update --release-file updates from a release file already on the server, downloading nothing", () => {
