@@ -5,6 +5,8 @@
 // This check fails when:
 //  - a test names a Docker Hub image that scripts/test-images.json does not list (a new image would
 //    be pulled from Docker Hub, since the mirror would not have it);
+//  - a test runs a listed image straight through the docker command (testcontainers' prefix does not
+//    reach that, so it would pull from Docker Hub);
 //  - tests.yml stops pointing testcontainers at the mirror registry;
 //  - the pgvector pin differs from the one the box itself runs (services/box/third-party-images.json).
 import { execFileSync } from 'node:child_process';
@@ -33,6 +35,11 @@ const files = execFileSync('git', ['ls-files', '*.ts', '*.mts'], { encoding: 'ut
 const call = /(?:PostgreSqlContainer|GenericContainer)\(\s*(['"`])([^'"`]+)\1/g;
 for (const file of files) {
   const text = readFileSync(file, 'utf8');
+  for (const line of text.split('\n')) {
+    if (/\bdocker\b/.test(line) && /['"`]run['"`]|docker run|docker pull/.test(line) && [...listed].some((image) => line.includes(image))) {
+      problems.push(`${file}: runs a listed Docker Hub image through the docker command; use the running container's image id instead`);
+    }
+  }
   for (const m of text.matchAll(call)) {
     const image = m[2];
     const firstPart = image.split('/')[0];
