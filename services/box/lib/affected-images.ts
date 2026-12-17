@@ -121,6 +121,7 @@ export const DOCKERFILES_NO_WORKFLOW_BUILDS: readonly { readonly dockerfile: str
 export const WORKFLOWS_THAT_BUILD_NO_IMAGE: readonly { readonly workflow: string; readonly why: string; readonly buildsWithoutPublishing?: true }[] = [
   { workflow: ".github/workflows/tests.yml", why: "it runs the tests and the typecheck on pull requests and calls the image workflow when a change touches a risky path; it has no image build step of its own. It decides what a pull request checks, so a change to it rebuilds every image (see SELECTOR_FILES)" },
   { workflow: ".github/workflows/publish-test-release.yml", why: "it builds no image itself: it plans, calls the image workflows and writes the release record. It decides what a release builds, so a change to it rebuilds every image (see SELECTOR_FILES)" },
+  { workflow: ".github/workflows/test-image-mirror.yml", why: "it copies the two third-party test database images to our own registry by their pinned digests; it builds no image of ours and runs no Dockerfile" },
   { workflow: ".github/workflows/console-image-check.yml", why: "it builds the console image only to run its probes on a pull request: it never logs in to a registry, asks for no write permission and pushes nothing. Publishing stays in console-image.yml", buildsWithoutPublishing: true },
 ];
 

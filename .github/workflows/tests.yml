@@ -150,6 +150,19 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      - name: Check the mirrored test images are the pinned ones
+        # testcontainers only prefixes the image name, so it cannot carry a digest. This step makes
+        # each checkout test the images it pins: when scripts/test-images.json changes and the mirror
+        # (test-image-mirror.yml, runs from main only) has not caught up, or moved on, stop here.
+        run: |
+          set -euo pipefail
+          registry="$(jq -r .registry scripts/test-images.json)"
+          jq -r '.images | to_entries[] | "\(.key) \(.value)"' scripts/test-images.json | while read -r name digest; do
+            repo="${name%%:*}"; tag="${name##*:}"
+            got="$(docker buildx imagetools inspect "${registry}/${repo}:${tag}" --format '{{.Manifest.Digest}}')"
+            [ "$got" = "$digest" ] || { echo "::error::mirror ${registry}/${repo}:${tag} is ${got}, this checkout pins ${digest}. Run the 'test image mirror' workflow from main after the pin change is merged."; exit 1; }
+          done
+
       - name: Enable corepack and prepare pnpm 9.15.0
         run: corepack enable && corepack prepare pnpm@9.15.0 --activate
 
