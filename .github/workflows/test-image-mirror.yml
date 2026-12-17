@@ -11,6 +11,11 @@ on:
     paths:
       - scripts/test-images.json
       - .github/workflows/test-image-mirror.yml
+  # A pull request that changes the pins copies them too, so its own test jobs can pull them.
+  pull_request:
+    paths:
+      - scripts/test-images.json
+      - .github/workflows/test-image-mirror.yml
 
 permissions:
   contents: read
