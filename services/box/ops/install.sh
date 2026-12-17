@@ -2183,6 +2183,22 @@ run_keeper() {
   # The keeper now runs from the current settings: either just recreated, or started fresh. Not when docker
   # could not say whether it was running: then it may still run on old settings, and the note stays.
   if [ "$DRY" -eq 0 ] && [ "$keeper_probed" -eq 1 ] && [ ! -L "$keeper_recreate_pending" ]; then rm -f -- "$keeper_recreate_pending"; fi
+  # "Up" means the keeper answers commands, not only that its container exists: right after a
+  # recreate the command socket may not be there yet, and a command run next would fail.
+  # LARES_KEEPER_WAIT_SECONDS bounds the wait (default 90; 0 skips it, and so does the maintenance testing flag unless this is set).
+  if [ "$DRY" -eq 0 ]; then
+    local wait_s="${LARES_KEEPER_WAIT_SECONDS:-$([ "${LARES_MAINTENANCE_TESTING:-}" = 1 ] && echo 0 || echo 90)}" waited=0 keeper_sock="$host_socket_dir/keeper.sock"
+    case "$wait_s" in ''|*[!0-9]*) wait_s=90 ;; esac
+    while [ "$wait_s" -gt 0 ]; do
+      if python3 -c 'import socket,sys
+s=socket.socket(socket.AF_UNIX,socket.SOCK_STREAM); s.settimeout(2); s.connect(sys.argv[1]); s.close()' "$keeper_sock" 2>/dev/null; then
+        break
+      fi
+      waited=$((waited + 1))
+      [ "$waited" -lt "$wait_s" ] || die "the keeper was started but did not answer on $keeper_sock within $wait_s seconds. Everything else is left exactly as it is. Check the keeper's log with: docker compose --env-file $keeper_env logs lares-keeper, then run this again." "$EX_TEMPFAIL"
+      sleep 1
+    done
+  fi
   say "the keeper is up, and this installation's first-agent role defaults are bound to $OWNER_ID."
 }
 
