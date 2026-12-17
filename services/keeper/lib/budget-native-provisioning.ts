@@ -12,7 +12,7 @@ import {consoleSourceTransaction,gateConsoleOrganisation,noteBudgetFinancialChan
 import {BudgetNativeCredentialClient,MAX_BUDGET_NATIVE_REQUEST_BYTES,type NativeKeyExpectation,type NativeTeamExpectation,type NativeTeamPolicyExpectation,type NativeTeamRosterExpectation,type NativeTeamRosterMemberExpectation,type NativeUserExpectation} from './budget-native-client.js';
 import {BudgetNativeCustodyStore,budgetNativeReviewedPolicySchema,NativeCustodyBusy,NATIVE_CUSTODY_MAX_WAIT_MS,abandonedPreparedOperation,neverMadeOperation,switchedOffOperation,type BudgetNativeReviewedPolicy,type NativeCustodyGate,type NativeOperation} from './budget-native-custody.js';
 import {KeeperRefusedError} from './actions.js';
-import {refusedBeforeAnyChange,replacementHold} from './budget-key-replacement.js';
+import {GATEWAY_NOT_READY,TEAM_STATE_UNCONFIRMED,refusedBeforeAnyChange,replacementHold} from './budget-key-replacement.js';
 import {HostFinancialJournal,isJournaledAbort} from './financial-journal.js';
 import {JournalBudgetFinancialWriter} from './budget-financial-writer.js';
 import {financialAtomFromRow,FINANCIAL_UTC_TIMESTAMP} from './financial-projection.js';
@@ -253,6 +253,22 @@ export class BudgetNativeProvisioner {
         let first:Snapshot;
         try{first=await writer.run('provision',boundary=>sourceTransaction(db=>sourceState(db,this.journal,this.policy,request,this.endpoint,dispatch,this.options.designatedOwnerId),boundary));checkpointDeadline();}
         catch(error){if(isJournaledAbort(error,{journalId:writer.journalId,operation:'provision'}))return {kind:'initial-preflight-refused' as const,error};throw error;}
+        // The gateway must answer before anything is claimed or sent. A request that never reached it is not uncertain, so this
+        // refuses cleanly and leaves the key store open.
+        if(!(await this.native.gatewayReady()))return {kind:'refused-clean' as const,message:GATEWAY_NOT_READY};
+        // Repair after a lost response: a spending group marked attempted is checked at the gateway. Present with the reviewed
+        // limits, it is adopted; proven absent, the attempt is cleared. Keys recorded as uncertain that were never sent go back
+        // to prepared, as nothing of them is at the gateway.
+        const stuck=gate.inventory().teams.find(t=>t.installationAccountId===first.installationId&&t.endpoint.hash===this.endpoint.hash&&t.createAttempt==='attempted');
+        if(stuck){
+          const read=await this.native.readTeamPolicy({...this.expectations.team,teamId:stuck.nativeTeamId});checkpointDeadline();
+          if(read.kind==='match')gate.verifyTeamCreated(stuck.ownershipId);
+          else if(read.kind==='absent')gate.clearTeamCreate(stuck.ownershipId);
+          else return {kind:'refused-clean' as const,message:TEAM_STATE_UNCONFIRMED};
+        }
+        // Run on every start, not only after a repair: if the keeper stopped between the repair and this release, the team is no
+        // longer marked attempted, and the release still has to happen.
+        for(const o of gate.inventory().operations)if(o.kind==='operation'&&o.phase==='uncertain'&&o.keyCreateAttempt==='not-attempted')gate.releaseUnsentUncertain(o.operationId);
         const full=gate.inventory();
         // While a replacement waits for keys to make, the room it checked is held for them: only one of those keys is made.
         const held=await replacementHold(this.pool,full,{account:first.memberAccountId,agent:request.agent,incarnation:request.incarnation,alias});
@@ -382,6 +398,7 @@ export class BudgetNativeProvisioner {
       },{waitMs});
       if(result.kind==='busy')throw new NativeCustodyBusy();
       if(result.kind==='initial-preflight-refused')throw result.error;
+      if(result.kind==='refused-clean')throw new KeeperRefusedError(result.message);
       if(result.kind==='replacement-under-way')throw new KeeperRefusedError(result.message);
       if(result.kind==='policy-changed')throw new KeeperRefusedError(result.message);
       fresh();if(performance.now()>=dispatch.monotonicDeadline)throw refuse();
