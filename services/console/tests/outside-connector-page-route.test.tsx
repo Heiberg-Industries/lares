@@ -6,7 +6,7 @@ vi.mock("../lib/auth", () => ({ requirePage: async () => ({ id: "m" }), mayUse: 
 vi.mock("next/navigation", () => ({ notFound: () => { throw new Error("not found"); }, useRouter: () => ({ push: vi.fn(), refresh: vi.fn() }) }));
 vi.mock("../app/actions/outside-connectors", () => ({ listConnectors: m.list, addConnector: vi.fn(), checkConnector: vi.fn(), renameConnector: vi.fn(), removeConnector: vi.fn(), removeFromAgent: vi.fn() }));
 vi.mock("../app/actions/outside-connect", () => ({ connectApplicationStates: m.states }));
-vi.mock("../lib/agents", () => ({ listAgents: async () => [{ name: "ada", displayName: "Ada" }] }));
+vi.mock("../lib/agents", () => ({ listAgents: async () => [{ name: "ada", displayName: "Ada" }], listSavedAgentsNotStarted: async () => [] }));
 vi.mock("../lib/outside-tools", () => ({ getOutsideToolEvidence: async () => ({ keys: { available: false }, locks: { available: false } }) }));
 vi.mock("../lib/outside-connector-view", () => ({ agentUsesByConnector: m.uses, knownToolNames: async () => ({}) }));
 import ConnectorPage from "../app/settings/connections/outside-tools/[id]/page";
