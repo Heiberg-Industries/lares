@@ -1,0 +1,7 @@
+{
+  "registry": "ghcr.io/heiberg-industries/test-mirror",
+  "images": {
+    "pgvector/pgvector:pg16": "sha256:484e838076e04939d27d3e176e91c86eea96236126023be8d3059761122e579f",
+    "postgres:16-alpine": "sha256:32d89e53fae4fdd5b1dfc4d5b3bab30ddc63bc11828467ac89f80e4fcb9ae585"
+  }
+}

@@ -1466,7 +1466,8 @@ describe('signed keeper gateway admission on the one-connection PostgreSQL pool'
     const spend=async()=>{const a=await allowed();expect((await rpc(a.selected,GATEWAY_SETTLE_PATH,terminal(a.grant))).document.state).toBe('settled');};
     const freezes=()=>files.records().filter(frame=>frame.record.kind==='freeze');
     // A file-level copy keeps the system identifier and database id, so only the ledger can tell.
-    const dataDirectory=(command:string)=>execFileSync('docker',['run','--rm','--volumes-from',container.getId(),'--entrypoint','sh','pgvector/pgvector:pg16','-c',`cd /var/lib/postgresql/data && ${command}`],{stdio:'ignore'});
+    // The helper runs the image the test database already runs (by its id), so it never names a registry.
+    const dataDirectory=(command:string)=>execFileSync('docker',['run','--rm','--volumes-from',container.getId(),'--entrypoint','sh',execFileSync('docker',['inspect','--format','{{.Image}}',container.getId()],{encoding:'utf8'}).trim(),'-c',`cd /var/lib/postgresql/data && ${command}`],{stdio:'ignore'});
     const stopDatabase=async()=>{await db.end();execFileSync('docker',['stop',container.getId()],{stdio:'ignore'});};
     it('resumes spending after the keeper and the database both restart with a clean ledger',async()=>{
       await spend();const before=await observeFinancialDatabase(db);files.journal.close();

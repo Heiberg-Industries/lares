@@ -46,6 +46,10 @@ env:
   # twice on 2026-09-20) and turns a run red in which every test passed. Off in CI only; a
   # developer's machine keeps it.
   TESTCONTAINERS_RYUK_DISABLED: "true"
+  # Test databases come from our own registry, not Docker Hub (a Docker Hub block once failed
+  # every suite at once). testcontainers puts this prefix in front of every Docker Hub image
+  # name. The copies and their digests: scripts/test-images.json, test-image-mirror.yml.
+  TESTCONTAINERS_HUB_IMAGE_NAME_PREFIX: ghcr.io/heiberg-industries/test-mirror
 
 jobs:
   changes:
@@ -110,6 +114,9 @@ jobs:
     if: ${{ needs.changes.outputs.docs_only != 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: ${{ matrix.timeout }}
+    permissions:
+      contents: read
+      packages: read
     strategy:
       fail-fast: false
       matrix:
@@ -135,6 +142,26 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+
+      - name: Sign in to ghcr.io (test database images)
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Check the mirrored test images are the pinned ones
+        # testcontainers only prefixes the image name, so it cannot carry a digest. This step makes
+        # each checkout test the images it pins: when scripts/test-images.json changes and the mirror
+        # (test-image-mirror.yml, runs from main only) has not caught up, or moved on, stop here.
+        run: |
+          set -euo pipefail
+          registry="$(jq -r .registry scripts/test-images.json)"
+          jq -r '.images | to_entries[] | "\(.key) \(.value)"' scripts/test-images.json | while read -r name digest; do
+            repo="${name%%:*}"; tag="${name##*:}"
+            got="$(docker buildx imagetools inspect "${registry}/${repo}:${tag}" --format '{{.Manifest.Digest}}')"
+            [ "$got" = "$digest" ] || { echo "::error::mirror ${registry}/${repo}:${tag} is ${got}, this checkout pins ${digest}. Run the 'test image mirror' workflow from main after the pin change is merged."; exit 1; }
+          done
 
       - name: Enable corepack and prepare pnpm 9.15.0
         run: corepack enable && corepack prepare pnpm@9.15.0 --activate
@@ -220,6 +247,8 @@ jobs:
       - name: Verify Prisma security override compatibility
         if: ${{ needs.changes.outputs.docs_only != 'true' }}
         run: node scripts/check-prisma-config.mjs
+      - name: Check tests use only mirrored images
+        run: node scripts/check-test-images.mjs
       - name: Check the name guard itself
         run: node --test scripts/check-namespace.test.mjs
       - name: Reject retired namespace references
