@@ -1100,6 +1100,13 @@ refresh` retries them all. Last it removes the images of older releases from the
 release now running and the one before it (so a rollback stays possible), never an image a container
 uses, and never an image no release names. It says how much disk space that freed.
 
+Before it fetches anything, the update removes the images of releases older than the one now
+running (never an image a container uses). It then checks that the new release's images fit: it
+needs about 10 GiB free (`LARES_UPDATE_MIN_FREE_MB` changes the number), and the 20 GiB
+fresh-install rule is not applied again. If the room is still missing it stops before changing
+anything, says how much it needs and how much is free, and leaves the server on the running
+release. So plan for the 20 GiB install minimum plus this room for a box that keeps two releases.
+
 The repair step refreshes the installed backup programs, helpers and service units before new
 Vault stores are initialized. Existing backup settings and enabled timers are preserved; a
 missing destination still leaves backups off (section 9).

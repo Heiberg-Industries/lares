@@ -568,4 +568,12 @@ describe("an admin who is not the owner", () => {
     expect(screen.getByText(/Saving takes list_rates off Ada/)).toBeTruthy();
     expect(screen.queryByText(/Saving takes find_rate/)).toBeNull();
   });
+  it("says no agent can be offered yet when saved agents have not started, and keeps the old line when all have it", () => {
+    const { unmount } = render(<ConnectorAccess conn={conn} uses={[]} allAgents={[]} canWiden keyLines={{}} notStarted={1} />);
+    expect(screen.getByText(/No agent can be given this connector yet.*sudo lares agent start <name>/)).toBeTruthy();
+    expect(screen.queryByText("Every agent already has this connector.")).toBeNull();
+    unmount();
+    render(<ConnectorAccess conn={conn} uses={[]} allAgents={[]} canWiden keyLines={{}} />);
+    expect(screen.getByText("Every agent already has this connector.")).toBeTruthy();
+  });
 });

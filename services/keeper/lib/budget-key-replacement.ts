@@ -85,9 +85,13 @@ export function assertPinnedPolicy(document:BudgetNativePolicyDocument,expected:
   const refusal=pinnedPolicyRefusal(document,expected,outcome);
   if(refusal)throw new KeeperRefusedError(refusal);
 }
+/** The gateway did not answer before the first write: none of the request was sent, so nothing is uncertain and the store stays open. */
+export const GATEWAY_NOT_READY='The spending gateway is not answering yet, so the key was not made and nothing was changed. Try the same command again in a minute.';
+/** An earlier start left a spending-group creation marked attempted, and the gateway could not say whether the group exists. */
+export const TEAM_STATE_UNCONFIRMED='An earlier start may have left a half-made spending group, and the gateway could not confirm it yet, so the key was not made. Try the same command again in a minute.';
 /** Refusals a key step gives before it records or changes anything: the caller may pass them on as they are. */
 export function refusedBeforeAnyChange(error:unknown):error is KeeperRefusedError {
-  return error instanceof KeeperRefusedError&&(error.message===REPLACEMENT_UNDER_WAY||error.message===HOLD_UNREAD||error.message.startsWith(POLICY_CHANGED));
+  return error instanceof KeeperRefusedError&&(error.message===GATEWAY_NOT_READY||error.message===TEAM_STATE_UNCONFIRMED||error.message===REPLACEMENT_UNDER_WAY||error.message===HOLD_UNREAD||error.message.startsWith(POLICY_CHANGED));
 }
 
 /** Room a switched-off key's record grows by: its revocation receipt and changed fields. Generous on purpose. */

@@ -179,7 +179,7 @@ function AgentTools({ use, universe, slug, canWiden, read, onTaken }: { onTaken:
 }
 
 /** Give more agents the connector. A token is typed once and sent to each chosen agent in this one action. */
-function GiveAccess({ conn, agents, canWiden, preTicked = [] }: { conn: Conn; agents: Agent[]; canWiden: boolean; preTicked?: string[] }) {
+function GiveAccess({ conn, agents, canWiden, preTicked = [], notStarted = 0 }: { conn: Conn; agents: Agent[]; canWiden: boolean; preTicked?: string[]; notStarted?: number }) {
   const router = useRouter();
   const chain = useChain();
   const [phase, setPhase] = useState<"form" | "pick" | "connecting" | "done">("form");
@@ -312,7 +312,9 @@ function GiveAccess({ conn, agents, canWiden, preTicked = [] }: { conn: Conn; ag
   }
 
   // After a successful run the page refreshes and no agent is left to add; the result stays on screen until the owner moves on.
-  if (agents.length === 0 && phase === "form") return <p className="lares-muted">Every agent already has this connector.</p>;
+  if (agents.length === 0 && phase === "form") return <p className="lares-muted">{notStarted > 0
+    ? "No agent can be given this connector yet. An agent appears here once it has started: start it with sudo lares agent start <name>."
+    : "Every agent already has this connector."}</p>;
   const gotSomething = ticked.filter(a => (outcomes[a]?.given ?? 0) > 0), gotNone = ticked.filter(a => outcomes[a] && outcomes[a]!.given === 0);
   const countsGiven = [...new Set(gotSomething.map(a => outcomes[a]!.given))];
   const usedCount = Math.max(0, ...countsGiven);
@@ -546,7 +548,7 @@ function SignInOrToken({ id }: { id: string }) {
   </div>;
 }
 
-export function ConnectorAccess({ conn, uses, allAgents, canWiden, keyLines, known = {} }: { conn: Conn; uses: AgentUse[]; allAgents: Agent[]; canWiden: boolean; keyLines: Record<string, string>; known?: Record<string, string[]> }) {
+export function ConnectorAccess({ conn, uses, allAgents, canWiden, keyLines, known = {}, notStarted = 0 }: { conn: Conn; uses: AgentUse[]; allAgents: Agent[]; canWiden: boolean; keyLines: Record<string, string>; known?: Record<string, string[]>; notStarted?: number }) {
   const universe = (() => {
     const seenNames = new Map<string, "read" | "change">();
     for (const u of uses) for (const t of u.tools) if (!seenNames.has(t.name) || t.kind === "change") seenNames.set(t.name, t.kind);
@@ -588,6 +590,6 @@ export function ConnectorAccess({ conn, uses, allAgents, canWiden, keyLines, kno
     {conn.authKind === "token" && <ReplaceToken conn={conn} uses={uses} canWiden={canWiden} agents={allAgents.filter(a => uses.some(u => u.agent === a.name && u.needsKey))} />}
     <h2 className="lares-section-title">{needToken.length ? "Set up the token" : uses.length ? "Give another agent access" : "Give an agent access"}</h2>
     {needToken.length > 0 && <Notice tone="needs-you">This connector needs a token, and {needToken.map(a => allAgents.find(x => x.name === a)?.displayName ?? a).join(", ")} {needToken.length === 1 ? "uses" : "use"} it without one. Add the token below to finish.</Notice>}
-    <GiveAccess key={needToken.join(",")} conn={conn} agents={without} canWiden={canWiden} preTicked={needToken} />
+    <GiveAccess key={needToken.join(",")} conn={conn} agents={without} canWiden={canWiden} preTicked={needToken} notStarted={notStarted} />
   </div>;
 }

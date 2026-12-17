@@ -16,7 +16,8 @@
 import { createHash } from "node:crypto";
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { keeperConfigDifferences, parseProvenanceRecord } from "../lib/doctor-parity.js";
-import { execFileSync, spawn } from "node:child_process";
+import { execFile, execFileSync, spawn } from "node:child_process";
+import { createServer } from "node:net";
 import { once } from "node:events";
 import {
   mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, chmodSync, rmSync, statSync, realpathSync,
@@ -150,6 +151,35 @@ beforeEach(() => {
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
 describe("the keeper the installer configures and starts", () => {
+  it("does not say the keeper is up until its command socket answers, and stops with a clear message if it never does", () => {
+    const r = run(["--release", releaseFile], answers, { LARES_KEEPER_WAIT_SECONDS: "2" });
+    expect(r.code).toBe(75);
+    expect(r.stdout).not.toContain("the keeper is up");
+    expect(r.stderr).toContain("did not answer");
+  });
+
+  it("says the keeper is up once its command socket answers", async () => {
+    const sockDir = join(prefix, "run", "lares-host");
+    mkdirSync(sockDir, { recursive: true });
+    const server = createServer(() => {}).listen(join(sockDir, "keeper.sock"));
+    await new Promise((res) => server.once("listening", res));
+    try {
+      const r = await new Promise<{ code: number | null; stdout: string }>((res) => {
+        execFile("/bin/bash", [SCRIPT, "--yes", "--release", releaseFile], {
+          encoding: "utf8",
+          env: { ...process.env, LARES_ENGINE_IMAGE: ENGINE_IMAGE, PATH: `${binDir}:${process.env.PATH ?? "/usr/bin:/bin"}`,
+            STUB_LOG: log, LARES_PREFIX: prefix, HOME: process.env.HOME ?? dir, LARES_MAINTENANCE_TESTING: "1",
+            LARES_KEEPER_WAIT_SECONDS: "5" },
+        }, (e, stdout) => res({ code: e ? (e as any).code : 0, stdout }))
+          .stdin?.end(answers);
+      });
+      expect(r.code).toBe(0);
+      expect(r.stdout).toContain("the keeper is up");
+    } finally {
+      server.close();
+    }
+  });
+
   it("normalizes an empty or root host prefix without probing live host directories", () => {
     expect(execFileSync("python3", [KEEPER_VAULT_ROOTS, "path", "", "/srv/vault"], { encoding: "utf8" })).toBe("/srv/vault\n");
     expect(execFileSync("python3", [KEEPER_VAULT_ROOTS, "path", "/", "/var/lib/lares-vault-git"], { encoding: "utf8" })).toBe("/var/lib/lares-vault-git\n");
