@@ -21,7 +21,12 @@
  * what the CRM shows for each pipeline: a count of 0 where the CRM shows open deals means the filter or
  * the field name on a deal is not what the reading believes.
  *
- * Run record: not run yet.
+ * Run record, 18 Dec 2026, against a real Twenty workspace, read-only: the deal object's pipeline
+ * field was a choice list with 6 options and `stage` one with 7; 6 pipelines read, each with its 7
+ * stages in order; with no won and lost stage chosen, each listed 0 open deals and carried the note
+ * asking for both, as designed. A separate raw read of `/rest/opportunities?filter=<field>[eq]:<value>`
+ * per pipeline returned 26 deals in all, every one carrying that pipeline's value and a `stage`;
+ * none came from another pipeline.
  */
 import { TwentyTracksHome } from "../../src/twenty/tracks.js";
 import { fieldMapping } from "../../src/field-mapping.js";
