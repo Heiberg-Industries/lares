@@ -279,3 +279,29 @@ export const HELPER_CONNECTORS: readonly HelperConnectorDeclaration[] = [
   { id: 'mistral', label: 'Mistral', vendor: 'mistral', consumers: { gateway: true }, apply: { set: 'vendor-key.set', remove: 'vendor-key.remove' } },
 ];
 export function helperConnectorById(id: string): HelperConnectorDeclaration | undefined { return HELPER_CONNECTORS.find(c => c.id === id); }
+
+/** Each vendor's cheapest call that needs a key and reads nothing of the owner's: its list of models. */
+export const VENDOR_CHECK_URL: Record<HelperConnectorDeclaration['vendor'], string> = {
+  openai: 'https://api.openai.com/v1/models',
+  mistral: 'https://api.mistral.ai/v1/models',
+};
+const VENDOR_BODY_LIMIT = 4 * 1024 * 1024;
+
+/** The Check of a vendor key: `GET <vendor>/v1/models` with the key as a bearer token, through the proxy. It answers 200
+ * with a list for a right key and 401 or 403 for a wrong one. The key lives in this call's memory only; the list is never kept. */
+export async function checkVendorKey(vendor: HelperConnectorDeclaration['vendor'], input: { key: string; proxyUrl?: string; /** Only the hand-run live probe goes direct; the keeper has no way out but the proxy. */ direct?: boolean; send?: CheckSender }): Promise<CheckOutcome> {
+  if (!input.proxyUrl && !input.direct) return 'unreachable';
+  const send = input.send ?? undiciSend;
+  const dispatcher = input.proxyUrl ? new ProxyAgent(input.proxyUrl) : undefined;
+  try {
+    const answer = await send(VENDOR_CHECK_URL[vendor], {
+      method: 'GET', headers: { authorization: `Bearer ${input.key}`, accept: 'application/json' }, body: '',
+      ...(dispatcher ? { dispatcher } : {}), timeoutMs: CHECK_TIMEOUT_MS, maxBytes: VENDOR_BODY_LIMIT });
+    if (answer.status === 401 || answer.status === 403) return 'refused';
+    if (answer.status !== 200) return 'unexpected';
+    try { return Array.isArray((JSON.parse(answer.body) as { data?: unknown } | null)?.data) ? 'ok' : 'unexpected'; }
+    // A long list is cut at the size limit: its start still shows the shape.
+    catch { return /^\s*\{\s*"(?:object"\s*:\s*"list"|data")/.test(answer.body) ? 'ok' : 'unexpected'; }
+  } catch { return 'unreachable'; }
+  finally { await dispatcher?.close().catch(() => undefined); }
+}

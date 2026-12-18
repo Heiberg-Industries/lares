@@ -17,6 +17,8 @@ export const STATUS_TEXT: Record<CardStatus, string> = { enabled: "Connected", a
 export const STATUS_BADGE: Record<CardStatus, "success" | "neutral" | "warning"> = { enabled: "success", available: "neutral", unavailable: "warning", waiting: "warning", failed: "warning", works: "success", attention: "warning", "not-set-up": "neutral", allowed: "neutral", "signin-later": "neutral", "not-reachable": "warning", "not-ready": "warning", unreadable: "warning" };
 /** Catalogue entries that are personal accounts live on "Your accounts", not here. */
 const PERSONAL = new Set(["google", "microsoft"]);
+/** The model vendors whose key the owner sets here: the keeper lists them (key only, no address), so a card shows only when it does. */
+export const VENDOR_KEYS = new Set(["openai", "mistral"]);
 const ENTRIES: Entry[] = [
   { id: "notion", name: "Notion", line: "Pages and databases your agents read and write.", logo: { kind: "letter", text: "N" } },
   { id: "twenty", name: "Twenty CRM", line: "Keep people and conversations in your CRM.", logo: { kind: "letter", text: "20" } },
@@ -24,6 +26,8 @@ const ENTRIES: Entry[] = [
   { id: "telegram", name: "Telegram (bot)", line: "Talk to your agents from Telegram.", logo: { kind: "letter", text: "T" } },
   { id: "karakeep", name: "Karakeep", line: "Bookmarks your agents can read.", logo: { kind: "letter", text: "K" } },
   { id: "readability", name: "Readability worker", line: "Turns saved links into clean text.", logo: { kind: "icon", name: "readability" } },
+  { id: "openai", name: "OpenAI", line: "A model vendor the gateway can use for a job.", logo: { kind: "letter", text: "O" } },
+  { id: "mistral", name: "Mistral", line: "A model vendor the gateway can use for a job.", logo: { kind: "letter", text: "M" } },
   { id: "gateway", name: "Model gateway", line: "Where your agents' AI model calls go.", logo: { kind: "icon", name: "gateway" } },
   { id: "signals", name: "Alerts", line: "Brings alerts from your sources into one feed.", logo: { kind: "icon", name: "signals" } },
 ];
@@ -58,7 +62,7 @@ function statusOf(id: string, input: CardInput): CardStatus {
   if (id === "gateway") return gatewayStatus(input.gateway);
   // No grant leads to Karakeep, so use cannot show it. The keeper says "connected" only when an agent has the key.
   const connectorId = id === "twenty" ? "crm" : id;
-  if (id === "karakeep" || id === "twenty") {
+  if (id === "karakeep" || id === "twenty" || VENDOR_KEYS.has(id)) {
     // The keeper's word comes first. No view at all means there was no sign-in session to ask with, which is not an outage.
     if (input.connectors?.kind === "unavailable") return "unavailable";
     const state = input.connectors?.kind === "status" ? input.connectors.connectors.find(c => c.id === connectorId)?.state : undefined;
@@ -78,7 +82,8 @@ function statusOf(id: string, input: CardInput): CardStatus {
  *  reads its name, line, logo and status from here, so the two never disagree. */
 export function integrationCard(id: string, input: CardInput): IntegrationCard | null {
   const e = ENTRIES.find(x => x.id === id);
-  if (!e || (PERSONAL.has(e.id) || !input.rows.some(r => r.connectionId === e.id))) return null;
+  const vendorHere = VENDOR_KEYS.has(id) && input.connectors?.kind === "status" && input.connectors.connectors.some(c => c.id === id);
+  if (!e || (PERSONAL.has(e.id) || (!input.rows.some(r => r.connectionId === e.id) && !vendorHere))) return null;
   return { ...e, status: statusOf(e.id, input), href: `/settings/connections/${e.id}` };
 }
 

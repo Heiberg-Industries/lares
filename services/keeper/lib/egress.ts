@@ -53,9 +53,10 @@ export interface EgressOptions {
   keeper?: { address: string; /** Temporary, for one connector Check: more public hosts the keeper may reach on 443. */ checkHosts?: readonly string[] };
 }
 /** The hosts the keeper itself reaches through the proxy: the Notion key check
- * (`notion-credential.ts`, `https://api.notion.com/v1/users/me`). Nothing an agent or a
- * definition can change. */
-export const KEEPER_CHECK_HOSTS = ['api.notion.com'] as const;
+ * (`notion-credential.ts`, `https://api.notion.com/v1/users/me`) and the Check of an OpenAI or Mistral
+ * key (`connectors.ts`, each vendor's list of models). Exactly these names, port 443. Nothing an agent
+ * or a definition can change. */
+export const KEEPER_CHECK_HOSTS = ['api.notion.com', 'api.openai.com', 'api.mistral.ai'] as const;
 /** The proxy lines that let the keeper's address run its own checks. */
 export function keeperCheckRule(keeperAddress: string, extraHosts: readonly string[] = []): string[] {
   // Underscored names: a consumer's names are `src_<name>`/`dst_<name>` with no underscore in

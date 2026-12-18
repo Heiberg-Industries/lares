@@ -61,4 +61,45 @@ describe('connector actions', () => {
     await runAction('connector.disconnect', { sessionToken: token, id: 'readability' }, { actor: 'console', audit: async r => { records.push(r as never); } });
     await vi.waitFor(() => expect(records.find(r => r.action === 'connector.disconnect.result')).toMatchObject({ outcome: 'ok', detail: 'connector change held' }));
   });
+
+  describe('the OpenAI and Mistral key rows', () => {
+    function withVendors(member: { id: string; display_name: string; org_role: string } | undefined) {
+      resetActions();
+      const settings = { statusChecked: vi.fn(async () => []), check: vi.fn(), save: vi.fn(), disconnect: vi.fn(), settled: vi.fn(async () => undefined) };
+      const vendors = { status: vi.fn(() => [{ id: 'openai', label: 'OpenAI', keyOnly: true }]), check: vi.fn(async () => ({ result: 'ok', message: 'The check passed.' })),
+        save: vi.fn(() => ({ state: 'restarting' })), remove: vi.fn(() => ({ state: 'restarting' })), settled: vi.fn(async () => ({ state: 'done', message: '' })) };
+      const pool = { query: vi.fn(async () => ({ rows: member ? [member] : [] })) };
+      registerConnectorActions({ pool: pool as never, settings: settings as never, vendors: vendors as never, designatedOwnerId: 'owner-1' });
+      return { settings, vendors };
+    }
+    const owner = { id: 'owner-1', display_name: 'Ada', org_role: 'owner' };
+    it('shows the rows with the others, to anyone signed in', async () => {
+      withVendors({ id: 'admin-1', display_name: 'Admin', org_role: 'member' });
+      await expect(runAction('connector.status', { sessionToken: token }, ctx)).resolves.toMatchObject({ connectors: [{ id: 'openai', keyOnly: true }] });
+    });
+    it('lets only the owner check, save or remove, and never touches the address path', async () => {
+      const { settings, vendors } = withVendors({ id: 'admin-1', display_name: 'Admin', org_role: 'member' });
+      for (const [name, extra] of [['connector.check', { key: 'k' }], ['connector.save', { key: 'k' }], ['connector.disconnect', {}]] as const)
+        await expect(runAction(name, { sessionToken: token, id: 'openai', ...extra }, ctx)).rejects.toThrow(/owner/);
+      expect(vendors.check).not.toHaveBeenCalled(); expect(vendors.save).not.toHaveBeenCalled(); expect(vendors.remove).not.toHaveBeenCalled(); expect(settings.check).not.toHaveBeenCalled();
+    });
+    it('checks, saves and removes through the vendor rows as the owner, with no address, and keeps the key out of the audit', async () => {
+      const { settings, vendors } = withVendors(owner);
+      const records: unknown[] = [];
+      const c = { actor: 'console', audit: async (r: unknown) => { records.push(r); } };
+      await expect(runAction('connector.check', { sessionToken: token, id: 'openai', key: 'super-secret' }, c as never)).resolves.toMatchObject({ result: 'ok' });
+      await runAction('connector.save', { sessionToken: token, id: 'openai', key: 'super-secret' }, c as never);
+      await runAction('connector.disconnect', { sessionToken: token, id: 'mistral' }, c as never);
+      expect(vendors.check).toHaveBeenCalledWith('openai', 'super-secret');
+      expect(vendors.save).toHaveBeenCalledWith('openai', 'super-secret', 'Ada');
+      expect(vendors.remove).toHaveBeenCalledWith('mistral', 'Ada');
+      expect(settings.check).not.toHaveBeenCalled(); expect(settings.save).not.toHaveBeenCalled(); expect(settings.disconnect).not.toHaveBeenCalled();
+      await vi.waitFor(() => expect((records as { action: string }[]).filter(r => r.action.endsWith('.result'))).toHaveLength(2));
+      expect(JSON.stringify(records)).not.toContain('super-secret');
+    });
+    it('still asks for an address on the other connectors', async () => {
+      withVendors(owner);
+      await expect(runAction('connector.check', { sessionToken: token, id: 'readability' }, ctx)).rejects.toThrow(/address/);
+    });
+  });
 });

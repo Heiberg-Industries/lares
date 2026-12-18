@@ -30,6 +30,8 @@ import { AgentLifecycle } from "../lib/lifecycle.js";
 import { lookup } from "node:dns/promises";
 import { ConnectorSettings } from "../lib/connector-settings.js";
 import { registerConnectorActions } from "../lib/connector-actions.js";
+import { HELPER_DIRECTORY, HelperConnectors, socketTransport } from "../lib/helper-connectors.js";
+import { VendorKeys } from "../lib/vendor-keys.js";
 import { CONNECTORS } from "../lib/connectors.js";
 import { NOTION_SYNC_SERVICE, NotionSyncService, registerSyncActions } from "../lib/sync-service.js";
 import { keeperFinancialPool, keeperOutsideCustodyPool, keeperPool, loadKeeperConfig } from "../lib/config.js";
@@ -295,7 +297,10 @@ async function main(): Promise<void> {
                     if (connector.restartsSync && sync && docker?.setServiceAutoRestart && await sync.usesCrm()) await docker.setServiceAutoRestart(NOTION_SYNC_SERVICE, !hold);
                 } });
             lifecycle.attachConnectors(settings);
-            registerConnectorActions({ pool, settings, designatedOwnerId: config.designatedOwnerId });
+            // OpenAI and Mistral keys: asked of the host helper, checked by the keeper itself through the proxy (ADR-0043).
+            const vendors = new VendorKeys({ secretsDir: config.secretsDir, proxyUrl: config.lifecycle?.runtime.proxyUrl, prepare: () => lifecycle.prepareKeeperChecks(),
+                helper: new HelperConnectors({ transport: socketTransport(HELPER_DIRECTORY), log: line => console.log(line) }), log: line => console.log(line) });
+            registerConnectorActions({ pool, settings, vendors, designatedOwnerId: config.designatedOwnerId });
         }
         stops.push(await serve({ socket: "/run/lares/keeper.sock", host: false, context }));
         stops.push(await serve({ socket: "/run/lares-host/keeper.sock", host: true, context }));
