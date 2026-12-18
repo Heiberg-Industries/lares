@@ -4,7 +4,7 @@ import { mkdtempSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { HELPER_SOCKET_NAME, HelperConnectors, socketTransport, type HelperRequest } from '../lib/helper-connectors.js';
+import { HELPER_SOCKET_NAME, HelperConnectors, HelperUnreachableError, socketTransport, type HelperRequest } from '../lib/helper-connectors.js';
 
 const KEY = 'sk-test-secret-key-123';
 
@@ -56,7 +56,17 @@ describe('helper connectors', () => {
     const server = createServer(socket => { socket.on('data', () => socket.end()); });
     await new Promise<void>(resolve => server.listen(join(directory, HELPER_SOCKET_NAME), resolve));
     try {
-      await expect(socketTransport(directory, 5_000)({ id: 'x', action: 'vendor-key.remove', input: { vendor: 'openai' } })).rejects.toThrow('unreachable');
+      const error = await socketTransport(directory, 5_000)({ id: 'x', action: 'vendor-key.remove', input: { vendor: 'openai' } }).catch(e => e as Error);
+      expect(error).toBeInstanceOf(HelperUnreachableError);
+      // The request was written before the helper hung up, so it may have been taken.
+      expect((error as HelperUnreachableError).sent).toBe(true);
     } finally { server.close(); }
+  });
+
+  it('says the request was never sent when there is no helper to connect to', async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'helper-none-'));
+    const error = await socketTransport(directory, 5_000)({ id: 'x', action: 'models.set', input: {} }).catch(e => e as Error);
+    expect(error).toBeInstanceOf(HelperUnreachableError);
+    expect((error as HelperUnreachableError).sent).toBe(false);
   });
 });

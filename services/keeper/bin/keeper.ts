@@ -15,6 +15,8 @@ import {registerDoorActions} from '../lib/doors.js';
 import {registerConversationActions,runtimeReset} from "../lib/conversations.js";
 import { registerOutsideToolActions } from "../lib/outside-tools.js";
 import { ProviderKeyFiles, registerProviderKeyActions } from "../lib/provider-keys.js";
+import { ModelChanges, registerModelChangeActions } from "../lib/model-change-actions.js";
+import { HOST_HELPER_DIRECTORY, socketTransport } from "../lib/helper-connectors.js";
 import { registerOutsideConnectorActions, routeProbe } from "../lib/outside-connectors.js";
 import { readFileSync, existsSync, lstatSync } from "node:fs";
 import { join } from "node:path";
@@ -253,6 +255,10 @@ async function main(): Promise<void> {
         registerOutsideToolActions({ pool, agentsDir: config.agentsDir, secretsDir: config.secretsDir,
             outsideCustodyHeld: outsideCustody ? name => outsideCustody!.heldConnections(name) : undefined });
         registerProviderKeyActions({ pool, files: new ProviderKeyFiles(config.secretsDir), designatedOwnerId: config.designatedOwnerId });
+        // A job's model, changed by the host helper (ADR-0043) through the folder `lares host-helper enable` mounts here.
+        const modelChanges = new ModelChanges({ pool, transport: socketTransport(HOST_HELPER_DIRECTORY), audit: auditor(pool) });
+        registerModelChangeActions(modelChanges, { pool, designatedOwnerId: config.designatedOwnerId });
+        void modelChanges.resume();
         registerOutsideConnectorActions({ pool, designatedOwnerId: config.designatedOwnerId,
             ...(outsideCustody && lifecycle ? {
                 reseal: () => lifecycle!.resealNow(),

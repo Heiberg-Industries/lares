@@ -20,22 +20,27 @@ const key = z.string().min(1).max(4096);
 const choice = z.string().regex(/^[a-z][a-z0-9-]{0,39}$/);
 const sha256 = (value: string) => createHash('sha256').update(value).digest('hex');
 
+/** The signed-in person behind a console session token, or undefined. */
+export async function sessionMember(pool: Pool, token: string): Promise<{ id: string; display_name: string; org_role: string } | undefined> {
+  try {
+    return (await pool.query(`SELECT u.id,u.display_name,u.org_role FROM member_sessions s JOIN users u ON u.id=s.member_id
+      WHERE s.token_hash=$1 AND s.revoked_at IS NULL AND s.expires_at>clock_timestamp()`, [sha256(token)])).rows[0] as { id: string; display_name: string; org_role: string } | undefined;
+  } catch { return undefined; }
+}
+
+/** The designated owner's display name for this session, or a refusal with `refusal` as its words. */
+export async function requireDesignatedOwner(pool: Pool, designatedOwnerId: string | undefined, token: string, refusal: string): Promise<string> {
+  const row = await sessionMember(pool, token);
+  if (!designatedOwnerId || !row || row.id !== designatedOwnerId || row.org_role !== 'owner') throw new KeeperRefusedError(refusal);
+  return row.display_name.slice(0, 200);
+}
+
 /** The console's way to set a connector's address and key. Owner only on every action that changes or tests
  * anything: the same check as the console's, repeated here. Anyone signed in may read the status. */
 export function registerConnectorActions(options: { pool: Pool; settings: ConnectorSettings; designatedOwnerId?: string }): void {
   const { pool, settings, designatedOwnerId } = options;
-  async function member(token: string) {
-    try {
-      return (await pool.query(`SELECT u.id,u.display_name,u.org_role FROM member_sessions s JOIN users u ON u.id=s.member_id
-        WHERE s.token_hash=$1 AND s.revoked_at IS NULL AND s.expires_at>clock_timestamp()`, [sha256(token)])).rows[0] as { id: string; display_name: string; org_role: string } | undefined;
-    } catch { return undefined; }
-  }
-  async function requireOwner(token: string): Promise<string> {
-    const row = await member(token);
-    if (!designatedOwnerId || !row || row.id !== designatedOwnerId || row.org_role !== 'owner')
-      throw new KeeperRefusedError('Only the designated owner can change a connection.');
-    return row.display_name.slice(0, 200);
-  }
+  const member = (token: string) => sessionMember(pool, token);
+  const requireOwner = (token: string) => requireDesignatedOwner(pool, designatedOwnerId, token, 'Only the designated owner can change a connection.');
   /** A save or disconnect is accepted at once and applied in the background (ADR-0033 item 17), so the action's
    * own audit row only says it was accepted. How it ended is written to the owner's action trail when it settles,
    * naming the accepted attempt: the trail never says a change held when it was put back or left not working. */
