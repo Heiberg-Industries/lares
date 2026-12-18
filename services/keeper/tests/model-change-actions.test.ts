@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { resetActions, runAction, type AuditRecord } from '../lib/actions.js';
-import type { HelperAnswer, HelperRequest } from '../lib/helper-connectors.js';
+import { HelperUnreachableError, type HelperAnswer, type HelperRequest } from '../lib/helper-connectors.js';
 import { ModelChanges, registerModelChangeActions } from '../lib/model-change-actions.js';
 
 const token = 'A'.repeat(43);
@@ -90,8 +90,35 @@ describe('changing a job\'s model through the host helper', () => {
   });
 
   it('says plainly when the helper cannot be reached', async () => {
-    const { ctx } = rig({ helper: () => { throw new Error('ENOENT'); } });
+    const { ctx, rows } = rig({ helper: () => { throw new HelperUnreachableError(false); } });
     await expect(runAction('models.change', { sessionToken: token, models: { utility: 'anthropic/new' } }, ctx)).rejects.toThrow(/host-helper enable/);
+    expect(rows.find(r => r.action === 'models.change')).toMatchObject({ outcome: 'refused' });
+  });
+
+  it('keeps a change whose answer was lost open, and records how it ended once the helper answers', async () => {
+    let calls = 0;
+    const { rows, ctx } = rig({ helper: request => {
+      // The helper takes the change, but every answer to the change request itself is lost.
+      if (request.input.models) { calls++; throw new HelperUnreachableError(true); }
+      return { ok: true, result: { state: 'done', message: 'The models are changed.', changes: CHANGES } };
+    } });
+    const answer = await runAction('models.change', { sessionToken: token, models: { utility: 'anthropic/new' } }, ctx) as { request: string; state: string; message: string };
+    expect(calls).toBeGreaterThan(0);
+    expect(answer.state).toBe('unknown');
+    expect(answer.message).toMatch(/not known yet/);
+    expect(answer.message).not.toMatch(/was not started/);
+    expect(rows.find(r => r.action === 'models.change')).toMatchObject({ outcome: 'ok' });
+    await settled(rows);
+    expect(rows.find(r => r.action === 'models.change.result')).toMatchObject({ outcome: 'ok', input: { accepted: answer.request, changes: CHANGES } });
+    const status = await runAction('models.change.status', { sessionToken: token, request: answer.request }, ctx);
+    expect(status).toMatchObject({ request: answer.request, state: 'done' });
+  });
+
+  it('treats a failure it cannot place as a change that may have been taken', async () => {
+    const { rows, ctx } = rig({ helper: request => { if (request.input.models) throw new Error('boom'); return { ok: true, result: { state: 'running' } }; } });
+    const answer = await runAction('models.change', { sessionToken: token, models: { utility: 'anthropic/new' } }, ctx) as { state: string };
+    expect(answer.state).toBe('unknown');
+    expect(rows.find(r => r.action === 'models.change')).not.toMatchObject({ outcome: 'refused' });
   });
 
   it('answers a status question only about a change that was made, and never sends models with it', async () => {

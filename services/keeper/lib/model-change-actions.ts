@@ -11,7 +11,7 @@ import type { Pool } from 'pg';
 import { z } from 'zod';
 import { KeeperRefusedError, registerAction, type AuditRecord } from './actions.js';
 import { requireDesignatedOwner } from './connector-actions.js';
-import type { HelperAnswer, HelperTransport } from './helper-connectors.js';
+import { HelperUnreachableError, type HelperAnswer, type HelperTransport } from './helper-connectors.js';
 
 export const MODEL_CHANGE_ACTION = 'models.change';
 export const MODEL_CHANGE_RESULT = 'models.change.result';
@@ -19,6 +19,8 @@ const HELPER_ACTION = 'models.set';
 const OWNER_ONLY = 'Only the designated owner can change a job\'s model.';
 const UNREACHABLE = 'The server\'s helper could not be reached, so the change was not started. If it is not turned on, turn it on with: '
   + 'sudo lares host-helper enable. Then check with: sudo lares doctor';
+const ANSWER_LOST = 'The change was sent to the server\'s helper, but its answer did not come back, so it is not known yet whether the change '
+  + 'started. Nothing is sent again. Ask for its result in a minute; if the helper never received it, nothing was changed.';
 
 const sessionToken = z.string().regex(/^[A-Za-z0-9_-]{43}$/);
 // Shapes only, and bounded. The rules (which jobs, which prices, never both) are the helper's, so its plain refusal reaches the owner.
@@ -134,12 +136,20 @@ export class ModelChanges {
   /** Sends a new request and returns once the helper has taken it (or refused it with its reason). */
   async start(request: string, input: Record<string, unknown>): Promise<ModelChangeAnswer> {
     const deadline = Date.now() + (this.options.reachMs ?? 15_000);
+    // Whether any attempt may have reached the helper. Only a connection that never opened proves it did not.
+    let maybeTaken = false;
     for (;;) {
       let answer: HelperAnswer;
       try { answer = await this.options.transport({ id: request, action: HELPER_ACTION, input }); }
-      catch {
+      catch (error) {
+        if (!(error instanceof HelperUnreachableError && !error.sent)) maybeTaken = true;
         // Asking again with the same id is safe: the helper never repeats a change it has already taken.
-        if (Date.now() >= deadline) throw new KeeperRefusedError(UNREACHABLE);
+        if (Date.now() >= deadline) {
+          if (!maybeTaken) throw new KeeperRefusedError(UNREACHABLE);
+          // The helper may be running the change: keep the trail row open to the watcher, the next keeper and status questions.
+          this.watch(request);
+          return { request, state: 'unknown', message: ANSWER_LOST };
+        }
         await wait(this.options.pollMs ?? 2_000);
         continue;
       }
@@ -162,7 +172,9 @@ export function registerModelChangeActions(changes: ModelChanges, options: { poo
         models: input.models, ...(input.prices ? { prices: input.prices } : {}), ...(input.notCounted ? { notCounted: input.notCounted } : {}),
       });
     },
-    successDetail: () => `model change taken by the server's helper; how it ended follows as ${MODEL_CHANGE_RESULT}`,
+    successDetail: result => result.state === 'unknown'
+      ? `model change sent, but the server's helper's answer was lost; how it ended follows as ${MODEL_CHANGE_RESULT} if the helper took it`
+      : `model change taken by the server's helper; how it ended follows as ${MODEL_CHANGE_RESULT}`,
   });
   registerAction({
     name: 'models.change.status', input: statusInput, secretFields: ['sessionToken'],

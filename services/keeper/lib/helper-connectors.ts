@@ -18,18 +18,24 @@ export const HELPER_SOCKET_NAME = 'helper.sock';
 export const HOST_HELPER_DIRECTORY = '/run/lares-host-helper';
 const MAX_ANSWER_BYTES = 16_384;
 
+/** The helper gave no answer. `sent` is false only when the connection never opened, so the request cannot have reached it. */
+export class HelperUnreachableError extends Error {
+  constructor(readonly sent: boolean) { super('host helper unreachable'); }
+}
+
 /** The real transport: one JSON line out, one JSON line back, over the socket folder the keeper has mounted. */
 export function socketTransport(directory: string, timeoutMs = 10_000): HelperTransport {
   return request => new Promise((resolve, reject) => {
     const socket = createConnection(join(directory, HELPER_SOCKET_NAME));
     let data = '';
     let done = false;
-    const fail = () => { socket.destroy(); reject(new Error('host helper unreachable')); };
+    let sent = false;
+    const fail = () => { socket.destroy(); reject(new HelperUnreachableError(sent)); };
     socket.setTimeout(timeoutMs, fail);
     socket.on('error', fail);
     // A clean close with no complete answer (the helper dropped the connection) must not leave this waiting forever.
     socket.on('close', () => { if (!done) fail(); });
-    socket.on('connect', () => socket.write(JSON.stringify(request) + '\n'));
+    socket.on('connect', () => { sent = true; socket.write(JSON.stringify(request) + '\n'); });
     socket.on('data', chunk => {
       data += chunk.toString('utf8');
       if (data.length > MAX_ANSWER_BYTES) return fail();
