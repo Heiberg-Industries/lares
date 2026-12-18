@@ -70,10 +70,11 @@ const TRACK_METADATA = { data: { fields: [
   ] },
 ] } };
 
-const PERSON_FIELDS = { status: 200, body: { data: { fields: [
-  { name: "doNotContact", objectMetadata: { nameSingular: "person" } },
-  { name: "doNotContactReason", objectMetadata: { nameSingular: "person" } },
-] } } };
+/** Twenty's `GET /rest/metadata/objects` answer: a list of objects, each with its own fields. */
+const PERSON_FIELDS = { status: 200, body: { data: [{ nameSingular: "person", fields: [
+  { name: "doNotContact" },
+  { name: "doNotContactReason" },
+] }], pageInfo: { hasNextPage: false } } };
 
 /** A stub Twenty that records every request it receives and answers with `responses`,
  *  consumed in call order. A request past the end of the list gets a harmless 200/{} —
@@ -732,7 +733,7 @@ describe("crm_do_not_contact", () => {
   it("writes the fields the owner chose, and only a reason field when one is chosen", async () => {
     process.env["CRM_FIELD_MAP"] = JSON.stringify({ doNotContact: "optedOut" });
     try {
-      await listen([{ status: 200, body: { data: { fields: [{ name: "optedOut", objectMetadata: { nameSingular: "person" } }] } } }, { status: 200, body: {} }]);
+      await listen([{ status: 200, body: { data: [{ nameSingular: "person", fields: [{ name: "optedOut" }] }], pageInfo: { hasNextPage: false } } }, { status: 200, body: {} }]);
       expect(await twentyDoNotContact.execute({ recordId: "p1", reason: "bounced" }, ctx(slackAuth(OWNER_SLACK_ID)))).toEqual({ ok: true });
       expect(requests.at(-1)).toEqual({ method: "PATCH", url: "/rest/people/p1", body: { optedOut: true } });
     } finally {
