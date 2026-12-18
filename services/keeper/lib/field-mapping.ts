@@ -12,6 +12,11 @@ export const mappingSchema = z.strictObject({
   doNotContact: name.optional(),
   doNotContactReason: name.optional(),
   outreachState: z.strictObject({ field: name, values: z.partialRecord(z.enum(OUTREACH_STATES), z.string().min(1).max(200)) }).optional(),
+  /** Which deal field splits pipelines, and for each pipeline (by option value) its purpose line, won stage and lost stage. */
+  pipelines: z.strictObject({
+    field: name,
+    tracks: z.record(z.string().min(1).max(200), z.strictObject({ purpose: z.string().trim().max(300).optional(), won: z.string().min(1).max(200).optional(), lost: z.string().min(1).max(200).optional() })),
+  }).optional(),
 });
 export type FieldMapping = z.infer<typeof mappingSchema>;
 
@@ -39,6 +44,19 @@ export function mappingProblem(mapping: FieldMapping, fields: readonly Connector
       const other = used.get(value);
       if (other) return `Outreach state: "${value}" is chosen for both ${other} and ${state}. Give each state its own option.`;
       used.set(value, state);
+    }
+  }
+  const pipes = mapping.pipelines;
+  if (pipes) {
+    const split = find('deal', pipes.field);
+    if (!split) return `Pipelines: the CRM has no field called "${pipes.field}" on deals.`;
+    if (split.kind.toUpperCase() !== 'SELECT') return `Pipelines: "${pipes.field}" must be a choice-list field.`;
+    const stages = find('deal', 'stage')?.options ?? [];
+    for (const [value, pick] of Object.entries(pipes.tracks)) {
+      if (!(split.options ?? []).some(o => o.value === value)) return `Pipelines: "${value}" is not one of the options of "${pipes.field}".`;
+      for (const [word, stage] of [['won', pick.won], ['lost', pick.lost]] as const)
+        if (stage !== undefined && !stages.some(o => o.value === stage)) return `Pipelines: "${stage}" (${word}, for "${value}") is not a stage in the CRM.`;
+      if (pick.won !== undefined && pick.won === pick.lost) return `Pipelines: "${value}" cannot use the same stage for won and lost.`;
     }
   }
   return undefined;

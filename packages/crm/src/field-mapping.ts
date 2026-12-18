@@ -9,6 +9,7 @@
  * Field names only ever appear here, never a value from a record.
  */
 import { z } from "zod";
+import { crmBrands } from "./twenty/brands.js";
 
 /** Lares's six outreach states, in the order the owner sees them. */
 export const OUTREACH_STATES = [
@@ -35,6 +36,17 @@ export const fieldMappingSchema = z.strictObject({
       values: z.partialRecord(z.enum(OUTREACH_STATES), optionValue),
     })
     .optional(),
+  /**
+   * Which deal field splits pipelines, and for each pipeline (by its option value) one purpose line
+   * and the stage that means won and the stage that means lost (ADR-0038, Decision 5). A pipeline
+   * without both stages still shows as a track, but none of its deals are listed, routed or proposed.
+   */
+  pipelines: z
+    .strictObject({
+      field: fieldName,
+      tracks: z.record(z.string().min(1).max(200), z.strictObject({ purpose: z.string().trim().max(300).optional(), won: optionValue.optional(), lost: optionValue.optional() })),
+    })
+    .optional(),
 });
 export type FieldMapping = z.infer<typeof fieldMappingSchema>;
 
@@ -48,6 +60,9 @@ export function startingFieldMapping(env: NodeJS.ProcessEnv = process.env): Fiel
     doNotContact: "doNotContact",
     doNotContactReason: "doNotContactReason",
     outreachState: { field: "commState", values: Object.fromEntries(OUTREACH_STATES.map((s) => [s, s])) },
+    // The pipeline field was always `brand`; the purpose lines an installation already wrote carry over.
+    // Which stage means won and which lost was never recorded, so those start empty: choose them on the CRM page.
+    pipelines: { field: "brand", tracks: Object.fromEntries(crmBrands(env).map((b) => [b.id, b.description ? { purpose: b.description } : {}])) },
   };
 }
 
@@ -68,6 +83,11 @@ export const FEATURE_OFF = {
   orgNumber: "The organisation number is not used: no CRM field is chosen for it on the CRM page.",
   doNotContact: "Do-not-contact is not used: no CRM field is chosen for it on the CRM page.",
   outreachState: "Outreach state is not used: no CRM field is chosen for it on the CRM page.",
+  pipelines: "Pipelines are not used: no deal field is chosen to split them on the CRM page.",
 } as const;
 export const FIELD_GONE = (what: string) =>
   `${what} is switched off: the CRM field chosen for it is no longer there. Choose it again on the CRM page.`;
+export const NEEDS_WON_LOST = (pipeline: string) =>
+  `The pipeline "${pipeline}" has no won and lost stage chosen, so its deals are not listed or proposed. Choose both on the CRM page.`;
+export const STAGE_GONE = (pipeline: string, which: "won" | "lost") =>
+  `The ${which} stage chosen for the pipeline "${pipeline}" is no longer in the CRM, so its deals are not listed or proposed. Pick the ${which} stage again on the CRM page.`;

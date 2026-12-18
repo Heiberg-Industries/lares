@@ -32,12 +32,11 @@ describe("the settings list", () => {
     }
   });
 
-  it("documents Twenty track annotations as metadata-bound and fail closed", () => {
+  it("documents the pipeline value as a starting value only", () => {
     const setting = settingByName("CRM_BRANDS")!;
-    expect(setting.breaksWithout).toContain("EXACT_TRACK_OPTION_VALUE");
-    expect(setting.breaksWithout).toContain("EXACT_STAGE_OPTION_VALUE");
-    expect(setting.breaksWithout).toMatch(/never create tracks or steps/i);
-    expect(setting.breaksWithout).toMatch(/exactly match a current Twenty stage option/i);
+    expect(setting.breaksWithout).toContain("EXACT_PIPELINE_OPTION_VALUE");
+    expect(setting.breaksWithout).toMatch(/starting purpose/i);
+    expect(setting.breaksWithout).not.toContain("closingSteps");
   });
 
   it("marks the value as secret, never the path", () => {

@@ -1,13 +1,13 @@
 import type { FindWhoResult, Track, TrackItem, TrackWho, TracksHome } from '@lares/agent-kit/tracks';
 import { twentyGet, twentyPatch, twentyPost } from './client.js';
-import { crmBrands } from './brands.js';
+import { fieldMapping, FIELD_GONE, FEATURE_OFF, NEEDS_WON_LOST, STAGE_GONE, type FieldMapping } from '../field-mapping.js';
 import { twentyLookup } from './contacts.js';
 
 const METADATA_TTL_MS = 30_000;
 
 type SelectOption = { id: string; label: string; value: string; position: number };
 type SelectField = { name: string; objectName: string; options: SelectOption[] };
-type OpportunitySchema = { brand: SelectField; stage: SelectField };
+type OpportunitySchema = { brand: SelectField | undefined; stage: SelectField };
 
 function record(value: unknown): Record<string, unknown> | undefined {
   return value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
@@ -33,8 +33,8 @@ function parseOptions(value: unknown, fieldName: string): SelectOption[] {
   return options.sort((a, b) => a.position - b.position);
 }
 
-/** Parse only the opportunity SELECT fields needed by the adapter; fixtures are synthetic, not live evidence. */
-export function parseTwentyOpportunitySchema(raw: unknown): OpportunitySchema {
+/** Parse the opportunity SELECT fields the adapter needs: the owner's pipeline field and the stage; fixtures are synthetic, not live evidence. */
+export function parseTwentyOpportunitySchema(raw: unknown, splitField = 'brand'): OpportunitySchema {
   const data = record(record(raw)?.data);
   const fields = data?.fields;
   if (!Array.isArray(fields)) throw new Error('Twenty metadata response has no fields array');
@@ -45,56 +45,46 @@ export function parseTwentyOpportunitySchema(raw: unknown): OpportunitySchema {
     const objectMetadata = record(field.objectMetadata);
     const objectName = String(field.objectName ?? field.object ?? objectMetadata?.nameSingular ?? objectMetadata?.name ?? '').toLowerCase();
     if (objectName !== 'opportunity' && objectName !== 'opportunities') continue;
-    if (field.name !== 'brand' && field.name !== 'stage') continue;
+    if (field.name !== splitField && field.name !== 'stage') continue;
+    // Only a choice-list field can split pipelines; any other kind of field of that name is not one.
+    if (!Array.isArray(field.options)) continue;
     selected.set(field.name, {
       name: field.name,
       objectName,
       options: parseOptions(field.options, field.name),
     });
   }
-  const brand = selected.get('brand'), stage = selected.get('stage');
-  if (!brand || !stage) throw new Error('Twenty opportunity metadata must contain brand and stage select fields');
-  return { brand, stage };
+  const brand = selected.get(splitField), stage = selected.get('stage');
+  if (!stage) throw new Error('Twenty opportunity metadata must contain a stage select field');
+  return { brand: splitField === 'stage' ? undefined : brand, stage };
 }
 
-function configuredClosers(env: Record<string, string | undefined> = process.env): Map<string, string[]> {
-  const closers = new Map<string, string[]>();
-  const raw = env.CRM_BRANDS;
-  if (!raw) return closers;
-  let entries: unknown;
-  try { entries = JSON.parse(raw); } catch { return closers; }
-  if (!Array.isArray(entries)) return closers;
-  for (const entry of entries) {
-    const item = record(entry);
-    if (typeof item?.id !== 'string' || !Array.isArray(item.closingSteps) ||
-        item.closingSteps.length === 0 || item.closingSteps.some((step) => typeof step !== 'string' || step.length === 0)) continue;
-    closers.set(item.id, item.closingSteps as string[]);
-  }
-  return closers;
-}
-
-function mapTracks(schema: OpportunitySchema, env: Record<string, string | undefined> = process.env): Track[] {
-  const annotations = crmBrands(env);
-  const liveTrackValues = new Set(schema.brand.options.map((option) => option.value));
-  for (const annotation of annotations) {
-    if (!liveTrackValues.has(annotation.id)) {
-      throw new Error(`Twenty track annotation "${annotation.id}" no longer matches a current brand option; current values: ${schema.brand.options.map((option) => option.value).join(', ')}`);
-    }
-  }
-  const descriptions = new Map(annotations.map((brand) => [brand.id, brand.description]));
-  const closingByTrack = configuredClosers(env);
+function mapTracks(schema: OpportunitySchema, mapping: FieldMapping): Track[] {
+  const chosen = mapping.pipelines;
+  if (!chosen) throw new Error(FEATURE_OFF.pipelines);
+  if (!schema.brand) throw new Error(FIELD_GONE('Pipelines'));
   const stepValues = new Set(schema.stage.options.map((option) => option.value));
   return schema.brand.options.map((option) => {
-    const closingSteps = closingByTrack.get(option.value);
-    if (!closingSteps || closingSteps.some((step) => !stepValues.has(step))) {
-      throw new Error(`Twenty track "${option.value}" needs closingSteps in CRM_BRANDS using exact current stage option values: ${schema.stage.options.map((s) => s.value).join(', ')}`);
+    const pick = chosen.tracks[option.value];
+    const notes: string[] = [];
+    let closingSteps: string[] = [];
+    if (!pick?.won || !pick?.lost) notes.push(NEEDS_WON_LOST(option.label));
+    else {
+      const goneWon = !stepValues.has(pick.won), goneLost = !stepValues.has(pick.lost);
+      if (goneWon) notes.push(STAGE_GONE(option.label, 'won'));
+      if (goneLost) notes.push(STAGE_GONE(option.label, 'lost'));
+      if (!goneWon && !goneLost) {
+        if (pick.won === pick.lost) notes.push(NEEDS_WON_LOST(option.label));
+        else closingSteps = [pick.won, pick.lost];
+      }
     }
     return {
       id: option.value,
       name: option.label,
-      purpose: descriptions.get(option.value) ?? '',
+      purpose: pick?.purpose ?? '',
       steps: schema.stage.options.map((step) => step.value),
       closingSteps,
+      ...(notes.length ? { note: notes.join(' ') } : {}),
     };
   });
 }
@@ -103,11 +93,12 @@ type TwentyOpportunity = {
   id: string;
   name?: string;
   stage?: string;
-  brand?: string;
   pointOfContactId?: string | null;
   companyId?: string | null;
   createdAt?: string;
   description?: string;
+  /** The pipeline field's value, under whatever name the owner chose. */
+  [field: string]: unknown;
 };
 
 function itemFromOpportunity(trackId: string, opportunity: TwentyOpportunity): TrackItem {
@@ -144,14 +135,25 @@ export class TwentyTracksHome implements TracksHome {
 
   constructor(private readonly client: TwentyTracksClient = defaultClient, private readonly env: Record<string, string | undefined> = process.env) {}
 
+  private mapping(): FieldMapping { return fieldMapping(this.env as NodeJS.ProcessEnv); }
+  private splitField(): string { return this.mapping().pipelines?.field ?? 'brand'; }
+
   private async schema(): Promise<OpportunitySchema> {
     if (this.schemaCache && this.schemaCache.expiresAt > this.client.now().getTime()) return this.schemaCache.value;
-    const value = this.client.get<unknown>('/metadata/fields').then(parseTwentyOpportunitySchema);
+    const value = this.client.get<unknown>('/metadata/fields').then((raw) => parseTwentyOpportunitySchema(raw, this.splitField()));
     this.schemaCache = { expiresAt: this.client.now().getTime() + METADATA_TTL_MS, value };
     try { return await value; } catch (error) { this.schemaCache = undefined; throw error; }
   }
 
-  async listTracks(): Promise<Track[]> { return mapTracks(await this.schema(), this.env); }
+  async listTracks(): Promise<Track[]> {
+    const mapping = this.mapping();
+    if (!mapping.pipelines) return [];
+    return mapTracks(await this.schema(), mapping);
+  }
+
+  /** A pipeline with no won and lost pair lists, routes and proposes nothing. */
+  private usable(track: Track): boolean { return track.closingSteps.length > 0; }
+  private refuseUnusable(track: Track): void { if (!this.usable(track)) throw new Error(track.note ?? 'Twenty track is not ready: choose its won and lost stages on the CRM page'); }
 
   async findWho(query: string): Promise<FindWhoResult> {
     try {
@@ -167,13 +169,15 @@ export class TwentyTracksHome implements TracksHome {
   async listItems(trackId: string, who?: TrackWho): Promise<TrackItem[]> {
     const track = (await this.listTracks()).find((candidate) => candidate.id === trackId);
     if (!track) throw new Error('Twenty track is unavailable');
-    const filters = [`brand[eq]:${trackId}`];
+    if (!this.usable(track)) return [];
+    const field = this.splitField();
+    const filters = [`${field}[eq]:${trackId}`];
     if (who?.personId) filters.push(`pointOfContactId[eq]:${who.personId}`);
     if (who?.organisationId) filters.push(`companyId[eq]:${who.organisationId}`);
     const path = `/opportunities?filter=${filters.map(encodeURIComponent).join('&filter=')}&limit=100`;
     const response = await this.client.get<{ data?: { opportunities?: TwentyOpportunity[] } }>(path);
     return (response.data?.opportunities ?? [])
-      .filter((opportunity) => opportunity.brand === track.id)
+      .filter((opportunity) => opportunity[field] === track.id)
       .filter((opportunity) => !track.closingSteps.includes(opportunity.stage ?? ''))
       .map((opportunity) => itemFromOpportunity(track.id, opportunity));
   }
@@ -187,6 +191,7 @@ export class TwentyTracksHome implements TracksHome {
   async addItem(trackId: string, who: TrackWho, step: string, note: string, _sourceSignal: string): Promise<TrackItem> {
     const track = (await this.listTracks()).find((candidate) => candidate.id === trackId);
     if (!track || !track.steps.includes(step)) throw new Error('Twenty track or step is unavailable');
+    this.refuseUnusable(track);
     if (!who.personId && !who.organisationId) throw new Error('Twenty track items need a person or organisation');
     const created = await this.createOpportunity({
       name: note.trim() || `${track.name} — ${who.personId ?? who.organisationId}`,
@@ -200,10 +205,12 @@ export class TwentyTracksHome implements TracksHome {
 
   async moveItem(itemId: string, step: string, note: string, _sourceSignal: string, expectedTrackId?: string): Promise<TrackItem> {
     const current = await this.getOpportunity(itemId);
-    if (expectedTrackId !== undefined && current.brand !== expectedTrackId) throw new Error('Twenty opportunity track changed');
-    const track = (await this.listTracks()).find((candidate) => candidate.id === current.brand);
+    const currentTrack = current[this.splitField()];
+    if (expectedTrackId !== undefined && currentTrack !== expectedTrackId) throw new Error('Twenty opportunity track changed');
+    const track = (await this.listTracks()).find((candidate) => candidate.id === currentTrack);
     if (!track || !track.steps.includes(step)) throw new Error('Twenty track or step is unavailable');
-    await this.setOpportunityStage(itemId, step, current.brand);
+    this.refuseUnusable(track);
+    await this.setOpportunityStage(itemId, step, track.id);
     return itemFromOpportunity(track.id, { ...current, stage: step, description: note || current.description });
   }
 
@@ -211,18 +218,22 @@ export class TwentyTracksHome implements TracksHome {
   async createOpportunity(input: { name: string; brand: string; stage: string; pointOfContactId?: string; companyId?: string }): Promise<TwentyOpportunity> {
     const track = (await this.listTracks()).find((candidate) => candidate.id === input.brand);
     if (!track || !track.steps.includes(input.stage)) throw new Error('Twenty track or step is unavailable');
-    const response = await this.client.post<{ data?: Record<string, TwentyOpportunity> }>('/opportunities', input);
+    this.refuseUnusable(track);
+    const { brand, ...rest } = input;
+    const response = await this.client.post<{ data?: Record<string, TwentyOpportunity> }>('/opportunities', { ...rest, [this.splitField()]: brand });
     const opportunity = Object.values(response.data ?? {}).find((candidate) => typeof candidate?.id === 'string');
     if (!opportunity) throw new Error('Twenty create opportunity returned no record id');
-    return { ...opportunity, brand: input.brand, stage: input.stage };
+    return { ...opportunity, [this.splitField()]: input.brand, stage: input.stage };
   }
 
   /** Reads the opportunity's current track before moving it, then validates the exact live step. */
   async setOpportunityStage(itemId: string, stage: string, expectedTrackId?: string): Promise<void> {
     const current = await this.getOpportunity(itemId);
-    if (!current.brand || (expectedTrackId && current.brand !== expectedTrackId)) throw new Error('Twenty opportunity track changed');
-    const track = (await this.listTracks()).find((candidate) => candidate.id === current.brand);
+    const currentTrack = current[this.splitField()];
+    if (typeof currentTrack !== 'string' || !currentTrack || (expectedTrackId && currentTrack !== expectedTrackId)) throw new Error('Twenty opportunity track changed');
+    const track = (await this.listTracks()).find((candidate) => candidate.id === currentTrack);
     if (!track || !track.steps.includes(stage)) throw new Error('Twenty track or step is unavailable');
+    this.refuseUnusable(track);
     await this.client.patch(`/opportunities/${encodeURIComponent(itemId)}`, { stage });
   }
 

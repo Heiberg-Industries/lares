@@ -7,6 +7,8 @@ export interface Track {
   purpose: string;
   steps: string[];
   closingSteps: string[];
+  /** One plain line when the track cannot be used yet (for example, its won and lost stages are not chosen). */
+  note?: string;
 }
 
 export interface TrackWho { personId?: string; organisationId?: string }

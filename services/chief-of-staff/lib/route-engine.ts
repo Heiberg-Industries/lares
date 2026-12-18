@@ -190,7 +190,8 @@ export function makeRouteEngine(deps: {
       // Track definitions and step order come from Twenty metadata on every scan (briefly cached
       // by the adapter). Missing/stale owner closure annotations fail closed in listTracks().
       const [twentyTracks, vaultTracks] = await Promise.all([crm.listTracks(), deps.vault?.listTracks() ?? Promise.resolve([])]);
-      const tracks: RoutedTrack[] = [...twentyTracks.map((track) => ({ ...track, home: CRM_HOME })), ...vaultTracks];
+      // A pipeline whose won and lost stages are not chosen is never routed or proposed.
+      const tracks: RoutedTrack[] = [...twentyTracks.filter((track) => track.closingSteps.length > 0).map((track) => ({ ...track, home: CRM_HOME })), ...vaultTracks];
       if (tracks.length === 0) return { proposals: [], deferredReason: null };
 
       // 2. Pull recent participants from both channels

@@ -11,6 +11,8 @@ const FIELDS: ConnectorField[] = [
   { object: 'company', name: 'registry', label: 'Registry', kind: 'TEXT' },
   { object: 'person', name: 'doNotContact', label: 'DNC', kind: 'BOOLEAN' },
   { object: 'person', name: 'doNotContactReason', label: 'Why', kind: 'TEXT' },
+  { object: 'deal', name: 'segment', label: 'Segment', kind: 'SELECT', options: [{ value: 'ONE', label: 'One' }, { value: 'TWO', label: 'Two' }] },
+  { object: 'deal', name: 'stage', label: 'Stage', kind: 'SELECT', options: [{ value: 'NEW', label: 'New' }, { value: 'WON', label: 'Won' }, { value: 'LOST', label: 'Lost' }] },
   { object: 'person', name: 'stage', label: 'Stage', kind: 'SELECT', options: [{ value: 'Mailed', label: 'Mailed' }, { value: 'Warm', label: 'Warm' }] },
 ];
 const CHOSEN = { orgNumber: 'registry', doNotContact: 'doNotContact', outreachState: { field: 'stage', values: { EMAIL_SENT: 'Mailed' } } };
@@ -34,7 +36,7 @@ describe('the owner\'s CRM field choices', () => {
     const opened: string[] = [];
     const s = make({ withCheckRoute: async (t, run) => { opened.push(t.host); return run(); } });
     const fields = await s.fields('crm');
-    expect(fields.find(f => f.name === 'stage')?.options).toHaveLength(2);
+    expect(fields.find(f => f.object === 'person' && f.name === 'stage')?.options).toHaveLength(2);
     expect(opened).toEqual(['crm.example.com']);
   });
   it('refuses to read fields it cannot read, with a plain message', async () => {
@@ -57,6 +59,18 @@ describe('the owner\'s CRM field choices', () => {
     await expect(s.setMapping('crm', { outreachState: { field: 'stage', values: { BOUNCED: 'Gone' } } }, 'Ada')).rejects.toThrow(/not one of the options/);
     expect(s.saved('crm')).toBeUndefined();
     expect(calls).toEqual([]);
+  });
+  it('saves the pipeline field with a purpose, won and lost stage, and checks each against the live pipelines and stages', async () => {
+    const s = make();
+    const pipelines = { field: 'segment', tracks: { ONE: { purpose: 'New customers', won: 'WON', lost: 'LOST' }, TWO: {} } };
+    await s.setMapping('crm', { pipelines }, 'Ada');
+    expect(await s.settled('crm')).toBe('ok');
+    expect(s.saved('crm')?.mapping).toEqual({ pipelines });
+    const bad = (p: object) => s.setMapping('crm', { pipelines: p as never }, 'Ada');
+    await expect(bad({ field: 'nope', tracks: {} })).rejects.toThrow(/no field called "nope" on deals/);
+    await expect(bad({ field: 'segment', tracks: { THREE: {} } })).rejects.toThrow(/"THREE" is not one of the options/);
+    await expect(bad({ field: 'segment', tracks: { ONE: { won: 'GONE' } } })).rejects.toThrow(/"GONE" \(won, for "ONE"\) is not a stage/);
+    await expect(bad({ field: 'segment', tracks: { ONE: { won: 'WON', lost: 'WON' } } })).rejects.toThrow(/same stage/);
   });
   it('puts the previous choice back when the agents do not come up', async () => {
     const s = make();

@@ -15,10 +15,11 @@ const fields = {
     ] },
   ] },
 };
-const settings = JSON.stringify([
-  { id: 'ALPHA', description: 'First workflow', closingSteps: ['DONE'] },
-  { id: 'BETA', description: 'Second workflow', closingSteps: ['DONE'] },
-]);
+const map = (pipelines: unknown) => JSON.stringify({ pipelines });
+const settings = map({ field: 'brand', tracks: {
+  ALPHA: { purpose: 'First workflow', won: 'DONE', lost: 'NEW' },
+  BETA: { purpose: 'Second workflow' },
+} });
 
 function client(overrides: Partial<TwentyTracksClient> = {}): TwentyTracksClient {
   return {
@@ -39,40 +40,61 @@ function client(overrides: Partial<TwentyTracksClient> = {}): TwentyTracksClient
 }
 
 describe('Twenty Tracks adapter', () => {
-  afterEach(() => { delete process.env.CRM_BRANDS; });
+  afterEach(() => { delete process.env.CRM_FIELD_MAP; delete process.env.CRM_BRANDS; });
 
   it('parses option values in the metadata-defined order', () => {
     const schema = parseTwentyOpportunitySchema(fields);
     expect(schema.stage.options.map((option) => option.value)).toEqual(['NEW', 'MEETING', 'DONE']);
   });
 
-  it('lists only live metadata tracks and requires exact configured closers', async () => {
-    process.env.CRM_BRANDS = settings;
+  it('lists live pipelines with the owner purpose and won/lost pair; one without a pair still shows but is not usable', async () => {
+    process.env.CRM_FIELD_MAP = settings;
     const api = client();
     const home = new TwentyTracksHome(api);
-    await expect(home.listTracks()).resolves.toMatchObject([
-      { id: 'ALPHA', name: 'Alpha', purpose: 'First workflow', steps: ['NEW', 'MEETING', 'DONE'], closingSteps: ['DONE'] },
-      { id: 'BETA', name: 'Beta', purpose: 'Second workflow' },
-    ]);
+    const tracks = await home.listTracks();
+    expect(tracks[0]).toMatchObject({ id: 'ALPHA', name: 'Alpha', purpose: 'First workflow', steps: ['NEW', 'MEETING', 'DONE'], closingSteps: ['DONE', 'NEW'] });
+    expect(tracks[1]).toMatchObject({ id: 'BETA', name: 'Beta', purpose: 'Second workflow', closingSteps: [] });
+    expect(tracks[1]!.note).toMatch(/Choose both on the CRM page/);
     await home.listTracks();
     expect(api.get).toHaveBeenCalledTimes(1);
+    // The other pipeline is unaffected: no deals are listed for BETA, none created or moved in it.
+    await expect(home.listItems('BETA')).resolves.toEqual([]);
+    await expect(home.createOpportunity({ name: 'x', brand: 'BETA', stage: 'NEW' })).rejects.toThrow(/Choose both/);
+    expect(api.post).not.toHaveBeenCalled();
   });
 
-  it('fails closed when a closing option is missing or stale', async () => {
-    process.env.CRM_BRANDS = JSON.stringify([{ id: 'ALPHA', description: 'one', closingSteps: ['WON'] }]);
-    await expect(new TwentyTracksHome(client()).listTracks()).rejects.toThrow(/exact current stage option values: NEW, MEETING, DONE/);
+  it('treats a picked stage that has gone from the CRM as not picked, and says which to pick again', async () => {
+    process.env.CRM_FIELD_MAP = map({ field: 'brand', tracks: { ALPHA: { won: 'GONE', lost: 'MEETING' } } });
+    const [alpha] = await new TwentyTracksHome(client()).listTracks();
+    expect(alpha!.closingSteps).toEqual([]);
+    expect(alpha!.note).toBe('The won stage chosen for the pipeline "Alpha" is no longer in the CRM, so its deals are not listed or proposed. Pick the won stage again on the CRM page.');
   });
 
-  it('fails closed when local annotations refer to a track removed from Twenty', async () => {
-    process.env.CRM_BRANDS = JSON.stringify([
-      { id: 'ALPHA', description: 'one', closingSteps: ['DONE'] },
-      { id: 'REMOVED', description: 'stale', closingSteps: ['DONE'] },
-    ]);
-    await expect(new TwentyTracksHome(client()).listTracks()).rejects.toThrow(/no longer matches a current brand option/);
+  it('splits pipelines on the field the owner chose', async () => {
+    process.env.CRM_FIELD_MAP = map({ field: 'segment', tracks: { ONE: { won: 'DONE', lost: 'NEW' } } });
+    const withSegment = { data: { fields: [
+      { name: 'segment', objectMetadata: { nameSingular: 'opportunity' }, options: [{ id: 'g1', value: 'ONE', label: 'One', position: 0 }] },
+      fields.data.fields[1],
+    ] } };
+    const api = client({ get: vi.fn(async (path: string) => {
+      if (path === '/metadata/fields') return withSegment;
+      return { data: { opportunities: [{ id: 'o1', segment: 'ONE', stage: 'MEETING', createdAt: '2026-10-20T12:00:00Z' }] } };
+    }) as TwentyTracksClient['get'] });
+    const home = new TwentyTracksHome(api);
+    await expect(home.listItems('ONE')).resolves.toMatchObject([{ id: 'o1', trackId: 'ONE' }]);
+    expect(api.get).toHaveBeenLastCalledWith('/opportunities?filter=segment%5Beq%5D%3AONE&limit=100');
+    await home.createOpportunity({ name: 'n', brand: 'ONE', stage: 'NEW' });
+    expect(api.post).toHaveBeenCalledWith('/opportunities', { name: 'n', stage: 'NEW', segment: 'ONE' });
+  });
+
+  it('starts from CRM_BRANDS purposes while nothing is saved', async () => {
+    process.env.CRM_BRANDS = JSON.stringify([{ id: 'ALPHA', description: 'Old purpose', closingSteps: ['DONE'] }]);
+    const [alpha] = await new TwentyTracksHome(client()).listTracks();
+    expect(alpha).toMatchObject({ id: 'ALPHA', purpose: 'Old purpose', closingSteps: [] });
   });
 
   it('lists only open items and filters by the exact track and person', async () => {
-    process.env.CRM_BRANDS = settings;
+    process.env.CRM_FIELD_MAP = settings;
     const api = client();
     const items = await new TwentyTracksHome(api).listItems('ALPHA', { personId: 'person-1' });
     expect(items).toHaveLength(1);
@@ -81,7 +103,7 @@ describe('Twenty Tracks adapter', () => {
   });
 
   it('routes a create through metadata validation and the existing approval-gated caller', async () => {
-    process.env.CRM_BRANDS = settings;
+    process.env.CRM_FIELD_MAP = settings;
     const api = client();
     const home = new TwentyTracksHome(api);
     await expect(home.createOpportunity({ name: 'Alpha intro', brand: 'ALPHA', stage: 'MEETING', pointOfContactId: 'person-1' })).resolves.toMatchObject({ id: 'created-1' });
@@ -90,7 +112,7 @@ describe('Twenty Tracks adapter', () => {
   });
 
   it('rechecks the current item track before applying an exact live step', async () => {
-    process.env.CRM_BRANDS = settings;
+    process.env.CRM_FIELD_MAP = settings;
     const api = client();
     const home = new TwentyTracksHome(api);
     await expect(home.setOpportunityStage('open-1', 'DONE')).resolves.toBeUndefined();
