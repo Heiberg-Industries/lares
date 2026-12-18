@@ -3,7 +3,8 @@ import { withConsoleAdmission } from '../../../lib/admission-error';
 import { mayUse, memberAuditAddress, sessionMember } from '../../../lib/auth';
 import { keeper, KeeperRefusedError, KeeperUnavailableError } from '../../../lib/keeper-client';
 import { connectorStatusFor } from '../../../lib/connectors';
-import { checkAnswer, connectorRequest } from '../../../lib/connector-schema';
+import { z } from 'zod';
+import { checkAnswer, connectorRequest, crmFieldSchema } from '../../../lib/connector-schema';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -53,7 +54,12 @@ async function handlePOST(req: Request): Promise<Response> {
       const answer = checkAnswer.parse(await keeper('connector.check', { sessionToken, id: command.id, address: command.address, ...(command.key ? { key: command.key } : {}), ...(command.choice ? { choice: command.choice } : {}) }, actor));
       return response({ ok: true, check: answer });
     }
-    if (command.operation === 'save') await keeper('connector.save', { sessionToken, id: command.id, address: command.address, ...(command.key ? { key: command.key } : {}), ...(command.choice ? { choice: command.choice } : {}) }, actor);
+    if (command.operation === 'fields') {
+      const answer = z.object({ fields: z.array(crmFieldSchema) }).parse(await keeper('connector.fields', { sessionToken, id: command.id }, actor));
+      return response({ ok: true, fields: answer.fields });
+    }
+    if (command.operation === 'mapping') await keeper('connector.mapping.save', { sessionToken, id: command.id, mapping: command.mapping }, actor);
+    else if (command.operation === 'save') await keeper('connector.save', { sessionToken, id: command.id, address: command.address, ...(command.key ? { key: command.key } : {}), ...(command.choice ? { choice: command.choice } : {}) }, actor);
     else await keeper('connector.disconnect', { sessionToken, id: command.id }, actor);
   } catch (error) {
     if (error instanceof KeeperUnavailableError) return failed(error.outcomeMayBeUnknown ? 'outcome-unknown' : 'unavailable-before-send', 503);
