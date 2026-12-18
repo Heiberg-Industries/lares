@@ -137,7 +137,7 @@ beforeEach(() => {
   // seams agree on one address so that check passes. It must never look up a GROUP.
   stub("getent", 'if [ "$1" = "hosts" ]; then echo "203.0.113.10 $2"; else exit 2; fi');
   stub("hostname", 'if [ "$1" = "-I" ]; then echo "203.0.113.10"; fi');
-  keyFile = join(dir, "model-key-input"); writeFileSync(keyFile, "sk-disposable-fixture-only\n");
+  keyFile = join(dir, "model-key-input"); writeFileSync(keyFile, "sk-ant-disposable-fixture-only\n");
   releaseFile = join(dir, "release.json"); writeFileSync(releaseFile, RELEASE);
   stub("id", "echo 0");                                   // running as root
   stub("uname", "echo Linux");

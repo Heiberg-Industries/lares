@@ -85,7 +85,7 @@ function stub(name: string, body = "exit 0") {
 }
 
 const answers =
-  ["lares.example.invalid", "owner@example.invalid", "A Name", "sk-disposable-fixture-only"].join("\n") + "\n";
+  ["lares.example.invalid", "owner@example.invalid", "A Name", "sk-ant-disposable-fixture-only"].join("\n") + "\n";
 
 function run(args: string[] = ["--release", ""], input = answers, extraEnv: Record<string, string> = {}) {
   try {
