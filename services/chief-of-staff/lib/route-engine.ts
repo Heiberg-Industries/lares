@@ -308,7 +308,10 @@ export function makeRouteEngine(deps: {
             deps.vault?.listOpenItemsForPerson(personId) ?? Promise.resolve([]),
           ]);
           const openOpportunities: OpenOpportunity[] = [
-            ...twentyItems.map((item) => ({ id: item.id, name: item.name, stage: item.stage, home: CRM_HOME, trackId: item.brand })),
+            // A deal in a pipeline that is not routed (its won and lost stages are not chosen) is left out entirely.
+            ...twentyItems
+              .filter((item) => tracks.some((track) => track.home === CRM_HOME && track.id === item.brand))
+              .map((item) => ({ id: item.id, name: item.name, stage: item.stage, home: CRM_HOME, trackId: item.brand })),
             ...vaultItems,
           ];
 

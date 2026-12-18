@@ -369,6 +369,24 @@ describe("makeRouteEngine — scan", () => {
     expect(proposals[0]!.availableTracks).toEqual(SYNTH_TRACKS.map(({ id, name }) => ({ home: "crm", id, name })));
   });
 
+  it("never shows, routes or proposes a pipeline whose won and lost stages are not chosen", async () => {
+    const unready = { id: "DELTA", name: "Delta", purpose: "", steps: SYNTH_TRACKS[0]!.steps, closingSteps: [], note: "not ready" };
+    const twenty = {
+      ...makeFakeTwenty({
+        msgParticipants: [{ personId: "person-d", messageId: "msg-d", handle: "d@example.com", role: "FROM", createdAt: "2026-06-20T10:00:00.000Z" }],
+        messages: { "msg-d": { subject: "Delta", text: "body", receivedAt: "2026-06-20T10:00:00.000Z" } },
+        opportunities: { "person-d": [{ id: "delta-deal", name: "d", stage: "NEW", brand: "DELTA" }, { id: "alpha-deal", name: "a", stage: "NEW", brand: "ALPHA" }] },
+      }),
+      async listTracks() { return [...SYNTH_TRACKS, unready]; },
+    };
+    const seen: Array<{ tracks: Array<{ id: string }>; openOpportunities: Array<{ id: string }> }> = [];
+    const classifier = { async classify(input: any) { seen.push(input); return { home: "crm", trackId: "DELTA", stage: "MEETING", action: "create" as const, confidence: 0.9, reasoning: "x", question: null }; } };
+    const engine = makeRouteEngine({ crm: twenty, classifier, store: makeFakeRouteStore(), clock: () => FIXED_NOW });
+    expect(await engine.scan()).toEqual([]);
+    expect(seen[0]!.tracks.map((t) => t.id)).toEqual(["ALPHA", "BETA", "GAMMA"]);
+    expect(seen[0]!.openOpportunities.map((o) => o.id)).toEqual(["alpha-deal"]);
+  });
+
   it("asks at most one clarification for the whole scan", async () => {
     const twenty = makeFakeTwenty({
       msgParticipants: [
