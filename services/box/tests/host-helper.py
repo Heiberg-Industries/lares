@@ -1,4 +1,4 @@
-"""Checks for the host helper (ops/host-helper.py): only two requests are answered, a key is never written down, a change
+"""Checks for the host helper (ops/host-helper.py): only its four requests are answered, a key is never written down, a change
 that does not hold is put back, and one change runs at a time. Docker and the provider are stubs."""
 
 from __future__ import annotations
@@ -373,6 +373,128 @@ class HostHelperTests(unittest.TestCase):
         accepted = self.rig.ask(self.request(id="request-0009"))
         self.assertEqual(accepted["result"]["state"], "running")
         self.assertEqual(self.rig.wait()["state"], "done")
+
+
+class ModelPriceTests(unittest.TestCase):
+    """models.set with typed prices or Not counted: the terminal command's rules, a plain refusal, put back on failure, a record."""
+
+    PRICES = {"input": "3", "output": "15", "cacheRead": "0.3", "cacheWrite": "3.75"}
+
+    def setUp(self) -> None:
+        self.rig = Rig()
+        self.addCleanup(self.rig.dir.cleanup)
+        self.addCleanup(lambda: self.rig.wait())
+        Path(self.rig.prefix, "etc/lares/installation.env").write_text(
+            "LARES_MODEL=anthropic/claude-sonnet-5-5\nLARES_MODEL_ALIAS=x-brain\nLARES_MODEL_GATE=anthropic/claude-haiku-5-5\n")
+        self.state = {"complete": True, "installationLimit": "1", "aliasPrices": {"x-gate": {"input": "1"}}, "notCounted": []}
+        self.rig.installation.save_state(self.state)
+        self.seen: list = []
+        self.addCleanup(setattr, budget, "models_set", budget.models_set)
+        budget.models_set = lambda installation, options: self.seen.append(options) or 0
+
+    def ask(self, payload, id="request-0001") -> dict:
+        answer = self.rig.ask({"id": id, "action": "models.set", "input": payload})
+        return answer if not answer["ok"] else (self.rig.wait() or answer)
+
+    def test_typed_prices_reach_the_terminal_commands_own_options(self) -> None:
+        done = self.ask({"models": {"utility": "anthropic/new-model"}, "prices": {"utility": self.PRICES}})
+        self.assertEqual(done["state"], "done", done)
+        options = self.seen[0]
+        self.assertEqual(options.utility_model, "anthropic/new-model")
+        self.assertEqual(options.utility_prices, "3,15,0.3,3.75")
+        self.assertFalse(options.utility_not_counted)
+        self.assertFalse(options.confirm_not_counted)
+        self.assertIn("prices you typed", done["message"])
+        self.assertEqual(done["changes"], [{"job": "utility", "from": "anthropic/claude-sonnet-5-5", "to": "anthropic/new-model",
+                                            "pricing": "typed", "prices": self.PRICES}])
+
+    def test_not_counted_reaches_the_terminal_command_confirmed_for_that_job_only(self) -> None:
+        done = self.ask({"models": {"gate": "anthropic/other-model", "writer": "anthropic/claude-haiku-5-5"}, "notCounted": ["gate"]})
+        self.assertEqual(done["state"], "done", done)
+        options = self.seen[0]
+        self.assertTrue(options.gate_not_counted)
+        self.assertFalse(options.writer_not_counted)
+        self.assertTrue(options.confirm_not_counted)
+        self.assertIsNone(options.gate_prices)
+        self.assertEqual([(c["job"], c["from"], c["to"], c["pricing"]) for c in done["changes"]],
+                         [("writer", "anthropic/claude-sonnet-5-5", "anthropic/claude-haiku-5-5", "table"),
+                          ("gate", "anthropic/claude-haiku-5-5", "anthropic/other-model", "not-counted")])
+
+    def test_a_plain_model_change_passes_no_price_and_no_confirmation(self) -> None:
+        self.assertEqual(self.ask({"models": {"utility": "anthropic/claude-haiku-5-5"}})["state"], "done")
+        options = self.seen[0]
+        self.assertIsNone(options.utility_prices)
+        self.assertFalse(options.utility_not_counted or options.confirm_not_counted)
+
+    def test_requests_outside_the_rules_are_refused_plainly_and_change_nothing(self) -> None:
+        for payload, words in (
+                ({"models": {"utility": "anthropic/a"}, "prices": {"utility": self.PRICES}, "notCounted": ["utility"]}, "not both"),
+                ({"models": {"utility": "anthropic/a"}, "prices": {"gate": self.PRICES}}, "not being moved"),
+                ({"models": {"utility": "anthropic/a"}, "notCounted": ["gate"]}, "not being moved"),
+                ({"models": {"utility": "anthropic/a"}, "notCounted": ["brain"]}, "never for the main model"),
+                ({"models": {"utility": "anthropic/a"}, "prices": {"embed": self.PRICES}}, "embedding"),
+                ({"models": {"utility": "anthropic/a"}, "prices": {"utility": {"input": "3", "output": "15"}}}, "four numbers"),
+                ({"models": {"utility": "anthropic/a"}, "prices": {"utility": {**self.PRICES, "input": 3}}}, "four numbers"),
+                ({"models": {"utility": "anthropic/a"}, "prices": {"utility": {**self.PRICES, "input": "3,1"}}}, "four numbers"),
+                ({"models": {"utility": "anthropic/a"}, "prices": {"utility": {**self.PRICES, "input": "-1"}}}, "four numbers"),
+                ({"models": {"utility": "anthropic/a"}, "notCounted": "utility"}, "list of jobs"),
+                ({"models": {"utility": "anthropic/a"}, "notCounted": ["utility", "utility"]}, "twice"),
+                ({"models": {"utility": "anthropic/a"}, "key": "x"}, "Nothing was changed")):
+            answer = self.rig.ask({"id": "request-0002", "action": "models.set", "input": payload})
+            self.assertFalse(answer["ok"], payload)
+            self.assertIn(words, answer["error"], payload)
+            self.assertIn("Nothing was changed", answer["error"], payload)
+        self.assertEqual(self.seen, [])
+        self.assertIsNone(self.rig.helper.running)
+        self.assertEqual(self.rig.restarts, [])
+
+    def test_a_price_for_a_job_moving_onto_the_main_model_is_refused(self) -> None:
+        done = self.ask({"models": {"utility": "anthropic/claude-sonnet-5-5"}, "notCounted": ["utility"]})
+        self.assertEqual(done["state"], "refused")
+        self.assertIn("main model", done["message"])
+        self.assertEqual(self.seen, [])
+
+    def test_a_price_for_a_job_that_stays_on_its_model_is_refused(self) -> None:
+        done = self.ask({"models": {"gate": "anthropic/claude-haiku-5-5"}, "prices": {"gate": self.PRICES}})
+        self.assertEqual(done["state"], "refused")
+        self.assertIn("already runs", done["message"])
+        self.assertEqual(self.seen, [])
+
+    def test_a_failed_change_puts_back_the_old_model_prices_and_not_counted_state(self) -> None:
+        rig = self.rig
+        env = Path(rig.prefix, "etc/lares/installation.env")
+        before_env, before_state = env.read_text(), rig.installation.load_state()
+        rig.installation.keeper_compose = lambda *a: SimpleNamespace(returncode=0, stdout="", stderr="")
+        self.addCleanup(setattr, budget, "wait_for_keeper", budget.wait_for_keeper)
+        self.addCleanup(setattr, budget, "keep_service_log", budget.keep_service_log)
+        budget.wait_for_keeper = lambda installation: None
+        budget.keep_service_log = lambda installation, run, service, name: None
+
+        def broken(installation, options):
+            state = installation.load_state()
+            state["aliasPrices"]["x-utility"] = self.PRICES
+            state["notCounted"] = ["x-gate"]
+            installation.save_state(state)
+            env.write_text(before_env + "LARES_MODEL_UTILITY=anthropic/new-model\n")
+            raise budget.Stop("The gateway did not stay up.")
+
+        budget.models_set = broken
+        done = self.ask({"models": {"utility": "anthropic/new-model", "gate": "anthropic/other"},
+                         "prices": {"utility": self.PRICES}, "notCounted": ["gate"]})
+        self.assertEqual(done["state"], "failed")
+        self.assertIn("put back", done["message"])
+        self.assertEqual(env.read_text(), before_env)
+        self.assertEqual(rig.installation.load_state(), before_state)
+        # The attempt is still on record, with what it would have moved.
+        self.assertEqual([c["pricing"] for c in done["changes"]], ["typed", "not-counted"])
+
+    def test_the_record_is_kept_and_reported_again(self) -> None:
+        self.ask({"models": {"utility": "anthropic/new-model"}, "prices": {"utility": self.PRICES}})
+        again = self.rig.ask({"id": "request-0001", "action": "models.set", "input": {}})
+        self.assertEqual(again["result"]["changes"][0]["prices"], self.PRICES)
+        history = json.loads(Path(self.rig.prefix, "run/lares-host-helper/history.json").read_text())
+        self.assertEqual(history["request-0001"]["changes"][0]["to"], "anthropic/new-model")
+        self.assertEqual(len(self.seen), 1)
 
 
 class VendorKeyTests(unittest.TestCase):

@@ -7,12 +7,15 @@ import { join } from 'node:path';
 import { KeeperRefusedError } from './actions.js';
 import { helperConnectorById, keyProblem } from './connectors.js';
 
-export interface HelperRequest { id: string; action: string; input: Record<string, string> }
-export interface HelperAnswer { ok: boolean; error?: string; result?: { state: string; message?: string } }
+export interface HelperRequest { id: string; action: string; input: Record<string, unknown> }
+/** `changes` is the record of a model change (what moved); the helper never puts a key in an answer. */
+export interface HelperAnswer { ok: boolean; error?: string; result?: { state: string; message?: string; changes?: unknown } }
 /** One question to the helper. Rejects when the helper cannot be reached. */
 export type HelperTransport = (request: HelperRequest) => Promise<HelperAnswer>;
 
 export const HELPER_SOCKET_NAME = 'helper.sock';
+/** Where the keeper container sees the helper's socket folder (compose.lares-keeper.yaml, LARES_HOST_HELPER_TARGET). */
+export const HOST_HELPER_DIRECTORY = '/run/lares-host-helper';
 const MAX_ANSWER_BYTES = 16_384;
 
 /** The real transport: one JSON line out, one JSON line back, over the socket folder the keeper has mounted. */
