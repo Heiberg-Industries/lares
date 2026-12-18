@@ -259,19 +259,36 @@ describe('the CRM key mount (capability holders only)', () => {
 });
 
 describe('reading the CRM field metadata', () => {
-  it('asks for a longer answer than a Check does, and reads a long one', async () => {
-    const fields = Array.from({ length: 300 }, (_, i) => ({ name: `f${i}`, label: `F${i}`, type: 'TEXT', objectMetadata: { nameSingular: 'person' } }));
-    const body = JSON.stringify({ data: { fields } });
-    let maxBytes: number | undefined;
-    const crm = CONNECTORS.find(c => c.id === 'crm')!;
-    const out = await crm.listFields!({ address: 'https://c.example.com', key: 'k', kind: 'public', choice: 'twenty', send: async (_u, init) => { maxBytes = init.maxBytes; return { status: 200, body }; } });
+  const obj = (nameSingular: string, fields: unknown[]) => ({ nameSingular, fields });
+  const crm = () => CONNECTORS.find(c => c.id === 'crm')!;
+  it('reads the objects answer, asks for a longer answer than a Check does, and reads a long one', async () => {
+    const fields = Array.from({ length: 300 }, (_, i) => ({ name: `f${i}`, label: `F${i}`, type: 'TEXT', objectMetadataId: 'x' }));
+    const body = JSON.stringify({ data: [obj('person', fields)], pageInfo: { hasNextPage: false } });
+    let maxBytes: number | undefined; let url = '';
+    const out = await crm().listFields!({ address: 'https://c.example.com', key: 'k', kind: 'public', choice: 'twenty', send: async (u, init) => { url = u; maxBytes = init.maxBytes; return { status: 200, body }; } });
+    expect(url).toBe('https://c.example.com/rest/metadata/objects');
     expect(body.length).toBeGreaterThan(4096);
     expect(maxBytes).toBeGreaterThan(body.length);
     expect(out).toHaveLength(300);
+    expect(out![0]!.object).toBe('person');
+  });
+  it('follows pageInfo to the next page and skips objects it does not map', async () => {
+    const urls: string[] = [];
+    const pages = [
+      { data: [obj('person', [{ name: 'a', label: 'A', type: 'TEXT' }]), obj('note', [{ name: 'n', label: 'N', type: 'TEXT' }])], pageInfo: { hasNextPage: true, endCursor: 'c1' } },
+      { data: [obj('company', [{ name: 'b', label: 'B', type: 'TEXT' }])], pageInfo: { hasNextPage: false, endCursor: null } },
+    ];
+    const out = await crm().listFields!({ address: 'https://c.example.com', key: 'k', kind: 'public', choice: 'twenty', send: async (u) => { urls.push(u); return { status: 200, body: JSON.stringify(pages[urls.length - 1]) }; } });
+    expect(urls[1]).toBe('https://c.example.com/rest/metadata/objects?starting_after=c1');
+    expect(out!.map(f => `${f.object}.${f.name}`)).toEqual(['person.a', 'company.b']);
+  });
+  it('is unreadable when the answer is the old fields shape', async () => {
+    const out = await crm().listFields!({ address: 'https://c.example.com', key: 'k', kind: 'public', choice: 'twenty', send: async () => ({ status: 200, body: JSON.stringify({ data: { fields: [] } }) }) });
+    expect(out).toBeNull();
   });
 
   it('keeps a non-ASCII option value whole when a chunk ends inside the character', async () => {
-    const body = Buffer.from(JSON.stringify({ data: { fields: [{ name: 'state', label: 'State', type: 'SELECT', objectMetadata: { nameSingular: 'person' }, options: [{ value: 'Intéressé', label: 'Intéressé' }] }] } }));
+    const body = Buffer.from(JSON.stringify({ data: [obj('person', [{ name: 'state', label: 'State', type: 'SELECT', options: [{ id: 'o', value: 'Intéressé', label: 'Intéressé', position: 0, color: 'blue' }] }])], pageInfo: { hasNextPage: false } }));
     const cut = body.indexOf(Buffer.from('é')) + 1;
     const server = createServer((_req, res) => {
       res.writeHead(200, { 'content-type': 'application/json' });
@@ -281,8 +298,7 @@ describe('reading the CRM field metadata', () => {
     await new Promise<void>(r => server.listen(0, '127.0.0.1', r));
     try {
       const { port } = server.address() as { port: number };
-      const crm = CONNECTORS.find(c => c.id === 'crm')!;
-      const out = await crm.listFields!({ address: `http://127.0.0.1:${port}`, key: 'k', kind: 'private', choice: 'twenty' } as any);
+      const out = await crm().listFields!({ address: `http://127.0.0.1:${port}`, key: 'k', kind: 'private', choice: 'twenty' } as any);
       expect(out?.[0]?.options).toEqual([{ value: 'Intéressé', label: 'Intéressé' }]);
     } finally { server.close(); }
   });

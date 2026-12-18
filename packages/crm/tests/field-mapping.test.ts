@@ -16,3 +16,22 @@ describe("the CRM field mapping in force", () => {
     expect(fieldMapping({ CRM_FIELD_MAP: JSON.stringify({ outreachState: { field: "s", values: { MADE_UP: "x" } } }) })).toEqual({});
   });
 });
+
+describe("reading Twenty's objects answer", () => {
+  it("reads fields from each object's own fields array, with select options", async () => {
+    const { fieldsFromObjects } = await import("../src/twenty/fields.js");
+    const fields = fieldsFromObjects([
+      { nameSingular: "person", fields: [{ name: "state", label: "State", type: "SELECT", options: [{ id: "1", value: "NEW", label: "New", position: 0, color: "blue" }] }] },
+      { nameSingular: "company", fields: [{ name: "vat", label: "VAT", type: "TEXT" }] },
+      { nameSingular: "note", fields: [{ name: "x", label: "X", type: "TEXT" }] },
+    ]);
+    expect(fields).toEqual([
+      { object: "person", name: "state", label: "State", kind: "SELECT", options: [{ value: "NEW", label: "New" }] },
+      { object: "company", name: "vat", label: "VAT", kind: "TEXT" },
+    ]);
+  });
+  it("reads nothing from the old fields-array shape", async () => {
+    const { fieldsFromObjects } = await import("../src/twenty/fields.js");
+    expect(fieldsFromObjects({ fields: [{ name: "a", objectMetadata: { nameSingular: "person" } }] })).toEqual([]);
+  });
+});
