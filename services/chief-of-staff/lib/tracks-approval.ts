@@ -101,6 +101,8 @@ export const crmTracksApprovalAdapter: ExactApprovalAdapter = {
       throw new Error('Exact CRM track target is unavailable');
     const home = connectedCrm().tracks(), track = (await home.listTracks()).find((candidate) => candidate.id === raw.trackId);
     if (!track) throw new Error('Exact CRM track target is unavailable');
+    // A pipeline without a chosen won and lost stage lists, routes and proposes nothing, so no card is made for it.
+    if (track.closingSteps.length === 0) throw new Error(track.note ?? 'Exact CRM track target is unavailable: choose its won and lost stages on the CRM page');
     let id: string, targetData: unknown;
     if (tool === 'track_add_item') {
       const who = raw.who && typeof raw.who === 'object' && !Array.isArray(raw.who) ? raw.who as Record<string, unknown> : undefined;
