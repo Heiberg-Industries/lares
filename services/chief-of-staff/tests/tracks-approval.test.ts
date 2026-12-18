@@ -48,6 +48,17 @@ describe('exact CRM Tracks approval binding', () => {
     } finally { crmSwitch.otherCrm = null; }
   });
 
+  it('makes no card for a pipeline without a chosen won and lost stage', async () => {
+    const note = 'The pipeline "Sales" has no won and lost stage chosen.';
+    vi.spyOn(TwentyTracksHome.prototype, 'listTracks').mockResolvedValue([{ ...track, closingSteps: [], note }]);
+    await expect(crmTracksApprovalAdapter.readTarget(ownerDb, {
+      home: 'crm', trackId: 'sales', who: { personId: 'person-1' }, step: 'Open', note: 'n', sourceSignal: 's',
+    }, 'member-1', 'track_add_item', context)).rejects.toThrow(note);
+    await expect(crmTracksApprovalAdapter.readTarget(ownerDb, {
+      home: 'crm', trackId: 'sales', itemId: 'deal-1', step: 'Open', note: 'n', sourceSignal: 's',
+    }, 'member-1', 'track_move_item', context)).rejects.toThrow(note);
+  });
+
   it('rejects a Vault home and refuses a step removed from current metadata', async () => {
     vi.spyOn(TwentyTracksHome.prototype, 'listTracks').mockResolvedValue([track]);
     await expect(crmTracksApprovalAdapter.readTarget(ownerDb, {

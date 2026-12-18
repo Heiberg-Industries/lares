@@ -28,7 +28,7 @@ const sent = () => vi.mocked(setAgentSetting).mock.calls.at(-1)?.[0];
 
 describe("a saved list goes through the boxes unchanged", () => {
   it("as text: loading a saved value and writing it back gives the identical text", () => {
-    for (const [key, stored] of [["COMMERCIAL_BRANDS", BRANDS], ["INSTITUTIONAL_SENDER_DOMAINS", DOMAINS], ["CRM_BRANDS", TRACKS]] as const) {
+    for (const [key, stored] of [["COMMERCIAL_BRANDS", BRANDS], ["INSTITUTIONAL_SENDER_DOMAINS", DOMAINS]] as const) {
       const draft = draftOf(key, stored);
       expect(draft.kind, key).toBe(LIST_SETTINGS[key]);
       expect(draftText(draft, stored), key).toBe(stored);
@@ -99,46 +99,11 @@ describe("a saved list goes through the boxes unchanged", () => {
   });
 });
 
-describe("tracks", () => {
-  const tracks = setting({ key: "CRM_BRANDS", label: "CRM tracks", value: TRACKS });
-
-  it("load saved tracks, change nothing, save: the same text is sent", async () => {
-    vi.mocked(setAgentSetting).mockResolvedValue(saved("CRM_BRANDS", TRACKS));
-    render(<AgentSettingsSections canChange settings={[tracks]} />);
-    const first = within(screen.getByRole("group", { name: "Track 1" }));
-    expect(first.getByLabelText(/Track value/)).toHaveProperty("value", "TRACK_A");
-    expect(first.getByLabelText(/What it is for/)).toHaveProperty("value", "New customers");
-    expect(first.getByLabelText("Closing stage of track 1 2")).toHaveProperty("value", "LOST");
-    await userEvent.click(screen.getByRole("button", { name: "Save" }));
-    await waitFor(() => expect(sent()).toEqual({ key: "CRM_BRANDS", value: TRACKS }));
-  });
-
-  it("add a closing stage and remove a track: the expected text is sent, and a track that named no stages still names none", async () => {
-    vi.mocked(setAgentSetting).mockResolvedValue(saved("CRM_BRANDS", TRACKS));
-    render(<AgentSettingsSections canChange settings={[tracks]} />);
-    const second = within(screen.getByRole("group", { name: "Track 2" }));
-    await userEvent.type(second.getByLabelText(/What it is for/), "Renewals");
-    await userEvent.click(screen.getByRole("button", { name: "Remove WON" }));
-    await userEvent.click(screen.getByRole("button", { name: "Save" }));
-    await waitFor(() => expect(sent()).toEqual({
-      key: "CRM_BRANDS",
-      value: '[{"id":"TRACK_A","description":"New customers","closingSteps":["LOST"]},{"id":"TRACK_B","description":"Renewals"}]',
-    }));
-    cleanup();
-    render(<AgentSettingsSections canChange settings={[tracks]} />);
-    await userEvent.click(screen.getByRole("button", { name: "Remove track 1" }));
-    await userEvent.click(screen.getByRole("button", { name: "Save" }));
-    await waitFor(() => expect(sent()).toEqual({ key: "CRM_BRANDS", value: '[{"id":"TRACK_B","description":""}]' }));
-  });
-});
-
 describe("a value the boxes cannot show in full", () => {
   it("stays in the one text field, so nothing in it is dropped", async () => {
     for (const [key, stored] of [
       ["COMMERCIAL_BRANDS", "not a list"],
       ["COMMERCIAL_BRANDS", '["A",3]'],
-      ["CRM_BRANDS", '[{"id":"TRACK_A","note":"something else"}]'],
-      ["CRM_BRANDS", '[{"description":"no id"}]'],
     ] as const) {
       expect(draftOf(key, stored), stored).toEqual({ kind: "text", text: stored });
       expect(draftText(draftOf(key, stored), stored)).toBe(stored);

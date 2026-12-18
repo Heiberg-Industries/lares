@@ -1002,11 +1002,9 @@ it('the administrator sets a console agent setting, stored in its normal form, a
     expect(await envNow('agent_env.article_area')).toBe('private');
 });
 it.each([
-    ['CRM_BRANDS', 'not json'], ['CRM_BRANDS', '{"id":"X"}'], ['CRM_BRANDS', '[{"description":"no id"}]'], ['CRM_BRANDS', '[{"id":"A"},{"id":"A"}]'], ['CRM_BRANDS', '[{"id":"A","closingSteps":[1]}]'],
     ['COMMERCIAL_BRANDS', '[]'], ['COMMERCIAL_BRANDS', '[1]'], ['INSTITUTIONAL_SENDER_DOMAINS', '"authority.example"'],
     ['TWENTY_ORG_NUMBER_FIELD', 'org number'], ['LARES_ARTICLE_AREA', 'everyone'], ['DIGEST_SLACK_TARGET', 'a b'], ['TELEGRAM_BOT_USERNAME', 'bot'],
     ['LARES_CONSOLE_URL', 'http://console.example.com'], ['LARES_CONSOLE_URL', 'https://u:p@console.example.com'], ['LARES_CONSOLE_URL', 'https://console.example.com/?a=1'],
-    ['CRM_BRANDS', '[{"id":"A","description":"costs $5"}]'],
 ])('refuses %s = %s with a sentence, changing and restarting nothing', async (key, value) => {
     await chiefRows('chief-a');
     const applied = vi.fn(async () => 'restarted');
@@ -1019,7 +1017,6 @@ it('accepts the shapes the agent itself accepts', async () => {
     await chiefRows('chief-a');
     registerMeetings(vi.fn(async () => 'restarted'));
     for (const [key, value, setting, stored] of [
-        ['CRM_BRANDS', '[{"id":"EXAMPLE_BRAND","description":" one line ","closingSteps":["WON"],"extra":1}]', 'agent_env.crm_brands', '[{"id":"EXAMPLE_BRAND","description":"one line","closingSteps":["WON"]}]'],
         ['COMMERCIAL_BRANDS', '["EXAMPLE_BRAND"]', 'agent_env.commercial_brands', '["EXAMPLE_BRAND"]'],
         ['TWENTY_ORG_NUMBER_FIELD', 'orgNumber', 'agent_env.twenty_org_number_field', 'orgNumber'],
         ['DIGEST_SLACK_TARGET', 'U0123ABCD', 'agent_env.digest_slack_target', 'U0123ABCD'],
@@ -1074,10 +1071,10 @@ it('lists every console agent setting with its value and where it comes from', a
     const view: any = await runAction('settings.agent_environment_get', {}, asOwner());
     const by = Object.fromEntries(view.settings.map((s: any) => [s.key, s]));
     expect(view.canChange).toBe(true);
-    expect(Object.keys(by).sort()).toEqual(['COMMERCIAL_BRANDS', 'CRM_BRANDS', 'DIGEST_SLACK_TARGET', 'INSTITUTIONAL_SENDER_DOMAINS', 'LARES_ARTICLE_AREA', 'LARES_CONSOLE_URL', 'TELEGRAM_BOT_USERNAME', 'TWENTY_ORG_NUMBER_FIELD']);
+    expect(Object.keys(by).sort()).toEqual(['COMMERCIAL_BRANDS', 'DIGEST_SLACK_TARGET', 'INSTITUTIONAL_SENDER_DOMAINS', 'LARES_ARTICLE_AREA', 'LARES_CONSOLE_URL', 'TELEGRAM_BOT_USERNAME', 'TWENTY_ORG_NUMBER_FIELD']);
     expect(by.LARES_ARTICLE_AREA).toMatchObject({ value: 'private', from: 'console', agentCount: 1 });
         expect(by.TELEGRAM_BOT_USERNAME).toMatchObject({ value: 'oslo_bot', from: 'installation file' });
-    expect(by.CRM_BRANDS).toMatchObject({ value: null, from: 'none' });
+    expect(by.CRM_BRANDS).toBeUndefined();
     expect(await runAction('settings.agent_environment_get', {}, asOwner('member@example.com'))).toMatchObject({ canChange: false });
 });
 
@@ -1097,7 +1094,7 @@ it('shows the install address as the console address until one is saved by hand,
     expect(await envNow('agent_env.console_url')).toBe('');
     expect(await consoleUrl()).toMatchObject({ value: 'https://lares.example.org', from: 'default' });
     // Settings without a default are unchanged by it.
-    expect((await runAction('settings.agent_environment_get', {}, asOwner()) as any).settings.find((s: any) => s.key === 'CRM_BRANDS')).toMatchObject({ value: null, from: 'none' });
+    expect((await runAction('settings.agent_environment_get', {}, asOwner()) as any).settings.find((s: any) => s.key === 'COMMERCIAL_BRANDS')).toMatchObject({ value: null, from: 'none' });
 });
 
 const writesToo = { ...declaration, tools: { allow: ['find_rate', 'set_rate'], read: [] } };

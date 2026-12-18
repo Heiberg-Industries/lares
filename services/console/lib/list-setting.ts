@@ -19,7 +19,6 @@ export type ListKind = "values" | "tracks";
 export const LIST_SETTINGS: Readonly<Record<string, ListKind>> = {
   COMMERCIAL_BRANDS: "values",
   INSTITUTIONAL_SENDER_DOMAINS: "values",
-  CRM_BRANDS: "tracks",
 };
 
 export interface TrackDraft {

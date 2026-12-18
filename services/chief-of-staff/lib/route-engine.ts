@@ -188,9 +188,10 @@ export function makeRouteEngine(deps: {
       })();
 
       // Track definitions and step order come from Twenty metadata on every scan (briefly cached
-      // by the adapter). Missing/stale owner closure annotations fail closed in listTracks().
+      // by the adapter); purpose and won/lost stages come from the owner's CRM field choices.
       const [twentyTracks, vaultTracks] = await Promise.all([crm.listTracks(), deps.vault?.listTracks() ?? Promise.resolve([])]);
-      const tracks: RoutedTrack[] = [...twentyTracks.map((track) => ({ ...track, home: CRM_HOME })), ...vaultTracks];
+      // A pipeline whose won and lost stages are not chosen is never routed or proposed.
+      const tracks: RoutedTrack[] = [...twentyTracks.filter((track) => track.closingSteps.length > 0).map((track) => ({ ...track, home: CRM_HOME })), ...vaultTracks];
       if (tracks.length === 0) return { proposals: [], deferredReason: null };
 
       // 2. Pull recent participants from both channels
@@ -307,7 +308,10 @@ export function makeRouteEngine(deps: {
             deps.vault?.listOpenItemsForPerson(personId) ?? Promise.resolve([]),
           ]);
           const openOpportunities: OpenOpportunity[] = [
-            ...twentyItems.map((item) => ({ id: item.id, name: item.name, stage: item.stage, home: CRM_HOME, trackId: item.brand })),
+            // A deal in a pipeline that is not routed (its won and lost stages are not chosen) is left out entirely.
+            ...twentyItems
+              .filter((item) => tracks.some((track) => track.home === CRM_HOME && track.id === item.brand))
+              .map((item) => ({ id: item.id, name: item.name, stage: item.stage, home: CRM_HOME, trackId: item.brand })),
             ...vaultItems,
           ];
 
