@@ -2,7 +2,8 @@ import { createHash } from 'node:crypto';
 import type { Pool } from 'pg';
 import { z } from 'zod';
 import { KeeperRefusedError, registerAction, type ActionContext } from './actions.js';
-import { CONNECTORS } from './connectors.js';
+import { CONNECTORS, HELPER_CONNECTORS } from './connectors.js';
+import type { VendorKeys } from './vendor-keys.js';
 import { mappingSchema } from './field-mapping.js';
 import { PRIVATE_NOTE, type ConnectorOutcome, type ConnectorSettings } from './connector-settings.js';
 
@@ -14,16 +15,20 @@ const RESULT: Record<ConnectorOutcome, string> = {
 };
 
 const sessionToken = z.string().regex(/^[A-Za-z0-9_-]{43}$/);
-const id = z.enum(CONNECTORS.map(c => c.id) as [string, ...string[]]);
-const address = z.string().min(1).max(200);
+const id = z.enum([...CONNECTORS, ...HELPER_CONNECTORS].map(c => c.id) as [string, ...string[]]);
+const isVendor = (value: string) => HELPER_CONNECTORS.some(c => c.id === value);
+const address = z.string().min(1).max(200).optional();
 const key = z.string().min(1).max(4096);
 const choice = z.string().regex(/^[a-z][a-z0-9-]{0,39}$/);
 const sha256 = (value: string) => createHash('sha256').update(value).digest('hex');
 
 /** The console's way to set a connector's address and key. Owner only on every action that changes or tests
  * anything: the same check as the console's, repeated here. Anyone signed in may read the status. */
-export function registerConnectorActions(options: { pool: Pool; settings: ConnectorSettings; designatedOwnerId?: string }): void {
-  const { pool, settings, designatedOwnerId } = options;
+export function registerConnectorActions(options: { pool: Pool; settings: ConnectorSettings; vendors?: VendorKeys; designatedOwnerId?: string }): void {
+  const { pool, settings, vendors, designatedOwnerId } = options;
+  const vendorRows = () => vendors?.status() ?? [];
+  const needVendors = (value: string) => { if (!vendors) throw new KeeperRefusedError('Changing this key from the console is not set up on this server.'); return vendors; };
+  const needAddress = (value: string | undefined): string => { if (!value) throw new KeeperRefusedError('Enter the address.'); return value; };
   async function member(token: string) {
     try {
       return (await pool.query(`SELECT u.id,u.display_name,u.org_role FROM member_sessions s JOIN users u ON u.id=s.member_id
@@ -50,20 +55,32 @@ export function registerConnectorActions(options: { pool: Pool; settings: Connec
     name: 'connector.status', input: z.strictObject({ sessionToken }), secretFields: ['sessionToken'],
     run: async ({ sessionToken: token }) => {
       if (!(await member(token))) throw new KeeperRefusedError('Sign in again.');
-      return { connectors: await settings.statusChecked(), privateNote: PRIVATE_NOTE };
+      return { connectors: [...await settings.statusChecked(), ...vendorRows()], privateNote: PRIVATE_NOTE };
     },
     successDetail: () => 'connector status read',
   });
   registerAction({
     name: 'connector.check', input: z.strictObject({ sessionToken, id, address, key: key.optional(), choice: choice.optional() }), secretFields: ['sessionToken', 'key'],
-    run: async input => { await requireOwner(input.sessionToken); return settings.check(input.id, { address: input.address, ...(input.key ? { key: input.key } : {}), ...(input.choice ? { choice: input.choice } : {}) }); },
+    run: async input => {
+      await requireOwner(input.sessionToken);
+      if (isVendor(input.id)) return needVendors(input.id).check(input.id, input.key ?? '');
+      return settings.check(input.id, { address: needAddress(input.address), ...(input.key ? { key: input.key } : {}), ...(input.choice ? { choice: input.choice } : {}) });
+    },
     successDetail: () => 'connector checked',
   });
   registerAction({
     name: 'connector.save', input: z.strictObject({ sessionToken, id, address, key: key.optional(), choice: choice.optional() }), secretFields: ['sessionToken', 'key'],
     run: async (input, ctx) => {
       const who = await requireOwner(input.sessionToken);
-      const accepted = await settings.save(input.id, { address: input.address, ...(input.key ? { key: input.key } : {}), ...(input.choice ? { choice: input.choice } : {}) }, who);
+      if (isVendor(input.id)) {
+        const accepted = needVendors(input.id).save(input.id, input.key ?? '', who);
+        void vendors!.settled(input.id).then(outcome => outcome && ctx.audit({ action: 'connector.save.result', actor: ctx.actor,
+          input: { id: input.id, fields: 'key', ...(ctx.operationId ? { accepted: ctx.operationId } : {}) },
+          outcome: outcome.state === 'done' ? 'ok' : 'failed', detail: outcome.state === 'done' ? RESULT.ok : outcome.state === 'refused' ? 'connector change refused; nothing was changed' : RESULT['put-back'] }))
+          .catch(() => console.error(`keeper: how the connector ${input.id} change ended could not be written to the action trail; the keeper log has it`));
+        return accepted;
+      }
+      const accepted = await settings.save(input.id, { address: needAddress(input.address), ...(input.key ? { key: input.key } : {}), ...(input.choice ? { choice: input.choice } : {}) }, who);
       // Which fields changed, never a value.
       recordResult(ctx, 'connector.save', input.id, input.key ? 'address+key' : 'address');
       return accepted;
@@ -90,6 +107,14 @@ export function registerConnectorActions(options: { pool: Pool; settings: Connec
     name: 'connector.disconnect', input: z.strictObject({ sessionToken, id }), secretFields: ['sessionToken'],
     run: async (input, ctx) => {
       const who = await requireOwner(input.sessionToken);
+      if (isVendor(input.id)) {
+        const accepted = needVendors(input.id).remove(input.id, who);
+        void vendors!.settled(input.id).then(outcome => outcome && ctx.audit({ action: 'connector.disconnect.result', actor: ctx.actor,
+          input: { id: input.id, fields: 'disconnect', ...(ctx.operationId ? { accepted: ctx.operationId } : {}) },
+          outcome: outcome.state === 'done' ? 'ok' : 'failed', detail: outcome.state === 'done' ? RESULT.ok : outcome.state === 'refused' ? 'connector removal refused; nothing was changed' : RESULT['not-working'] }))
+          .catch(() => console.error(`keeper: how the connector ${input.id} change ended could not be written to the action trail; the keeper log has it`));
+        return accepted;
+      }
       const accepted = await settings.disconnect(input.id, who);
       recordResult(ctx, 'connector.disconnect', input.id, 'disconnect');
       return accepted;

@@ -182,6 +182,19 @@ describe("Karakeep and Twenty cards say what the keeper reports", () => {
   });
 });
 
+describe("OpenAI and Mistral cards come from the keeper's rows and say what it reports", () => {
+  const cards = (connectors?: object) => buildIntegrationCards({ rows: rows(), credential: { kind: "unavailable" }, gateway: setUp(), connectors: connectors as never });
+  const view = (...list: [string, string][]) => ({ kind: "status", privateNote: "", connectors: list.map(([id, state]) => ({ id, state })) });
+  it("shows a card only for a vendor the keeper lists, with the keeper's word", () => {
+    expect(cards(undefined).some(c => c.id === "openai" || c.id === "mistral")).toBe(false);
+    expect(cards({ kind: "unavailable" }).some(c => c.id === "openai")).toBe(false);
+    const list = cards(view(["openai", "connected"], ["mistral", "restarting"]));
+    expect(list.find(c => c.id === "openai")).toMatchObject({ name: "OpenAI", status: "enabled", href: "/settings/connections/openai" });
+    expect(list.find(c => c.id === "mistral")?.status).toBe("waiting");
+    expect(cards(view(["openai", "not-connected"])).find(c => c.id === "openai")?.status).toBe("available");
+  });
+});
+
 describe("an outside server that needs a token says what the keeper confirms", () => {
   const c = [{ id: "1", slug: "t", displayName: "T", description: "", authKind: "token" }];
   const uses = { t: [{ agent: "a", displayName: "A", needsKey: true }, { agent: "b", displayName: "B", needsKey: true }] };

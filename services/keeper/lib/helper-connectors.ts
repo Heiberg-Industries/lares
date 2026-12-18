@@ -13,6 +13,8 @@ export interface HelperAnswer { ok: boolean; error?: string; result?: { state: s
 export type HelperTransport = (request: HelperRequest) => Promise<HelperAnswer>;
 
 export const HELPER_SOCKET_NAME = 'helper.sock';
+/** Where the keeper's container has the host helper's socket folder (the compose file's mount target). */
+export const HELPER_DIRECTORY = '/run/lares-host-helper';
 const MAX_ANSWER_BYTES = 16_384;
 
 /** The real transport: one JSON line out, one JSON line back, over the socket folder the keeper has mounted. */

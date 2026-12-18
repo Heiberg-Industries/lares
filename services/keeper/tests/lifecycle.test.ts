@@ -1228,7 +1228,7 @@ it.each([
   const out=await l.withCheckRoute({kind:'public',address:'https://reader.example.org',host:'reader.example.org',port:443},async()=>{during=squid();return 'checked';});
   expect(out).toBe('checked');
   expect(during).toContain('acl keeper_check_src src 172.18.0.24');
-  expect(during).toMatch(/acl keeper_check_dst dstdomain api\.notion\.com reader\.example\.org/);
+  expect(during).toMatch(/acl keeper_check_dst dstdomain api\.notion\.com api\.openai\.com api\.mistral\.ai reader\.example\.org/);
   // Closed again afterwards: the host is gone, the keeper's standing rule stays.
   expect(squid()).not.toContain('reader.example.org');
   expect(squid()).toContain('acl keeper_check_dst dstdomain api.notion.com');
