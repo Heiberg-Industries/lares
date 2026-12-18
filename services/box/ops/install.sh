@@ -135,6 +135,8 @@ EMAIL_FLAG=""
 NAME_FLAG=""
 MODEL_KEY_FILE_FLAG=""
 MODEL_SERVICE_FLAG=""
+# 1 when THIS run wrote the model key (so a refusal may take it back); 0 when the key was already there.
+MODEL_KEY_SAVED_NOW=0
 OWNER_ID_FLAG=""
 OWNER_ID_GIVEN=0
 WRITER_MODEL_FLAG=""
@@ -1263,6 +1265,14 @@ recommended_brain_model() {
   esac
 }
 
+# discard_new_model_key — take back a model key that THIS run saved, when the run then refuses it, so a retry can bring a
+# different key. A key that was already there before this run is never touched.
+discard_new_model_key() {
+  [ "$MODEL_KEY_SAVED_NOW" -eq 1 ] || return 0
+  rm -f "$SECRETS_DIR/model-provider-key"
+  MODEL_KEY_SAVED_NOW=0
+}
+
 # resolve_model_service — settle which service the saved key belongs to and set LARES_MODEL_DEFAULT from it. The key is
 # never sent anywhere here: the service comes from the key's start, or from --model-service, or from ONE question.
 resolve_model_service() {
@@ -1271,6 +1281,7 @@ resolve_model_service() {
   service="$detected"
   if [ -n "$MODEL_SERVICE_FLAG" ]; then
     if [ -n "$detected" ] && [ "$detected" != "$MODEL_SERVICE_FLAG" ]; then
+      discard_new_model_key
       die "--model-service $MODEL_SERVICE_FLAG does not match the key, which starts the way $detected keys do. Nothing was changed." "$EX_USAGE"
     fi
     service="$MODEL_SERVICE_FLAG"
@@ -1284,7 +1295,10 @@ resolve_model_service() {
     done
   fi
   model=$(recommended_brain_model "$service")
-  [ -n "$model" ] || die "this key is from $service, but this release has no recommended $service model that has passed its live check yet, so nothing was set up for it. The key stays saved where it was put; installation.env was not written. Use an Anthropic key for now." "$EX_REFUSED"
+  if [ -z "$model" ]; then
+    discard_new_model_key
+    die "this key is from $service, but this release has no recommended $service model that has passed its live check yet, so nothing was set up for it. A key pasted in this run was not kept, and installation.env was not written. Run again with an Anthropic key." "$EX_REFUSED"
+  fi
   LARES_MODEL_DEFAULT="$service/$model"
   say "  recognised the key as from $service; the main model is $LARES_MODEL_DEFAULT."
 }
@@ -1411,6 +1425,7 @@ capture_model_key() {
     say "  could not set the owner of model-provider-key to 0:$LARES_RUNTIME_GID — it stays root-only, and a container running as another user will not be able to read it. Fix: chown 0:$LARES_RUNTIME_GID $target"
   fi
   do_or_say mv "$tmp" "$target"
+  MODEL_KEY_SAVED_NOW=1
   say "  model-provider-key — saved ($target). Its value is not printed, here or anywhere else."
 }
 

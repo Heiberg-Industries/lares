@@ -370,6 +370,15 @@ describe("which service the pasted key belongs to", () => {
     }
   });
 
+  it("does not keep a key it refused, so a retry with an Anthropic key works", () => {
+    const first = runWithStdin(["--yes", "--model-key-file", writeKey("sk-proj-fixture")], names);
+    expect(first.code).not.toBe(0);
+    expect(existsSync(join(secretsDir, "model-provider-key"))).toBe(false);
+    const retry = okRun(runWithStdin(["--yes", "--model-key-file", writeKey("sk-ant-api03-fixture")], names));
+    expect(retry.stdout).toMatch(/recognised the key as from anthropic/);
+    expect(readFileSync(join(secretsDir, "model-provider-key"), "utf8").trim()).toBe("sk-ant-api03-fixture");
+  });
+
   it("asks exactly one follow-up question for a key with no known start, and never tests the key anywhere", () => {
     const r = runWithStdin(["--yes"], keyAnswers("fixturekeynoprefix", "mistral\n"));
     expect(r.stdout).toMatch(/which service is this key from/);
