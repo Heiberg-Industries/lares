@@ -34,22 +34,29 @@ describe('the vendor key check', () => {
 });
 
 function setup(transport: (r: HelperRequest) => Promise<{ ok: boolean; result?: { state: string; message?: string } }>, send?: CheckSender) {
-  const secretsDir = mkdtempSync(join(tmpdir(), 'vendor-keys-'));
+  const stateDir = mkdtempSync(join(tmpdir(), 'vendor-keys-'));
   const lines: string[] = [];
   const prepared: number[] = [];
-  const vendors = new VendorKeys({ secretsDir, proxyUrl: PROXY, prepare: async () => { prepared.push(1); }, send: send ?? sender(200, list),
+  const vendors = new VendorKeys({ stateDir, proxyUrl: PROXY, prepare: async () => { prepared.push(1); }, send: send ?? sender(200, list),
     helper: new HelperConnectors({ pollMs: 1, timeoutMs: 20, transport }), log: l => lines.push(l) });
-  return { vendors, secretsDir, lines, prepared };
+  return { vendors, stateDir, lines, prepared };
 }
 
 describe('the vendor key rows', () => {
-  it('lists OpenAI and Mistral as key-only rows with no address, connected only when a key file holds a key', () => {
-    const { vendors, secretsDir } = setup(async () => ({ ok: true, result: { state: 'done' } }));
-    writeFileSync(join(secretsDir, 'openai-provider-key'), KEY + '\n');
-    writeFileSync(join(secretsDir, 'mistral-provider-key'), '\n');
+  it('lists OpenAI and Mistral as key-only rows with no address, connected only when the keeper record says a key is held', () => {
+    const { vendors, stateDir } = setup(async () => ({ ok: true, result: { state: 'done' } }));
+    writeFileSync(join(stateDir, 'vendor-keys.json'), JSON.stringify({ openai: true, mistral: false }));
     const rows = vendors.status();
     expect(rows.map(r => [r.id, r.state, r.hasKey, r.address, r.keyOnly])).toEqual([['openai', 'connected', true, null, true], ['mistral', 'not-connected', false, null, true]]);
     expect(JSON.stringify(rows)).not.toContain(KEY);
+  });
+
+  it('records a finished save and removal, and a refused one changes nothing', async () => {
+    const { vendors } = setup(async () => ({ ok: true, result: { state: 'done' } }));
+    vendors.save('openai', KEY, 'Owner'); await vendors.settled('openai');
+    expect(vendors.status().find(r => r.id === 'openai')).toMatchObject({ state: 'connected', hasKey: true });
+    vendors.remove('openai', 'Owner'); await vendors.settled('openai');
+    expect(vendors.status().find(r => r.id === 'openai')).toMatchObject({ state: 'not-connected', hasKey: false });
   });
 
   it('checks a key without saving or asking the helper, after making the way out ready', async () => {
@@ -86,11 +93,11 @@ describe('the vendor key rows', () => {
   });
 
   it('passes the helper\'s refusal to remove on, in its words, and leaves the key connected', async () => {
-    const { vendors, secretsDir } = setup(async r => {
+    const { vendors, stateDir } = setup(async r => {
       expect(r).toMatchObject({ action: 'vendor-key.remove', input: { vendor: 'mistral' } });
       return { ok: true, result: { state: 'refused', message: 'Move Gate off Mistral first. The Mistral key was not removed.' } };
     });
-    writeFileSync(join(secretsDir, 'mistral-provider-key'), KEY + '\n');
+    writeFileSync(join(stateDir, 'vendor-keys.json'), JSON.stringify({ mistral: true }));
     vendors.remove('mistral', 'Owner');
     expect((await vendors.settled('mistral'))?.state).toBe('refused');
     const row = vendors.status().find(r => r.id === 'mistral')!;

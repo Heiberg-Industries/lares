@@ -298,7 +298,7 @@ async function main(): Promise<void> {
                 } });
             lifecycle.attachConnectors(settings);
             // OpenAI and Mistral keys: asked of the host helper, checked by the keeper itself through the proxy (ADR-0043).
-            const vendors = new VendorKeys({ secretsDir: config.secretsDir, proxyUrl: config.lifecycle?.runtime.proxyUrl, prepare: () => lifecycle.prepareKeeperChecks(),
+            const vendors = new VendorKeys({ stateDir: lifecycle.stateDir, proxyUrl: config.lifecycle?.runtime.proxyUrl, prepare: () => lifecycle.prepareKeeperChecks(),
                 helper: new HelperConnectors({ transport: socketTransport(HELPER_DIRECTORY), log: line => console.log(line) }), log: line => console.log(line) });
             registerConnectorActions({ pool, settings, vendors, designatedOwnerId: config.designatedOwnerId });
         }

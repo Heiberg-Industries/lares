@@ -2,7 +2,7 @@
 // model gateway, so a change goes through the host helper (which checks it, restarts the gateway and puts the old key back
 // on a failure), never through the keeper's own write. The Check is the keeper's own: the vendor's list of models, with the
 // key held in memory for that one call and never logged.
-import { readFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { KeeperRefusedError } from './actions.js';
 import { checkVendorKey, HELPER_CONNECTORS, helperConnectorById, keyProblem, type CheckOutcome, type CheckSender } from './connectors.js';
@@ -15,11 +15,13 @@ const CHECK_TEXT: Record<CheckOutcome, string> = {
   refused: 'Reached the service, but the key was refused.',
   unexpected: 'Reached something at the service\'s address, but it did not answer as expected.',
 };
-/** The gateway's own name for the key file in the host secrets directory (`<vendor>-provider-key`). */
-const keyFileName = (vendor: string) => `${vendor}-provider-key`;
+/** The keeper's own record of which vendors hold a key. The key files sit in the host's secrets folder, which the keeper
+ *  cannot read, so the record is set only when the helper says a save or removal is done. It holds no key. */
+const PRESENCE_FILE = 'vendor-keys.json';
 
 export interface VendorKeysOptions {
-  secretsDir: string;
+  /** The keeper's state folder, where the record of which vendors hold a key is kept. */
+  stateDir: string;
   helper: HelperConnectors;
   proxyUrl?: string;
   /** Lets the proxy carry the keeper's own check before it is made (`AgentLifecycle.prepareKeeperChecks`). */
@@ -42,7 +44,16 @@ export class VendorKeys {
     return c;
   }
   private hasKey(vendor: string): boolean {
-    try { return readFileSync(join(this.options.secretsDir, keyFileName(vendor)), 'utf8').trim() !== ''; } catch { return false; }
+    try { return (JSON.parse(readFileSync(join(this.options.stateDir, PRESENCE_FILE), 'utf8')) as Record<string, unknown>)[vendor] === true; } catch { return false; }
+  }
+  private remember(vendor: string, present: boolean) {
+    let all: Record<string, boolean> = {};
+    try { all = JSON.parse(readFileSync(join(this.options.stateDir, PRESENCE_FILE), 'utf8')) as Record<string, boolean>; } catch { /* none yet */ }
+    all[vendor] = present;
+    mkdirSync(this.options.stateDir, { recursive: true });
+    const temporary = join(this.options.stateDir, `${PRESENCE_FILE}.tmp`);
+    writeFileSync(temporary, JSON.stringify(all), { mode: 0o600 });
+    renameSync(temporary, join(this.options.stateDir, PRESENCE_FILE));
   }
 
   /** The rows the console shows beside the other connectors: no address, one key. */
@@ -85,7 +96,7 @@ export class VendorKeys {
     this.held.set(c.id, { state: 'restarting' });
     const log = this.options.log ?? (() => undefined);
     const work = run().then(outcome => {
-      if (outcome.state === 'done') { this.held.delete(c.id); this.changed.set(c.id, { at: new Date().toISOString(), by: who }); }
+      if (outcome.state === 'done') { this.remember(c.vendor, saving); this.held.delete(c.id); this.changed.set(c.id, { at: new Date().toISOString(), by: who }); }
       // Refused (a job still uses the vendor, or the vendor refused the key): nothing changed, and the helper says why.
       else if (outcome.state === 'refused') this.held.set(c.id, { state: 'note', note: outcome.message.slice(0, 300) });
       else this.held.set(c.id, { state: saving ? 'put-back' : 'not-working', note: outcome.message.slice(0, 300) });

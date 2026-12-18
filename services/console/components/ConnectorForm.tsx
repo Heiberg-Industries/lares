@@ -120,7 +120,7 @@ export function ConnectorForm({ connector, initial, privateNote }: { connector: 
             </Field>}
         {status.hasKey && replacing && <p><Button type="button" variant="outline" disabled={busy || restarting} onClick={() => { setReplacing(false); setChecked(null); setMessage(''); setFailed(false); }}>Keep saved key</Button></p>}
         <div className="lares-actions">
-          <Button type="button" variant="outline" disabled={busy || restarting || (!keyOnly && !address.trim())} onClick={() => void check()}>Check</Button>
+          <Button type="button" variant="outline" disabled={busy || restarting || (!keyOnly && !address.trim()) || (keyOnly && status.hasKey && !replacing)} onClick={() => void check()}>Check</Button>
           <Button type="submit" disabled={busy || restarting || checked !== stamp(field.current?.value ?? '')}>Save</Button>
           {(keyOnly ? status.hasKey : status.address) && status.disconnectable && <Button type="button" variant="destructive" disabled={busy || restarting} onClick={() => void disconnect()}>{keyOnly ? 'Remove key' : 'Disconnect'}</Button>}
         </div>
