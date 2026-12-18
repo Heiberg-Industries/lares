@@ -18,8 +18,11 @@
  * Read-only: GETs only. Exits non-zero when it reads no fields.
  *
  * Run record: 11 Dec 2026, against the earlier `/metadata/fields` reading: read 0 fields (the answer is
- * `data: [field]`, with `objectMetadataId`, and paged). Reading was changed to `/metadata/objects`;
- * NOT yet re-run — the owner runs it again.
+ * `data: [field]`, with `objectMetadataId`, and paged). Reading was changed to `/metadata/objects`.
+ * Run record: 18 Dec 2026, against `/metadata/objects` with this reading (the same parsing and paging,
+ * run as a standalone copy from the owner's machine against a real Twenty): PASSED. `data` was a list of
+ * 37 objects on one page (`pageInfo.hasNextPage` false); 152 fields read (person 47, company 71, deal 34);
+ * person SELECT fields carried `options` with string `value`s, and the outreach state field had six values.
  */
 import { listTwentyFields } from "../../src/twenty/fields.js";
 import { fieldMapping } from "../../src/field-mapping.js";
