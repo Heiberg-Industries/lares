@@ -30,7 +30,7 @@ import { personalReadSecretFiles, personalMicrosoftEnabled, verifyPersonalReadSe
 import { personalGoogleConfig, personalGoogleEnabled } from './personal-google.js';
 import { bindingsFor, verifyBindingSources, INTEGRATION_SECRET_FILES, isRetiredRole, type RuntimeBindings } from './runtime-bindings.js';
 import { LiteLLMGatewayKeys, gatewayModels, type GatewayKeyProvisioner } from './gateway-keys.js';
-import { readSetting } from './settings.js';
+import { readSetting, STARTING_PIPELINES_SETTING } from './settings.js';
 import { CONSOLE_ENVIRONMENT, CONSOLE_ENVIRONMENT_BY_KEY } from './agent-environment.js';
 import { effectiveGrantedAgents, type CredentialRecord } from './credential-state.js';
 import { requireDefinitionNamespace, withDefinitionNamespace } from './definition-namespace.js';
@@ -1073,7 +1073,24 @@ export class AgentLifecycle {
             environment[entry.key] = value;
             changed = true;
         }
+        if (a.role === 'chief-of-staff' && await this.applyStartingPipelines(environment)) changed = true;
         if (changed) a.bindings = { role: a.role === 'creative' ? 'creative' : 'chief-of-staff', ...a.bindings, environment, mounts: a.bindings?.mounts ?? [], secrets: a.bindings?.secrets ?? {} };
+    }
+    /** The older pipelines setting (CRM_BRANDS) is only the starting purposes of the CRM pipelines (ADR-0038, Decision 5).
+     * Once the owner has saved CRM field choices, those are the whole truth and the old setting is not handed out at all.
+     * Until then the value the console stored earlier wins over the installation file, as it did when it was a console
+     * setting (an empty one removes it). True when the environment changed. */
+    private async applyStartingPipelines(environment: Record<string, string>): Promise<boolean> {
+        if (this.connectors?.saved('crm')?.mapping !== undefined) {
+            if (!('CRM_BRANDS' in environment)) return false;
+            delete environment.CRM_BRANDS;
+            return true;
+        }
+        const stored = await readSetting(this.pool, STARTING_PIPELINES_SETTING);
+        if (typeof stored !== 'string') return false;
+        if (stored === '') delete environment.CRM_BRANDS;
+        else environment.CRM_BRANDS = stored;
+        return true;
     }
     /** What an agent gets for one console-settable environment key when nothing else sets it. */
     environmentDefault(key: string): string | undefined {

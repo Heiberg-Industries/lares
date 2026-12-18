@@ -48,6 +48,8 @@ export function mappingProblem(mapping: FieldMapping, fields: readonly Connector
   }
   const pipes = mapping.pipelines;
   if (pipes) {
+    // The stage cannot also split pipelines: every pipeline would be a stage, and the adapter could not use it.
+    if (pipes.field === 'stage') return 'Pipelines: the stage cannot also split pipelines. Choose another choice-list field.';
     const split = find('deal', pipes.field);
     if (!split) return `Pipelines: the CRM has no field called "${pipes.field}" on deals.`;
     if (split.kind.toUpperCase() !== 'SELECT') return `Pipelines: "${pipes.field}" must be a choice-list field.`;

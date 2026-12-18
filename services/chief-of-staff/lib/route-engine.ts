@@ -188,7 +188,7 @@ export function makeRouteEngine(deps: {
       })();
 
       // Track definitions and step order come from Twenty metadata on every scan (briefly cached
-      // by the adapter). Missing/stale owner closure annotations fail closed in listTracks().
+      // by the adapter); purpose and won/lost stages come from the owner's CRM field choices.
       const [twentyTracks, vaultTracks] = await Promise.all([crm.listTracks(), deps.vault?.listTracks() ?? Promise.resolve([])]);
       // A pipeline whose won and lost stages are not chosen is never routed or proposed.
       const tracks: RoutedTrack[] = [...twentyTracks.filter((track) => track.closingSteps.length > 0).map((track) => ({ ...track, home: CRM_HOME })), ...vaultTracks];

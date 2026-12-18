@@ -15,14 +15,15 @@ function record(value: unknown): Record<string, unknown> | undefined {
 
 function parseOptions(value: unknown, fieldName: string): SelectOption[] {
   if (!Array.isArray(value)) throw new Error(`Twenty ${fieldName} field has no select options`);
-  const options = value.map((raw): SelectOption => {
+  const options = value.map((raw, index): SelectOption => {
     const option = record(raw);
-    if (!option || typeof option.value !== 'string' || option.value.length === 0 ||
-        typeof option.label !== 'string' || option.label.length === 0 ||
-        typeof option.id !== 'string' || !Number.isFinite(option.position)) {
+    if (!option || typeof option.value !== 'string' || option.value.length === 0) {
       throw new Error(`Twenty ${fieldName} field metadata is invalid`);
     }
-    return { id: option.id, label: option.label, value: option.value, position: option.position as number };
+    // `position` gives the order the CRM shows; without one, the order of the answer stands.
+    const position = Number.isFinite(option.position) ? option.position as number : index;
+    const label = typeof option.label === 'string' && option.label.length > 0 ? option.label : option.value;
+    return { id: typeof option.id === 'string' ? option.id : option.value, label, value: option.value, position };
   });
   if (options.length === 0 || new Set(options.map((o) => o.value)).size !== options.length) {
     throw new Error(`Twenty ${fieldName} field metadata is invalid`);
@@ -33,35 +34,55 @@ function parseOptions(value: unknown, fieldName: string): SelectOption[] {
   return options.sort((a, b) => a.position - b.position);
 }
 
-/** Parse the opportunity SELECT fields the adapter needs: the owner's pipeline field and the stage; fixtures are synthetic, not live evidence. */
-export function parseTwentyOpportunitySchema(raw: unknown, splitField = 'brand'): OpportunitySchema {
-  const data = record(record(raw)?.data);
-  const fields = data?.fields;
-  if (!Array.isArray(fields)) throw new Error('Twenty metadata response has no fields array');
+/**
+ * Parse the deal (opportunity) choice-list fields the adapter needs from the objects in Twenty's
+ * `GET /rest/metadata/objects` answer (`data: [object, ...]`, each with `nameSingular` and `fields`):
+ * the owner's pipeline field and the stage. The same answer the field drop-downs read
+ * (`fields.ts`). Fixtures are synthetic, not live evidence; the live check is
+ * `tests/live/twenty-pipelines.live.mts`.
+ */
+export function parseTwentyOpportunitySchema(objects: unknown, splitField = 'brand'): OpportunitySchema {
+  if (!Array.isArray(objects)) throw new Error('Twenty metadata response has no objects list');
+  const opportunity = objects.map(record).find((obj) => String(obj?.nameSingular ?? '').toLowerCase() === 'opportunity');
+  const fields = opportunity?.fields;
+  if (!Array.isArray(fields)) throw new Error('Twenty metadata has no opportunity object with fields');
   const selected = new Map<string, SelectField>();
   for (const rawField of fields) {
     const field = record(rawField);
-    if (!field || typeof field.name !== 'string') continue;
-    const objectMetadata = record(field.objectMetadata);
-    const objectName = String(field.objectName ?? field.object ?? objectMetadata?.nameSingular ?? objectMetadata?.name ?? '').toLowerCase();
-    if (objectName !== 'opportunity' && objectName !== 'opportunities') continue;
-    if (field.name !== splitField && field.name !== 'stage') continue;
-    // Only a choice-list field can split pipelines; any other kind of field of that name is not one.
+    if (!field || (field.name !== splitField && field.name !== 'stage')) continue;
+    // Only a choice-list field can split pipelines or hold the stage.
     if (!Array.isArray(field.options)) continue;
-    selected.set(field.name, {
-      name: field.name,
-      objectName,
-      options: parseOptions(field.options, field.name),
-    });
+    selected.set(field.name, { name: field.name, objectName: 'opportunity', options: parseOptions(field.options, field.name) });
   }
-  const brand = selected.get(splitField), stage = selected.get('stage');
+  const stage = selected.get('stage');
   if (!stage) throw new Error('Twenty opportunity metadata must contain a stage select field');
-  return { brand: splitField === 'stage' ? undefined : brand, stage };
+  // The stage cannot also split pipelines: every pipeline would be a stage.
+  return { brand: splitField === 'stage' ? undefined : selected.get(splitField), stage };
+}
+
+const MAX_METADATA_PAGES = 20;
+
+/** Every object in Twenty's metadata answer, following `pageInfo` the way `fields.ts` does. */
+async function metadataObjects(client: TwentyTracksClient): Promise<unknown[]> {
+  const out: unknown[] = [];
+  let cursor: string | null = null;
+  for (let page = 0; page < MAX_METADATA_PAGES; page++) {
+    const path: string = cursor ? `/metadata/objects?starting_after=${encodeURIComponent(cursor)}` : '/metadata/objects';
+    const body = record(await client.get<unknown>(path));
+    if (!Array.isArray(body?.data)) throw new Error('Twenty metadata response has no objects list');
+    out.push(...body.data);
+    const info = record(body.pageInfo);
+    const next = info?.hasNextPage && typeof info.endCursor === 'string' ? info.endCursor : null;
+    if (!next) break;
+    cursor = next;
+  }
+  return out;
 }
 
 function mapTracks(schema: OpportunitySchema, mapping: FieldMapping): Track[] {
   const chosen = mapping.pipelines;
   if (!chosen) throw new Error(FEATURE_OFF.pipelines);
+  if (chosen.field === 'stage') throw new Error('Pipelines are switched off: the stage cannot also split pipelines. Choose another field on the CRM page.');
   if (!schema.brand) throw new Error(FIELD_GONE('Pipelines'));
   const stepValues = new Set(schema.stage.options.map((option) => option.value));
   return schema.brand.options.map((option) => {
@@ -140,7 +161,8 @@ export class TwentyTracksHome implements TracksHome {
 
   private async schema(): Promise<OpportunitySchema> {
     if (this.schemaCache && this.schemaCache.expiresAt > this.client.now().getTime()) return this.schemaCache.value;
-    const value = this.client.get<unknown>('/metadata/fields').then((raw) => parseTwentyOpportunitySchema(raw, this.splitField()));
+    const split = this.splitField();
+    const value = metadataObjects(this.client).then((objects) => parseTwentyOpportunitySchema(objects, split));
     this.schemaCache = { expiresAt: this.client.now().getTime() + METADATA_TTL_MS, value };
     try { return await value; } catch (error) { this.schemaCache = undefined; throw error; }
   }

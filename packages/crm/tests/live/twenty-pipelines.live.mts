@@ -1,30 +1,38 @@
 /**
- * tests/live/twenty-pipelines.live.mts — the LIVE check for what the pipeline reading believes the
- * Twenty metadata answers.
+ * tests/live/twenty-pipelines.live.mts — the LIVE check for what the pipeline reading in
+ * `src/twenty/tracks.ts` believes Twenty answers.
  *
- * A fixture is what we believe the API does; only a live call is what it does. `src/twenty/tracks.ts`
- * believes `GET /rest/metadata/fields` answers `{ data: { fields: [...] } }`, that each Opportunity
- * choice-list field carries `options` with a `value`, `label`, `id` and `position`, and that the
- * owner's pipeline field and the `stage` field are among them. (The run record in
- * twenty-field-mapping.live.mts says that route answered `data: [field]` on a real Twenty, so this
- * probe is expected to FAIL there until the reading is moved to the objects answer.)
+ * A fixture is what we believe the API does; only a live call is what it does. The reading believes:
+ *   - `GET /rest/metadata/objects` answers `{ data: [object, ...], pageInfo }`, paged, and the object
+ *     whose `nameSingular` is `opportunity` carries a `fields` array (the same answer the field
+ *     drop-downs read, whose shape twenty-field-mapping.live.mts confirmed);
+ *   - the owner's pipeline field and `stage` are choice-list fields there, each option with a string
+ *     `value` and a `label`, and a numeric `position` giving the order (without one, the answer's order);
+ *   - `GET /rest/opportunities?filter=<field>[eq]:<value>` filters deals on the owner's pipeline field,
+ *     and each deal carries that field and `stage` by name.
  *
- * It prints the pipeline field name, the pipeline option values and the stage option values, and which
- * pipelines have a won and lost pair chosen. No record, no key. NOT part of `pnpm test`: it needs the
- * CRM key. Run it where the chief of staff runs, by hand:
+ * It prints the pipeline field name, each pipeline's option value, its stage values, its won and lost
+ * stages, its note, and how many open deals it lists. No record, no key. NOT part of `pnpm test`: it
+ * needs the CRM key. Run it where the chief of staff runs, by hand (see twenty-org-number.live.mts):
  *
  *   tsx packages/crm/tests/live/twenty-pipelines.live.mts
  *
- * Read-only: GETs only. Exits non-zero when it reads no pipelines.
+ * Read-only: GETs only. Exits non-zero when it reads no pipelines. Compare the open deal counts with
+ * what the CRM shows for each pipeline: a count of 0 where the CRM shows open deals means the filter or
+ * the field name on a deal is not what the reading believes.
  *
  * Run record: not run yet.
  */
 import { TwentyTracksHome } from "../../src/twenty/tracks.js";
+import { fieldMapping } from "../../src/field-mapping.js";
 
-const tracks = await new TwentyTracksHome().listTracks();
+const home = new TwentyTracksHome();
+console.log(`pipeline field: ${fieldMapping().pipelines?.field ?? "(none chosen)"}`);
+const tracks = await home.listTracks();
 console.log(`pipelines read: ${tracks.length}`);
 for (const t of tracks) {
-  console.log(`- ${t.id}: stages=[${t.steps.join(", ")}] closing=[${t.closingSteps.join(", ")}]${t.note ? ` note="${t.note}"` : ""}`);
+  const items = await home.listItems(t.id);
+  console.log(`- ${t.id}: stages=[${t.steps.join(", ")}] won/lost=[${t.closingSteps.join(", ")}] open deals=${items.length}${t.note ? ` note="${t.note}"` : ""}`);
 }
 if (tracks.length === 0) {
   console.error("FAILED: read no pipelines");

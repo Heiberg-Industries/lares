@@ -837,8 +837,8 @@ export const SETTINGS: readonly SettingDef[] = [
     fallback: null,
     secret: false,
     breaksWithout:
-      "Nothing breaks — this is only the starting purpose line of each pipeline, read while the owner has saved no CRM field choices. Set a JSON array of { \"id\": \"EXACT_PIPELINE_OPTION_VALUE\", \"description\": \"one line\" }. Once the owner saves choices on the CRM page, each pipeline's purpose, won stage and lost stage live there and this value is no longer read.",
-    readAt: ["packages/crm/src/twenty/brands.ts:16"],
+      "Nothing breaks — this is only the starting purpose line of each pipeline, read while the owner has saved no CRM field choices. Set a JSON array of { \"id\": \"EXACT_PIPELINE_OPTION_VALUE\", \"description\": \"one line\" }. Once the owner saves choices on the CRM page, each pipeline's purpose, won stage and lost stage live there and the keeper no longer hands this value to the agent. Closing stages in an older value are not read: they never said which stage meant won and which lost.",
+    readAt: ["packages/crm/src/twenty/brands.ts:14"],
   },
   {
     name: "DEADLINE_CALENDAR_FILE",

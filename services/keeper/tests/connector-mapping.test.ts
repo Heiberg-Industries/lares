@@ -71,6 +71,13 @@ describe('the owner\'s CRM field choices', () => {
     await expect(bad({ field: 'segment', tracks: { THREE: {} } })).rejects.toThrow(/"THREE" is not one of the options/);
     await expect(bad({ field: 'segment', tracks: { ONE: { won: 'GONE' } } })).rejects.toThrow(/"GONE" \(won, for "ONE"\) is not a stage/);
     await expect(bad({ field: 'segment', tracks: { ONE: { won: 'WON', lost: 'WON' } } })).rejects.toThrow(/same stage/);
+    await expect(bad({ field: 'stage', tracks: { NEW: {} } })).rejects.toThrow(/stage cannot also split pipelines/);
+    expect(s.saved('crm')?.mapping).toEqual({ pipelines });
+  });
+  it('returns the live pipelines and stages the owner picks from (the deal fields with their options)', async () => {
+    const fields = await make().fields('crm');
+    expect(fields.find(f => f.object === 'deal' && f.name === 'segment')?.options?.map(o => o.value)).toEqual(['ONE', 'TWO']);
+    expect(fields.find(f => f.object === 'deal' && f.name === 'stage')?.options?.map(o => o.value)).toEqual(['NEW', 'WON', 'LOST']);
   });
   it('puts the previous choice back when the agents do not come up', async () => {
     const s = make();
