@@ -46,7 +46,7 @@ function stub(name: string, body = "exit 0", runner: "pnpm" | "tsx" = "pnpm") {
 // printf die of SIGPIPE whenever it loses the race (only under load), and the install stops.
 const READS_PIPED_PSQL = 'case "$*" in *"exec -T db psql"*) cat >/dev/null ;; esac\nexit 0';
 
-const answers = ["lares.example.invalid", "owner@example.invalid", "A Name", "sk-disposable-fixture-only"].join("\n") + "\n";
+const answers = ["lares.example.invalid", "owner@example.invalid", "A Name", "sk-ant-disposable-fixture-only"].join("\n") + "\n";
 
 function run(args: string[], env: Record<string, string> = {}, input = answers) {
   // spawnSync keeps stderr on success as well as on failure, so a failed assertion can show it.
@@ -164,7 +164,7 @@ describe("what install.sh asks the engine image to run", () => {
       const value = readFileSync(join(secrets, name), "utf8").trim();
       if (value.length >= 8) expect(text, `the value of ${name} reached a command line`).not.toContain(value);
     }
-    expect(text).not.toContain("sk-disposable-fixture-only");
+    expect(text).not.toContain("sk-ant-disposable-fixture-only");
   });
 
   it("mounts only paths under --prefix (plus the secrets read-only), each at the same path inside", () => {

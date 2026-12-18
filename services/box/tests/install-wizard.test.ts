@@ -12,6 +12,7 @@ import {
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
+import { RECOMMENDED_MODELS } from "../lib/recommended-models.js";
 import { ENGINE_IMAGE, engineDockerPrelude } from "./helpers/engine-docker.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -72,7 +73,7 @@ function runWithStdin(args: string[], input: string, env: Record<string, string>
   }
 }
 
-const answers = ["lares.example.invalid", "owner@example.invalid", "A Name", "sk-disposable-fixture-only"].join("\n") + "\n";
+const answers = ["lares.example.invalid", "owner@example.invalid", "A Name", "sk-ant-disposable-fixture-only"].join("\n") + "\n";
 
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "lares-install-wizard-"));
@@ -122,7 +123,7 @@ describe("what the installer asks", () => {
     expect(env).toContain("CONSOLE_OAUTH_REDIRECT=https://lares.example.invalid/api/auth/callback");
     expect(env).toContain("OWNER_HOME_TZ=");
     expect(env).toContain("GATEWAY_URL=http://lares-gateway:4000");
-    expect(env).not.toContain("sk-disposable-fixture-only");
+    expect(env).not.toContain("sk-ant-disposable-fixture-only");
   });
 
   it("writes no model for a purpose when none was given", () => {
@@ -137,7 +138,7 @@ describe("what the installer asks", () => {
     expect(env).toContain("LARES_MODEL_WRITER=anthropic/claude-sonnet-4-5\n");
     expect(env).toContain("LARES_MODEL_GATE=anthropic/claude-haiku-4-5\n");
     expect(env).not.toContain("LARES_MODEL_UTILITY");
-    expect(env).not.toContain("sk-disposable-fixture-only");
+    expect(env).not.toContain("sk-ant-disposable-fixture-only");
   });
 
   it("refuses a purpose model on another provider or written wrongly, before anything is written", () => {
@@ -220,21 +221,21 @@ describe("what the installer asks", () => {
   it("keeps the model key out of the settings file and out of every log", () => {
     const r = runWithStdin(["--yes"], answers);
     expect(readFileSync(join(secretsDir, "model-provider-key"), "utf8").trim())
-      .toBe("sk-disposable-fixture-only");
-    expect(r.stdout).not.toContain("sk-disposable-fixture-only");
-    expect(readFileSync(log, "utf8")).not.toContain("sk-disposable-fixture-only");
+      .toBe("sk-ant-disposable-fixture-only");
+    expect(r.stdout).not.toContain("sk-ant-disposable-fixture-only");
+    expect(readFileSync(log, "utf8")).not.toContain("sk-ant-disposable-fixture-only");
   });
 
   it("rejects invisible ESC bytes inserted by a browser console before saving a key", () => {
     const input = [
       "lares.example.invalid", "owner@example.invalid", "A Name",
-      "\u001bsk-malformed", "sk-disposable-fixture-only",
+      "\u001bsk-malformed", "sk-ant-disposable-fixture-only",
     ].join("\n") + "\n";
     const r = runWithStdin(["--yes"], input);
     expect(r.code, r.stderr).toBe(0);
     expect(r.stdout).toMatch(/no whitespace or control characters/);
     expect(readFileSync(join(secretsDir, "model-provider-key"), "utf8"))
-      .toBe("sk-disposable-fixture-only\n");
+      .toBe("sk-ant-disposable-fixture-only\n");
   });
 
   it("does not ask again on a re-run", () => {
@@ -252,7 +253,7 @@ describe("what the installer asks", () => {
   it("refuses a domain or an address it cannot use, and asks again rather than saving it", () => {
     const r = runWithStdin(
       ["--yes"],
-      ["not a domain", "lares.example.invalid", "not an address", "owner@example.invalid", "A Name", "sk-x"].join("\n") + "\n",
+      ["not a domain", "lares.example.invalid", "not an address", "owner@example.invalid", "A Name", "sk-ant-x"].join("\n") + "\n",
     );
     expect(readFileSync(installEnv, "utf8")).toContain("LARES_DOMAIN=lares.example.invalid");
     expect(r.stdout).toMatch(/does not look like/i);
@@ -295,12 +296,12 @@ describe("what the installer asks", () => {
   it("never puts the model key on a command line or lets any called command see it", () => {
     okRun(runWithStdin(["--yes"], answers));
     const calls = readFileSync(log, "utf8");
-    expect(calls).not.toContain("sk-disposable-fixture-only");
+    expect(calls).not.toContain("sk-ant-disposable-fixture-only");
   });
 
   it("takes the model key from a named file instead of the keyboard, and never asks for it", () => {
     const keyFile = join(dir, "key.txt");
-    writeFileSync(keyFile, "sk-disposable-fixture-only\n");
+    writeFileSync(keyFile, "sk-ant-disposable-fixture-only\n");
     const r = runWithStdin(
       ["--yes", "--model-key-file", keyFile],
       ["lares.example.invalid", "owner@example.invalid", "A Name"].join("\n") + "\n",
@@ -308,7 +309,7 @@ describe("what the installer asks", () => {
     expect(r.code, r.stderr).toBe(0);
     expect(r.stdout).not.toMatch(/paste your/i);
     expect(readFileSync(join(secretsDir, "model-provider-key"), "utf8").trim())
-      .toBe("sk-disposable-fixture-only");
+      .toBe("sk-ant-disposable-fixture-only");
   });
 
   it("refuses, naming the flag, rather than hanging when there is no terminal and an answer runs out", () => {
@@ -321,7 +322,7 @@ describe("what the installer asks", () => {
     const longName = "x".repeat(250);
     const r = runWithStdin(
       ["--yes"],
-      ["lares.example.invalid", "owner@example.invalid", longName, "second try name", "sk-x"].join("\n") + "\n",
+      ["lares.example.invalid", "owner@example.invalid", longName, "second try name", "sk-ant-x"].join("\n") + "\n",
     );
     expect(r.code, r.stderr).toBe(0);
     expect(readFileSync(installEnv, "utf8")).toContain("second try name");
@@ -333,7 +334,7 @@ describe("what the installer asks", () => {
     const hostileName = `O'Brien\`touch ${pwned1}\`;$(touch ${pwned2})|Name`;
     const r = runWithStdin(
       ["--yes"],
-      ["lares.example.invalid", "owner@example.invalid", hostileName, "sk-disposable-fixture-only"].join("\n") + "\n",
+      ["lares.example.invalid", "owner@example.invalid", hostileName, "sk-ant-disposable-fixture-only"].join("\n") + "\n",
     );
     expect(r.code, r.stderr).toBe(0);
     // Never executed while THIS script processed it.
@@ -344,5 +345,51 @@ describe("what the installer asks", () => {
     execFileSync("/bin/bash", ["-c", ". \"$1\"", "bash", installEnv]);
     expect(existsSync(pwned1)).toBe(false);
     expect(existsSync(pwned2)).toBe(false);
+  });
+});
+
+describe("which service the pasted key belongs to", () => {
+  const keyAnswers = (key: string, extra = "") => ["lares.example.invalid", "owner@example.invalid", "A Name", key].join("\n") + "\n" + extra;
+  const writeKey = (key: string) => { const f = join(dir, "k.txt"); writeFileSync(f, key + "\n"); return f; };
+  const names = ["lares.example.invalid", "owner@example.invalid", "A Name"].join("\n") + "\n";
+
+  it("asks for 'your AI key', not which service first, and recognises an Anthropic key", () => {
+    const r = okRun(runWithStdin(["--yes"], keyAnswers("sk-ant-api03-fixture")));
+    expect(r.stdout).toMatch(/paste your AI key/);
+    expect(r.stdout).not.toMatch(/which service/);
+    expect(readFileSync(installEnv, "utf8")).toContain("LARES_MODEL=anthropic/claude-opus-5-5\n");
+  });
+
+  it("recognises OpenAI keys (sk-proj- and sk-) and, with no tested OpenAI model yet, refuses without writing the settings", () => {
+    for (const key of ["sk-proj-fixture", "sk-fixture"]) {
+      const r = runWithStdin(["--yes", "--model-key-file", writeKey(key)], names);
+      expect(r.code).not.toBe(0);
+      expect(r.stderr).toMatch(/from openai/);
+      expect(existsSync(installEnv)).toBe(false);
+      rmSync(secretsDir, { recursive: true, force: true });
+    }
+  });
+
+  it("asks exactly one follow-up question for a key with no known start, and never tests the key anywhere", () => {
+    const r = runWithStdin(["--yes"], keyAnswers("fixturekeynoprefix", "mistral\n"));
+    expect(r.stdout).toMatch(/which service is this key from/);
+    expect(r.stderr).toMatch(/from mistral/);
+    expect(readFileSync(log, "utf8")).not.toContain("fixturekeynoprefix");
+  });
+
+  it("takes the service from --model-service when the key says nothing, and refuses a flag that contradicts the key", () => {
+    const r = runWithStdin(["--yes", "--model-service", "mistral", "--model-key-file", writeKey("fixturekeynoprefix")], names);
+    expect(r.stderr).toMatch(/from mistral/);
+    rmSync(secretsDir, { recursive: true, force: true });
+    const clash = runWithStdin(["--yes", "--model-service", "openai", "--model-key-file", writeKey("sk-ant-fixture")], names);
+    expect(clash.code).toBe(64);
+    expect(clash.stderr).toMatch(/does not match the key/);
+    const bad = runWithStdin(["--yes", "--model-service", "other"], names);
+    expect(bad.code).toBe(64);
+  });
+
+  it("keeps the main-model table in step with the one the console uses", () => {
+    const sh = readFileSync(SCRIPT, "utf8");
+    expect(sh).toContain(`anthropic) echo "${RECOMMENDED_MODELS.anthropic.brain!.model}" ;;`);
   });
 });

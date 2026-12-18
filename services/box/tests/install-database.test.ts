@@ -87,7 +87,7 @@ function runWithStdin(args: string[], input: string, env: Record<string, string>
   }
 }
 
-const answers = ["lares.example.invalid", "owner@example.invalid", "A Name", "sk-disposable-fixture-only"].join("\n") + "\n";
+const answers = ["lares.example.invalid", "owner@example.invalid", "A Name", "sk-ant-disposable-fixture-only"].join("\n") + "\n";
 
 it("passes / at the custody boundary when the installer prefix is empty", () => {
   const source = readFileSync(SCRIPT, "utf8");

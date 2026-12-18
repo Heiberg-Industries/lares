@@ -104,6 +104,9 @@ writing anything, if something here is wrong. Fix what it prints and run it agai
                        read the model provider key from this file instead of asking for it
                        (never pass the key itself as a flag or an environment variable — both
                        leak into the process list and shell history)
+  --model-service <anthropic|openai|mistral>
+                       the service the key belongs to. Only needed when the key's start does not say
+                       (Mistral keys have no fixed start); otherwise the installer recognises it
   --owner-id <id>      the owner's id in the identity register (default: derived from the
                        answered e-mail address's own local part)
   --writer-model <model>, --utility-model <model>, --gate-model <model>
@@ -131,6 +134,7 @@ DOMAIN_FLAG=""
 EMAIL_FLAG=""
 NAME_FLAG=""
 MODEL_KEY_FILE_FLAG=""
+MODEL_SERVICE_FLAG=""
 OWNER_ID_FLAG=""
 OWNER_ID_GIVEN=0
 WRITER_MODEL_FLAG=""
@@ -201,6 +205,17 @@ while [ $# -gt 0 ]; do
         exit "$EX_USAGE"
       fi
       MODEL_KEY_FILE_FLAG="$2"
+      shift 2
+      ;;
+    --model-service)
+      if [ $# -lt 2 ]; then
+        echo "install: --model-service needs a name: anthropic, openai or mistral" >&2
+        exit "$EX_USAGE"
+      fi
+      case "$2" in
+        anthropic|openai|mistral) MODEL_SERVICE_FLAG="$2" ;;
+        *) echo "install: --model-service must be anthropic, openai or mistral, not '$2'. Nothing was changed." >&2; exit "$EX_USAGE" ;;
+      esac
       shift 2
       ;;
     --owner-id)
@@ -1028,6 +1043,7 @@ LARES_MODEL_ALIAS_DEFAULT="lares-brain"
 # A fresh install's default model is Opus. Not a guess, not a
 # tuning knob picked here — the gateway's own config renderer (lib/gateway-config.ts) takes
 # whatever this settles on and never chooses one itself.
+# It is the Anthropic one; resolve_model_service replaces it with the model for the service the pasted key belongs to.
 LARES_MODEL_DEFAULT="anthropic/claude-opus-5-5"
 # The included gateway's embedding model, switched on only by --embed-key-file. Like the model above, release-pinned: the
 # gateway config renderer takes what installation.env says and never chooses one itself. Mistral is a European provider;
@@ -1224,6 +1240,55 @@ wizard_already_done() {
   return 0
 }
 
+# model_service_of_key_file <file> — the service a stored key belongs to, from how the key starts, or nothing when the start
+# says nothing (Mistral keys have none). Reads the file with the `read` builtin, so the key is never in an argument list.
+# `sk-ant-` is Anthropic; `sk-proj-` and plain `sk-` are OpenAI. Prefixes confirmed by tests/live/key-prefixes.live.mts.
+model_service_of_key_file() {
+  local first=""
+  IFS= read -r first < "$1" || true
+  case "$first" in
+    sk-ant-*) echo anthropic ;;
+    sk-proj-*|sk-*) echo openai ;;
+    *) echo "" ;;
+  esac
+  first=""
+}
+
+# recommended_brain_model <service> — the model this release recommends for a service, or nothing. Mirrors
+# lib/recommended-models.ts (a test keeps the two equal). A service with no entry has no model that passed its live probe.
+recommended_brain_model() {
+  case "$1" in
+    anthropic) echo "claude-opus-5-5" ;;
+    *) echo "" ;;
+  esac
+}
+
+# resolve_model_service — settle which service the saved key belongs to and set LARES_MODEL_DEFAULT from it. The key is
+# never sent anywhere here: the service comes from the key's start, or from --model-service, or from ONE question.
+resolve_model_service() {
+  local target="$SECRETS_DIR/model-provider-key" detected service model answer
+  detected=$(model_service_of_key_file "$target")
+  service="$detected"
+  if [ -n "$MODEL_SERVICE_FLAG" ]; then
+    if [ -n "$detected" ] && [ "$detected" != "$MODEL_SERVICE_FLAG" ]; then
+      die "--model-service $MODEL_SERVICE_FLAG does not match the key, which starts the way $detected keys do. Nothing was changed." "$EX_USAGE"
+    fi
+    service="$MODEL_SERVICE_FLAG"
+  fi
+  if [ -z "$service" ]; then
+    while :; do
+      say "which service is this key from (anthropic, openai or mistral)?"
+      IFS= read -r answer || die "the key does not say which service it is from, and there is nothing left to read. Run again with --model-service anthropic|openai|mistral." "$EX_USAGE"
+      case "$answer" in anthropic|openai|mistral) service="$answer"; break ;; esac
+      say "answer with one of: anthropic, openai, mistral."
+    done
+  fi
+  model=$(recommended_brain_model "$service")
+  [ -n "$model" ] || die "this key is from $service, but this release has no recommended $service model that has passed its live check yet, so nothing was set up for it. The key stays saved where it was put; installation.env was not written. Use an Anthropic key for now." "$EX_REFUSED"
+  LARES_MODEL_DEFAULT="$service/$model"
+  say "  recognised the key as from $service; the main model is $LARES_MODEL_DEFAULT."
+}
+
 # check_purpose_model_provider <flag> <value> — a purpose model given on the command line (empty: none was given)
 # must name the same provider as the main model. The renderer checks this too; refusing here
 # means it is said before anything is written.
@@ -1311,7 +1376,7 @@ capture_model_key() {
     fi
   else
     while :; do
-      say "paste your model provider's API key (it will not be shown as you type)?"
+      say "paste your AI key (it will not be shown as you type)?"
       # Terminal echo off before the read, restored the instant it returns — by hand here (not
       # only relying on `read -s`'s own handling), and again by the cleanup trap above on every
       # exit path, including Ctrl-C mid-read.
@@ -1414,12 +1479,16 @@ run_wizard() {
       OWNER_HOME_TZ=$(cat /etc/timezone 2>/dev/null | tr -d '[:space:]') || OWNER_HOME_TZ=""
     fi
 
+    # The key comes first on a first install: which service it belongs to decides the main model written below.
+    capture_model_key
+    resolve_model_service
     write_installation_env
     say "wrote $INSTALL_ENV."
     # Only on a first install: a re-run ignores the embedding flags (said above), so no key is stored for settings that were not written.
     capture_embed_key
   fi
 
+  # On a re-run the key is already saved (or is saved now); a saved key is left exactly as it is.
   capture_model_key
 }
 

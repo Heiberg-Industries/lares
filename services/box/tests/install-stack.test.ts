@@ -55,7 +55,7 @@ function stub(name: string, body = "exit 0") {
   chmodSync(p, 0o755);
 }
 
-const answers = ["lares.example.invalid", "owner@example.invalid", "A Name", "sk-disposable-fixture-only"].join("\n") + "\n";
+const answers = ["lares.example.invalid", "owner@example.invalid", "A Name", "sk-ant-disposable-fixture-only"].join("\n") + "\n";
 
 /** Every run bakes in `--yes` (screen one is not what this file is about) and, unless the case
  *  is about the flag itself, `--release <fixture>`. The real PATH is kept on the end so the
