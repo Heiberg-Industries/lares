@@ -32,6 +32,9 @@ export interface VendorKeysOptions {
 }
 type Held = { state: 'restarting' } | { state: 'put-back' | 'not-working'; note: string } | { state: 'note'; note: string };
 
+/** The helper's own sentence when the previous key is back AND the gateway runs with it. Anything else is not confirmed, so the row says not-working. */
+const PUT_BACK_CONFIRMED = /The previous setting is back and the model gateway is running with it\.$/;
+
 export class VendorKeys {
   private readonly busy = new Map<string, Promise<HelperOutcome | undefined>>();
   private readonly held = new Map<string, Held>();
@@ -99,7 +102,7 @@ export class VendorKeys {
       if (outcome.state === 'done') { this.remember(c.vendor, saving); this.held.delete(c.id); this.changed.set(c.id, { at: new Date().toISOString(), by: who }); }
       // Refused (a job still uses the vendor, or the vendor refused the key): nothing changed, and the helper says why.
       else if (outcome.state === 'refused') this.held.set(c.id, { state: 'note', note: outcome.message.slice(0, 300) });
-      else this.held.set(c.id, { state: saving ? 'put-back' : 'not-working', note: outcome.message.slice(0, 300) });
+      else this.held.set(c.id, { state: saving && PUT_BACK_CONFIRMED.test(outcome.message) ? 'put-back' : 'not-working', note: outcome.message.slice(0, 300) });
       return outcome;
     }, (error: unknown) => {
       log(`keeper: connector ${c.id}: ${error instanceof KeeperRefusedError ? 'refused' : 'failed'}`);

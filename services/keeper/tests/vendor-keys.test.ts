@@ -105,11 +105,15 @@ describe('the vendor key rows', () => {
   });
 
   it('says put back when a save failed, and never puts the key in a row or a log line', async () => {
-    const { vendors, lines } = setup(async () => ({ ok: true, result: { state: 'failed', message: 'The gateway did not come back, so the previous key was put back.' } }));
+    const { vendors, lines } = setup(async () => ({ ok: true, result: { state: 'failed', message: 'The OpenAI key was not changed: the vendor did not answer. The previous setting is back and the model gateway is running with it.' } }));
     vendors.save('openai', KEY, 'Owner');
     await vendors.settled('openai');
     const row = vendors.status().find(r => r.id === 'openai')!;
     expect(row.state).toBe('put-back');
+    const unsure = setup(async () => ({ ok: true, result: { state: 'failed', message: 'The OpenAI key was not changed: x. Recovery is incomplete: the previous setting is back on disk, but the model gateway may still be running with the new one.' } }));
+    unsure.vendors.save('openai', KEY, 'Owner');
+    await unsure.vendors.settled('openai');
+    expect(unsure.vendors.status().find(r => r.id === 'openai')!.state).toBe('not-working');
     const down = setup(async () => { throw new Error(`boom ${KEY}`); });
     down.vendors.save('openai', KEY, 'Owner');
     await down.vendors.settled('openai');
