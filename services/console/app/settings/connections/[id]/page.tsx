@@ -4,7 +4,7 @@ import { notFound } from "next/navigation";
 import { mayUse, memberAuditAddress, requirePage } from "../../../../lib/auth";
 import { connectorStatusFor } from "../../../../lib/connectors";
 import { ConnectorForm } from "../../../../components/ConnectorForm";
-import { CrmMapping } from "../../../../components/CrmMapping";
+import { CrmConnection } from "../../../../components/CrmConnection";
 import { Notice, Page } from "@lares/ui/patterns";
 import { getConnectionRows } from "../../../../lib/connections";
 import { getBoardRows } from "../../../../lib/board";
@@ -120,8 +120,8 @@ export default async function IntegrationPage({ params }: { params: Promise<{ id
   return (
     <Page className="lares-stack">
       <IntegrationDetail card={card} rows={shown} board={board} owner={mayUse(member, "owner")} usage={!notion}>
-        {form && connectors?.kind === "status" && connector && <ConnectorForm connector={connector} initial={connector} privateNote={connectors.privateNote} />}
-        {form && id === "twenty" && connector && <CrmMapping connectorId={connectorId} saved={connector.mapping} connected={connector.state === "connected"} settling={connector.state === "restarting"} />}
+        {form && connectors?.kind === "status" && connector && id === "twenty" && <CrmConnection connector={connector} privateNote={connectors.privateNote} connectorId={connectorId} />}
+        {form && connectors?.kind === "status" && connector && id !== "twenty" && <ConnectorForm connector={connector} initial={connector} privateNote={connectors.privateNote} />}
         {form && connectors?.kind === "unavailable" && <Notice tone="needs-you">The connection settings could not be read. Reload the page to try again.</Notice>}
         {notion && <NotionExtras credential={credential} notion={notion} owner={mayUse(member, "owner")}
           names={Object.fromEntries([...agents.map((a) => [a.name, a.displayName] as const), ...(notion.agents ?? []).map((a) => [a.name, a.displayName] as const)])} />}

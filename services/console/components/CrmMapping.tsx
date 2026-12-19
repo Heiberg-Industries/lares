@@ -5,7 +5,7 @@ import { Button } from '@lares/ui/primitives/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@lares/ui/primitives/card';
 import { Input } from '@lares/ui/primitives/input';
 import { Select } from '@lares/ui/primitives/select';
-import { crmFieldSchema, type CrmField, type FieldMapping } from '../lib/connector-schema';
+import { connectorStatusSchema, crmFieldSchema, type ConnectorStatus, type CrmField, type FieldMapping } from '../lib/connector-schema';
 import { OUTREACH_STATES, mappingProblems, tidyMapping } from '../lib/crm-mapping';
 
 const messages: Record<string, string> = {
@@ -32,7 +32,10 @@ function Pick({ label, value, options, onChange, disabled, hint }: { label: stri
 
 /** The owner's CRM field choices: which CRM field holds what, how outreach states map, and how pipelines work.
  *  Fields are read live from the CRM. Saving restarts the agents that use the CRM; the keeper checks every choice again. */
-export function CrmMapping({ connectorId, saved, connected, settling }: { connectorId: string; saved: FieldMapping | null | undefined; connected: boolean; settling: boolean }) {
+export function CrmMapping({ connectorId, connector, onStatus }: { connectorId: string; connector: ConnectorStatus; onStatus(next: ConnectorStatus): void }) {
+  const saved = connector.mapping, settling = connector.state === 'restarting';
+  // A restart that was put back still has a working connection (the previous setting), so the fields stay readable.
+  const connected = connector.state === 'connected' || connector.state === 'put-back' || settling;
   const [fields, setFields] = useState<CrmField[] | null>(null);
   const [draft, setDraft] = useState<FieldMapping>(saved ?? {});
   const [current, setCurrent] = useState<FieldMapping | null | undefined>(saved);
@@ -40,7 +43,7 @@ export function CrmMapping({ connectorId, saved, connected, settling }: { connec
 
   async function post(body: object) {
     const result = await fetch('/api/connectors', { method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
-    return { ok: result.ok, json: await result.json().catch(() => ({})) } as { ok: boolean; json: { ok?: boolean; code?: string; message?: string; fields?: unknown[]; connectors?: { id?: string; mapping?: FieldMapping | null }[] } };
+    return { ok: result.ok, json: await result.json().catch(() => ({})) } as { ok: boolean; json: { ok?: boolean; code?: string; message?: string; fields?: unknown[]; connectors?: unknown[] } };
   }
   async function load() {
     setLoadError(false);
@@ -51,6 +54,18 @@ export function CrmMapping({ connectorId, saved, connected, settling }: { connec
       setFields(parsed.flatMap(p => p.success ? [p.data] : []));
     } catch { setLoadError(true); }
   }
+  // Once a restart settles (including a roll-back), show what the keeper actually kept, not the choices that were sent.
+  useEffect(() => { if (!settling) { setCurrent(saved); setDraft(saved ?? {}); } /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [settling, JSON.stringify(saved ?? null)]);
+  // While the keeper restarts the agents, look again until it settles; the buttons stay off until then.
+  useEffect(() => {
+    if (!settling) return;
+    const timer = setInterval(() => { void post({ operation: 'status' }).then(({ json }) => {
+      const mine = (json.connectors ?? []).map(c => connectorStatusSchema.safeParse(c)).find(c => c.success && c.data.id === connector.id);
+      if (mine?.success) { onStatus(mine.data); if (mine.data.state !== 'restarting') { setFailed(mine.data.state === 'put-back' || mine.data.state === 'not-working'); setMessage(mine.data.note ?? (mine.data.state === 'connected' ? 'Saved. The agents are running with these choices.' : '')); } }
+    }).catch(() => undefined); }, 3000);
+    return () => clearInterval(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [settling]);
   useEffect(() => { if (connected && !settling) void load(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [connected, settling]);
 
   async function send(next: FieldMapping, done: string) {
@@ -58,8 +73,10 @@ export function CrmMapping({ connectorId, saved, connected, settling }: { connec
     try {
       const { ok, json } = await post({ operation: 'mapping', id: connectorId, mapping: next });
       if (!ok || json.ok !== true) { setFailed(true); setMessage(json.message ?? messages[json.code ?? ''] ?? messages['outcome-unknown']!); return; }
-      const mine = json.connectors?.find(c => c.id === connectorId);
-      setCurrent(mine?.mapping ?? next); setDraft(mine?.mapping ?? next); setFailed(false); setMessage(done);
+      const mine = (json.connectors ?? []).map(c => connectorStatusSchema.safeParse(c)).find(c => c.success && c.data.id === connector.id);
+      // The save is accepted, but the keeper applies it in the background. Wait for the final state before showing it as kept.
+      onStatus(mine?.success ? mine.data : { ...connector, state: 'restarting' });
+      setFailed(false); setMessage(done);
     } catch { setFailed(true); setMessage(messages['outcome-unknown']!); }
     finally { setBusy(false); }
   }
@@ -111,8 +128,8 @@ export function CrmMapping({ connectorId, saved, connected, settling }: { connec
         })}
       </>}
       <div className="lares-actions">
-        <Button type="button" disabled={disabled} onClick={() => void send(tidyMapping(draft), 'Saved. The agents that use the CRM are restarting.')}>Save choices</Button>
-        <Button type="button" variant="outline" disabled={disabled || !current} onClick={() => void send({}, 'Cleared: every feature that needs a field is off. The agents that use the CRM are restarting.')}>Clear all choices</Button>
+        <Button type="button" disabled={disabled} onClick={() => void send(tidyMapping(draft), 'Accepted. The agents that use the CRM are restarting; this page shows the result when they are back.')}>Save choices</Button>
+        <Button type="button" variant="outline" disabled={disabled || !current} onClick={() => void send({}, 'Cleared: every feature that needs a field is off. The agents that use the CRM are restarting; this page shows the result when they are back.')}>Clear all choices</Button>
       </div>
       {message && <Notice tone={failed ? 'error' : 'success'}>{message}</Notice>}
     </CardContent>
