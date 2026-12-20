@@ -13,10 +13,23 @@ const messages: Record<string, string> = {
   'owner-required': 'Only the owner can change this.',
   'origin-refused': 'This request was refused. Open the console at its configured address.',
   'unavailable-before-send': 'The server could not be reached. Nothing was changed. Try again.',
-  'outcome-unknown': 'The result is not certain. Reload this page to see the current choices.',
+  'outcome-unknown': 'The result is not certain. The page is checking what was kept; the buttons stay off until it knows.',
   'request-refused': 'The change was refused.',
 };
 const NONE = '';
+
+/** What the agents use while nothing has been saved: the names an installation had before the owner could choose.
+ *  Shown as the starting point, only where the CRM really has that field, so saving one choice keeps the rest. */
+function startingChoices(fields: readonly CrmField[]): FieldMapping {
+  const find = (object: CrmField['object'], name: string) => fields.find(f => f.object === object && f.name === name);
+  const out: FieldMapping = {};
+  if (find('company', 'orgNumber')) out.orgNumber = 'orgNumber';
+  if (find('person', 'doNotContact')) { out.doNotContact = 'doNotContact'; if (find('person', 'doNotContactReason')) out.doNotContactReason = 'doNotContactReason'; }
+  const state = find('person', 'commState');
+  if (state) out.outreachState = { field: 'commState', values: Object.fromEntries(OUTREACH_STATES.filter(([k]) => (state.options ?? []).some(o => o.value === k)).map(([k]) => [k, k])) };
+  if (find('deal', 'brand')) out.pipelines = { field: 'brand', tracks: {} };
+  return out;
+}
 
 function Pick({ label, value, options, onChange, disabled, hint }: { label: string; value: string | undefined; options: { value: string; label: string }[]; onChange(v: string): void; disabled: boolean; hint?: string }) {
   // A saved value the CRM no longer offers stays visible, so the owner sees what is off.
@@ -37,7 +50,8 @@ export function CrmMapping({ connectorId, connector, onStatus }: { connectorId: 
   // A restart that was put back still has a working connection (the previous setting), so the fields stay readable.
   const connected = connector.state === 'connected' || connector.state === 'put-back' || settling;
   const [fields, setFields] = useState<CrmField[] | null>(null);
-  const [draft, setDraft] = useState<FieldMapping>(saved ?? {});
+  const [edited, setDraft] = useState<FieldMapping | null>(null);
+  const [unsure, setUnsure] = useState(false);
   const [current, setCurrent] = useState<FieldMapping | null | undefined>(saved);
   const [busy, setBusy] = useState(false), [message, setMessage] = useState(''), [failed, setFailed] = useState(false), [loadError, setLoadError] = useState(false);
 
@@ -55,7 +69,7 @@ export function CrmMapping({ connectorId, connector, onStatus }: { connectorId: 
     } catch { setLoadError(true); }
   }
   // Once a restart settles (including a roll-back), show what the keeper actually kept, not the choices that were sent.
-  useEffect(() => { if (!settling) { setCurrent(saved); setDraft(saved ?? {}); } /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [settling, JSON.stringify(saved ?? null)]);
+  useEffect(() => { if (!settling) { setCurrent(saved); setDraft(null); } /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [settling, JSON.stringify(saved ?? null)]);
   // While the keeper restarts the agents, look again until it settles; the buttons stay off until then.
   useEffect(() => {
     if (!settling) return;
@@ -66,18 +80,37 @@ export function CrmMapping({ connectorId, connector, onStatus }: { connectorId: 
     return () => clearInterval(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [settling]);
+  // After a save whose result is not certain, read the keeper's state before allowing another write.
+  useEffect(() => {
+    if (!unsure) return;
+    let stopped = false;
+    const check = () => void post({ operation: 'status' }).then(({ json }) => {
+      const mine = (json.connectors ?? []).map(c => connectorStatusSchema.safeParse(c)).find(c => c.success && c.data.id === connector.id);
+      if (stopped || !mine?.success) return;
+      onStatus(mine.data); setUnsure(false); setFailed(false);
+      setMessage(mine.data.state === 'restarting' ? 'The agents that use the CRM are restarting; this page shows the result when they are back.' : 'Checked: the choices shown are what the keeper has.');
+    }).catch(() => undefined);
+    check();
+    const timer = setInterval(check, 3000);
+    return () => { stopped = true; clearInterval(timer); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [unsure]);
   useEffect(() => { if (connected && !settling) void load(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [connected, settling]);
 
   async function send(next: FieldMapping, done: string) {
     if (busy) return; setBusy(true); setMessage('');
     try {
       const { ok, json } = await post({ operation: 'mapping', id: connectorId, mapping: next });
-      if (!ok || json.ok !== true) { setFailed(true); setMessage(json.message ?? messages[json.code ?? ''] ?? messages['outcome-unknown']!); return; }
+      if (!ok || json.ok !== true) {
+        setFailed(true); setMessage(json.message ?? messages[json.code ?? ''] ?? messages['outcome-unknown']!);
+        if (!json.code || json.code === 'outcome-unknown') setUnsure(true);
+        return;
+      }
       const mine = (json.connectors ?? []).map(c => connectorStatusSchema.safeParse(c)).find(c => c.success && c.data.id === connector.id);
       // The save is accepted, but the keeper applies it in the background. Wait for the final state before showing it as kept.
       onStatus(mine?.success ? mine.data : { ...connector, state: 'restarting' });
       setFailed(false); setMessage(done);
-    } catch { setFailed(true); setMessage(messages['outcome-unknown']!); }
+    } catch { setFailed(true); setMessage(messages['outcome-unknown']!); setUnsure(true); }
     finally { setBusy(false); }
   }
 
@@ -86,8 +119,9 @@ export function CrmMapping({ connectorId, connector, onStatus }: { connectorId: 
   if (!fields) return <p className="lares-muted">Reading the CRM's fields…</p>;
 
   const opts = (object: CrmField['object'], kind: string) => fields.filter(f => f.object === object && f.kind.toUpperCase() === kind).map(f => ({ value: f.name, label: f.label || f.name }));
-  const disabled = busy || settling;
-  const set = (patch: Partial<FieldMapping>) => setDraft(d => ({ ...d, ...patch }));
+  const disabled = busy || settling || unsure;
+  const draft = edited ?? saved ?? startingChoices(fields);
+  const set = (patch: Partial<FieldMapping>) => setDraft({ ...draft, ...patch });
   const problems = mappingProblems(current, fields);
   const out = draft.outreachState, pipes = draft.pipelines;
   const outOptions = (fields.find(f => f.object === 'person' && f.name === out?.field)?.options ?? []);
@@ -100,6 +134,7 @@ export function CrmMapping({ connectorId, connector, onStatus }: { connectorId: 
       <CardDescription>Which of the CRM's fields Lares reads and writes. Saving restarts the agents that use the CRM. A field left as Not used switches that feature off. Only the owner can change this.</CardDescription>
     </CardHeader>
     <CardContent className="lares-stack">
+      {!saved && <Notice tone="info">No choices are saved yet. The agents use their starting choices, shown below where the CRM has those fields. Saving replaces them with exactly what is shown.</Notice>}
       {problems.length > 0 && <Notice tone="needs-you"><ul>{problems.map(p => <li key={p}>{p}</li>)}</ul></Notice>}
       <Pick label="Organisation number field (on companies)" value={draft.orgNumber} options={opts('company', 'TEXT')} disabled={disabled} onChange={v => set({ orgNumber: v || undefined })} />
       <Pick label="Do not contact field (on people)" value={draft.doNotContact} options={opts('person', 'BOOLEAN')} disabled={disabled} onChange={v => set({ doNotContact: v || undefined, ...(v ? {} : { doNotContactReason: undefined }) })} />
@@ -126,6 +161,10 @@ export function CrmMapping({ connectorId, connector, onStatus }: { connectorId: 
             <Pick label={`Lost stage of ${o.label || o.value}`} value={t.lost} options={stages.map(s => ({ value: s.value, label: s.label || s.value }))} disabled={disabled} onChange={v => edit({ lost: v || undefined })} />
           </FieldGroup>;
         })}
+        {pipes && Object.keys(pipes.tracks).filter(k => !splitOptions.some(o => o.value === k)).map(k =>
+          <FieldGroup key={k} legend={`Pipeline ${k} (gone from the CRM)`} disabled={disabled}>
+            <Button type="button" variant="outline" disabled={disabled} onClick={() => set({ pipelines: { field: pipes.field, tracks: Object.fromEntries(Object.entries(pipes.tracks).filter(([name]) => name !== k)) } })}>{`Remove pipeline ${k}`}</Button>
+          </FieldGroup>)}
       </>}
       <div className="lares-actions">
         <Button type="button" disabled={disabled} onClick={() => void send(tidyMapping(draft), 'Accepted. The agents that use the CRM are restarting; this page shows the result when they are back.')}>Save choices</Button>

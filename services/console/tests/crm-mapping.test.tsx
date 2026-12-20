@@ -61,7 +61,7 @@ it('keeps the buttons off while the agents restart, then shows the mapping the k
     const body = JSON.parse(init.body);
     if (body.operation === 'fields') return reply({ ok: true, fields });
     if (body.operation === 'mapping') return reply({ ok: true, connectors: [status('restarting', kept)] });
-    return reply({ ok: true, connectors: [{ ...status('put-back', null), note: 'The change did not work, so the previous setting was put back.' }] });
+    return reply({ ok: true, connectors: [{ ...status('put-back', {}), note: 'The change did not work, so the previous setting was put back.' }] });
   });
   vi.stubGlobal('fetch', post);
   const user = userEvent.setup();
@@ -73,3 +73,40 @@ it('keeps the buttons off while the agents restart, then shows the mapping the k
   await waitFor(() => expect((screen.getByLabelText('Organisation number field (on companies)') as HTMLSelectElement).value).toBe(''));
   expect((screen.getByRole('button', { name: 'Save choices' }) as HTMLButtonElement).disabled).toBe(false);
 }, 10000);
+
+it('starts from the effective starting choices when nothing is saved', async () => {
+  vi.stubGlobal('fetch', vi.fn(async () => reply({ ok: true, fields })));
+  render(<Host initial={status('connected')} />);
+  expect(((await screen.findByLabelText('Organisation number field (on companies)')) as HTMLSelectElement).value).toBe('orgNumber');
+  expect((screen.getByLabelText('Do not contact field (on people)') as HTMLSelectElement).value).toBe('doNotContact');
+  expect((screen.getByLabelText('Outreach state field (on people)') as HTMLSelectElement).value).toBe('commState');
+});
+
+it('reads the keeper state after an uncertain save before allowing another write', async () => {
+  let reads = 0;
+  vi.stubGlobal('fetch', vi.fn(async (_u: string, init: { body: string }) => {
+    const body = JSON.parse(init.body);
+    if (body.operation === 'fields') return reply({ ok: true, fields });
+    if (body.operation === 'mapping') return reply({ ok: false, code: 'outcome-unknown' }, false);
+    reads++; return reply({ ok: true, connectors: [status('connected', { orgNumber: 'orgNumber' })] });
+  }));
+  const user = userEvent.setup();
+  render(<Host initial={status('connected', {})} />);
+  await user.selectOptions(await screen.findByLabelText('Organisation number field (on companies)'), 'orgNumber');
+  await user.click(screen.getByRole('button', { name: 'Save choices' }));
+  await waitFor(() => expect(reads).toBeGreaterThan(0));
+  await waitFor(() => expect((screen.getByRole('button', { name: 'Save choices' }) as HTMLButtonElement).disabled).toBe(false));
+  expect(screen.getByText(/Checked:/)).toBeTruthy();
+});
+
+it('lets the owner remove a pipeline whose CRM option is gone', async () => {
+  vi.stubGlobal('fetch', vi.fn(async (_u: string, init: { body: string }) => {
+    const body = JSON.parse(init.body);
+    return body.operation === 'fields' ? reply({ ok: true, fields }) : reply({ ok: true, connectors: [status('connected', body.mapping)] });
+  }));
+  const user = userEvent.setup();
+  render(<Host initial={status('connected', { pipelines: { field: 'brand', tracks: { ALPHA: { won: 'WON', lost: 'LOST' }, OLD: {} } } })} />);
+  await user.click(await screen.findByRole('button', { name: 'Remove pipeline OLD' }));
+  expect(screen.queryByRole('button', { name: 'Remove pipeline OLD' })).toBeNull();
+  expect((screen.getByLabelText('Won stage of Alpha') as HTMLSelectElement).value).toBe('WON');
+});
