@@ -9,7 +9,7 @@ import { helperConnectorById, keyProblem } from './connectors.js';
 
 export interface HelperRequest { id: string; action: string; input: Record<string, unknown> }
 /** `changes` is the record of a model change (what moved); the helper never puts a key in an answer. */
-export interface HelperAnswer { ok: boolean; error?: string; result?: { state: string; message?: string; changes?: unknown } }
+export interface HelperAnswer { ok: boolean; error?: string; result?: { state: string; message?: string; changes?: unknown; vendors?: unknown } }
 /** One question to the helper. Rejects when the helper cannot be reached. */
 export type HelperTransport = (request: HelperRequest) => Promise<HelperAnswer>;
 
@@ -17,6 +17,10 @@ export const HELPER_SOCKET_NAME = 'helper.sock';
 /** Where the keeper container sees the helper's socket folder (compose.lares-keeper.yaml, LARES_HOST_HELPER_TARGET). */
 export const HOST_HELPER_DIRECTORY = '/run/lares-host-helper';
 const MAX_ANSWER_BYTES = 16_384;
+/** The vendors' model lists (`vendor-models.list`) are longer than any change's answer, and take up to the helper's own
+ * per-vendor deadline to come back. */
+export const LIST_ANSWER_BYTES = 262_144;
+export const LIST_TIMEOUT_MS = 30_000;
 
 /** The helper gave no answer. `sent` is false only when the connection never opened, so the request cannot have reached it. */
 export class HelperUnreachableError extends Error {
@@ -24,7 +28,7 @@ export class HelperUnreachableError extends Error {
 }
 
 /** The real transport: one JSON line out, one JSON line back, over the socket folder the keeper has mounted. */
-export function socketTransport(directory: string, timeoutMs = 10_000): HelperTransport {
+export function socketTransport(directory: string, timeoutMs = 10_000, maxAnswerBytes = MAX_ANSWER_BYTES): HelperTransport {
   return request => new Promise((resolve, reject) => {
     const socket = createConnection(join(directory, HELPER_SOCKET_NAME));
     let data = '';
@@ -38,7 +42,7 @@ export function socketTransport(directory: string, timeoutMs = 10_000): HelperTr
     socket.on('connect', () => { sent = true; socket.write(JSON.stringify(request) + '\n'); });
     socket.on('data', chunk => {
       data += chunk.toString('utf8');
-      if (data.length > MAX_ANSWER_BYTES) return fail();
+      if (data.length > maxAnswerBytes) return fail();
       if (!data.endsWith('\n')) return;
       done = true;
       socket.destroy();

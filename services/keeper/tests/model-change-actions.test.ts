@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { resetActions, runAction, type AuditRecord } from '../lib/actions.js';
 import { HelperUnreachableError, type HelperAnswer, type HelperRequest } from '../lib/helper-connectors.js';
 import { ModelChanges, registerModelChangeActions } from '../lib/model-change-actions.js';
@@ -159,5 +159,72 @@ describe('changing a job\'s model through the host helper', () => {
       { sessionToken: token, models: { utility: 'a/b' }, prices: { utility: { input: 3 } } }])
       await expect(runAction('models.change', input, ctx)).rejects.toThrow();
     expect(seen).toHaveLength(0);
+  });
+});
+
+describe('listing the vendors\' chat models through the host helper', () => {
+  const VENDORS = [
+    { vendor: 'openai', name: 'OpenAI', key: 'saved', models: [{ id: 'gpt-5.2' }, { id: 'o4-mini' }] },
+    { vendor: 'mistral', name: 'Mistral', key: 'saved', unavailable: 'the vendor did not answer in time' },
+  ];
+  const listed = (vendors: unknown = VENDORS) => (request: HelperRequest): HelperAnswer =>
+    request.action === 'vendor-models.list' ? { ok: true, result: { state: 'done', vendors } as never } : { ok: false, error: 'unexpected' };
+
+  it('asks the helper with nothing but the question and passes its answer on unchanged', async () => {
+    const { seen, rows, ctx } = rig({ helper: listed() });
+    const answer = await runAction('models.vendors', { sessionToken: token }, ctx);
+    expect(answer).toEqual({ vendors: VENDORS });
+    expect(seen).toHaveLength(1);
+    expect(seen[0]).toMatchObject({ action: 'vendor-models.list', input: {} });
+    expect(rows.find(r => r.action === 'models.vendors')).toMatchObject({ outcome: 'ok', detail: 'vendor model lists read' });
+  });
+
+  it('reports every vendor with no key as no key', async () => {
+    const none = [{ vendor: 'openai', name: 'OpenAI', key: 'none' }, { vendor: 'mistral', name: 'Mistral', key: 'none' }];
+    const { ctx } = rig({ helper: listed(none) });
+    expect(await runAction('models.vendors', { sessionToken: token }, ctx)).toEqual({ vendors: none });
+  });
+
+  it('lets only the designated owner ask, with the same refusal as a model change', async () => {
+    const member = rig({ member: { id: 'admin-1', display_name: 'Admin', org_role: 'member' }, helper: listed() });
+    await expect(runAction('models.vendors', { sessionToken: token }, member.ctx)).rejects.toThrow('Only the designated owner can change a job\'s model.');
+    const nobody = rig({ member: undefined, helper: listed() });
+    await expect(runAction('models.vendors', { sessionToken: token }, nobody.ctx)).rejects.toThrow('Only the designated owner can change a job\'s model.');
+    expect(member.seen).toHaveLength(0);
+    expect(nobody.seen).toHaveLength(0);
+  });
+
+  it('refuses an answer that is not the list shape whole, so no key text it carried reaches the console, the trail or the log', async () => {
+    const key = 'sk-test-LEAKED-KEY-24680';
+    const lines: string[] = [];
+    const log = vi.spyOn(console, 'log').mockImplementation(line => { lines.push(String(line)); });
+    const error = vi.spyOn(console, 'error').mockImplementation(line => { lines.push(String(line)); });
+    try {
+      for (const vendors of [[{ ...VENDORS[0], key }], [{ ...VENDORS[0], apiKey: key }], [{ ...VENDORS[1], models: [{ id: 'x' }] }], 'nope']) {
+        const { rows, ctx } = rig({ helper: listed(vendors) });
+        const failure = await runAction('models.vendors', { sessionToken: token }, ctx).then(() => undefined, (e: Error) => e);
+        expect(failure?.message).toMatch(/could not be read/);
+        expect(JSON.stringify(rows) + failure?.message + lines.join('\n')).not.toContain(key);
+      }
+    } finally { log.mockRestore(); error.mockRestore(); }
+  });
+
+  it('says plainly when the helper cannot be reached, and passes on its refusal', async () => {
+    const away = rig({ helper: () => { throw new HelperUnreachableError(false); } });
+    await expect(runAction('models.vendors', { sessionToken: token }, away.ctx)).rejects.toThrow(/host-helper enable/);
+    const refused = rig({ helper: () => ({ ok: false, error: 'installation.env could not be read, so the vendors\' models were not listed.' }) });
+    await expect(runAction('models.vendors', { sessionToken: token }, refused.ctx)).rejects.toThrow(/were not listed/);
+  });
+
+  it('uses the list transport when one is given', async () => {
+    resetActions();
+    const { pool, audit } = trail(OWNER);
+    const used: string[] = [];
+    const changes = new ModelChanges({ pool: pool as never, audit,
+      transport: async () => { used.push('change'); return { ok: false }; },
+      listTransport: async request => { used.push('list'); return listed()(request); } });
+    registerModelChangeActions(changes, { pool: pool as never, designatedOwnerId: 'owner-1' });
+    await runAction('models.vendors', { sessionToken: token }, { actor: 'owner@example.com', audit });
+    expect(used).toEqual(['list']);
   });
 });

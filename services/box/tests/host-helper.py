@@ -1,4 +1,4 @@
-"""Checks for the host helper (ops/host-helper.py): only its four requests are answered, a key is never written down, a change
+"""Checks for the host helper (ops/host-helper.py): only its five requests are answered, a key is never written down, a change
 that does not hold is put back, and one change runs at a time. Docker and the provider are stubs."""
 
 from __future__ import annotations
@@ -14,6 +14,9 @@ import tempfile
 import threading
 import time
 import unittest
+import urllib.error
+from contextlib import redirect_stderr
+from io import StringIO
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -593,6 +596,173 @@ class VendorKeyTests(unittest.TestCase):
                                 ("vendor-key.remove", {"vendor": "openai", "key": KEY})):
             self.assertFalse(self.rig.ask({"id": "request-0009", "action": action, "input": payload})["ok"], payload)
         self.assertEqual(self.rig.restarts, [])
+
+
+OPENAI_LIST = {"object": "list", "data": [
+    {"id": "gpt-5.2", "object": "model"}, {"id": "o4-mini", "object": "model"}, {"id": "text-embedding-3-large", "object": "model"},
+    {"id": "whisper-1", "object": "model"}, {"id": "gpt-4o-mini-tts", "object": "model"}, {"id": "gpt-image-1", "object": "model"},
+    {"id": "dall-e-3", "object": "model"}, {"id": "gpt-4o-realtime-preview", "object": "model"}, {"id": "omni-moderation-latest", "object": "model"},
+    {"id": "gpt-3.5-turbo-instruct", "object": "model"}, {"id": "gpt-5.2", "object": "model"}, {"id": "bad id; rm", "object": "model"}, "junk"]}
+MISTRAL_LIST = {"object": "list", "data": [
+    {"id": "mistral-large-latest", "name": "Mistral Large", "capabilities": {"completion_chat": True}},
+    {"id": "mistral-embed", "name": "mistral-embed", "capabilities": {"completion_chat": False}},
+    {"id": "mistral-ocr-latest", "capabilities": {"completion_chat": True}},
+    {"id": "voxtral-mini-transcribe", "capabilities": {"completion_chat": False, "audio": True}},
+    {"id": "mistral-small-latest", "name": "mistral-small-latest", "capabilities": {"completion_chat": True}}]}
+
+
+class Answer:
+    def __init__(self, status: int, body: bytes) -> None:
+        self.status, self.body = status, body
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *arguments):
+        return False
+
+    def read(self, limit: int) -> bytes:
+        return self.body[:limit]
+
+
+class Vendors:
+    """Stands in for the network: answers by address, and keeps which key went where."""
+
+    def __init__(self, replies: dict[str, object]) -> None:
+        self.replies = replies
+        self.sent: list[tuple[str, str]] = []
+
+    def open(self, request, timeout=None):
+        sent = dict(request.header_items())
+        self.sent.append((request.full_url, json.dumps(sent)))
+        vendor = "openai" if "openai.com" in request.full_url else "mistral"
+        reply = self.replies[vendor]
+        if isinstance(reply, BaseException):
+            raise reply
+        if callable(reply):
+            return reply()
+        return Answer(200, json.dumps(reply).encode())
+
+
+class VendorModelListTests(unittest.TestCase):
+    MISTRAL_KEY = "mk-test-MISTRAL-KEY-5555"
+
+    def setUp(self) -> None:
+        self.rig = Rig()
+        self.addCleanup(self.rig.dir.cleanup)
+        self.vendors = Vendors({"openai": OPENAI_LIST, "mistral": MISTRAL_LIST})
+        self.rig.helper.opener = self.vendors
+        self.secrets = Path(self.rig.prefix, "etc/lares/secrets")
+
+    def save(self, vendor: str, key: str) -> None:
+        (self.secrets / f"{vendor}-provider-key").write_text(key + "\n")
+
+    def ask(self, payload=None) -> tuple[dict, str]:
+        logged = StringIO()
+        with redirect_stderr(logged):
+            answer = self.rig.ask({"id": "request-0100", "action": "vendor-models.list", "input": {} if payload is None else payload})
+        return answer, logged.getvalue()
+
+    def vendor(self, answer: dict, name: str) -> dict:
+        return next(entry for entry in answer["result"]["vendors"] if entry["vendor"] == name)
+
+    def test_no_vendor_key_means_no_key_and_no_call(self) -> None:
+        answer, _ = self.ask()
+        self.assertTrue(answer["ok"])
+        self.assertEqual(answer["result"], {"state": "done", "vendors": [
+            {"vendor": "openai", "name": "OpenAI", "key": "none"}, {"vendor": "mistral", "name": "Mistral", "key": "none"}]})
+        self.assertEqual(self.vendors.sent, [])
+
+    def test_lists_chat_models_only(self) -> None:
+        self.save("openai", KEY)
+        self.save("mistral", self.MISTRAL_KEY)
+        answer, _ = self.ask()
+        self.assertEqual(self.vendor(answer, "openai"), {"vendor": "openai", "name": "OpenAI", "key": "saved",
+                                                         "models": [{"id": "gpt-5.2"}, {"id": "o4-mini"}]})
+        self.assertEqual(self.vendor(answer, "mistral")["models"], [{"id": "mistral-large-latest", "name": "Mistral Large"},
+                                                                    {"id": "mistral-small-latest"}])
+
+    def test_each_key_goes_only_to_its_own_vendor(self) -> None:
+        self.save("openai", KEY)
+        self.save("mistral", self.MISTRAL_KEY)
+        self.ask()
+        for url, headers in self.vendors.sent:
+            if "openai.com" in url:
+                self.assertIn(KEY, headers)
+                self.assertNotIn(self.MISTRAL_KEY, headers)
+            else:
+                self.assertIn(self.MISTRAL_KEY, headers)
+                self.assertNotIn(KEY, headers)
+        self.assertNotIn(OLD, json.dumps(self.vendors.sent))
+        self.assertEqual(sorted(url for url, _ in self.vendors.sent), ["https://api.mistral.ai/v1/models", "https://api.openai.com/v1/models"])
+
+    def test_a_failed_vendor_is_unavailable_and_the_other_still_answers(self) -> None:
+        self.save("openai", KEY)
+        self.save("mistral", self.MISTRAL_KEY)
+        for failure, reason in ((urllib.error.HTTPError("https://api.openai.com/v1/models", 401, f"bad {KEY}", None, None), "refused the saved key"),
+                                (urllib.error.HTTPError("https://api.openai.com/v1/models", 500, "down", None, None), "HTTP 500"),
+                                (TimeoutError(f"timed out with {KEY}"), "did not answer in time"),
+                                (OSError(f"refused {KEY}"), "could not be reached"),
+                                (lambda: Answer(200, b"<html>"), "could not be read")):
+            self.vendors.replies["openai"] = failure
+            answer, logged = self.ask()
+            openai = self.vendor(answer, "openai")
+            self.assertEqual(openai["key"], "saved")
+            self.assertNotIn("models", openai)
+            self.assertIn(reason, openai["unavailable"])
+            self.assertEqual(len(self.vendor(answer, "mistral")["models"]), 2)
+            self.assertNotIn(KEY, json.dumps(answer) + logged)
+
+    def test_a_vendor_that_hangs_does_not_hold_the_other(self) -> None:
+        self.save("openai", KEY)
+        self.save("mistral", self.MISTRAL_KEY)
+        release = threading.Event()
+        self.addCleanup(release.set)
+        self.vendors.replies["openai"] = lambda: (release.wait(10), Answer(200, json.dumps(OPENAI_LIST).encode()))[1]
+        self.addCleanup(setattr, helper, "LIST_SECONDS", helper.LIST_SECONDS)
+        helper.LIST_SECONDS = -4.5
+        started = time.monotonic()
+        answer, _ = self.ask()
+        self.assertLess(time.monotonic() - started, 5)
+        self.assertEqual(self.vendor(answer, "openai")["unavailable"], "the vendor did not answer in time")
+        self.assertEqual(len(self.vendor(answer, "mistral")["models"]), 2)
+
+    def test_the_main_vendor_is_listed_with_the_main_key(self) -> None:
+        Path(self.rig.prefix, "etc/lares/installation.env").write_text("LARES_MODEL=openai/gpt-5.2\n")
+        answer, _ = self.ask()
+        self.assertEqual(self.vendor(answer, "openai")["main"], True)
+        self.assertEqual(len(self.vendor(answer, "openai")["models"]), 2)
+        self.assertEqual(self.vendor(answer, "mistral")["key"], "none")
+        self.assertEqual(len(self.vendors.sent), 1)
+        self.assertIn(OLD, self.vendors.sent[0][1])
+
+    def test_no_key_in_the_answer_or_the_log_and_nothing_changes(self) -> None:
+        self.save("openai", KEY)
+        self.save("mistral", self.MISTRAL_KEY)
+        before = {path: path.read_bytes() for path in Path(self.rig.prefix).rglob("*") if path.is_file()}
+        answer, logged = self.ask()
+        self.assertIn("vendor-models.list answered: openai 2 chat models, mistral 2 chat models", logged)
+        for key in (KEY, self.MISTRAL_KEY, OLD, KEY[-8:], self.MISTRAL_KEY[-8:]):
+            self.assertNotIn(key, json.dumps(answer))
+            self.assertNotIn(key, logged)
+        after = {path: path.read_bytes() for path in Path(self.rig.prefix).rglob("*") if path.is_file()}
+        self.assertEqual(before, after)
+        self.assertFalse(Path(self.rig.prefix, "run/lares-host-helper/result.json").exists())
+        self.assertEqual(self.rig.restarts, [])
+        self.assertIsNone(self.rig.helper.running)
+
+    def test_answers_beside_a_running_change(self) -> None:
+        self.rig.helper.running = "request-0001"
+        self.addCleanup(setattr, self.rig.helper, "running", None)
+        answer, _ = self.ask()
+        self.assertTrue(answer["ok"])
+
+    def test_takes_nothing_else(self) -> None:
+        for payload in ({"vendor": "openai"}, {"key": KEY}, {"url": "https://example.invalid/"}):
+            answer, logged = self.ask(payload)
+            self.assertFalse(answer["ok"])
+            self.assertNotIn(KEY, json.dumps(answer) + logged)
+        self.assertEqual(self.vendors.sent, [])
 
 
 if __name__ == "__main__":

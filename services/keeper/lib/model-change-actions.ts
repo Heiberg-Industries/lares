@@ -7,6 +7,11 @@
 // the helper has taken the request, and its audit row's id is the helper's request id. How it ended is written to the
 // action trail as `models.change.result` (who, when, which job, from which model to which, typed prices or Not counted),
 // by a watcher in this keeper, by the next keeper after a restart, or when the owner asks with `models.change.status`.
+//
+// `models.vendors` is the read-only question the model picker needs: for OpenAI and Mistral, whether a key is saved and,
+// with a key, the vendor's chat models. The keys stay with the helper; the keeper asks `vendor-models.list` and passes the
+// answer on unchanged, or refuses it whole when it is not that shape, so nothing else the helper might say reaches the console.
+import { randomUUID } from 'node:crypto';
 import type { Pool } from 'pg';
 import { z } from 'zod';
 import { KeeperRefusedError, registerAction, type AuditRecord } from './actions.js';
@@ -16,7 +21,12 @@ import { HelperUnreachableError, type HelperAnswer, type HelperTransport } from 
 export const MODEL_CHANGE_ACTION = 'models.change';
 export const MODEL_CHANGE_RESULT = 'models.change.result';
 const HELPER_ACTION = 'models.set';
+export const VENDOR_MODELS_ACTION = 'models.vendors';
+const LIST_ACTION = 'vendor-models.list';
 const OWNER_ONLY = 'Only the designated owner can change a job\'s model.';
+const LIST_UNREACHABLE = 'The server\'s helper could not be reached, so the vendors\' models could not be listed. If it is not turned on, '
+  + 'turn it on with: sudo lares host-helper enable. Then check with: sudo lares doctor';
+const LIST_UNREADABLE = 'The server\'s helper gave an answer about the vendors\' models that could not be read. Check with: sudo lares doctor';
 const UNREACHABLE = 'The server\'s helper could not be reached, so the change was not started. If it is not turned on, turn it on with: '
   + 'sudo lares host-helper enable. Then check with: sudo lares doctor';
 const ANSWER_LOST = 'The change was sent to the server\'s helper, but its answer did not come back, so it is not known yet whether the change '
@@ -33,6 +43,17 @@ const changeInput = z.strictObject({
   notCounted: z.array(name).max(8).optional(),
 });
 const statusInput = z.strictObject({ sessionToken, request: z.uuid() });
+const listInput = z.strictObject({ sessionToken });
+
+/** The helper's answer to `vendor-models.list`: a vendor with no key, one with its chat models, or one whose list is unavailable. */
+const vendorName = { vendor: z.enum(['openai', 'mistral']), name: z.string().max(40), main: z.literal(true).optional() };
+const vendorList = z.array(z.union([
+  z.strictObject({ ...vendorName, key: z.literal('none') }),
+  z.strictObject({ ...vendorName, key: z.literal('saved'),
+    models: z.array(z.strictObject({ id: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:/@-]{0,127}$/), name: z.string().max(120).optional() })).max(300) }),
+  z.strictObject({ ...vendorName, key: z.literal('saved'), unavailable: z.string().max(200) }),
+])).max(2);
+export type VendorModels = z.infer<typeof vendorList>;
 
 /** What the helper says moved. Anything else in its answer is dropped before it reaches the trail. */
 const changeRecord = z.array(z.strictObject({
@@ -56,6 +77,8 @@ export interface ModelChangeOptions {
   watchMs?: number;
   /** How long `models.change` tries to reach the helper before it gives up. */
   reachMs?: number;
+  /** The transport for `vendor-models.list`, whose answer is longer and slower than a change's. Defaults to `transport`. */
+  listTransport?: HelperTransport;
   log?(line: string): void;
 }
 
@@ -133,6 +156,18 @@ export class ModelChanges {
     this.recorded.add(answer.request);
   }
 
+  /** The vendors' chat models, as the helper lists them. Changes nothing, so nothing is recorded but the call itself. */
+  async vendors(): Promise<{ vendors: VendorModels }> {
+    let answer: HelperAnswer;
+    const transport = this.options.listTransport ?? this.options.transport;
+    try { answer = await transport({ id: randomUUID(), action: LIST_ACTION, input: {} }); }
+    catch { throw new KeeperRefusedError(LIST_UNREACHABLE); }
+    if (!answer.ok) throw new KeeperRefusedError(String(answer.error ?? LIST_UNREADABLE).slice(0, 1000));
+    const vendors = vendorList.safeParse(answer.result?.vendors);
+    if (answer.result?.state !== 'done' || !vendors.success) throw new KeeperRefusedError(LIST_UNREADABLE);
+    return { vendors: vendors.data };
+  }
+
   /** Sends a new request and returns once the helper has taken it (or refused it with its reason). */
   async start(request: string, input: Record<string, unknown>): Promise<ModelChangeAnswer> {
     const deadline = Date.now() + (this.options.reachMs ?? 15_000);
@@ -184,5 +219,10 @@ export function registerModelChangeActions(changes: ModelChanges, options: { poo
       return changes.settle(input.request);
     },
     successDetail: () => 'model change status read',
+  });
+  registerAction({
+    name: VENDOR_MODELS_ACTION, input: listInput, secretFields: ['sessionToken'],
+    run: async input => { await owner(input.sessionToken); return changes.vendors(); },
+    successDetail: () => 'vendor model lists read',
   });
 }
