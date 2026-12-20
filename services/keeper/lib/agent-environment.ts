@@ -34,26 +34,8 @@ const fits = (value: string): EnvironmentCheck => value.length > 2048 ? bad('Tha
         : { value };
 const stringArray = (parsed: unknown): string[] | null => Array.isArray(parsed) && parsed.every(item => typeof item === 'string') ? parsed as string[] : null;
 
-// The rules below are the ones the agent applies when it reads the value (packages/crm/src/twenty/brands.ts,
-// agent/tools/commercial_who_to_contact.ts, lib/brief-content.ts): a value that passes here is
-// one the agent will actually use rather than warn about.
-function crmBrands(raw: string): EnvironmentCheck {
-    const j = json(raw);
-    if ('error' in j) return j;
-    const explain = 'Use a list like [{"id":"EXACT_TRACK_VALUE","description":"one line","closingSteps":["EXACT_STAGE_VALUE"]}].';
-    if (!Array.isArray(j.parsed)) return bad(`That is not a list. ${explain}`);
-    const seen = new Set<string>(), entries: object[] = [];
-    for (const item of j.parsed) {
-        const rec = item as { id?: unknown; description?: unknown; closingSteps?: unknown } | null;
-        if (typeof rec?.id !== 'string' || rec.id.trim() === '') return bad(`An entry has no id. ${explain}`);
-        if (seen.has(rec.id)) return bad(`The track ${rec.id} appears twice.`);
-        seen.add(rec.id);
-        if (rec.closingSteps !== undefined && (!Array.isArray(rec.closingSteps) || rec.closingSteps.some(step => typeof step !== 'string')))
-            return bad(`closingSteps for ${rec.id} must be a list of exact stage values.`);
-        entries.push({ id: rec.id, description: typeof rec.description === 'string' ? rec.description.trim() : '', ...(rec.closingSteps === undefined ? {} : { closingSteps: rec.closingSteps }) });
-    }
-    return fits(JSON.stringify(entries));
-}
+// The rules below are the ones the agent applies when it reads the value (agent/tools/commercial_who_to_contact.ts,
+// lib/brief-content.ts): a value that passes here is one the agent will actually use rather than warn about.
 function commercialBrands(raw: string): EnvironmentCheck {
     const j = json(raw);
     if ('error' in j) return j;
@@ -93,8 +75,6 @@ const CHIEF = ['chief-of-staff'] as const;
 /** Every role with a Slack door draws approval cards that link to the console (`slack-approval-card.ts`). */
 const SLACK_ROLES = ['chief-of-staff', 'creative'] as const;
 export const CONSOLE_ENVIRONMENT: readonly ConsoleEnvironmentSetting[] = [
-    { key: 'CRM_BRANDS', setting: 'agent_env.crm_brands', roles: CHIEF, section: 'Business data', check: crmBrands,
-        label: 'CRM tracks', description: 'The tracks (pipelines) in your CRM, so the agent knows what each one is for and which stages mean a deal is finished. Write each track and stage exactly as your CRM shows it.' },
     { key: 'COMMERCIAL_BRANDS', setting: 'agent_env.commercial_brands', roles: CHIEF, section: 'Business data', check: commercialBrands,
         label: 'Commercial brands', description: 'The brand names the "who to contact" tool works on.' },
     { key: 'INSTITUTIONAL_SENDER_DOMAINS', setting: 'agent_env.institutional_sender_domains', roles: CHIEF, section: 'Business data', check: senderDomains,

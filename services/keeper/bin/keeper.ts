@@ -15,6 +15,8 @@ import {registerDoorActions} from '../lib/doors.js';
 import {registerConversationActions,runtimeReset} from "../lib/conversations.js";
 import { registerOutsideToolActions } from "../lib/outside-tools.js";
 import { ProviderKeyFiles, registerProviderKeyActions } from "../lib/provider-keys.js";
+import { ModelChanges, registerModelChangeActions } from "../lib/model-change-actions.js";
+import { HOST_HELPER_DIRECTORY, HelperConnectors, socketTransport } from "../lib/helper-connectors.js";
 import { registerOutsideConnectorActions, routeProbe } from "../lib/outside-connectors.js";
 import { readFileSync, existsSync, lstatSync } from "node:fs";
 import { join } from "node:path";
@@ -30,7 +32,6 @@ import { AgentLifecycle } from "../lib/lifecycle.js";
 import { lookup } from "node:dns/promises";
 import { ConnectorSettings } from "../lib/connector-settings.js";
 import { registerConnectorActions } from "../lib/connector-actions.js";
-import { HELPER_DIRECTORY, HelperConnectors, socketTransport } from "../lib/helper-connectors.js";
 import { VendorKeys } from "../lib/vendor-keys.js";
 import { CONNECTORS } from "../lib/connectors.js";
 import { NOTION_SYNC_SERVICE, NotionSyncService, registerSyncActions } from "../lib/sync-service.js";
@@ -255,6 +256,10 @@ async function main(): Promise<void> {
         registerOutsideToolActions({ pool, agentsDir: config.agentsDir, secretsDir: config.secretsDir,
             outsideCustodyHeld: outsideCustody ? name => outsideCustody!.heldConnections(name) : undefined });
         registerProviderKeyActions({ pool, files: new ProviderKeyFiles(config.secretsDir), designatedOwnerId: config.designatedOwnerId });
+        // A job's model, changed by the host helper (ADR-0043) through the folder `lares host-helper enable` mounts here.
+        const modelChanges = new ModelChanges({ pool, transport: socketTransport(HOST_HELPER_DIRECTORY), audit: auditor(pool) });
+        registerModelChangeActions(modelChanges, { pool, designatedOwnerId: config.designatedOwnerId });
+        void modelChanges.resume();
         registerOutsideConnectorActions({ pool, designatedOwnerId: config.designatedOwnerId,
             ...(outsideCustody && lifecycle ? {
                 reseal: () => lifecycle!.resealNow(),
@@ -299,7 +304,7 @@ async function main(): Promise<void> {
             lifecycle.attachConnectors(settings);
             // OpenAI and Mistral keys: asked of the host helper, checked by the keeper itself through the proxy (ADR-0043).
             const vendors = new VendorKeys({ stateDir: lifecycle.stateDir, proxyUrl: config.lifecycle?.runtime.proxyUrl, prepare: () => lifecycle.prepareKeeperChecks(),
-                helper: new HelperConnectors({ transport: socketTransport(HELPER_DIRECTORY), log: line => console.log(line) }), log: line => console.log(line) });
+                helper: new HelperConnectors({ transport: socketTransport(HOST_HELPER_DIRECTORY), log: line => console.log(line) }), log: line => console.log(line) });
             registerConnectorActions({ pool, settings, vendors, designatedOwnerId: config.designatedOwnerId });
         }
         stops.push(await serve({ socket: "/run/lares/keeper.sock", host: false, context }));

@@ -7,12 +7,20 @@ gateway. This helper runs as root on the host, started by systemd when something
 container only. It answers exactly four requests (docs/decisions/0043-the-host-helper.md):
 
   {"id": "<request id>", "action": "provider-key.swap", "input": {"key": "<the new key>"}}
-  {"id": "<request id>", "action": "models.set", "input": {"models": {"utility": "<provider/model>", ...}}}
+  {"id": "<request id>", "action": "models.set", "input": {"models": {"utility": "<provider/model>", ...},
+                                                       "prices": {"utility": {"input": "3", "output": "15", "cacheRead": "0.3", "cacheWrite": "3.75"}},
+                                                       "notCounted": ["gate"]}}
   {"id": "<request id>", "action": "vendor-key.set", "input": {"vendor": "openai" | "mistral", "key": "<the key>"}}
   {"id": "<request id>", "action": "vendor-key.remove", "input": {"vendor": "openai" | "mistral"}}
 
 Anything else is refused and logged by its action name only, never its content. A key is never written to a log,
 to the result file, or to an answer.
+
+`prices` (US dollars per million tokens) and `notCounted` are optional, and follow the rules of `lares models set`
+(docs/decisions/0042-owner-prices-and-uncounted-jobs.md): only for a job being moved in the same request, never both for one
+job, never for a job moving onto the main model. Each finished model change keeps a record of what moved (which job, from
+which model to which, and whether its prices were typed, taken from the table, or it is not counted, with typed prices) in result.json and
+the history, and writes it to the helper's log. A model change carries no key, so the record holds none.
 
 The work runs in this process after a short answer ({"state": "running"}), because a change of models recreates
 the keeper and the keeper cannot wait for an answer from a process it is restarting. The keeper asks again with
@@ -66,6 +74,9 @@ ACTIONS = ("provider-key.swap", "models.set", "vendor-key.set", "vendor-key.remo
 VENDORS = ("openai", "mistral")
 VENDOR_NAMES = {"openai": "OpenAI", "mistral": "Mistral"}
 JOB_NAMES = {"brain": "the main model", "writer": "Writer", "utility": "Utility", "gate": "Gate"}
+# The four prices of a typed price, the same as `--<job>-prices input,output,cacheRead,cacheWrite` on the terminal command.
+PRICE_FIELDS = ("input", "output", "cacheRead", "cacheWrite")
+PRICE_TEXT = re.compile(r"[0-9]{1,6}(\.[0-9]{1,6})?")
 VENDOR_KEY_DIRECTORY = "/etc/lares/secrets"
 # The cheapest call each provider has that proves a key: its model list. Same calls as `lares doctor --test-model`.
 KEY_CHECKS = {
@@ -337,9 +348,88 @@ MODEL_FILES = ["/etc/lares/installation.env", budget.POLICY_FILE, budget.STATE_F
                "/etc/lares/litellm-config.yaml", "/etc/lares/litellm-config.yaml.profile.json"]
 
 
-def change_models(installation: Any, chosen: dict[str, str]) -> str:
+def check_model_request(payload: dict[str, Any]) -> tuple[dict[str, str], dict[str, dict[str, str]], list[str]]:
+    """The shape and the rules of a models.set request that need nothing from the server. A refusal says why in plain words."""
+    models = payload.get("models")
+    if set(payload) - {"models", "prices", "notCounted"} or not isinstance(models, dict) or not all(
+            isinstance(k, str) and isinstance(v, str) for k, v in models.items()):
+        raise Refused("Changing models takes {models: {job: provider/model}}, and for a job being moved either its prices or Not counted. "
+                      "Nothing was changed.")
+    if not models or set(models) - set(budget.PURPOSES) or not all(budget.MODEL_NAME.fullmatch(v) for v in models.values()):
+        raise Refused("Say which jobs move (writer, utility or gate), each to a model written provider/model. Nothing was changed.")
+    prices = payload.get("prices", {})
+    uncounted = payload.get("notCounted", [])
+    if not isinstance(prices, dict) or not isinstance(uncounted, list) or not all(isinstance(job, str) for job in uncounted):
+        raise Refused("Prices are given per job, and Not counted as a list of jobs. Nothing was changed.")
+    named = set(prices) | set(uncounted)
+    if named - set(budget.PURPOSES):
+        raise Refused("Prices and Not counted are only for the writer, utility or gate job, never for the main model or the "
+                      "embedding model. Nothing was changed.")
+    if len(set(uncounted)) != len(uncounted):
+        raise Refused("A job is named twice as Not counted. Nothing was changed.")
+    if named - set(models):
+        raise Refused("Prices or Not counted were given for a job that is not being moved: "
+                      + ", ".join(sorted(named - set(models))) + ". Name its model too. Nothing was changed.")
+    both = sorted(set(prices) & set(uncounted))
+    if both:
+        raise Refused("A job is either given prices or not counted, not both: " + ", ".join(both) + ". Nothing was changed.")
+    for job, typed in prices.items():
+        if not isinstance(typed, dict) or set(typed) != set(PRICE_FIELDS) or not all(
+                isinstance(typed[name], str) and PRICE_TEXT.fullmatch(typed[name]) for name in PRICE_FIELDS):
+            raise Refused(f"The {job} prices need four numbers in US dollars per million tokens: input, output, cacheRead and "
+                          "cacheWrite (0 where the vendor does not charge it). Nothing was changed.")
+    return dict(models), {job: dict(typed) for job, typed in prices.items()}, list(uncounted)
+
+
+def planned_changes(installation: Any, chosen: dict[str, str], prices: dict[str, dict[str, str]], uncounted: list[str]) -> list[dict[str, Any]]:
+    """What the request moves, read against installation.env: the record kept of the change. Refuses, before anything is
+    touched, a price or Not counted for a job moving onto the main model or staying on its own model (the terminal command's rules)."""
+    settings = installation.read_settings("/etc/lares/installation.env")
+    main = settings.get("LARES_MODEL", "")
+    if not main:
+        raise Refused("installation.env does not name the main model, so the models were not changed.")
+    pending = bool((installation.load_state() or {}).get("modelsChange"))
+    changes: list[dict[str, Any]] = []
+    for job in budget.PURPOSES:
+        if job not in chosen:
+            continue
+        before = settings.get(f"LARES_MODEL_{job.upper()}") or main
+        asked = job in prices or job in uncounted
+        if asked and chosen[job] == main:
+            raise Refused(f"The {job} job would run the main model, and the main model's prices apply to it. A price or Not counted "
+                          "cannot be set for it separately. Nothing was changed.")
+        if asked and not pending and before == chosen[job]:
+            raise Refused(f"The {job} job already runs {chosen[job]}. Its prices or Not counted cannot be changed for the same model; "
+                          "move it to another model and back. Nothing was changed.")
+        entry: dict[str, Any] = {"job": job, "from": before, "to": chosen[job],
+                                 "pricing": "not-counted" if job in uncounted else "typed" if job in prices
+                                 else "main" if chosen[job] == main else "kept" if before == chosen[job] else "table"}
+        if job in prices:
+            entry["prices"] = dict(prices[job])
+        changes.append(entry)
+    return changes
+
+
+def describe_changes(changes: list[dict[str, Any]]) -> str:
+    words = {"not-counted": "NOT COUNTED", "typed": "with typed prices", "main": "with the main model's prices",
+             "table": "with the price table's prices", "kept": "keeping its saved prices or choice"}
+    parts = []
+    for change in changes:
+        priced = words[change["pricing"]]
+        if change.get("prices"):
+            priced += " (" + ", ".join(f"{name} ${change['prices'][name]}" for name in PRICE_FIELDS) + " per million tokens)"
+        parts.append(f"{change['job']} {change['from']} -> {change['to']}, {priced}")
+    return "; ".join(parts)
+
+
+def change_models(installation: Any, chosen: dict[str, str], prices: dict[str, dict[str, str]] | None = None,
+                  uncounted: list[str] | None = None, record: dict[str, Any] | None = None) -> str:
+    prices, uncounted = prices or {}, uncounted or []
     if not chosen or any(purpose not in budget.PURPOSES for purpose in chosen):
         raise Refused("Say which jobs move: writer, utility or gate. Nothing was changed.")
+    changes = planned_changes(installation, chosen, prices, uncounted)
+    if record is not None:
+        record["changes"] = changes
     kept = snapshot(installation, MODEL_FILES)
     wait_until_quiet(installation)
     # Built by the terminal command's own parser, so every option models_set reads (prices included) exists.
@@ -348,13 +438,24 @@ def change_models(installation: Any, chosen: dict[str, str]) -> str:
     for purpose in budget.PURPOSES:
         if chosen.get(purpose):
             arguments += [f"--{purpose}-model", chosen[purpose]]
+        if purpose in prices:
+            arguments += [f"--{purpose}-prices", ",".join(prices[purpose][name] for name in PRICE_FIELDS)]
+        if purpose in uncounted:
+            arguments += [f"--{purpose}-not-counted"]
+    if uncounted:
+        # The owner chose Not counted explicitly in this request, after the warning the console shows (ADR-0042), so this is
+        # the confirmation the terminal asks for. It is never added for a job the request did not name.
+        arguments += ["--confirm-not-counted"]
     options = budget.parse_arguments(arguments)
     try:
         finished = budget.models_set(installation, options)
         if finished:
             raise Failed("The change did not finish: some agents that were running could not be started again. "
                          "Run `sudo lares models set` with the same models to finish it, or check with `sudo lares doctor`.")
-        return "The models are changed and the spending keys are on them: " + ", ".join(f"{p} runs {m}" for p, m in chosen.items()) + "."
+        log(f"models.set changed: {describe_changes(changes)}")
+        return "The models are changed and the spending keys are on them: " + ", ".join(
+            f"{p} runs {m}" + (" and is not counted" if p in uncounted else " at the prices you typed" if p in prices else "")
+            for p, m in chosen.items()) + "."
     except (budget.Stop, subprocess.TimeoutExpired, budget.KeeperRefused, budget.KeeperUnclear, OSError) as error:
         if isinstance(error, subprocess.TimeoutExpired):
             message = "A step took too long."
@@ -425,13 +526,15 @@ class Helper:
         found = self.history().get(request_id)
         return found if isinstance(found, dict) else None
 
-    def record(self, request_id: str, action: str, state: str, message: str) -> None:
-        body = {"id": request_id, "action": action, "state": state, "message": message, "at": int(time.time())}
+    def record(self, request_id: str, action: str, state: str, message: str, extra: dict[str, Any] | None = None) -> None:
+        """`extra` is the change record of a model change (what moved); it never holds a key."""
+        at = int(time.time())
+        body = {"id": request_id, "action": action, "state": state, "message": message, "at": at, **(extra or {})}
         budget.write_atomic(self.result_file(), (json.dumps(body) + "\n").encode(), 0o600)
         if state != "running":
             kept = self.history()
             kept.pop(request_id, None)
-            kept[request_id] = {"state": state, "message": message}
+            kept[request_id] = {"state": state, "message": message, "at": at, **(extra or {})}
             while len(kept) > HISTORY_KEPT:
                 kept.pop(next(iter(kept)))
             budget.write_atomic(self.directory / HISTORY_NAME, (json.dumps(kept) + "\n").encode(), 0o600)
@@ -474,7 +577,11 @@ class Helper:
                     self.record(request_id, action, last["state"], last["message"])
                 if last:
                     # The same request again is a question about how it went, never a second change.
-                    return {"ok": True, "result": {"state": last["state"], "message": last["message"]}}
+                    answer = {"state": last["state"], "message": last["message"]}
+                    if isinstance(last.get("changes"), list):
+                        answer["changes"] = last["changes"]
+                    return {"ok": True, "result": answer}
+                extra: dict[str, Any] = {}
                 if action == "provider-key.swap":
                     if set(payload) != {"key"} or not isinstance(payload["key"], str):
                         raise Refused("Swapping the main key takes exactly the new key. Other vendors' keys are not changed here yet.")
@@ -489,23 +596,18 @@ class Helper:
                     else:
                         work = lambda: remove_vendor_key(self.installation, vendor)
                 else:
-                    models = payload.get("models")
-                    if set(payload) != {"models"} or not isinstance(models, dict) or not all(
-                            isinstance(k, str) and isinstance(v, str) for k, v in models.items()):
-                        raise Refused("Changing models takes exactly {models: {job: provider/model}}.")
-                    if not models or set(models) - set(budget.PURPOSES) or not all(budget.MODEL_NAME.fullmatch(v) for v in models.values()):
-                        raise Refused("Say which jobs move (writer, utility or gate), each to a model written provider/model.")
-                    work = lambda: change_models(self.installation, dict(models))
+                    models, prices, uncounted = check_model_request(payload)
+                    work = lambda: change_models(self.installation, models, prices, uncounted, extra)
                 self.record(request_id, action, "running", "")
                 self.running = request_id
-            threading.Thread(target=self.work, args=(request_id, action, work), daemon=False).start()
+            threading.Thread(target=self.work, args=(request_id, action, work, extra), daemon=False).start()
             return {"ok": True, "result": {"state": "running"}}
         except Refused as error:
             return {"ok": False, "outcome": "refused", "error": str(error)}
         except OSError:
             return {"ok": False, "outcome": "failed", "error": "The helper could not write its record, so nothing was started. Try again."}
 
-    def work(self, request_id: str, action: str, work: Any) -> None:
+    def work(self, request_id: str, action: str, work: Any, extra: dict[str, Any] | None = None) -> None:
         state, message = "failed", "The change stopped before it finished."
         try:
             beside_update = budget.hold_beside_update(self.installation.prefix)
@@ -532,7 +634,7 @@ class Helper:
         finally:
             with self.guard:
                 try:
-                    self.record(request_id, action, state, message)
+                    self.record(request_id, action, state, message, extra)
                 except OSError:
                     log(f"{action} {state}: the result could not be written")
                 finally:

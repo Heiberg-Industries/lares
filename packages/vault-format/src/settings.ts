@@ -837,8 +837,8 @@ export const SETTINGS: readonly SettingDef[] = [
     fallback: null,
     secret: false,
     breaksWithout:
-      "Twenty supplies workflow records, track values, labels and step order; it does not declare owner-specific purpose or terminal meaning. Those annotations stay here. Routing proposes nothing when metadata-backed tracks are absent or any annotation is missing or stale. Set a JSON array of { \"id\": \"EXACT_TRACK_OPTION_VALUE\", \"description\": \"one line\", \"closingSteps\": [\"EXACT_STAGE_OPTION_VALUE\"] }. Entries annotate tracks already returned by Twenty and never create tracks or steps; every closer must exactly match a current Twenty stage option.",
-    readAt: ["packages/crm/src/twenty/brands.ts:16"],
+      "Nothing breaks — this is only the starting purpose line of each pipeline, read while the owner has saved no CRM field choices. Set a JSON array of { \"id\": \"EXACT_PIPELINE_OPTION_VALUE\", \"description\": \"one line\" }. Once the owner saves choices on the CRM page, each pipeline's purpose, won stage and lost stage live there and the keeper no longer hands this value to the agent. Closing stages in an older value are not read: they never said which stage meant won and which lost.",
+    readAt: ["packages/crm/src/twenty/brands.ts:14"],
   },
   {
     name: "DEADLINE_CALENDAR_FILE",

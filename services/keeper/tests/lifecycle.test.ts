@@ -1997,6 +1997,18 @@ it('hands the saved CRM field choices to the agent, restarts it, and clears them
  await settings.disconnect('crm','Ada');await settings.settled('crm');
  expect(service().environment.CRM_FIELD_MAP).toBeUndefined();
 });
+it('hands the pipelines value the console stored earlier as starting values until CRM field choices are saved, then not at all',async()=>{
+ await pool.query("DELETE FROM settings WHERE key LIKE 'agent_env.%'");
+ await pool.query("INSERT INTO settings(key,value,updated_by) VALUES('agent_env.crm_brands',$1::jsonb,'test')",[JSON.stringify('[{"id":"ONE","description":"from the console"}]')]);
+ try{
+  const {service,save}=await crmInstall();
+  expect(service().environment.CRM_BRANDS).toBe('[{"id":"ONE","description":"from the console"}]');
+  expect(service().environment.CRM_FIELD_MAP).toBeUndefined();
+  expect(await save()).toBe('ok'); // connected from nothing: the choices start empty, and they are the whole truth
+  expect(service().environment.CRM_FIELD_MAP).toBe('{}');
+  expect(service().environment.CRM_BRANDS).toBeUndefined();
+ }finally{await pool.query("DELETE FROM settings WHERE key LIKE 'agent_env.%'");}
+});
 it('puts the agent back with no CRM when its restart fails',async()=>{
  const {service,proxy,row,save,settings}=await crmInstall();
  const start=vi.spyOn(docker,'start');start.mockRejectedValueOnce(new Error('injected start'));

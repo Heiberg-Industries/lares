@@ -22,7 +22,8 @@ const environmentKeys = [
   // below, so a typo cannot silently mean "shared".
   'LARES_ARTICLE_AREA',
   // The installation's own business data for the chief of staff. The first three are JSON arrays
-  // as text: CRM_BRANDS `[{"id":"EXAMPLE_BRAND","description":"..."}]`, COMMERCIAL_BRANDS
+  // as text: CRM_BRANDS `[{"id":"EXAMPLE_BRAND","description":"..."}]` (only the starting purpose of each CRM
+  // pipeline, handed to the agent until the owner saves CRM field choices; lifecycle.ts), COMMERCIAL_BRANDS
   // `["EXAMPLE_BRAND"]`, INSTITUTIONAL_SENDER_DOMAINS `["authority.example"]`. The fourth is the
   // path of a JSON calendar file, which must sit under an explicit mount (checked below).
   'CRM_BRANDS', 'COMMERCIAL_BRANDS', 'INSTITUTIONAL_SENDER_DOMAINS', 'DEADLINE_CALENDAR_FILE',

@@ -118,7 +118,6 @@ beforeEach(() => {
   process.env["CRM_KEY_FILE"] = join(keyDir, "twenty-key");
   process.env["SLACK_ALLOWED_USER_IDS"] = OWNER_SLACK_ID;
   process.env["TELEGRAM_PRINCIPAL_ID"] = TELEGRAM_OWNER;
-  process.env["CRM_BRANDS"] = JSON.stringify([{ id: "project-a", description: "test track", closingSteps: ["WON"] }]);
 });
 
 afterEach(async () => {
@@ -127,7 +126,6 @@ afterEach(async () => {
   delete process.env["CRM_KEY_FILE"];
   delete process.env["SLACK_ALLOWED_USER_IDS"];
   delete process.env["TELEGRAM_PRINCIPAL_ID"];
-  delete process.env["CRM_BRANDS"];
   rmSync(keyDir, { recursive: true, force: true });
   if (server) {
     await new Promise<void>((resolve) => server!.close(() => resolve()));

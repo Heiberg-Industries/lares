@@ -6,6 +6,7 @@
  */
 import { twentyGet } from "./client.js";
 import { CrmNotFoundError } from "../errors.js";
+import { fieldMapping } from "../field-mapping.js";
 import type {
   ExchangeCalendarEvent,
   ExchangeCalendarParticipant,
@@ -55,16 +56,23 @@ export async function getCalendarEvent(id: string): Promise<ExchangeCalendarEven
   return { title: e?.title ?? "", description: e?.description ?? "", startsAt: e?.startsAt ?? "" };
 }
 
-/** List opportunities where this person is the point of contact. */
-export async function listOpportunitiesForPerson(personId: string, limit = 50): Promise<ExchangeDeal[]> {
+/** List opportunities where this person is the point of contact. `brand` is the deal's pipeline: the
+ *  value of the field the owner chose to split pipelines (the same one the tracks adapter reads), or
+ *  "" when no pipeline field is chosen. */
+export async function listOpportunitiesForPerson(personId: string, limit = 50, env: NodeJS.ProcessEnv = process.env): Promise<ExchangeDeal[]> {
+  const chosen = fieldMapping(env).pipelines?.field;
+  const field = chosen && chosen !== "stage" ? chosen : undefined;
   const path = `/opportunities?filter=pointOfContactId[eq]:${encodeURIComponent(personId)}&limit=${limit}`;
   const res = await twentyGet<{ data?: { opportunities?: any[] } }>(path);
-  return (res?.data?.opportunities ?? []).map((r) => ({
-    id: r?.id ?? "",
-    name: r?.name ?? "",
-    stage: r?.stage ?? "",
-    brand: r?.brand ?? "",
-  }));
+  return (res?.data?.opportunities ?? []).map((r) => {
+    const pipeline = field ? r?.[field] : undefined;
+    return {
+      id: r?.id ?? "",
+      name: r?.name ?? "",
+      stage: r?.stage ?? "",
+      brand: typeof pipeline === "string" ? pipeline : "",
+    };
+  });
 }
 
 /** Fetch a person's display name ("First Last"), or null when the person is missing or has
