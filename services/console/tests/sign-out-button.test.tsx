@@ -33,7 +33,7 @@ describe("sidebar sign out", () => {
 it('shows only private chat to another member and never mounts owner inbox polling',()=>{
   inbox.mounted.mockClear();render(<Nav level="member" />);
   expect(screen.getAllByRole('link',{name:'Chat'}).length).toBeGreaterThan(0);
-  expect(screen.getAllByRole('link').map(a=>a.getAttribute('href')).sort()).toEqual(['/chat','/chat','/chat','/settings']);
+  expect(screen.getAllByRole('link').map(a=>a.getAttribute('href')).sort()).toEqual(['/chat','/chat','/chat','/open-alpha','/settings']);
   for(const name of ['Home','Reviews','Activity','Personality','Connections','Deadlines','Meetings','Memory','Members','General','Backups'])expect(screen.queryByRole('link',{name})).toBeNull();
   expect(inbox.mounted).not.toHaveBeenCalled();
 });

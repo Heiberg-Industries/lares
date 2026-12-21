@@ -30,6 +30,13 @@
 .brand:hover {
   text-decoration: none;
 }
+.alpha {
+  display: inline-flex;
+  padding-inline: var(--space-2);
+}
+.alpha:hover {
+  text-decoration: none;
+}
 .groups {
   display: grid;
   gap: var(--space-4);

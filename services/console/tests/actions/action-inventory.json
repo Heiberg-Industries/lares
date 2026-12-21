@@ -86,6 +86,17 @@
       "reason": "Explains a bearer invitation to a person who has no account yet; it reads no data."
     },
     {
+      "id": "/open-alpha",
+      "kind": "page",
+      "file": "app/open-alpha/page.tsx",
+      "see": "member",
+      "act": "none",
+      "guards": ["requirePage"],
+      "source": "derived",
+      "actions": [],
+      "routes": []
+    },
+    {
       "id": "/reviews",
       "kind": "page",
       "file": "app/reviews/page.tsx",
