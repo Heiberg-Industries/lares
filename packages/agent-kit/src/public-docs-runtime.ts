@@ -113,3 +113,8 @@ export function readBakedPublicDoc(id: PublicDocId): BakedPublicDoc {
 export function publicDocsIndex(): string {
   return PUBLIC_DOCS.map((page) => `- ${page.id}: ${page.title} (${page.route})`).join("\n");
 }
+
+/** The release this image was built as, from the verified identity fixed into the image; nothing when it cannot be read. */
+export function bakedRelease(): string | undefined {
+  try { return loadVerified().release; } catch { return undefined; }
+}

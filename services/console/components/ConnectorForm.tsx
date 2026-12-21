@@ -26,8 +26,10 @@ const when = (iso: string) => iso.slice(0, 10);
 
 /** One form for every connector: Address, Key, Check, Save. Save stays greyed until Check passes with exactly what is in the
  *  form. A saved key is never shown again; there is only Replace and Disconnect. Only the owner is shown this form. */
-export function ConnectorForm({ connector, initial, privateNote }: { connector: ConnectorStatus; initial: ConnectorStatus; privateNote: string }) {
+export function ConnectorForm({ connector, initial, privateNote, onStatus, live }: { connector: ConnectorStatus; initial: ConnectorStatus; privateNote: string; onStatus?: (next: ConnectorStatus) => void; live?: ConnectorStatus }) {
   const [status, setStatus] = useState(initial);
+  // A state shared with a sibling card (the CRM page) flows back in, so a restart that card starts holds this form too.
+  useEffect(() => { if (live) setStatus(live); }, [live]);
   const [address, setAddress] = useState(initial.address ?? '');
   // The service on offer (the CRM row: which CRM). Only the choices the engine has an adapter for are listed.
   const [choice, setChoice] = useState(initial.choice ?? initial.choices[0]?.id ?? '');
@@ -47,7 +49,7 @@ export function ConnectorForm({ connector, initial, privateNote }: { connector: 
   }
   function refresh(json: { connectors?: unknown[] }) {
     const mine = (json.connectors ?? []).map(c => connectorStatusSchema.safeParse(c)).find(c => c.success && c.data.id === connector.id);
-    if (mine?.success) { setStatus(mine.data); return mine.data; }
+    if (mine?.success) { setStatus(mine.data); onStatus?.(mine.data); return mine.data; }
     return null;
   }
   // While the keeper restarts the agents the row reads "Restarting…"; look again until it settles.
@@ -82,7 +84,7 @@ export function ConnectorForm({ connector, initial, privateNote }: { connector: 
       if (!ok || json.ok !== true) { setFailed(true); setMessage(json.message ?? messages[json.code ?? ''] ?? messages['outcome-unknown']!); return; }
       if (field.current) field.current.value = '';
       setChecked(null); setReplacing(false); setFailed(false); setMessage('');
-      if (!refresh(json)) setStatus({ ...status, state: 'restarting' });
+      if (!refresh(json)) { const next = { ...status, state: 'restarting' as const }; setStatus(next); onStatus?.(next); }
     } catch { setFailed(true); setMessage(messages['outcome-unknown']!); }
     finally { setBusy(false); }
   }
