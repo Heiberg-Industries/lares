@@ -82,7 +82,7 @@ describe('egress for connector addresses', () => {
     const plain = generateEgress([agent], { keeper: { address: '10.9.0.9' } });
     const checking = generateEgress([agent], { keeper: { address: '10.9.0.9', checkHosts: ['reader.example.com'] } });
     expect(plain.squid).not.toContain('reader.example.com');
-    expect(checking.squid).toContain('acl keeper_check_dst dstdomain api.notion.com reader.example.com');
+    expect(checking.squid).toContain('acl keeper_check_dst dstdomain api.notion.com api.openai.com api.mistral.ai reader.example.com');
   });
   it('refuses a bad port', () => {
     expect(() => generateEgress([agent], { directEndpoints: [{ ip: '192.168.1.20', port: 0 }] })).toThrow();

@@ -56,3 +56,11 @@ The console's model picker shows each vendor's chat models, but only for a vendo
 
 - The boundary the keeper can cross is a fixed list of requests (four changes and one read-only question), readable in one file.
 - A reply in progress should finish before a change (up to two minutes). The helper asks the keeper for a count of replies in progress; a keeper that does not report one counts as quiet, so until the keeper gives that signal a change does not wait.
+
+## Amendment: the console form for vendor keys
+
+The OpenAI and Mistral keys are rows on the console's shared connector form: a key, no address, the gateway as consumer. Saving and removing go through `vendor-key.set` and `vendor-key.remove` as above; the helper's request list does not change.
+
+- **The Check is the keeper's own.** The helper checks a key only as part of saving it, so the Check button before saving is one `GET /v1/models` the keeper makes itself, with the key as a bearer token, through the egress proxy. The key is held in the keeper's memory for that call and never logged or kept; the list that comes back is never kept.
+- **The keeper may reach exactly `api.openai.com` and `api.mistral.ai`, port 443**, added to the keeper's own check hosts beside the Notion one. Not a wider suffix, and no agent gains a host.
+- **Status** is the keeper's own record of which vendors hold a key, set when the helper reports a save or removal done (the keeper cannot read the host's key files, and the helper's request list does not change). A key put there by hand, outside the console, shows as not connected until it is saved once from the console. The Check needs a typed key, so it is unavailable while the saved key is kept. A save or removal is accepted at once and applied in the background, since the gateway restart outlasts the console's wait; the row reads "Restarting" until the helper says how it ended, and shows the helper's own sentence when it refused (a job still uses that vendor) or put the old key back.
