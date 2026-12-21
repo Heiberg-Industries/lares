@@ -5,6 +5,14 @@ const FAKE_KEY = ["tok", "abcdefghijklmnop1234567890"].join("_");
 const base = { title: "Chat stops answering", whatHappened: "The reply never arrives.", expected: "A reply." };
 
 describe("problem report", () => {
+  it("removes secret-shaped values inside assignments and JSON", () => {
+    for (const text of [`api_key=${FAKE_KEY}`, `{"token":"${FAKE_KEY}"}`, `Authorization: Bearer ${FAKE_KEY},`, `(${FAKE_KEY})`]) {
+      const r = buildProblemReport({ ...base, whatHappened: text });
+      expect(r.text).not.toContain(FAKE_KEY);
+      expect(decodeURIComponent(r.link.replace(/\+/g, " "))).not.toContain(FAKE_KEY);
+    }
+  });
+
   it("points at the public bug form with the fields pre-filled, and never sends anything", () => {
     const r = buildProblemReport({ ...base, release: "2026-12-01-rc.3", area: "slack", failingChecks: ["door-slack"] });
     const url = new URL(r.link);

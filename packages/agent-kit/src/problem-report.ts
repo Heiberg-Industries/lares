@@ -78,12 +78,13 @@ function keyLike(word: string): boolean {
 }
 
 export function cleanFreeText(text: string): string {
-  // Secret-shaped words first: the digit rule below would otherwise eat the tail of a key and hide it.
-  const words = text.split(/(\s+)/).map((part) => {
-    const bare = part.replace(/^[^A-Za-z0-9]+|[^A-Za-z0-9]+$/g, "");
-    return bare !== "" && keyLike(bare) ? part.replace(bare, REDACTED) : part;
+  // Secret-shaped runs first: the digit rule below would otherwise eat the tail of a key and hide it.
+  // Runs of letters, digits and _ - are checked one by one, so `api_key=<token>` and JSON are covered too.
+  const words = text.replace(/[A-Za-z0-9][A-Za-z0-9_-]*/g, (run) => {
+    const bare = run.replace(/-+$/, "");
+    return keyLike(bare) ? REDACTED : run;
   });
-  return words.join("").replace(URL_WITH_LOGIN, REDACTED).replace(EMAIL, REDACTED).replace(LONG_DIGITS, REDACTED).trim();
+  return words.replace(URL_WITH_LOGIN, REDACTED).replace(EMAIL, REDACTED).replace(LONG_DIGITS, REDACTED).trim();
 }
 
 function field(text: string | undefined, max = MAX_FIELD): string {
