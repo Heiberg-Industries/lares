@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""The host helper: the four changes the keeper may ask the server for, and nothing else.
+"""The host helper: the four changes the keeper may ask the server for, one read-only question, and nothing else.
 
 The keeper runs in a container and cannot write the main model-provider key file or restart the model
 gateway. This helper runs as root on the host, started by systemd when something connects to its socket
 (ops/lares-host-helper.socket). The socket lives in a root-owned folder that is mounted into the keeper
-container only. It answers exactly four requests (docs/decisions/0043-the-host-helper.md):
+container only. It answers exactly five requests (docs/decisions/0043-the-host-helper.md):
 
   {"id": "<request id>", "action": "provider-key.swap", "input": {"key": "<the new key>"}}
   {"id": "<request id>", "action": "models.set", "input": {"models": {"utility": "<provider/model>", ...},
@@ -12,6 +12,12 @@ container only. It answers exactly four requests (docs/decisions/0043-the-host-h
                                                        "notCounted": ["gate"]}}
   {"id": "<request id>", "action": "vendor-key.set", "input": {"vendor": "openai" | "mistral", "key": "<the key>"}}
   {"id": "<request id>", "action": "vendor-key.remove", "input": {"vendor": "openai" | "mistral"}}
+  {"id": "<request id>", "action": "vendor-models.list", "input": {}}
+
+The last one changes nothing. It says, for OpenAI and Mistral, whether a key is saved and, for a vendor with a key, which
+chat models the vendor lists for it. It is answered at once, takes no lock, and leaves no record in result.json. The key
+is sent only to its own vendor's model list and is never in the answer or a log; a vendor that cannot be asked is
+reported as "list unavailable" with a short fixed reason, and the other vendor still answers.
 
 Anything else is refused and logged by its action name only, never its content. A key is never written to a log,
 to the result file, or to an answer.
@@ -68,7 +74,8 @@ READ_SECONDS = 5
 QUIET_WAIT_SECONDS = 120
 CHECK_SECONDS = 15
 REQUEST_ID = re.compile(r"[A-Za-z0-9-]{8,64}")
-ACTIONS = ("provider-key.swap", "models.set", "vendor-key.set", "vendor-key.remove")
+LIST_ACTION = "vendor-models.list"
+ACTIONS = ("provider-key.swap", "models.set", "vendor-key.set", "vendor-key.remove", LIST_ACTION)
 # The vendors whose extra key the helper may write or remove: the key file is `<vendor>-provider-key`, as the gateway's
 # stack file expects (lib/gateway-config.ts, vendorKeySecret). The main key stays with provider-key.swap.
 VENDORS = ("openai", "mistral")
@@ -84,6 +91,19 @@ KEY_CHECKS = {
     "openai": ("https://api.openai.com/v1/models", lambda key: {"authorization": f"Bearer {key}"}),
     "mistral": ("https://api.mistral.ai/v1/models", lambda key: {"authorization": f"Bearer {key}"}),
 }
+# vendor-models.list: the same model-list calls as the key check, read in full. Each vendor has its own deadline and the two
+# are asked side by side, so a slow vendor holds the answer up by LIST_SECONDS at most.
+LIST_SECONDS = 10
+MAX_LIST_BYTES = 4_194_304
+MAX_MODELS = 300
+MODEL_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/@-]{0,127}")
+MODEL_DISPLAY = re.compile(r"[\x20-\x7e]{1,120}")
+# A chat model only: what the console can put on a job. OpenAI's list says nothing about what a model does, so its chat
+# families are named and the rest of its list (embedding, audio, image, moderation and older completion models) is left out.
+# Mistral says so itself (capabilities.completion_chat), but it also marks its Voxtral audio models as chat models, so
+# those are left out by name: the live probe found voxtral-small-2507 and voxtral-small-latest marked completion_chat.
+OPENAI_CHAT = re.compile(r"(gpt-|chatgpt-|o[0-9])")
+NOT_CHAT = re.compile(r"embed|whisper|tts|audio|realtime|transcribe|voxtral|image|dall-e|moderation|instruct|ocr", re.IGNORECASE)
 
 
 class Refused(Exception):
@@ -92,6 +112,10 @@ class Refused(Exception):
 
 class Failed(Exception):
     """The change was tried and did not hold. The message is safe to send back and to log."""
+
+
+class Unavailable(Exception):
+    """A vendor's model list could not be had. The message is a fixed phrase, safe to send back and to log."""
 
 
 def log(message: str) -> None:
@@ -344,6 +368,123 @@ def remove_vendor_key(installation: Any, vendor: str) -> str:
     return ""
 
 
+def saved_vendor_key(installation: Any, vendor: str, main: str) -> str | None:
+    """The key the gateway uses for a vendor: the main key when the vendor runs the main model, else its own key file.
+    None when there is none. Read here and sent only to the vendor's own model list."""
+    target = installation.at(budget.INSTALLATION_PROVIDER_KEY_FILE) if vendor == main else vendor_key_path(installation, vendor)
+    try:
+        info = os.lstat(target)
+    except FileNotFoundError:
+        return None
+    except OSError:
+        raise Unavailable("the key file could not be read") from None
+    if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+        raise Unavailable("the key file is not a plain file")
+    try:
+        key = target.read_text(encoding="ascii").strip()
+    except (OSError, ValueError):
+        raise Unavailable("the key file could not be read") from None
+    return key or None
+
+
+def chat_models(vendor: str, body: bytes) -> list[dict[str, str]]:
+    """The chat models in a vendor's model list, sorted by id. Anything that is not a well-formed entry is skipped."""
+    try:
+        data = json.loads(body).get("data")
+    except (ValueError, AttributeError):
+        data = None
+    if not isinstance(data, list):
+        raise Unavailable("the vendor's answer could not be read")
+    found: dict[str, dict[str, str]] = {}
+    for entry in data:
+        if not isinstance(entry, dict):
+            continue
+        model = entry.get("id")
+        if not isinstance(model, str) or MODEL_ID.fullmatch(model) is None or NOT_CHAT.search(model):
+            continue
+        if vendor == "openai" and OPENAI_CHAT.match(model) is None:
+            continue
+        if vendor == "mistral":
+            capabilities = entry.get("capabilities")
+            if not isinstance(capabilities, dict) or capabilities.get("completion_chat") is not True:
+                continue
+        listed = {"id": model}
+        display = entry.get("display_name") if vendor != "mistral" else entry.get("name")
+        if isinstance(display, str) and display != model and MODEL_DISPLAY.fullmatch(display):
+            listed["name"] = display
+        found[model] = listed
+    return [found[model] for model in sorted(found)][:MAX_MODELS]
+
+
+def fetch_vendor_models(vendor: str, key: str, opener: Any = None) -> list[dict[str, str]]:
+    """Ask one vendor for its model list with its own key. Every failure is a fixed phrase: nothing the vendor or the
+    network says is repeated, so the key cannot travel back in an error."""
+    url, headers = KEY_CHECKS[vendor]
+    request = urllib.request.Request(url, headers={**headers(key), "Accept-Encoding": "identity"}, method="GET")
+    try:
+        with (opener or urllib.request.build_opener(NoRedirect)).open(request, timeout=LIST_SECONDS) as answer:
+            status, body = answer.status, answer.read(MAX_LIST_BYTES + 1)
+    except urllib.error.HTTPError as error:
+        if error.code in (401, 403):
+            raise Unavailable(f"the vendor refused the saved key (HTTP {error.code})") from None
+        raise Unavailable(f"the vendor answered HTTP {error.code}") from None
+    except (socket.timeout, TimeoutError):
+        raise Unavailable("the vendor did not answer in time") from None
+    except (OSError, ValueError):
+        raise Unavailable("the vendor could not be reached") from None
+    if not 200 <= status < 300:
+        raise Unavailable(f"the vendor answered HTTP {status}")
+    if len(body) > MAX_LIST_BYTES:
+        raise Unavailable("the vendor's answer was too large")
+    return chat_models(vendor, body)
+
+
+def list_vendor_models(installation: Any, opener: Any = None) -> list[dict[str, Any]]:
+    """For each vendor: whether a key is saved and, with a key, its chat models or why the list is unavailable. Changes
+    nothing. A vendor with no key is never called."""
+    try:
+        main = installation.read_settings("/etc/lares/installation.env").get("LARES_MODEL", "").split("/", 1)[0]
+    except budget.Stop:
+        raise Refused("installation.env could not be read, so the vendors' models were not listed.") from None
+    answers: dict[str, dict[str, Any]] = {}
+    asked: list[tuple[str, threading.Thread]] = []
+
+    def ask(vendor: str, key: str) -> None:
+        try:
+            answers[vendor] = {"models": fetch_vendor_models(vendor, key, opener)}
+        except Unavailable as error:
+            answers[vendor] = {"unavailable": str(error)}
+        except Exception as error:  # the type only: nothing in an unexpected error is known to be free of the key
+            answers[vendor] = {"unavailable": f"an unexpected error ({type(error).__name__})"}
+
+    for vendor in VENDORS:
+        try:
+            key = saved_vendor_key(installation, vendor, main)
+        except Unavailable as error:
+            answers[vendor] = {"key": "saved", "unavailable": str(error)}
+            continue
+        if key is None:
+            answers[vendor] = {"key": "none"}
+            continue
+        thread = threading.Thread(target=ask, args=(vendor, key), daemon=True)
+        key = ""
+        thread.start()
+        asked.append((vendor, thread))
+    deadline = time.monotonic() + LIST_SECONDS + 5
+    for vendor, thread in asked:
+        thread.join(max(0.0, deadline - time.monotonic()))
+        found = answers.get(vendor) if not thread.is_alive() else None
+        answers[vendor] = {"key": "saved", **(found or {"unavailable": "the vendor did not answer in time"})}
+    return [{"vendor": vendor, "name": VENDOR_NAMES[vendor], **({"main": True} if vendor == main else {}), **answers[vendor]}
+            for vendor in VENDORS]
+
+
+def describe_lists(vendors: list[dict[str, Any]]) -> str:
+    """For the log: each vendor's state and how many models, never a key."""
+    return ", ".join(f"{entry['vendor']} " + ("no key" if entry["key"] == "none" else f"{len(entry['models'])} chat models"
+                     if "models" in entry else f"list unavailable ({entry['unavailable']})") for entry in vendors)
+
+
 MODEL_FILES = ["/etc/lares/installation.env", budget.POLICY_FILE, budget.STATE_FILE, "/opt/lares/compose.yaml",
                "/etc/lares/litellm-config.yaml", "/etc/lares/litellm-config.yaml.profile.json"]
 
@@ -500,6 +641,8 @@ class Helper:
         self.directory = directory
         self.running: str | None = None
         self.guard = threading.Lock()
+        # Where vendor-models.list sends its calls; None is the network (tests give a stand-in).
+        self.opener: Any = None
 
     def result_file(self) -> Path:
         return self.directory / RESULT_NAME
@@ -549,8 +692,9 @@ class Helper:
         action = request.get("action")
         if action not in ACTIONS:
             # Only a short, fixed description: the action's own text may be anything, so it is not repeated.
-            log("refused a request that is not one of the four the helper does")
-            raise Refused("The helper does four things only: swap the main AI key, change a job's model, and set or remove an OpenAI or Mistral key.")
+            log("refused a request that is not one of the five the helper does")
+            raise Refused("The helper does five things only: swap the main AI key, change a job's model, set or remove an OpenAI or "
+                          "Mistral key, and list the chat models of the vendors that have a key.")
         request_id = request.get("id")
         if not isinstance(request_id, str) or REQUEST_ID.fullmatch(request_id) is None:
             raise Refused("A request needs an id of 8 to 64 letters, digits and dashes.")
@@ -562,6 +706,13 @@ class Helper:
     def handle(self, line: bytes) -> dict[str, Any]:
         try:
             action, request_id, payload = self.parse(line)
+            if action == LIST_ACTION:
+                # Read-only: answered at once, beside any change that is running, with no record and no lock.
+                if payload:
+                    raise Refused("Listing the vendors' models takes nothing else.")
+                vendors = list_vendor_models(self.installation, self.opener)
+                log(f"{LIST_ACTION} answered: {describe_lists(vendors)}")
+                return {"ok": True, "result": {"state": "done", "vendors": vendors}}
             with self.guard:
                 last = self.recorded(request_id)
                 if self.running == request_id:
