@@ -15,13 +15,15 @@ export const connectorStatusSchema = z.strictObject({
   choice: z.string().max(40).nullable().default(null),
   choices: z.array(z.strictObject({ id: z.string().max(40), label: z.string().max(80) })).max(10).default([]),
   note: z.string().max(300).optional(),
+  /** A vendor key (OpenAI, Mistral): no address, the key is all there is. */
+  keyOnly: z.boolean().default(false),
 });
 export type ConnectorStatus = z.infer<typeof connectorStatusSchema>;
 export const connectorStatusList = z.strictObject({ connectors: z.array(connectorStatusSchema), privateNote: z.string().max(300) });
 export type ConnectorView = { kind: 'status'; connectors: ConnectorStatus[]; privateNote: string } | { kind: 'unavailable' };
 
 const id = z.string().regex(/^[a-z][a-z0-9-]{0,30}$/);
-const address = z.string().min(1).max(200);
+const address = z.string().min(1).max(200).optional();
 const key = z.string().min(1).max(4096);
 const choice = z.string().regex(/^[a-z][a-z0-9-]{0,39}$/);
 export const connectorRequest = z.discriminatedUnion('operation', [

@@ -118,12 +118,17 @@ it('lets the keeper\'s own address reach api.notion.com:443 on a fresh install, 
   expect(result.squid.indexOf('keeper_check_src keeper_check_dst')).toBeLessThan(result.squid.indexOf('http_access deny all'));
   expect(allows(without.squid, keeper, 'api.notion.com')).toBe(false);
   expect(allows(result.squid, keeper, 'api.notion.com')).toBe(true);
+  // The two model vendors' own API names, for the Check of their keys, and nothing wider.
+  expect(allows(without.squid, keeper, 'api.openai.com')).toBe(false);
+  for (const host of ['api.openai.com', 'api.mistral.ai']) expect(allows(result.squid, keeper, host)).toBe(true);
+  for (const host of ['openai.com', 'platform.openai.com', 'mistral.ai', 'console.mistral.ai', 'api.openai.com.example.org'])
+    expect(allows(result.squid, keeper, host)).toBe(false);
   for (const host of ['notion.com', 'www.notion.so', 'files.notion.com', 'api.notion.com.example.org', 'example.org'])
     expect(allows(result.squid, keeper, host)).toBe(false);
   expect(allows(result.squid, keeper, 'api.notion.com', 80)).toBe(false);
   // Only these three lines are new; the firewall is unchanged and no consumer gains a host.
   const added = result.squid.split('\n').filter(line => !without.squid.split('\n').includes(line));
-  expect(added).toEqual([`acl keeper_check_src src ${keeper}`, 'acl keeper_check_dst dstdomain api.notion.com',
+  expect(added).toEqual([`acl keeper_check_src src ${keeper}`, 'acl keeper_check_dst dstdomain api.notion.com api.openai.com api.mistral.ai',
     'http_access allow CONNECT keeper_check_src keeper_check_dst SSL_ports']);
   expect(result.nft).toBe(without.nft);
   expect(result.perAgent).toEqual({});

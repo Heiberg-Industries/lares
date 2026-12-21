@@ -38,6 +38,7 @@ export function ConnectorForm({ connector, initial, privateNote }: { connector: 
   const field = useRef<HTMLInputElement>(null);
   // In replace mode with a key already saved, an empty field is not a replacement: say so rather than quietly keeping the old key.
   const needsNewKey = (key: string) => status.hasKey && replacing && !key;
+  const keyOnly = status.keyOnly;
   const stamp = (key: string) => JSON.stringify([address.trim(), key, choice]);
 
   async function post(body: object) {
@@ -62,7 +63,7 @@ export function ConnectorForm({ connector, initial, privateNote }: { connector: 
     try {
       const key = field.current?.value ?? '';
       if (needsNewKey(key)) { setFailed(true); setMessage(ENTER_KEY); return; }
-      const { ok, json } = await post({ operation: 'check', id: connector.id, address: address.trim(), ...(key ? { key } : {}), ...(choice ? { choice } : {}) });
+      const { ok, json } = await post({ operation: 'check', id: connector.id, ...(keyOnly ? {} : { address: address.trim() }), ...(key ? { key } : {}), ...(choice ? { choice } : {}) });
       const answer = checkAnswer.safeParse(json.check);
       if (!ok || !answer.success) { setFailed(true); setMessage(json.message ?? messages[json.code ?? ''] ?? messages['outcome-unknown']!); return; }
       setIsPrivate(answer.data.private === true); setFailed(answer.data.result !== 'ok'); setMessage(answer.data.message);
@@ -77,7 +78,7 @@ export function ConnectorForm({ connector, initial, privateNote }: { connector: 
     if (needsNewKey(key)) { setFailed(true); setMessage(ENTER_KEY); return; }
     if (checked !== stamp(key)) return; setBusy(true); setMessage('');
     try {
-      const { ok, json } = await post({ operation: 'save', id: connector.id, address: address.trim(), ...(key ? { key } : {}), ...(choice ? { choice } : {}) });
+      const { ok, json } = await post({ operation: 'save', id: connector.id, ...(keyOnly ? {} : { address: address.trim() }), ...(key ? { key } : {}), ...(choice ? { choice } : {}) });
       if (!ok || json.ok !== true) { setFailed(true); setMessage(json.message ?? messages[json.code ?? ''] ?? messages['outcome-unknown']!); return; }
       if (field.current) field.current.value = '';
       setChecked(null); setReplacing(false); setFailed(false); setMessage('');
@@ -98,7 +99,7 @@ export function ConnectorForm({ connector, initial, privateNote }: { connector: 
   return <Card role="region" aria-labelledby={`connector-${connector.id}`}>
     <CardHeader>
       <CardTitle id={`connector-${connector.id}`} role="heading" aria-level={2}>Connection</CardTitle>
-      <CardDescription>The address and key of the {connector.label} service. Check tests them with one harmless call. Save is available once the check passes. Only the owner can change this.</CardDescription>
+      <CardDescription>{keyOnly ? `The ${connector.label} key. Check tests it with ${connector.label}'s list of models; no data of yours is sent.` : `The address and key of the ${connector.label} service. Check tests them with one harmless call.`} Save is available once the check passes. Only the owner can change this.</CardDescription>
     </CardHeader>
     <CardContent className="lares-stack">
       <p>{STATE_TEXT[status.state]}{status.changedAt && status.changedBy ? ` Last changed ${when(status.changedAt)} by ${status.changedBy}.` : ''}</p>
@@ -108,9 +109,9 @@ export function ConnectorForm({ connector, initial, privateNote }: { connector: 
             {status.choices.map(c => <option key={c.id} value={c.id}>{c.label}</option>)}
           </Select>
         </Field>}
-        <Field label="Address">
+        {!keyOnly && <Field label="Address">
           <Input value={address} onChange={e => { setAddress(e.target.value); setChecked(null); }} disabled={busy || restarting} maxLength={200} inputMode="url" />
-        </Field>
+        </Field>}
         {isPrivate && <Notice tone="info">{privateNote}</Notice>}
         {status.hasKey && !replacing
           ? <p>A key is saved and is never shown again. <Button type="button" variant="outline" disabled={busy || restarting} onClick={() => { setReplacing(true); setChecked(null); }}>Replace key</Button></p>
@@ -119,9 +120,9 @@ export function ConnectorForm({ connector, initial, privateNote }: { connector: 
             </Field>}
         {status.hasKey && replacing && <p><Button type="button" variant="outline" disabled={busy || restarting} onClick={() => { setReplacing(false); setChecked(null); setMessage(''); setFailed(false); }}>Keep saved key</Button></p>}
         <div className="lares-actions">
-          <Button type="button" variant="outline" disabled={busy || restarting || !address.trim()} onClick={() => void check()}>Check</Button>
+          <Button type="button" variant="outline" disabled={busy || restarting || (!keyOnly && !address.trim()) || (keyOnly && status.hasKey && !replacing)} onClick={() => void check()}>Check</Button>
           <Button type="submit" disabled={busy || restarting || checked !== stamp(field.current?.value ?? '')}>Save</Button>
-          {status.address && status.disconnectable && <Button type="button" variant="destructive" disabled={busy || restarting} onClick={() => void disconnect()}>Disconnect</Button>}
+          {(keyOnly ? status.hasKey : status.address) && status.disconnectable && <Button type="button" variant="destructive" disabled={busy || restarting} onClick={() => void disconnect()}>{keyOnly ? 'Remove key' : 'Disconnect'}</Button>}
         </div>
       </form>
       {message && <Notice tone={failed ? 'error' : 'success'}>{message}</Notice>}
