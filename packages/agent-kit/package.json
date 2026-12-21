@@ -176,6 +176,7 @@
     "./approval-stats": "./src/approval-stats.ts",
     "./untrusted-text": "./src/untrusted-text.ts",
     "./bounded-text": "./src/bounded-text.ts",
+    "./problem-report": "./src/problem-report.ts",
     "./public-docs": "./src/public-docs.ts",
     "./public-docs-runtime": "./src/public-docs-runtime.ts"
   },
