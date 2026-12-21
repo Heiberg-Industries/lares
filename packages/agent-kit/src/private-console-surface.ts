@@ -61,7 +61,7 @@ export function privateOwnerTool(name: string): boolean { return PRIVATE_OWNER_T
 /** `callerIsOwner` must be exactly `true`; anything else (absent, unknown, lookup failed) is not the owner. */
 export interface PrivateCaller { callerIsOwner?: boolean }
 export function privateToolAllowed(role: PrivateRole, name: string, caller: PrivateCaller = {}): boolean {
-  if (name === 'lares_read_public_doc') return true;
+  if (name === 'lares_read_public_doc' || name === 'lares_report_problem') return true;
   if (role !== 'chief-of-staff') return false;
   if (PRIVATE_OWNER_TOOLS.has(name)) return caller.callerIsOwner === true;
   return PRIVATE_READS.has(name);

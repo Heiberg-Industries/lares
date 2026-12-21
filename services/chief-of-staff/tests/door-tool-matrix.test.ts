@@ -215,6 +215,7 @@ import { hasDispatchableContent, isAllowedTelegramMessage } from "../agent/chann
 import catalogueResolver from "../agent/tools/catalogue.js";
 import commercialResolver from "../agent/tools/commercial_who_to_contact.js";
 import publicDocResolver from "../agent/tools/public_doc.js";
+import reportProblemResolver from "../agent/tools/report_problem.js";
 import laresDocsSkill from "../agent/skills/lares-docs.js";
 import salesOutreachSkill from "../agent/skills/sales-outreach.js";
 import signalsSkill from "../agent/skills/signals.js";
@@ -349,6 +350,7 @@ type OwnRow = readonly [tool: string, slackDm: OwnCell, slackRoom: OwnCell, tele
 const OWN_RESOLVER: readonly OwnRow[] = [
   ["commercial_who_to_contact",           S,       H,       S,       H,       H],
   ["lares_read_public_doc",               S,       S,       S,       S,       S],
+  ["lares_report_problem",                S,       H,       S,       S,       S],
   // The skills replace main's `load_skill` rows. On eve 1.0 a skill the conversation may not have is simply absent
   // (there is no authored loader to refuse it), so what a door can load is what its skill files return.
   ["skill lares-docs",                    S,       S,       S,       S,       S],
@@ -373,6 +375,7 @@ const NOT_IN_BASELINE: Readonly<Record<string, string>> = {
   "skill signals": "an instruction skill, not a tool: the tool snapshot never lists skills (main's matrix reached it through load_skill)",
   gmail_accounts: "shown on every door today; the snapshot predates it",
   lares_read_public_doc: "shown on every door today; the snapshot predates it",
+  lares_report_problem: "shown in every private chat and in web chat, hidden in a shared room; newer than the snapshot",
   tracks_list: "web chat only; the snapshot was captured from a session that was not web chat",
   track_items: "web chat only; the snapshot was captured from a session that was not web chat",
   track_add_item: "web chat only; the snapshot was captured from a session that was not web chat",
@@ -763,6 +766,8 @@ describe("tools with their own resolver", () => {
     commercial_who_to_contact: async (session) => (await started(commercialResolver, session)) !== null,
     lares_read_public_doc: async (session) =>
       "lares_read_public_doc" in ((await started(publicDocResolver, session)) as Record<string, unknown>),
+    lares_report_problem: async (session) =>
+      "lares_report_problem" in ((await started(reportProblemResolver, session)) as Record<string, unknown>),
     "skill lares-docs": async (session) => (await started(laresDocsSkill, session)) !== null,
     "skill sales-outreach": async (session) => (await started(salesOutreachSkill, session)) !== null,
     "skill signals": async (session) => (await started(signalsSkill, session)) !== null,
