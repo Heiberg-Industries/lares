@@ -11,7 +11,8 @@ NOT part of `pnpm test`, and not run in CI. Run it BY HAND:
 With no key file given it only sends a key that is invalid on purpose. It prints model ids and verdicts, never a key or
 an answer body.
 
-LAST RUN: never. No OpenAI key was available in the session that wrote it. Run it, then record the date and result here.
+LAST RUN: 2026-12-21, PASSED, by hand with a real key. An invalid key gave "list unavailable" (HTTP 401); a real key
+listed 51 chat models and none matched the not-chat filter.
 """
 import importlib.util
 import os

@@ -683,6 +683,13 @@ class VendorModelListTests(unittest.TestCase):
         self.assertEqual(self.vendor(answer, "mistral")["models"], [{"id": "mistral-large-latest", "name": "Mistral Large"},
                                                                     {"id": "mistral-small-latest"}])
 
+    def test_mistral_audio_models_marked_as_chat_are_left_out(self) -> None:
+        listed = {"data": [{"id": "voxtral-small-2507", "name": "Voxtral Small", "capabilities": {"completion_chat": True}},
+                           {"id": "voxtral-small-latest", "capabilities": {"completion_chat": True}},
+                           {"id": "Voxtral-Mini-Latest", "capabilities": {"completion_chat": True}},
+                           {"id": "mistral-medium-latest", "capabilities": {"completion_chat": True}}]}
+        self.assertEqual(helper.chat_models("mistral", json.dumps(listed).encode()), [{"id": "mistral-medium-latest"}])
+
     def test_each_key_goes_only_to_its_own_vendor(self) -> None:
         self.save("openai", KEY)
         self.save("mistral", self.MISTRAL_KEY)

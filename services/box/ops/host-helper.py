@@ -100,9 +100,10 @@ MODEL_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/@-]{0,127}")
 MODEL_DISPLAY = re.compile(r"[\x20-\x7e]{1,120}")
 # A chat model only: what the console can put on a job. OpenAI's list says nothing about what a model does, so its chat
 # families are named and the rest of its list (embedding, audio, image, moderation and older completion models) is left out.
-# Mistral says so itself (capabilities.completion_chat).
+# Mistral says so itself (capabilities.completion_chat), but it also marks its Voxtral audio models as chat models, so
+# those are left out by name: the live probe found voxtral-small-2507 and voxtral-small-latest marked completion_chat.
 OPENAI_CHAT = re.compile(r"(gpt-|chatgpt-|o[0-9])")
-NOT_CHAT = re.compile(r"embed|whisper|tts|audio|realtime|transcribe|image|dall-e|moderation|instruct|ocr", re.IGNORECASE)
+NOT_CHAT = re.compile(r"embed|whisper|tts|audio|realtime|transcribe|voxtral|image|dall-e|moderation|instruct|ocr", re.IGNORECASE)
 
 
 class Refused(Exception):
