@@ -9,7 +9,7 @@ import { CrmMapping } from './CrmMapping';
 export function CrmConnection({ connector, privateNote, connectorId }: { connector: ConnectorStatus; privateNote: string; connectorId: string }) {
   const [status, setStatus] = useState(connector);
   return <>
-    <ConnectorForm connector={connector} initial={connector} privateNote={privateNote} onStatus={setStatus} />
+    <ConnectorForm connector={connector} initial={connector} privateNote={privateNote} onStatus={setStatus} live={status} />
     <CrmMapping connectorId={connectorId} connector={status} onStatus={setStatus} />
   </>;
 }

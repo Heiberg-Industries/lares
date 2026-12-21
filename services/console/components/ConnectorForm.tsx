@@ -26,8 +26,10 @@ const when = (iso: string) => iso.slice(0, 10);
 
 /** One form for every connector: Address, Key, Check, Save. Save stays greyed until Check passes with exactly what is in the
  *  form. A saved key is never shown again; there is only Replace and Disconnect. Only the owner is shown this form. */
-export function ConnectorForm({ connector, initial, privateNote, onStatus }: { connector: ConnectorStatus; initial: ConnectorStatus; privateNote: string; onStatus?: (next: ConnectorStatus) => void }) {
+export function ConnectorForm({ connector, initial, privateNote, onStatus, live }: { connector: ConnectorStatus; initial: ConnectorStatus; privateNote: string; onStatus?: (next: ConnectorStatus) => void; live?: ConnectorStatus }) {
   const [status, setStatus] = useState(initial);
+  // A state shared with a sibling card (the CRM page) flows back in, so a restart that card starts holds this form too.
+  useEffect(() => { if (live) setStatus(live); }, [live]);
   const [address, setAddress] = useState(initial.address ?? '');
   // The service on offer (the CRM row: which CRM). Only the choices the engine has an adapter for are listed.
   const [choice, setChoice] = useState(initial.choice ?? initial.choices[0]?.id ?? '');

@@ -110,3 +110,19 @@ it('lets the owner remove a pipeline whose CRM option is gone', async () => {
   expect(screen.queryByRole('button', { name: 'Remove pipeline OLD' })).toBeNull();
   expect((screen.getByLabelText('Won stage of Alpha') as HTMLSelectElement).value).toBe('WON');
 });
+
+it('holds the connection form too while a mapping save restarts the agents', async () => {
+  const { CrmConnection } = await import('../components/CrmConnection');
+  vi.stubGlobal('fetch', vi.fn(async (_u: string, init: { body: string }) => {
+    const body = JSON.parse(init.body);
+    if (body.operation === 'fields') return reply({ ok: true, fields });
+    return reply({ ok: true, connectors: [status('restarting', { orgNumber: 'orgNumber' })] });
+  }));
+  const user = userEvent.setup();
+  render(<CrmConnection connector={status('connected')} privateNote="" connectorId="crm" />);
+  expect(screen.queryByText('Restarting…')).toBeNull();
+  await user.selectOptions(await screen.findByLabelText('Organisation number field (on companies)'), 'orgNumber');
+  await user.click(screen.getByRole('button', { name: 'Save choices' }));
+  await waitFor(() => expect(screen.getAllByText(/Restarting…/).length).toBeGreaterThan(0));
+  expect(screen.queryByText('Connected.')).toBeNull();
+});
