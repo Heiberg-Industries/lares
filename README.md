@@ -5,9 +5,10 @@ business: the inbox, the calendar, deadlines and renewals, meeting follow-ups, t
 It runs on one server you control, talks to models through a gateway on that server, and keeps
 what it learns as plain Markdown in Git.
 
-> **Alpha.** Lares is experimental and under active development. There is no tagged release
-> yet, only release candidates. Expect breaking changes, rough edges and manual steps. Try it on
-> a disposable server before you connect real accounts.
+> **Open alpha. Lares works, but expect rough edges. Try it on a server you can throw away. Help is best effort.**
+>
+> There is no tagged release yet, only release candidates. Expect breaking changes and manual
+> steps.
 
 ## What it does today
 

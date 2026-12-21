@@ -3,9 +3,9 @@
 This guide takes a technical self-hoster from an empty server to a running console with the
 backup jobs in place. It follows the one **tested path**: a fresh Ubuntu server with Docker, and one downloaded script,
 `get-lares.sh`, which sets everything else up. Read
-[ADR-0022](decisions/0022-the-tested-install-path.md) for what "tested path" means. Lares is
-alpha software; there is no tagged release yet, only release candidates. Try it on a disposable
-server first.
+[ADR-0022](decisions/0022-the-tested-install-path.md) for what "tested path" means.
+**Open alpha. Lares works, but expect rough edges. Try it on a server you can throw away. Help is best effort.**
+There is no tagged release yet, only release candidates.
 
 **This way of installing, updating and rolling back works for rc.12 and later only.** Earlier
 release candidates do not carry the files `get-lares.sh` needs. A server installed before rc.12

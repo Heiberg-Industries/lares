@@ -23,7 +23,7 @@ const REGENERATE = "Run `pnpm -C services/console run actions:inventory`, read t
  * something to an admin or a member is a line somebody adds here and the owner can read.
  */
 /** A member is exactly as before the Settings page: Chat, Your accounts, Account. (Settings itself opens on one of them.) */
-const MEMBER_PAGES = ["/chat", "/chat/[name]", "/settings", "/settings/your-accounts", "/settings/account"];
+const MEMBER_PAGES = ["/chat", "/chat/[name]", "/open-alpha", "/settings", "/settings/your-accounts", "/settings/account"];
 /** An admin may also open these. */
 const ADMIN_PAGES = [
   "/", "/reviews", "/activity",
