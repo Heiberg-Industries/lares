@@ -57,6 +57,8 @@ const MEMBER_ACTIONS = [
 const OWNER_ACTIONS: Record<string, string> = {
   "agent-access.adoptAgent": "decides who owns an agent",
   "agent-access.saveAgentAccess": "decides which people may use or edit an agent",
+  "models.changeModels": "swaps the model a job runs on and restarts the gateway and the agents; money, so the owner's alone",
+  "models.modelChangeStatus": "reads how a model change ended; belongs with the change",
   "autonomy.setAutonomy": "decides whether an agent asks before it acts, also on the owner's own mail and calendar",
   "avatar.saveAvatar": "part of the agent form, which is the owner's",
   // The keeper carries out every definition.* request without a check of its own.
@@ -240,7 +242,7 @@ describe("console action inventory", () => {
     // An action follows the page it serves. These files are entirely the level named; a new action in one of them
     // at another level fails here until it is placed on purpose (the lists above then say why).
     const whole: Record<string, string> = {
-      "agent-access": "owner", "outside-rooms": "owner", inbox: "owner", autonomy: "owner", avatar: "owner", definition: "owner",
+      "agent-access": "owner", "outside-rooms": "owner", inbox: "owner", autonomy: "owner", avatar: "owner", definition: "owner", models: "owner",
       deadlines: "admin", "meeting-series": "admin", proactivity: "admin", signals: "admin", taste: "admin", voice: "admin", waiting: "admin",
       accounts: "member", "outside-discovery": "member", "private-metadata": "member",
     };

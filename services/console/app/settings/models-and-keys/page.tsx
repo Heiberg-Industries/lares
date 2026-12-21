@@ -6,6 +6,7 @@ import { memberAuditAddress, requirePage } from "../../../lib/auth";
 import { ModelsSection } from "../../../components/ModelsSection";
 import { AgentLimitControl } from "../../../components/AgentLimitControl";
 import { getAgentLimitView } from "../../../lib/agent-limit";
+import { getVendorModelsView } from "../../../lib/model-picker";
 import { getGatewayStatusView } from "../../../lib/gateway-status";
 import { listAgents, listSavedAgentsNotStarted } from "../../../lib/agents";
 import { providerKeyStatusFor } from "../../../lib/provider-key";
@@ -17,8 +18,9 @@ export default async function ModelsAndKeysPage() {
   const actor = await requirePage("owner");
   const sessionToken = (await cookies()).get("lares_session")?.value;
   const auditAddress = await memberAuditAddress(actor.id);
-  const [gateway, limit, agentList] = await Promise.all([
+  const [gateway, vendors, limit, agentList] = await Promise.all([
     getGatewayStatusView(),
+    getVendorModelsView(sessionToken),
     getAgentLimitView(),
     Promise.all([listAgents({ strict: true }), listSavedAgentsNotStarted({ strict: true })]).then(([running, saved]) => { const seen = new Set(running.map((a) => a.name)); return [...running, ...saved.filter((a) => !seen.has(a.name))]; }, () => null),
   ]);
@@ -30,7 +32,7 @@ export default async function ModelsAndKeysPage() {
   return (
     <Page className="lares-stack">
       <PageHeader title="Models and keys" description="The AI service your agents use, each agent's own key and the agent limit." />
-      <ModelsSection view={gateway} />
+      <ModelsSection view={gateway} vendors={vendors} />
       <Card>
         <CardHeader>
           <CardTitle role="heading" aria-level={2}>Agent keys</CardTitle>

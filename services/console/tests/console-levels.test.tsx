@@ -129,7 +129,7 @@ describe("every action: who may call it", () => {
   const actions = inventory.actions;
   it("covers every action in every action file", () => {
     expect(actions.length).toBeGreaterThan(100);
-    expect(new Set(actions.map((a) => a.file)).size).toBe(20);
+    expect(new Set(actions.map((a) => a.file)).size).toBe(21);
   });
   for (const action of actions) {
     const [, name] = action.id.split(".");
