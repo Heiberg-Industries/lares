@@ -11,7 +11,7 @@ vi.mock("../lib/db", () => ({ pool: { query: vi.fn() } }));
 import { changeModels, modelChangeStatus } from "../app/actions/models";
 import { ModelPicker } from "../components/ModelPicker";
 import { ModelsSection } from "../components/ModelsSection";
-import { optionsFor, jobsNeedingPrices } from "../lib/model-picker";
+import { changeEnd, optionsFor, jobsNeedingPrices } from "../lib/model-picker";
 afterEach(() => { cleanup(); vi.clearAllMocks(); });
 
 const current = { writer: "openai/gpt-5", utility: "openai/gpt-5", gate: "openai/gpt-5" };
@@ -62,13 +62,50 @@ it("asks for prices when the helper has none, and offers Not counted with its wa
   expect((screen.getByRole("button", { name: "Save" }) as HTMLButtonElement).disabled).toBe(false);
 });
 
-it("says the old model was put back when the change fails", async () => {
+it("asks for prices when the missing-price refusal arrives in the polled result", async () => {
   vi.mocked(changeModels).mockResolvedValue({ ok: true, request: "r1", state: "running", message: "" });
-  vi.mocked(modelChangeStatus).mockResolvedValue({ ok: true, state: "failed", message: "The gateway did not come back." });
+  vi.mocked(modelChangeStatus).mockResolvedValue({ ok: true, state: "failed", message: "openai/gpt-5-mini is not in the price table, so its spending cannot be counted. Type its prices in with --gate-prices input,output,cacheRead,cacheWrite (US dollars per million tokens). Nothing was changed." });
+  render(<ModelPicker current={current} recommended={none} vendors={vendors} pollMs={1} />);
+  await userEvent.selectOptions(screen.getByLabelText("Gate"), "openai/gpt-5-mini");
+  await userEvent.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(screen.getByLabelText("Gate Input price")).toBeTruthy());
+  expect(screen.getByLabelText(/Don't count spending for this job/)).toBeTruthy();
+  expect(document.body.textContent).toContain("Nothing was changed.");
+  expect(document.body.textContent).not.toContain("put back");
+});
+
+it("says the old model is back only when the helper put it back", async () => {
+  vi.mocked(changeModels).mockResolvedValue({ ok: true, request: "r1", state: "running", message: "" });
+  vi.mocked(modelChangeStatus).mockResolvedValue({ ok: true, state: "failed", message: "The models were not changed: A step took too long. Everything is put back as it was." });
   render(<ModelPicker current={current} recommended={none} vendors={vendors} pollMs={1} />);
   await userEvent.selectOptions(screen.getByLabelText("Writer"), "openai/gpt-5-mini");
   await userEvent.click(screen.getByRole("button", { name: "Save" }));
-  await waitFor(() => expect(document.body.textContent).toContain("The old model was put back."));
+  await waitFor(() => expect(document.body.textContent).toContain("Everything is put back as it was."));
+  expect(document.body.textContent).not.toContain("not finished");
+});
+
+it("says an unfinished change must be finished, never that nothing changed", async () => {
+  const unfinished = "The change did not finish: the keeper did not answer. The change is unfinished; run `sudo lares models set` with the same models to finish it, or check with `sudo lares doctor`.";
+  vi.mocked(changeModels).mockResolvedValue({ ok: true, request: "r1", state: "running", message: "" });
+  vi.mocked(modelChangeStatus).mockResolvedValue({ ok: true, state: "failed", message: unfinished });
+  render(<ModelPicker current={current} recommended={none} vendors={vendors} pollMs={1} />);
+  await userEvent.selectOptions(screen.getByLabelText("Writer"), "openai/gpt-5-mini");
+  await userEvent.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(document.body.textContent).toContain("The change is not finished"));
+  expect(document.body.textContent).toContain("sudo lares models set");
+  expect(document.body.textContent).not.toContain("Nothing was changed");
+  expect(document.body.textContent).not.toContain("put back");
+});
+
+it("keeps the helper's refused, put back, unfinished and plain failures apart", () => {
+  expect(changeEnd("refused", "Another change is being made.").kind).toBe("nothing-changed");
+  expect(changeEnd("refused", "Another change is being made.").text).toContain("Nothing was changed.");
+  expect(changeEnd("failed", "The models were not changed: x. Everything is put back, but the gateway or the keeper did not come back. Check with: sudo lares doctor").kind).toBe("put-back");
+  expect(changeEnd("failed", "The change was interrupted when the helper stopped, so it may be partly done. Check with `sudo lares doctor`.").kind).toBe("unfinished");
+  expect(changeEnd("failed", "The change did not finish: some agents that were running could not be started again. Run `sudo lares models set`.").kind).toBe("unfinished");
+  const odd = changeEnd("failed", "The change stopped with an unexpected error (ValueError). Check with: sudo lares doctor");
+  expect(odd.kind).toBe("failed");
+  expect(odd.text).not.toMatch(/nothing was changed|put back/i);
 });
 
 it("is read-only on an outside gateway", () => {
@@ -76,4 +113,11 @@ it("is read-only on an outside gateway", () => {
   const html = renderToStaticMarkup(<ModelsSection view={{ kind: "status", status, usage: {} }} vendors={{ kind: "ok", vendors: [] }} />);
   expect(html).toContain("Your own gateway decides the models.");
   expect(html).not.toContain("Save");
+});
+
+it("keeps the client form's helpers free of server-only code (the image build refuses next/headers in a client module)", async () => {
+  const { readFileSync } = await import("node:fs");
+  const source = readFileSync(`${__dirname}/../lib/model-picker.ts`, "utf8");
+  const valueImports = source.split("\n").filter(line => /^import (?!type )/.test(line));
+  expect(valueImports.join("\n")).not.toMatch(/\.\/auth|\.\/keeper-client|\.\/db|next\/headers|\.\/vendor-models/);
 });

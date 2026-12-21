@@ -5,7 +5,8 @@ import { Card, CardAction, CardContent, CardDescription, CardFooter, CardHeader,
 import type { GatewayStatus } from "@lares/agent-kit/gateway-status";
 import type { GatewayStatusView } from "../lib/gateway-status";
 import { ModelPicker } from "./ModelPicker";
-import { CHANGEABLE_JOBS, recommendedByJob, type ChangeableJob, type VendorModelsView } from "../lib/model-picker";
+import { CHANGEABLE_JOBS, recommendedByJob, type ChangeableJob } from "../lib/model-picker";
+import type { VendorModelsView } from "../lib/vendor-models";
 
 const when = (iso: string) => `${iso.slice(0, 10)} ${iso.slice(11, 16)} UTC`;
 const PURPOSE = { brain: "Brain", writer: "Writer", utility: "Utility", gate: "Gate", embed: "Embed" } as const;

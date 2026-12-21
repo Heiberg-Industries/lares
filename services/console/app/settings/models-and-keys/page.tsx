@@ -6,7 +6,7 @@ import { memberAuditAddress, requirePage } from "../../../lib/auth";
 import { ModelsSection } from "../../../components/ModelsSection";
 import { AgentLimitControl } from "../../../components/AgentLimitControl";
 import { getAgentLimitView } from "../../../lib/agent-limit";
-import { getVendorModelsView } from "../../../lib/model-picker";
+import { getVendorModelsView } from "../../../lib/vendor-models";
 import { getGatewayStatusView } from "../../../lib/gateway-status";
 import { listAgents, listSavedAgentsNotStarted } from "../../../lib/agents";
 import { providerKeyStatusFor } from "../../../lib/provider-key";

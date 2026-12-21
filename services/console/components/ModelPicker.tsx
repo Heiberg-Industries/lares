@@ -8,7 +8,7 @@ import { Input } from "@lares/ui/primitives/input";
 import { Select } from "@lares/ui/primitives/select";
 import { changeModels, modelChangeStatus } from "../app/actions/models";
 import {
-  CHANGEABLE_JOBS, PRICE_FIELDS, PRICE_PAGE, VENDOR_NAME, jobsNeedingPrices, optionsFor, pricesValid,
+  CHANGEABLE_JOBS, PRICE_FIELDS, PRICE_PAGE, VENDOR_NAME, changeEnd, jobsNeedingPrices, optionsFor, pricesValid,
   type ChangeableJob, type Prices, type VendorList,
 } from "../lib/model-picker";
 
@@ -73,7 +73,11 @@ export function ModelPicker({ current, recommended, vendors, pollMs = POLL_MS }:
         const status = await modelChangeStatus(started.request);
         if (!status.ok || status.state === "running" || status.state === "unknown") continue;
         if (status.state === "done") { setCountedAsNot(not); setPhase({ kind: "done" }); startTransition(() => router.refresh()); return; }
-        setPhase({ kind: "problem", text: status.state === "refused" ? `${status.message} Nothing was changed.` : `${status.message} The old model was put back.` });
+        // A model outside the price table is refused inside the helper's background work, so its request for prices
+        // arrives here, in the polled result, not in the first answer.
+        const need = jobsNeedingPrices(status.message);
+        if (need.length > 0) setNeedPrices(prev => [...new Set([...prev, ...need])]);
+        setPhase({ kind: "problem", text: changeEnd(status.state, status.message).text });
         startTransition(() => router.refresh());
         return;
       }
