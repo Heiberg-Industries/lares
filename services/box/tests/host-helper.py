@@ -19,6 +19,7 @@ from contextlib import redirect_stderr
 from io import StringIO
 from pathlib import Path
 from types import SimpleNamespace
+from urllib.parse import urlsplit
 
 OPS = Path(__file__).parents[1] / "ops"
 spec = importlib.util.spec_from_file_location("host_helper", OPS / "host-helper.py")
@@ -635,7 +636,7 @@ class Vendors:
     def open(self, request, timeout=None):
         sent = dict(request.header_items())
         self.sent.append((request.full_url, json.dumps(sent)))
-        vendor = "openai" if "openai.com" in request.full_url else "mistral"
+        vendor = "openai" if urlsplit(request.full_url).hostname == "api.openai.com" else "mistral"
         reply = self.replies[vendor]
         if isinstance(reply, BaseException):
             raise reply
@@ -687,7 +688,7 @@ class VendorModelListTests(unittest.TestCase):
         self.save("mistral", self.MISTRAL_KEY)
         self.ask()
         for url, headers in self.vendors.sent:
-            if "openai.com" in url:
+            if urlsplit(url).hostname == "api.openai.com":
                 self.assertIn(KEY, headers)
                 self.assertNotIn(self.MISTRAL_KEY, headers)
             else:
