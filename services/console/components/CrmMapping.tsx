@@ -168,7 +168,7 @@ export function CrmMapping({ connectorId, connector, onStatus }: { connectorId: 
       </>}
       <div className="lares-actions">
         <Button type="button" disabled={disabled} onClick={() => void send(tidyMapping(draft), 'Accepted. The agents that use the CRM are restarting; this page shows the result when they are back.')}>Save choices</Button>
-        <Button type="button" variant="outline" disabled={disabled || !current} onClick={() => void send({}, 'Cleared: every feature that needs a field is off. The agents that use the CRM are restarting; this page shows the result when they are back.')}>Clear all choices</Button>
+        <Button type="button" variant="outline" disabled={disabled || (current ? Object.keys(current).length === 0 : Object.keys(startingChoices(fields)).length === 0)} onClick={() => void send({}, 'Cleared: every feature that needs a field is off. The agents that use the CRM are restarting; this page shows the result when they are back.')}>Clear all choices</Button>
       </div>
       {message && <Notice tone={failed ? 'error' : 'success'}>{message}</Notice>}
     </CardContent>

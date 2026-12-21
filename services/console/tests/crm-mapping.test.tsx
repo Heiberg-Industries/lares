@@ -126,3 +126,18 @@ it('holds the connection form too while a mapping save restarts the agents', asy
   await waitFor(() => expect(screen.getAllByText(/Restarting…/).length).toBeGreaterThan(0));
   expect(screen.queryByText('Connected.')).toBeNull();
 });
+
+it('lets the owner clear the starting choices before anything has been saved', async () => {
+  const post = vi.fn(async (_u: string, init: { body: string }) => {
+    const body = JSON.parse(init.body);
+    return body.operation === 'fields' ? reply({ ok: true, fields }) : reply({ ok: true, connectors: [status('restarting', {})] });
+  });
+  vi.stubGlobal('fetch', post);
+  const user = userEvent.setup();
+  render(<Host initial={status('connected')} />);
+  await screen.findByLabelText('Organisation number field (on companies)');
+  const clear = screen.getByRole('button', { name: 'Clear all choices' }) as HTMLButtonElement;
+  expect(clear.disabled).toBe(false);
+  await user.click(clear);
+  await waitFor(() => expect(JSON.parse(post.mock.calls.at(-1)![1].body)).toMatchObject({ operation: 'mapping', mapping: {} }));
+});
