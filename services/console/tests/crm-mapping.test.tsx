@@ -15,7 +15,7 @@ const fields: CrmField[] = [
   { object: 'deal', name: 'brand', label: 'Brand', kind: 'SELECT', options: [{ value: 'ALPHA', label: 'Alpha' }] },
   { object: 'deal', name: 'stage', label: 'Stage', kind: 'SELECT', options: [{ value: 'WON', label: 'Won' }, { value: 'LOST', label: 'Lost' }] },
 ];
-const status = (state: ConnectorStatus['state'], mapping: FieldMapping | null = null): ConnectorStatus => ({ id: 'crm', label: 'CRM', state, address: 'https://crm.example', addressKind: 'public', hasKey: true, disconnectable: true, changedAt: null, changedBy: null, choice: 'twenty', choices: [], mapping });
+const status = (state: ConnectorStatus['state'], mapping: FieldMapping | null = null): ConnectorStatus => ({ id: 'crm', label: 'CRM', state, address: 'https://crm.example', addressKind: 'public', hasKey: true, keyOnly: false, disconnectable: true, changedAt: null, changedBy: null, choice: 'twenty', choices: [], mapping });
 function Host({ initial }: { initial: ConnectorStatus }) {
   const [s, setS] = React.useState(initial);
   return <CrmMapping connectorId="crm" connector={s} onStatus={setS} />;
