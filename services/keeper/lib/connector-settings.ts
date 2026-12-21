@@ -36,6 +36,8 @@ export interface ConnectorStatus {
   mapping?: FieldMapping | null;
   /** One plain line for put-back / not-working. */
   note?: string;
+  /** True for a vendor key: no address, the key is all there is (the OpenAI and Mistral rows). */
+  keyOnly?: boolean;
 }
 export type CheckAnswer = { result: CheckOutcome | 'invalid'; private?: boolean; message: string };
 /** How a change that was accepted ended: it held, it was put back, it could not be put back, or it was a repair of a

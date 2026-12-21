@@ -51,7 +51,7 @@ async function handlePOST(req: Request): Promise<Response> {
       return view.kind === 'status' ? response({ ok: true, connectors: view.connectors }) : failed('unavailable-before-send', 503);
     }
     if (command.operation === 'check') {
-      const answer = checkAnswer.parse(await keeper('connector.check', { sessionToken, id: command.id, address: command.address, ...(command.key ? { key: command.key } : {}), ...(command.choice ? { choice: command.choice } : {}) }, actor));
+      const answer = checkAnswer.parse(await keeper('connector.check', { sessionToken, id: command.id, ...(command.address ? { address: command.address } : {}), ...(command.key ? { key: command.key } : {}), ...(command.choice ? { choice: command.choice } : {}) }, actor));
       return response({ ok: true, check: answer });
     }
     if (command.operation === 'fields') {
@@ -59,7 +59,7 @@ async function handlePOST(req: Request): Promise<Response> {
       return response({ ok: true, fields: answer.fields });
     }
     if (command.operation === 'mapping') await keeper('connector.mapping.save', { sessionToken, id: command.id, mapping: command.mapping }, actor);
-    else if (command.operation === 'save') await keeper('connector.save', { sessionToken, id: command.id, address: command.address, ...(command.key ? { key: command.key } : {}), ...(command.choice ? { choice: command.choice } : {}) }, actor);
+    else if (command.operation === 'save') await keeper('connector.save', { sessionToken, id: command.id, ...(command.address ? { address: command.address } : {}), ...(command.key ? { key: command.key } : {}), ...(command.choice ? { choice: command.choice } : {}) }, actor);
     else await keeper('connector.disconnect', { sessionToken, id: command.id }, actor);
   } catch (error) {
     if (error instanceof KeeperUnavailableError) return failed(error.outcomeMayBeUnknown ? 'outcome-unknown' : 'unavailable-before-send', 503);

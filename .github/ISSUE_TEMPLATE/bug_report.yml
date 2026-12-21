@@ -6,7 +6,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        Lares is an experimental alpha with best-effort support. Search existing issues first.
+        Open alpha. Lares works, but expect rough edges. Try it on a server you can throw away. Help is best effort. Search existing issues first.
         This report is public: remove credentials, customer content, private hostnames and personal data.
         For security vulnerabilities, use [private reporting](https://github.com/Heiberg-Industries/lares/security/advisories/new).
   - type: input

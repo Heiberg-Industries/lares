@@ -33,6 +33,7 @@ import {
   LogOut,
 } from "@lares/ui/icons";
 import { Mark } from "@lares/ui/patterns";
+import { Badge } from "@lares/ui/primitives/badge";
 import {
   Sidebar,
   SidebarContent,
@@ -220,6 +221,9 @@ export function Nav({ level, person }: { level: MenuLevel; person?: string | nul
         <Link className={styles.brand} href={home} onClick={close}>
           <Mark />
           lares
+        </Link>
+        <Link className={styles.alpha} href="/open-alpha" onClick={close} aria-label="Open alpha: who Lares is for, what to expect, how to report a problem">
+          <Badge variant="info" dot={false}>Open alpha</Badge>
         </Link>
       </SidebarHeader>
       <SidebarContent>{body}</SidebarContent>
