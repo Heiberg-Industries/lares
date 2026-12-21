@@ -78,7 +78,7 @@ export const CONSOLE_ENVIRONMENT: readonly ConsoleEnvironmentSetting[] = [
     { key: 'COMMERCIAL_BRANDS', setting: 'agent_env.commercial_brands', roles: CHIEF, section: 'Business data', check: commercialBrands,
         label: 'Commercial brands', description: 'The brand names the agent looks up contacts for when you ask who to contact. Empty means it has no brand to work from.' },
     { key: 'INSTITUTIONAL_SENDER_DOMAINS', setting: 'agent_env.institutional_sender_domains', roles: CHIEF, section: 'Business data', check: senderDomains,
-        label: 'Authority sender domains', description: 'Domains whose mail counts as an official due notice, for example from the tax authority or the company register. Write the part after the @, for example authority.example. Empty means no mail is treated as an official notice.' },
+        label: 'Authority sender domains', description: 'Domains whose mail counts as an official due notice, for example from the tax authority or the company register. Write the part after the @, for example authority.example. Empty means no mail is recognised as an official notice by its sender; a notice can still be recognised from its subject line.' },
     { key: 'TWENTY_ORG_NUMBER_FIELD', setting: 'agent_env.twenty_org_number_field', roles: CHIEF, section: 'CRM', check: twentyField,
         label: 'CRM field name for organisation numbers', description: 'The name of the field on a company in your CRM where its organisation number is kept. Do not type a number here. Empty means the agents look in a field called orgNumber.' },
     { key: 'LARES_ARTICLE_AREA', setting: 'agent_env.article_area', roles: CHIEF, section: 'Digest', check: articleArea,
