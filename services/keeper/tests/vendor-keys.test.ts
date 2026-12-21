@@ -119,4 +119,17 @@ describe('the vendor key rows', () => {
     await down.vendors.settled('openai');
     expect(JSON.stringify(down.vendors.status()) + lines.join('') + down.lines.join('')).not.toContain(KEY);
   });
+
+  it('shows an error, not success and not "restarting", when the helper finished but the record could not be saved', async () => {
+    const { vendors, stateDir, lines } = setup(async () => ({ ok: true, result: { state: 'done' } }));
+    // A file where the state folder should be: the record cannot be written.
+    const blocked = join(stateDir, 'blocked'); writeFileSync(blocked, 'x');
+    const broken = new VendorKeys({ stateDir: join(blocked, 'inner'), helper: new HelperConnectors({ pollMs: 1, timeoutMs: 20, transport: async () => ({ ok: true, result: { state: 'done' } }) }), log: l => lines.push(l) });
+    broken.save('openai', KEY, 'Owner');
+    await broken.settled('openai');
+    expect(broken.status().find(r => r.id === 'openai')).toMatchObject({ state: 'not-working' });
+    expect(broken.status().find(r => r.id === 'openai')!.note).toContain('could not record');
+    expect(JSON.stringify(broken.status()) + lines.join('')).not.toContain(KEY);
+    void vendors;
+  });
 });

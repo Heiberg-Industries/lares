@@ -99,7 +99,15 @@ export class VendorKeys {
     this.held.set(c.id, { state: 'restarting' });
     const log = this.options.log ?? (() => undefined);
     const work = run().then(outcome => {
-      if (outcome.state === 'done') { this.remember(c.vendor, saving); this.held.delete(c.id); this.changed.set(c.id, { at: new Date().toISOString(), by: who }); }
+      if (outcome.state === 'done') {
+        try { this.remember(c.vendor, saving); } catch {
+          // The helper did the change, but the keeper could not record it: say so, never show success or stay restarting.
+          log(`keeper: connector ${c.id}: could not record the change`);
+          this.held.set(c.id, { state: 'not-working', note: 'The change was made, but the console could not record it, so this row may show the old state. Check that the keeper has free disk space, then save again.' });
+          return outcome;
+        }
+        this.held.delete(c.id); this.changed.set(c.id, { at: new Date().toISOString(), by: who });
+      }
       // Refused (a job still uses the vendor, or the vendor refused the key): nothing changed, and the helper says why.
       else if (outcome.state === 'refused') this.held.set(c.id, { state: 'note', note: outcome.message.slice(0, 300) });
       else this.held.set(c.id, { state: saving && PUT_BACK_CONFIRMED.test(outcome.message) ? 'put-back' : 'not-working', note: outcome.message.slice(0, 300) });

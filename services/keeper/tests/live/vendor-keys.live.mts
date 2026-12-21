@@ -7,6 +7,7 @@
  *
  * Either file may be left out to probe only the other vendor. Optional: EGRESS_PROXY_URL (the proxy the keeper reaches
  * the vendors through; leave unset to go direct, which only this probe does).
+ * Last hand run: 21 Dec 2026, by the owner, with real keys: PASSED (OpenAI and Mistral: right key "ok", wrong copy "refused").
  * Exit 0 only when every right key gives "ok" AND its wrong copy gives "refused". Never prints a key. */
 import { readFileSync } from 'node:fs';
 import { checkVendorKey } from '../../lib/connectors.js';
