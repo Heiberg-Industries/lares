@@ -143,3 +143,29 @@ it("says in plain words when creating fails", async () => {
   expect(await screen.findByText(CREATE_FAILED)).toBeTruthy();
   expect((await screen.findByRole("alert")).textContent).toContain("name already exists");
 });
+
+// ── Plain words on the owner's settings pages ───────────────────────────────────────────────────
+// The pages an owner reads to change settings must not show developer words. A fixed list, so a
+// word that comes back fails here.
+const BANNED_ON_SETTINGS_PAGES = ["OWNER_HOME_TZ", "bearer", "descriptor fingerprint", "generation", "track routing"];
+const SETTINGS_PAGE_FILES = [
+  "app/settings/quiet-hours-and-delivery/page.tsx",
+  "app/settings/account/page.tsx",
+  "app/settings/general/page.tsx",
+  "app/settings/business-data-and-crm/page.tsx",
+  "components/AgentSettingsControl.tsx",
+  "components/OutsideDiscoverySection.tsx",
+  "components/ScheduleHoursControl.tsx",
+  "lib/schedule-hours.ts",
+];
+it("the owner's settings pages show none of the developer words", async () => {
+  const { readFileSync } = await import("node:fs");
+  for (const file of SETTINGS_PAGE_FILES) {
+    // Only what a person can read: drop comments, then check string and text literals.
+    const source = readFileSync(resolve(__dirname, "..", file), "utf8").replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
+    for (const word of BANNED_ON_SETTINGS_PAGES) {
+      const hit = source.split("\n").filter(l => l.toLowerCase().includes(word.toLowerCase()) && /["'`>]/.test(l) && !/^\s*(import|const|export|type)\b/.test(l) && !/(generation\??:|\.generation|Generation)/.test(l));
+      expect(hit, `${file} shows "${word}"`).toEqual([]);
+    }
+  }
+});

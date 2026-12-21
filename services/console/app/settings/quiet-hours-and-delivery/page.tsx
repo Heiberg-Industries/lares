@@ -16,6 +16,9 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@lare
 
 export const dynamic = "force-dynamic";
 
+/** The two briefs are the only hours most owners ever move; the rest sit under Advanced. */
+const SIMPLE_SCHEDULES: ReadonlySet<string> = new Set(["morning-brief", "evening-brief"]);
+
 /**
  *  — the owner's surface for the proactivity gate.
  *
@@ -118,8 +121,8 @@ export default async function ProactivityPage() {
         </CardHeader>
         <CardContent className="lares-stack">
           <p className="lares-muted">
-            Owner clock: <span className="mono">{clock.tz}</span> via <span className="mono">{clock.source}</span> ({clock.detail}).
-            Home timezone <span className="mono">{view.homeTz}</span> (set by <span className="mono">OWNER_HOME_TZ</span> on the box).
+            Times on this page follow your clock, which is now <span className="mono">{clock.tz}</span>{" "}
+            ({clock.source === "slack-profile" ? "taken from your Slack profile" : `your home time zone, ${view.homeTz}, because your Slack profile has not told us your time zone recently`}).
           </p>
           <BriefLanguageControl language={briefLanguage.language} unavailable={briefLanguage.unavailable} />
         </CardContent>
@@ -133,16 +136,28 @@ export default async function ProactivityPage() {
 
       <Card>
         <CardHeader>
-          <CardTitle role="heading" aria-level={2}>When the agents speak</CardTitle>
+          <CardTitle role="heading" aria-level={2}>Morning and evening brief</CardTitle>
           <CardDescription>
-            Hours are on your clock (<span className="mono">{clock.tz}</span>). A change here is
+            The hour each brief arrives, on your clock (<span className="mono">{clock.tz}</span>). A change is
             picked up within about five minutes. A brief can go out any time in the first 30 minutes
-            of its hour, once a day. Moving a brief&apos;s hour after today&apos;s has already gone
-            out does not send a second one. The hours in use are shown below, and a schedule you have
-            not changed is marked as default.
+            of its hour, once a day; moving the hour after today&apos;s brief has gone out does not send a second one.
+            A brief you have not changed is marked as default.
           </CardDescription>
         </CardHeader>
-        <ScheduleHoursControl rows={scheduleHours.rows} unavailable={scheduleHours.unavailable} />
+        <ScheduleHoursControl rows={scheduleHours.rows.filter((r) => SIMPLE_SCHEDULES.has(r.schedule))} unavailable={scheduleHours.unavailable} label="Morning and evening brief" />
+      </Card>
+
+      <details className="lares-stack">
+        <summary>Advanced: other hours, limits and what the agents decided</summary>
+      <Card>
+        <CardHeader>
+          <CardTitle role="heading" aria-level={2}>Other times the agents speak</CardTitle>
+          <CardDescription>
+            The digest of your saved links, suggestions for moving contacts along your sales pipeline, and the weekly summary.
+            Hours are on your clock. If you leave a schedule at its default, the agents use the hours marked default.
+          </CardDescription>
+        </CardHeader>
+        <ScheduleHoursControl rows={scheduleHours.rows.filter((r) => !SIMPLE_SCHEDULES.has(r.schedule))} unavailable={scheduleHours.unavailable} label="Other times the agents speak" />
       </Card>
 
       <Card>
@@ -210,6 +225,7 @@ export default async function ProactivityPage() {
           </tbody>
         </table></div>
       </Card>
+      </details>
     </Page>
   );
 }

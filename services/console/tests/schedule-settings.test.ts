@@ -159,7 +159,7 @@ describe("readScheduleHoursSettings (lib/schedule-settings.ts)", () => {
       { schedule: "morning-brief", label: "Morning brief", hours: [8], isDefault: true },
       { schedule: "evening-brief", label: "Evening brief", hours: [20], isDefault: true },
       { schedule: "digest", label: "Digest", hours: [9, 17], isDefault: true },
-      { schedule: "track-routing", label: "track routing", hours: [9, 13, 17], isDefault: true },
+      { schedule: "track-routing", label: "Pipeline suggestions", hours: [9, 13, 17], isDefault: true },
       { schedule: "weekly-summary", label: "Weekly summary", hours: [9], isDefault: true },
     ]);
   });

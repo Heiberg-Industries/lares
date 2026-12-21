@@ -55,7 +55,7 @@ function articleArea(raw: string): EnvironmentCheck {
     return value === 'shared' || value === 'private' ? { value } : bad('The article area must be shared or private.');
 }
 function twentyField(raw: string): EnvironmentCheck {
-    return /^[A-Za-z][A-Za-z0-9_]{0,63}$/.test(raw) ? { value: raw } : bad('A field name is letters and digits only, starting with a letter (for example orgNumber).');
+    return /^[A-Za-z][A-Za-z0-9_]{0,63}$/.test(raw) ? { value: raw } : bad('Type the name of the CRM field that holds organisation numbers, not the number itself. It starts with a letter and has only letters and digits, for example orgNumber.');
 }
 function slackTarget(raw: string): EnvironmentCheck {
     return /^[#@A-Za-z0-9._-]{1,80}$/.test(raw) ? { value: raw } : bad('That does not look like a Slack user or channel id (for example U0123ABCD).');
@@ -76,11 +76,11 @@ const CHIEF = ['chief-of-staff'] as const;
 const SLACK_ROLES = ['chief-of-staff', 'creative'] as const;
 export const CONSOLE_ENVIRONMENT: readonly ConsoleEnvironmentSetting[] = [
     { key: 'COMMERCIAL_BRANDS', setting: 'agent_env.commercial_brands', roles: CHIEF, section: 'Business data', check: commercialBrands,
-        label: 'Commercial brands', description: 'The brand names the "who to contact" tool works on.' },
+        label: 'Commercial brands', description: 'The brand names the agent looks up contacts for when you ask who to contact. Empty means it has no brand to work from.' },
     { key: 'INSTITUTIONAL_SENDER_DOMAINS', setting: 'agent_env.institutional_sender_domains', roles: CHIEF, section: 'Business data', check: senderDomains,
-        label: 'Authority sender domains', description: 'Domains whose mail counts as an official due notice, for example from the tax authority or the company register. Write the part after the @, for example authority.example.' },
+        label: 'Authority sender domains', description: 'Domains whose mail counts as an official due notice, for example from the tax authority or the company register. Write the part after the @, for example authority.example. Empty means no mail is treated as an official notice.' },
     { key: 'TWENTY_ORG_NUMBER_FIELD', setting: 'agent_env.twenty_org_number_field', roles: CHIEF, section: 'CRM', check: twentyField,
-        label: 'Organisation number field', description: 'The name of the company field in your CRM that holds the organisation number. Empty means orgNumber.' },
+        label: 'CRM field name for organisation numbers', description: 'The name of the field on a company in your CRM where its organisation number is kept. Do not type a number here. Empty means the agents look in a field called orgNumber.' },
     { key: 'LARES_ARTICLE_AREA', setting: 'agent_env.article_area', roles: CHIEF, section: 'Digest', check: articleArea,
         label: 'Where saved articles are filed', description: '"shared" lets the digest file saved articles into the shared area without asking each time (when the agent may write there); "private" files them privately.' },
     { key: 'DIGEST_SLACK_TARGET', setting: 'agent_env.digest_slack_target', roles: CHIEF, section: 'Digest', check: slackTarget,
