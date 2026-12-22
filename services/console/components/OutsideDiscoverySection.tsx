@@ -107,7 +107,7 @@ function OutsideDiscoverySectionForMember({memberId}:{memberId:string}){
           clearRemovedRecovery(removalUncertain);setRemovalUncertain(undefined);
           setMessage(`Lares confirms removal for ${removalUncertain.agentName} · ${removalUncertain.connectionName}; audit receipts remain.`);
         }else if(exact?.credentialStatus.hasCredentialMaterial&&exact.credentialStatus.generation===removalUncertain.generation){
-          setRemovalUncertain(undefined);setMessage(`The exact ${removalUncertain.agentName} · ${removalUncertain.connectionName} account remains at the requested generation and its credential is still stored; the removal did not happen.`);
+          setRemovalUncertain(undefined);setMessage(`The exact ${removalUncertain.agentName} · ${removalUncertain.connectionName} account remains at the requested version and its credential is still stored; the removal did not happen.`);
         }else setMessage(`Removal remains unconfirmed for ${removalUncertain.agentName} · ${removalUncertain.connectionName}. Its exact account version is unavailable or has since changed; do not repeat the request.`);
       }
       if(items.length){const current=items.find(item=>`${item.agentName}\0${item.connectionName}`===selectionRef.current);
@@ -118,7 +118,7 @@ function OutsideDiscoverySectionForMember({memberId}:{memberId:string}){
           setStaged(undefined);setApplyUncertain(false);setMessage(`Credential revision ${staged.candidateRevision} is active in Lares's protected store. This does not confirm that the outside server is reachable or the agent is running.`);
         }else if(target.credentialStatus.applyPending&&target.credentialStatus.candidateRevision===staged.candidateRevision)void restorePendingApply(target,selectedKey);
       }else if(!applyUncertain&&target.credentialStatus.applyPending)void restorePendingApply(target,selectedKey);
-    }if(!removalUncertain)setMessage(items.length?"Current connections loaded.":"No saved bearer connections are available for your agents.");}
+    }if(!removalUncertain)setMessage(items.length?"Current connections loaded.":"No saved connections are available for your agents.");}
     catch{setError("Private discovery connections are unavailable. Refresh membership to try again.");}
     finally{setBusy(false);}
   }
@@ -281,8 +281,8 @@ function OutsideDiscoverySectionForMember({memberId}:{memberId:string}){
   }
 
   return <section className="lares-surface lares-stack" aria-label="Private outside-tool discovery">
-    <h2 className="lares-section-title">Discover available tools</h2>
-    <p>Review a saved connection and, if you choose, share its bearer credential for one bounded description lookup. This does not enable or run tools.</p>
+    <h2 className="lares-section-title">Look up what an outside tool can do</h2>
+    <p>Pick a saved connection and, if you agree, Lares uses its saved sign-in once to ask the tool what it can do. This only reads the tool&apos;s description; it does not turn anything on or run anything.</p>
     {targets.length>0&&<Field label="Agent connection">
       <Select value={selected} disabled={busy||unresolved} onChange={event=>{pendingApplyVersion.current++;credentialMutationVersion.current++;if(!applyUncertain)setStaged(undefined);selectionRef.current=event.target.value;reviewPreviewVersion.current++;activeRecoveryRef.current=undefined;
         setSelected(event.target.value);setPreview(undefined);setConsent(false);setCredential("");setInspected(false);setDocument(undefined);
@@ -322,13 +322,13 @@ function OutsideDiscoverySectionForMember({memberId}:{memberId:string}){
         selectedTarget.credentialStatus.generation===null} onClick={()=>void removeHeldCredential()}>Stop use and remove stored credential</Button>
     </div>}
     {removalUncertain&&<div className="lares-surface lares-stack">
-      <Notice tone="needs-you">Removal is unconfirmed for {removalUncertain.agentName} · {removalUncertain.connectionName} at generation {removalUncertain.generation}. Do not repeat the request; another account’s status cannot resolve it.</Notice>
+      <Notice tone="needs-you">Removal is unconfirmed for {removalUncertain.agentName} · {removalUncertain.connectionName} (version {removalUncertain.generation}). Do not repeat the request; another account’s status cannot resolve it.</Notice>
       <Button type="button" variant="outline" disabled={busy} onClick={()=>void loadTargets()}>Refresh uncertain removal status</Button>
     </div>}
     {preview&&<div className="lares-surface lares-stack">
       <strong>Exact destination</strong><code>{preview.endpoint}</code>
       <p>Purpose: read the tool descriptions once, using the current reviewed network route.</p>
-      <Field label="Bearer credential">
+      <Field label="Sign-in key for this connection">
         <Input type="password" autoComplete="off" value={credential} disabled={busy||unresolved||inspected} onChange={event=>setCredential(event.target.value)} />
       </Field>
       <Choice><Checkbox checked={consent} disabled={busy||unresolved||inspected} onChange={event=>enableConsent(event.target.checked)} /> I consent to this one discovery request for the destination and purpose shown above.</Choice>

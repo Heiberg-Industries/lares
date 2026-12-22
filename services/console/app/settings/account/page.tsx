@@ -4,9 +4,12 @@ import { Card } from "@lares/ui/primitives/card";
 import Link from "next/link";
 import { requirePage, consoleLevel, memberAuditAddress } from "../../../lib/auth";
 import { signOutEverywhere } from "../../actions/members";
-import { OutsideDiscoverySection } from "../../../components/OutsideDiscoverySection";
 import { PrivateMetadataDeviceSection } from "../../../components/PrivateMetadataDeviceSection";
+import { OutsideDiscoverySection } from "../../../components/OutsideDiscoverySection";
 export const dynamic = "force-dynamic";
+
+/** The Mac helper for private contacts and messages cannot be installed yet, so owners are not shown its setup. Flip this when the helper ships. */
+const SHOW_MAC_HELPER = false;
 
 /** What each stored role means, in a sentence. An unknown role is said plainly rather than shown as its stored word. */
 const ROLE_WORDS: Record<string, string> = {
@@ -33,8 +36,11 @@ export default async function MembershipPage({ searchParams }: { searchParams: P
       </Rows>
     </Card>
     <p className="lares-field-hint">Private chat is available with the agents you may use; it does not open other people's conversations, accounts or private files. Connect your own accounts under <Link href="/settings/your-accounts">Your accounts</Link>.</p>
-    <OutsideDiscoverySection memberId={member.id} />
-    <PrivateMetadataDeviceSection />
+    {SHOW_MAC_HELPER && <PrivateMetadataDeviceSection />}
+    <details className="lares-stack">
+      <summary>Advanced: look up what a connected outside tool can do</summary>
+      <OutsideDiscoverySection memberId={member.id} />
+    </details>
     <div className="lares-actions">
       <form method="post" action="/api/auth/logout"><Button type="submit" variant="outline">Sign out</Button></form>
       <form action={signOutEverywhere}><Button type="submit" variant="outline">Sign out everywhere</Button></form>

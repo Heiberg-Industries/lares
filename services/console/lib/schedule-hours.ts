@@ -46,7 +46,7 @@ export const OWNER_FACING_SCHEDULES = [
   { schedule: "morning-brief", label: "Morning brief" },
   { schedule: "evening-brief", label: "Evening brief" },
   { schedule: "digest", label: "Digest" },
-  { schedule: "track-routing", label: "track routing" },
+  { schedule: "track-routing", label: "Pipeline suggestions" },
   { schedule: "weekly-summary", label: "Weekly summary" },
 ] as const;
 

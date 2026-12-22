@@ -13,7 +13,7 @@ const list = (names: string[]) => names.join(", ");
 const SOURCE: Record<AgentSettingView["from"], string> = {
   console: "Saved in the console.",
   "installation file": "Still comes from the installation file; saving here replaces it.",
-  default: "Nothing is saved here, so the agents use this, the installation's own address; saving here replaces it.",
+  default: "Nothing is saved here, so the agents use the installation's own address; saving here replaces it.",
   none: "Not set.",
 };
 /** A CRM track in full for someone who cannot open the editor: its value, what it is for and the
@@ -82,7 +82,7 @@ function AgentSettingRow({ setting, canChange }: { setting: AgentSettingView; ca
     <>
       {setting.description} {SOURCE[from]}
       {setting.agentCount === 0 && " No agent reads this yet; it takes effect when a chief of staff agent exists."}
-      {canChange ? " Saving restarts the agents that read it, so a conversation in progress is interrupted for a moment." : " Ask the installation owner to change it."}
+      {!canChange && " Ask the installation owner to change it."}
     </>
   );
   if (!canChange)
@@ -140,6 +140,7 @@ export function AgentSettingsSections({ settings, canChange }: { settings: Agent
   const sections = [...new Set(settings.map(s => s.section))];
   return (
     <>
+      {canChange && settings.length > 0 && <p className="lares-field-hint">Saving a setting restarts the agents that use it, so a conversation in progress is interrupted for a moment.</p>}
       {sections.map(section => (
         <Card key={section}>
           <CardHeader>

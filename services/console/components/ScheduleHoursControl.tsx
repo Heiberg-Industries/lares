@@ -101,7 +101,7 @@ function ScheduleRow({ row }: { row: ScheduleHoursRow }) {
   );
 }
 
-export function ScheduleHoursControl({ rows, unavailable }: ScheduleHoursProps) {
+export function ScheduleHoursControl({ rows, unavailable, label = "When the agents speak" }: ScheduleHoursProps & { label?: string }) {
   if (unavailable) {
     return (
       <CardContent className="lares-stack">
@@ -115,7 +115,7 @@ export function ScheduleHoursControl({ rows, unavailable }: ScheduleHoursProps) 
   }
 
   return (
-    <Rows label="When the agents speak">
+    <Rows label={label}>
       {rows.map((r) => <ScheduleRow key={r.schedule} row={r} />)}
     </Rows>
   );
