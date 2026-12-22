@@ -187,8 +187,8 @@ to that service on **Models and keys**. **Remove key** is refused while a job us
 is never shown again. The CRM page also asks **Which one**; Twenty is the only choice so far. Saving
 or disconnecting the CRM stops a People sync that reads it until you accept a new preview. With no
 CRM connected, the CRM tools are not offered and the agent says so. Saving an OpenAI or Mistral key,
-like changing a model on **Models and keys**, goes through a small helper on the server that you turn
-on once; see [Turn on the server helper](../install.md#turn-on-the-server-helper).
+like changing a model on **Models and keys**, goes through a small helper on the server, which the
+install and every update turn on; see [The server helper](../install.md#the-server-helper).
 
 Below the CRM's address and key, **Fields and pipelines** says which of the CRM's fields Lares reads
 and writes: the organisation number, "do not contact" and its reason, the outreach state and which
@@ -318,7 +318,7 @@ Under Advanced, owner only. **Models** shows the gateway's address, whether it a
 each job, which model serves it and which agents use it. Opening the page makes no paid request.
 
 With the gateway Lares runs, and the
-[server helper turned on](../install.md#turn-on-the-server-helper), you can change the model for **Writer**, **Utility** and **Gate** to
+[server helper](../install.md#the-server-helper) on, you can change the model for **Writer**, **Utility** and **Gate** to
 one from Anthropic, OpenAI or Mistral, when that service has a saved key (see **Connections**).
 Choose a model and press **Save**; your agents pause for about a minute. A model Lares has not tested
 for that job says so: switch back if replies break. If Lares has no price for the model, the page

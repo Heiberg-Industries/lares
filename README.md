@@ -40,8 +40,8 @@ Across all of them:
 - **Memory you can read.** What agents keep is Markdown in Git, and you can export it or erase what
   is held about one person.
 - **You choose the models.** With a key saved for Anthropic, OpenAI or Mistral, you can move the
-  Writer, Utility and Gate jobs to that service's models from the console, once you have turned on a
-  small helper on the server. Lares has not marked any model as tested for a job yet, so switch back
+  Writer, Utility and Gate jobs to that service's models from the console, through a small helper on the
+  server that the install turns on. Lares has not marked any model as tested for a job yet, so switch back
   if replies break.
 - **A web console.** Sign in with Google to chat with agents, read what they left for you in the
   web chat inbox, decide what they are waiting on, create and edit them, grant or revoke what they

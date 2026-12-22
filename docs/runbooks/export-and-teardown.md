@@ -680,8 +680,10 @@ rented server, deleting the machine and its snapshots at the provider.
 systemctl disable --now \
   lares-backup.timer lares-backup-verify.timer lares-restore-drill.timer
 systemctl disable --now disk-guard.timer 2>/dev/null || true   # optional unit; only if you installed it
-systemctl disable --now lares-host-helper.socket 2>/dev/null || true   # only if you turned the helper on
+systemctl disable --now lares-host-helper.socket 2>/dev/null || true   # the server helper; not there on every server
+systemctl stop lares-host-helper.service 2>/dev/null || true
 rm -f /etc/systemd/system/lares-*.service /etc/systemd/system/lares-*.timer /etc/systemd/system/lares-*.socket
+rm -rf /run/lares-host-helper
 rm -f /etc/systemd/system/disk-guard.*
 systemctl daemon-reload
 systemctl list-timers --all | grep -Ei 'lares-|disk-guard'   # expect nothing

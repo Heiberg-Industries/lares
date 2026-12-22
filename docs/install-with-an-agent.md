@@ -291,8 +291,8 @@ Stop here. These are the person's to do, in the console and with their own keys:
 - **Doors and integrations** (Slack, Telegram, e-mail), after the first agent runs (install.md
   section 8).
 - **Other models (optional).** Changing a job's model or adding an OpenAI or Mistral key in the
-  console needs the server helper, which the install does not turn on (install.md section 6, "Turn
-  on the server helper").
+  console needs the server helper, which the install turns on. If `sudo lares doctor` says it is not
+  on, follow install.md section 6, "The server helper".
 
 Finish by giving the person the console address, whether owner sign-in was actually confirmed
 (or the explicit identity-adoption step remains pending), that no agent runs yet, and that

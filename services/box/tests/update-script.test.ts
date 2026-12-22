@@ -1284,6 +1284,8 @@ describe("upgrading the agent stores during an update", { timeout: 60_000 }, () 
     expect(steps()).toEqual([...LOOK, ...VERIFY]);
     expect(r.stdout).toContain("update: the store of agent other-agent did not pass its permissions check (Workflow runtime function privileges are incomplete). The update would apply this release's list to it, with your agents running, and check it again.");
     expect(r.stdout).not.toContain("every agent store has this release's permissions");
+    // What the installer does after this script is said too; this prefix has no systemd.
+    expect(r.stdout).toContain("update: the installer, which lares update runs after this: the server helper could not be turned on");
     expect(r.stdout).toContain("update: this was a dry run. Nothing has been changed.");
     expect(existsSync(`${log}.applied`)).toBe(false);
     expect(compose()).toBe(composeYaml());

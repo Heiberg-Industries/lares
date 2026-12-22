@@ -49,6 +49,8 @@
 #   lares agent provider-key remove <name>              put the agent back on the installation's key
 #   lares notion recover                                finish a change to the Notion key that stopped
 #                                                       half-way: put it back and start its agents again
+#   lares host-helper enable                            turn on the server helper the console needs to change
+#                                                       models and AI keys (install and update do this)
 #   lares provider-key set --key-file <path>            replace the installation's own model-provider
 #                                                       key (path "-" reads a key piped to it) and
 #                                                       restart the model gateway, nothing else
@@ -502,7 +504,8 @@ for line in sys.stdin:
   local -a diagnostic_args=()
   case " $* " in
     *" --help "*|*" -h "*|*" --model-only "*) ;;
-    *) diagnostic_args=(--diagnostic-connect "$(diagnostic_connect_probe)") ;;
+    # The server helper is a systemd unit on the host, so whether it is on is one word too.
+    *) diagnostic_args=(--diagnostic-connect "$(diagnostic_connect_probe)" --host-helper "$(host_helper_state)") ;;
   esac
   engine_run "${read_only_files[@]}" \
     --env "DATABASE_PASSWORD_FILE=$database_password_file" \
@@ -826,24 +829,41 @@ exec_host_helper() {
   exec python3 "$OPS/host-helper.py" --prefix "${PREFIX:-/}" --image "$ENGINE_IMAGE" --release "$CUR/release.json" "$@"
 }
 
-# Installs the helper's socket and service, and tells the keeper's compose file where the socket folder is.
-# Safe to run again: it writes the same files and the same two lines.
+# Turns the helper on with the installer's own code (ops/host-helper-on.sh), and tells the keeper's compose file where
+# the folder is. The installer does all of this by itself; this is for a server where it could not at the time.
 host_helper_enable() {
-  local unit dir="$PREFIX/run/lares-host-helper" env="$PREFIX/etc/lares/keeper.env" line
-  for unit in lares-host-helper.socket lares-host-helper.service; do
-    [ -r "$OPS/$unit" ] || die "$OPS/$unit is missing. Nothing was changed." "$EX_REFUSED"
-  done
+  local dir env="$PREFIX/etc/lares/keeper.env" line id on
+  # shellcheck source=host-helper-on.sh
+  . "$OPS/host-helper-on.sh"
   [ -f "$env" ] || die "$env is missing. Is this a finished installation? Nothing was changed." "$EX_REFUSED"
-  for unit in lares-host-helper.socket lares-host-helper.service; do
-    install -m 0644 -o root -g root "$OPS/$unit" "$PREFIX/etc/systemd/system/$unit"
-  done
-  install -d -m 0700 -o root -g root "$dir"
-  for line in "LARES_HOST_HELPER_DIR=$dir" "LARES_HOST_HELPER_TARGET=/run/lares-host-helper"; do
+  host_helper_turn_on "$PREFIX" "$OPS" || die "the server helper could not be turned on: $HOST_HELPER_PROBLEM. $HOST_HELPER_WITHOUT When that is fixed, run this again." "$EX_REFUSED"
+  dir=$(host_helper_dir "$PREFIX")
+  for line in "LARES_HOST_HELPER_DIR=$dir" "LARES_HOST_HELPER_TARGET=$HOST_HELPER_TARGET"; do
     grep -qxF "$line" "$env" || { grep -v "^${line%%=*}=" "$env" > "$env.partial" || true; printf '%s\n' "$line" >> "$env.partial"; chmod --reference="$env" "$env.partial"; mv "$env.partial" "$env"; }
   done
-  systemctl daemon-reload
-  systemctl enable --now lares-host-helper.socket
-  printf 'The host helper is on. The keeper picks up its socket when it is next recreated (the next lares update does that).\n'
+  id=$(env -u COMPOSE_FILE docker compose --env-file "$env" ps -q lares-keeper 2>/dev/null) || id=""
+  if [ -n "$id" ] && [ "$(host_helper_mounted_in "$id" || true)" = "$dir" ]; then
+    printf 'The server helper is on, and the keeper can reach it.\n'
+    return 0
+  fi
+  on=$(readlink "$CUR" 2>/dev/null || true)
+  printf 'The server helper is on. The keeper cannot reach it until it is recreated. To do that now, with its log saved first, run: sudo lares update --release %s\n' "${on##*/}"
+}
+
+# One word for the doctor: on, not-mounted (on, but the running keeper cannot reach it), off, or no-systemd.
+host_helper_state() {
+  local id mounted
+  # shellcheck source=host-helper-on.sh
+  . "$OPS/host-helper-on.sh"
+  host_helper_has_systemd "$PREFIX" || { printf 'no-systemd\n'; return 0; }
+  host_helper_is_on "$PREFIX" || { printf 'off\n'; return 0; }
+  # A keeper that is not running, or that docker cannot describe, says nothing about the mount.
+  id=$(env -u COMPOSE_FILE docker compose --env-file "$PREFIX/etc/lares/keeper.env" ps -q lares-keeper 2>/dev/null) || id=""
+  if [ -n "$id" ] && mounted=$(host_helper_mounted_in "$id") && [ "$mounted" != "$(host_helper_dir "$PREFIX")" ]; then
+    printf 'not-mounted\n'
+  else
+    printf 'on\n'
+  fi
 }
 
 cmd_notion() {

@@ -22,7 +22,7 @@ import { verifyWorkflowRuntimePrivileges } from "../lib/workflow-database-privil
 import { operatorPoolFromFile, poolFromEnv } from "../lib/db.js";
 import { parseReleaseManifest } from "../lib/release-manifest.js";
 import { parseProvenanceRecord, type ContainerRow, type ParityInput } from "../lib/doctor-parity.js";
-import { runDoctor, doctorReport, doctorExitCode, testModel as probeModel, type ModelTestDeps, type ProviderKeyTestDeps, type DoctorDeps } from "../lib/doctor.js";
+import { runDoctor, doctorReport, doctorExitCode, testModel as probeModel, type ModelTestDeps, type ProviderKeyTestDeps, type DoctorDeps, type HostHelperState } from "../lib/doctor.js";
 
 const SQL_DIR = join(dirname(fileURLToPath(import.meta.url)), "..", "sql");
 
@@ -67,13 +67,14 @@ export interface ParsedDoctorArgs {
   keeperRenderedFile: string | undefined;
   outsideRoute: "ready" | "not-ready" | undefined;
   diagnosticConnect: "ok" | "failed" | "skipped" | undefined;
+  hostHelper: HostHelperState | undefined;
   workflowPasswordFile: string | undefined;
   laresProjects: string[];
 }
 
 const VALUE_FLAGS = new Set([
   "--gateway", "--alias", "--key-file", "--installed-settings-file", "--ledger-password-file",
-  "--release-file", "--containers-file", "--keeper-config-file", "--keeper-rendered-file", "--outside-route", "--diagnostic-connect", "--lares-project",
+  "--release-file", "--containers-file", "--keeper-config-file", "--keeper-rendered-file", "--outside-route", "--diagnostic-connect", "--host-helper", "--lares-project",
   "--gateway-profile-file", "--provider-key-file", "--workflow-password-file",
 ]);
 
@@ -96,6 +97,7 @@ export function parseArgs(argv: readonly string[]): ParsedDoctorArgs {
   let keeperRenderedFile: string | undefined;
   let outsideRoute: "ready" | "not-ready" | undefined;
   let diagnosticConnect: "ok" | "failed" | "skipped" | undefined;
+  let hostHelper: HostHelperState | undefined;
   let workflowPasswordFile: string | undefined;
   const laresProjects: string[] = [];
 
@@ -125,6 +127,10 @@ export function parseArgs(argv: readonly string[]): ParsedDoctorArgs {
         if (value !== "ok" && value !== "failed" && value !== "skipped") throw new Error('doctor: --diagnostic-connect must be "ok", "failed" or "skipped".');
         diagnosticConnect = value;
       }
+      else if (arg === "--host-helper") {
+        if (value !== "on" && value !== "not-mounted" && value !== "off" && value !== "no-systemd") throw new Error('doctor: --host-helper must be "on", "not-mounted", "off" or "no-systemd".');
+        hostHelper = value;
+      }
       else if (arg === "--lares-project") laresProjects.push(value);
       else if (arg === "--gateway-profile-file") gatewayProfileFile = value;
       else if (arg === "--provider-key-file") providerKeyFile = value;
@@ -141,7 +147,7 @@ export function parseArgs(argv: readonly string[]): ParsedDoctorArgs {
   if (modelOnly && !testModel) throw new Error("doctor: --model-only requires --test-model.");
   return {
     help, testModel, modelOnly, installedSettingsFile, ledgerPasswordFile, gatewayUrl, alias, keyFile,
-    gatewayProfileFile, providerKeyFile, releaseFile, containersFile, keeperConfigFile, keeperRenderedFile, outsideRoute, diagnosticConnect, workflowPasswordFile, laresProjects,
+    gatewayProfileFile, providerKeyFile, releaseFile, containersFile, keeperConfigFile, keeperRenderedFile, outsideRoute, diagnosticConnect, hostHelper, workflowPasswordFile, laresProjects,
   };
 }
 
@@ -340,6 +346,7 @@ export async function main(
     ledgerDb: ledger,
     ...(agentStores !== undefined ? { agentStores } : {}),
     ...(args.diagnosticConnect !== undefined ? { diagnosticConnect: args.diagnosticConnect } : {}),
+    ...(args.hostHelper !== undefined ? { hostHelper: args.hostHelper } : {}),
     installed: args.installedSettingsFile !== undefined,
     env: (() => {
       const env = { ...(deps.env ?? process.env) };

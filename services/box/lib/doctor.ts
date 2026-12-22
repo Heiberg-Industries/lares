@@ -53,6 +53,9 @@ export interface CheckResult {
   readonly fix: string | null; // paste-ready — a command, or an exact line for an exact file
 }
 
+/** Whether the server helper is on, as `lares doctor` found it on the host. */
+export type HostHelperState = "on" | "not-mounted" | "off" | "no-systemd";
+
 export interface DoctorDeps {
   readonly db: Queryable | null; // null when the database could not be reached at all
   readonly env: NodeJS.ProcessEnv;
@@ -67,6 +70,9 @@ export interface DoctorDeps {
    *  runs: "ok" it connected, "failed" the database refused or never answered, "skipped" it could not
    *  be tried (not root, or another `lares db` session was open). Absent: not tried. */
   readonly diagnosticConnect?: "ok" | "failed" | "skipped";
+  /** Whether the server helper (ADR-0043) is on, looked at by `lares doctor` on the host. "not-mounted": it is
+   *  on, but the running keeper has no way to it. Absent: not looked. */
+  readonly hostHelper?: HostHelperState;
   /** How to learn what is true of a `*_FILE` setting's file, without reading its bytes. Defaults
    *  to a real filesystem probe; a test injects its own. */
   readonly probeFile?: ProbeFile;
@@ -889,6 +895,24 @@ async function checkProviderKey(deps: ProviderKeyTestDeps | undefined): Promise<
   return { id: "provider-key", state: PROVIDER_KEY_STATE[verdict], say, fix: PROVIDER_KEY_FIX[verdict] };
 }
 
+const HOST_HELPER_MISSING = "Until then the console cannot list models, change a job's model, replace the main AI key, or save or remove an OpenAI or Mistral key. Everything else works.";
+
+function checkHostHelper(state: HostHelperState | undefined): CheckResult {
+  const id = "host-helper";
+  switch (state) {
+    case "on":
+      return { id, state: "ok", say: "The server helper is on, so the console can change models and AI keys.", fix: null };
+    case "not-mounted":
+      return { id, state: "warn", say: `The server helper is on, but the running keeper cannot reach it until it is recreated. ${HOST_HELPER_MISSING}`, fix: "Run `sudo lares update` again with the release this server is on. It saves the keeper's log, then recreates it." };
+    case "off":
+      return { id, state: "warn", say: `The server helper is off. ${HOST_HELPER_MISSING}`, fix: "sudo lares host-helper enable" };
+    case "no-systemd":
+      return { id, state: "warn", say: `The server helper is off, because this server does not run systemd, which starts it. ${HOST_HELPER_MISSING}`, fix: "Once the server runs systemd: sudo lares host-helper enable" };
+    default:
+      return { id, state: "unknown", say: "Whether the server helper is on was not looked at.", fix: "sudo lares doctor" };
+  }
+}
+
 function unknownBecauseNoDatabase(id: string): CheckResult {
   return {
     id,
@@ -922,7 +946,7 @@ export async function runDoctor(deps: DoctorDeps): Promise<CheckResult[]> {
     : await checkGateway(deps.testModel);
 
   const diagnostic = installed ? (db ? await checkDiagnosticLogin(deps.ledgerDb, deps.diagnosticConnect) : unknownBecauseNoDatabase("diagnostic")) : undefined;
-  return [settings, database, migrations, ...(permissions ? [permissions] : []), ...(diagnostic ? [diagnostic] : []), ...(agentStores ? [agentStores] : []), owner, backup, repairs, gateway, ...(deps.parity ? [checkParity(deps.parity), checkOutsideTools(deps.parity)] : [])];
+  return [settings, database, migrations, ...(permissions ? [permissions] : []), ...(diagnostic ? [diagnostic] : []), ...(agentStores ? [agentStores] : []), owner, backup, repairs, gateway, ...(installed ? [checkHostHelper(deps.hostHelper)] : []), ...(deps.parity ? [checkParity(deps.parity), checkOutsideTools(deps.parity)] : [])];
 }
 
 const CHECK_NAME: Record<string, string> = {
@@ -939,6 +963,7 @@ const CHECK_NAME: Record<string, string> = {
   "provider-key": "Model provider key",
   parity: "Matches the release",
   "outside-tools": "Outside tools",
+  "host-helper": "Server helper",
 };
 
 const STATE_LABEL: Record<CheckState, string> = {

@@ -14,9 +14,10 @@ what is on main for rc.16 and follow rc.15 (`releases/2026-12-02-rc.15.json`).
   in a channel, anyone there can ask it by mentioning it, and **you pay**. Each channel has the switch
   **Others may ask here** under Settings, Connections, Slack, **on by default**. They get general
   knowledge, the public Lares pages, public transport and Public lookups, and nothing of yours.
-- **Model changes from the console need the server helper turned on.** Neither an install nor an
-  update does it. Follow "Turn on the server helper" in the install guide, once. Without it the console cannot list the vendors' models, change a job's model or save an OpenAI or
-  Mistral key.
+- **A small root helper on the server is turned on by the install and by `lares update`.** The console
+  needs it to list the vendors' models, change a job's model and save an OpenAI or Mistral key.
+  `sudo lares doctor` says whether it is on; "The server helper" in the install guide says what to do
+  if it is not.
 - **Outside tools have three levels:** Public lookup, Private lookup and Changes something. The old
   "run without asking" switch for lookups is gone. An earlier choice is carried over as a Private
   lookup when the tool's description is unchanged; otherwise the tool asks again. You confirm levels
@@ -148,8 +149,8 @@ no file numbered `010`.
   counted" shows only during the visit where it was saved.
 - The memory search key cannot be replaced from the console or with a command.
 - Pipedrive is not in rc.16.
-- After `sudo lares host-helper enable`, the console can use the helper only once the keeper has been
-  recreated. The install guide's command for that has not been tried on a server.
+- The server helper has not been tried on a real server in three cases: updating a server that does
+  not have it yet, restarting the whole machine, and rolling back to a release from before it.
 - After a talk-only edit, an approved outside-tool call is refused until the tool's token is connected
   again.
 - Twenty is the only CRM that can be connected from the console. The key check was tried against a

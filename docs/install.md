@@ -44,8 +44,8 @@ member-budget enforcement for that legacy setup.
   Gmail, Calendar and Drive later needs a second client in a Google Cloud project with those three
   APIs switched on (section 8); that is set up after the install, not during it.
 - **On the server:** Docker with Compose v2, `curl`, and `python3`. That is all. There is no Node.js,
-  no pnpm and no checkout of the code on the server. `python3` is only used by a few repair helpers
-  that the restore steps name; Ubuntu 24.04 already has it. As root:
+  no pnpm and no checkout of the code on the server. `python3` runs parts of the installer, the server
+  helper (section 6) and a few repair steps; Ubuntu 24.04 already has it. As root:
 
   ```bash
   apt-get install -y docker.io docker-compose-v2 curl python3
@@ -394,21 +394,22 @@ from a password manager's command line; it is not meant for typing, because the 
 screen. Delete your copy of the file afterwards. An agent that has a key of its own
 (`lares agent provider-key set`) keeps using that one. The console cannot replace this key.
 
-### Turn on the server helper
+### The server helper
 
 Two things you can do in the console change files on the server: changing the model for a job, and
-saving or removing an OpenAI or Mistral key. A small root helper on the server does them. The
-installer does not turn it on, and neither does an update. To turn it on, save the keeper's log,
-then run the two commands:
+saving or removing an OpenAI or Mistral key. A small root helper on the server does them, and also
+lists the vendors' models for the console. The install turns it on, and so does `lares update`.
+
+`sudo lares doctor` says whether it is on. If it is not (a server without systemd cannot run it, for
+example), fix the reason the install or update printed, then run:
 
 ```bash
-env -u COMPOSE_FILE docker compose --env-file /etc/lares/keeper.env logs --no-color lares-keeper > /root/keeper-before-helper.log
 sudo lares host-helper enable
-sudo bash /opt/lares/current/services/box/ops/install.sh --yes --release /opt/lares/current/release.json
 ```
 
-The last command restarts the keeper so that it can reach the helper (the next `lares update` would
-do the same). `lares provider-key set` and `lares models set` work without the helper.
+If the keeper cannot reach the helper yet, the command says so and prints the `lares update` command
+that recreates it, saving the keeper's log first. Run that command. The rest of Lares works without
+the helper, and so do `lares provider-key set` and `lares models set`.
 
 ### Change the model for a job
 
