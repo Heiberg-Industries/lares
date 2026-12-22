@@ -4,12 +4,12 @@ import { keeper } from './keeper-client';
 import type { VendorList } from './model-picker';
 
 /** The keeper's `models.vendors` answer (it has already refused any other shape; this is read again, never trusted). */
-const vendorName = { vendor: z.enum(['openai', 'mistral']), name: z.string().max(40), main: z.literal(true).optional() };
+const vendorName = { vendor: z.enum(['anthropic', 'openai', 'mistral']), name: z.string().max(40), main: z.literal(true).optional() };
 export const vendorsSchema = z.object({ vendors: z.array(z.union([
   z.object({ ...vendorName, key: z.literal('none') }),
   z.object({ ...vendorName, key: z.literal('saved'), models: z.array(z.object({ id: z.string().max(128), name: z.string().max(120).optional() })).max(300) }),
   z.object({ ...vendorName, key: z.literal('saved'), unavailable: z.string().max(200) }),
-])).max(2) });
+])).max(3) });
 
 /** Every state is its own value: a keeper that cannot list is not "no vendor has a key". */
 export type VendorModelsView = { kind: 'ok'; vendors: VendorList } | { kind: 'unavailable' };

@@ -7,6 +7,7 @@ The history starts at the first public release, v0.1.0. Earlier work is not reco
 - A small root helper on the server (`sudo lares host-helper enable`) lets the keeper swap the main AI key and change a job's model. It does only those two things, checks a key before writing it, and puts everything back if the gateway does not come up. `lares provider-key set` and `lares models set` work as before.
 
 - A writer, utility or gate job can run on a model from Anthropic, OpenAI or Mistral, whichever vendor has a saved key, with `sudo lares models set`. A vendor with no key is refused before anything changes, and so is moving a job used by an agent that pays with its own key. The server's model list now includes Anthropic. OpenAI and Mistral are not on the tested path.
+- Settings → Advanced → Models and keys can change the writer, utility and gate model, from any vendor that has a saved key (owner only; needs the server helper). A job on Mistral is now shown as Mistral there. No model is marked as recommended yet.
 
 - If you change CRM, Notion People pages from the old one are kept and marked **(previous CRM)**, and a person in the new CRM with the same email takes the page over instead of getting a second one. Another installation of the same CRM is recognised when it holds none of the record ids on at least two of your pages. The same applies if every person on those pages has been deleted from your CRM.
 

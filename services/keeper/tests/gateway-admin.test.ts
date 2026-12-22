@@ -62,6 +62,11 @@ describe("model info", () => {
     const r = await admin(async () => json({ data: [entry("lares-brain", "anthropic/claude-x"), entry("other", "hosted_vllm/org/model")] })).gw.modelInfo(CANARY);
     expect(r).toEqual({ kind: "ok", models: [{ alias: "lares-brain", target: { provider: "anthropic", model: "claude-x" } }, { alias: "other", target: { provider: "hosted_vllm", model: "org/model" } }] });
   });
+  it("names a Mistral target by its address, since the gateway reaches Mistral as openai/<model>", async () => {
+    const at = (name: string, model: string, api_base: string) => ({ model_name: name, litellm_params: { model, api_base }, model_info: {} });
+    const r = await admin(async () => json({ data: [at("lares-gate", "openai/mistral-x", "https://api.mistral.ai/v1"), at("lares-writer", "openai/gpt-x", "https://api.openai.com/v1")] })).gw.modelInfo(CANARY);
+    expect(r).toEqual({ kind: "ok", models: [{ alias: "lares-gate", target: { provider: "mistral", model: "mistral-x" } }, { alias: "lares-writer", target: { provider: "openai", model: "gpt-x" } }] });
+  });
   it("lists an alias with no or unsplittable target as hidden", async () => {
     const r = await admin(async () => json({ data: [entry("a"), entry("b", "noslash"), entry("c", "/x"), entry("d", "x/")] })).gw.modelInfo(CANARY);
     expect(r).toEqual({ kind: "ok", models: ["a", "b", "c", "d"].map(alias => ({ alias, target: null })) });

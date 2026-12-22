@@ -69,7 +69,7 @@ export function ModelPicker({ current, recommended, vendors, pollMs = POLL_MS }:
       if (!started.ok) {
         const need = jobsNeedingPrices(started.message);
         if (need.length > 0) setNeedPrices(prev => [...new Set([...prev, ...need])]);
-        setPhase({ kind: "problem", text: started.unknown ? `${started.message} Nothing is sent again; check this page in a minute.` : `${started.message} Nothing was changed.` });
+        setPhase({ kind: "problem", text: started.unknown ? `${started.message} Nothing is sent again; check this page in a minute.` : changeEnd("refused", started.message).text });
         return;
       }
       setPhase({ kind: "restarting" });

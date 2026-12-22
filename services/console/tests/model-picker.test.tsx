@@ -12,6 +12,7 @@ import { changeModels, modelChangeStatus } from "../app/actions/models";
 import { ModelPicker } from "../components/ModelPicker";
 import { ModelsSection } from "../components/ModelsSection";
 import { changeEnd, optionsFor, jobsNeedingPrices } from "../lib/model-picker";
+import { vendorsSchema } from "../lib/vendor-models";
 afterEach(() => { cleanup(); vi.clearAllMocks(); });
 
 const current = { writer: "openai/gpt-5", utility: "openai/gpt-5", gate: "openai/gpt-5" };
@@ -156,4 +157,51 @@ it("keeps the client form's helpers free of server-only code (the image build re
   const source = readFileSync(`${__dirname}/../lib/model-picker.ts`, "utf8");
   const valueImports = source.split("\n").filter(line => /^import (?!type )/.test(line));
   expect(valueImports.join("\n")).not.toMatch(/\.\/auth|\.\/keeper-client|\.\/db|next\/headers|\.\/vendor-models/);
+});
+
+const allThree = [
+  { vendor: "anthropic", name: "Anthropic", key: "saved", main: true, models: [{ id: "claude-a" }, { id: "claude-b" }] },
+  { vendor: "openai", name: "OpenAI", key: "none" },
+  { vendor: "mistral", name: "Mistral", key: "saved", models: [{ id: "mistral-x" }] },
+];
+
+it("reads the server's three vendors, so an installation with only an Anthropic key has models to choose from", () => {
+  const onlyAnthropic = [allThree[0], allThree[1], { vendor: "mistral", name: "Mistral", key: "none" }];
+  const parsed = vendorsSchema.parse({ vendors: onlyAnthropic });
+  expect(optionsFor("anthropic/claude-a", [], parsed.vendors).options.map(o => o.id)).toEqual(["anthropic/claude-a", "anthropic/claude-b"]);
+});
+
+it("saves a model from another vendor that has a key", async () => {
+  vi.mocked(changeModels).mockResolvedValue({ ok: true, request: "r1", state: "running", message: "" });
+  vi.mocked(modelChangeStatus).mockResolvedValue({ ok: true, state: "done", message: "" });
+  const onAnthropic = { writer: "anthropic/claude-a", utility: "anthropic/claude-a", gate: "anthropic/claude-a" };
+  render(<ModelPicker current={onAnthropic} recommended={none} vendors={vendorsSchema.parse({ vendors: allThree }).vendors} pollMs={1} />);
+  await userEvent.selectOptions(screen.getByLabelText("Gate"), "mistral/mistral-x");
+  await userEvent.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(changeModels).toHaveBeenCalledWith({ models: { gate: "mistral/mistral-x" }, prices: {}, notCounted: [] }));
+  await waitFor(() => expect(document.body.textContent).toContain("Saved."));
+});
+
+it.each([
+  "There is no saved OpenAI key, so the gate job cannot run openai/gpt-5-mini. Add the OpenAI key first, then try again. Nothing was changed.",
+  "helper-agent pays with its own Anthropic key, uses the gate job and has no OpenAI key of its own. The installation's key is never used in its place, so the move is refused. Keep the job on Anthropic, or first put the agent back on the installation's key with: sudo lares agent provider-key remove <name>. Nothing was changed.",
+])("shows the server's refusal as it is, in the first answer and in the polled result", async refusal => {
+  for (const early of [true, false]) {
+    vi.mocked(changeModels).mockResolvedValue(early ? { ok: false, message: refusal } : { ok: true, request: "r1", state: "running", message: "" });
+    vi.mocked(modelChangeStatus).mockResolvedValue({ ok: true, state: "refused", message: refusal });
+    render(<ModelPicker current={current} recommended={none} vendors={vendors} pollMs={1} />);
+    await userEvent.selectOptions(screen.getByLabelText("Gate"), "openai/gpt-5-mini");
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(document.body.textContent).toContain(refusal));
+    expect(document.body.textContent!.split("Nothing was changed.")).toHaveLength(2);
+    cleanup();
+  }
+});
+
+it("shows a job on Mistral as mistral/<model>", () => {
+  const status = { mode: "managed", endpoint: "http://x", checkedAt: "2026-10-09T10:00:00.000Z", reachability: "reachable", details: { state: "ok", others: [], othersTotal: 0 }, providerTested: false,
+    purposes: [{ purpose: "gate", alias: "lares-gate", state: "served", target: { provider: "mistral", model: "mistral-x" } }] } as any;
+  render(<ModelsSection view={{ kind: "status", status, usage: {} }} vendors={{ kind: "ok", vendors: vendorsSchema.parse({ vendors: allThree }).vendors }} />);
+  expect((screen.getByLabelText("Gate") as HTMLSelectElement).value).toBe("mistral/mistral-x");
+  expect((screen.getByRole("button", { name: "Save" }) as HTMLButtonElement).disabled).toBe(true);
 });
