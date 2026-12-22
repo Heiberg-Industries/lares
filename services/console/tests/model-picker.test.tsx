@@ -74,6 +74,42 @@ it("asks for prices when the missing-price refusal arrives in the polled result"
   expect(document.body.textContent).not.toContain("put back");
 });
 
+const threeModels = [{ vendor: "openai", name: "OpenAI", key: "saved", models: [{ id: "gpt-5" }, { id: "gpt-5-mini" }, { id: "gpt-5-nano" }] }] as any;
+const noPrice = "openai/gpt-5-mini is not in the price table. Type its prices in with --gate-prices input,output,cacheRead,cacheWrite.";
+
+/** Pick model A for Gate, be asked for its price, and type it. */
+async function typePricesForModelA() {
+  vi.mocked(changeModels).mockResolvedValueOnce({ ok: false, message: noPrice });
+  render(<ModelPicker current={current} recommended={none} vendors={threeModels} pollMs={1} />);
+  await userEvent.selectOptions(screen.getByLabelText("Gate"), "openai/gpt-5-mini");
+  await userEvent.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(screen.getByLabelText("Gate Input price")).toBeTruthy());
+  for (const name of ["Input", "Output", "Cache read", "Cache write"]) await userEvent.type(screen.getByLabelText(`Gate ${name} price`), "1");
+}
+
+async function saveModelBAndExpectNoPrices() {
+  await userEvent.selectOptions(screen.getByLabelText("Gate"), "openai/gpt-5-nano");
+  expect(screen.queryByLabelText("Gate Input price")).toBeNull();
+  await userEvent.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(changeModels).toHaveBeenLastCalledWith({ models: { gate: "openai/gpt-5-nano" }, prices: {}, notCounted: [] }));
+}
+
+it("never sends one model's typed prices with another model", async () => {
+  await typePricesForModelA();
+  vi.mocked(changeModels).mockResolvedValue({ ok: false, message: "Another change is being made." });
+  await saveModelBAndExpectNoPrices();
+});
+
+it("forgets the typed prices after a successful save", async () => {
+  await typePricesForModelA();
+  vi.mocked(changeModels).mockResolvedValue({ ok: true, request: "r1", state: "running", message: "" });
+  vi.mocked(modelChangeStatus).mockResolvedValue({ ok: true, state: "done", message: "" });
+  await userEvent.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(document.body.textContent).toContain("Saved."));
+  expect(screen.queryByLabelText("Gate Input price")).toBeNull();
+  await saveModelBAndExpectNoPrices();
+});
+
 it("says the old model is back only when the helper put it back", async () => {
   vi.mocked(changeModels).mockResolvedValue({ ok: true, request: "r1", state: "running", message: "" });
   vi.mocked(modelChangeStatus).mockResolvedValue({ ok: true, state: "failed", message: "The models were not changed: A step took too long. Everything is put back as it was." });

@@ -47,6 +47,13 @@ export function ModelPicker({ current, recommended, vendors, pollMs = POLL_MS }:
   const priceReady = needPrices.every(j => !moved.includes(j) || notCounted[j] || pricesValid(prices[j]));
   const canSave = moved.length > 0 && !busy && priceReady;
 
+  // Typed prices and "Not counted" belong to the model they were given for, so they never outlive that pick.
+  function forgetPricing(job: ChangeableJob) {
+    setPrices(p => ({ ...p, [job]: undefined }));
+    setNeedPrices(prev => prev.filter(j => j !== job));
+    setNotCounted(n => ({ ...n, [job]: false }));
+  }
+
   async function save() {
     if (submitting.current) return;
     submitting.current = true;
@@ -72,7 +79,7 @@ export function ModelPicker({ current, recommended, vendors, pollMs = POLL_MS }:
         // The keeper restarts during a change, so a failed ask is "not yet", never an answer.
         const status = await modelChangeStatus(started.request);
         if (!status.ok || status.state === "running" || status.state === "unknown") continue;
-        if (status.state === "done") { setCountedAsNot(not); setPhase({ kind: "done" }); startTransition(() => router.refresh()); return; }
+        if (status.state === "done") { CHANGEABLE_JOBS.forEach(forgetPricing); setCountedAsNot(not); setPhase({ kind: "done" }); startTransition(() => router.refresh()); return; }
         // A model outside the price table is refused inside the helper's background work, so its request for prices
         // arrives here, in the polled result, not in the first answer.
         const need = jobsNeedingPrices(status.message);
@@ -98,7 +105,7 @@ export function ModelPicker({ current, recommended, vendors, pollMs = POLL_MS }:
             <div>
               <label htmlFor={`model-${job}`}>{LABEL[job]}</label>
               {countedAsNot.includes(job) && <> <span className="lares-muted">Not counted</span></>}
-              <Select id={`model-${job}`} value={choice[job]} disabled={busy} onChange={e => { setChoice(c => ({ ...c, [job]: e.target.value })); setPhase({ kind: "idle" }); }}>
+              <Select id={`model-${job}`} value={choice[job]} disabled={busy} onChange={e => { setChoice(c => ({ ...c, [job]: e.target.value })); forgetPricing(job); setPhase({ kind: "idle" }); }}>
                 {options.length === 0 && <option value="">No model to choose from</option>}
                 {options.map(o => <option key={o.id} value={o.id}>{o.recommended ? "★ Recommended: " : ""}{o.label}</option>)}
               </Select>
