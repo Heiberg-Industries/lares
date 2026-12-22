@@ -52,6 +52,15 @@ The console's model picker shows each vendor's chat models, but only for a vendo
 - **The log** holds one line per answer: each vendor's state and how many chat models, never a key.
 - **Keeper side.** `models.vendors` is owner only, with the same refusal as `models.change`. It asks the helper and passes the answer to the console unchanged; an answer that is not exactly the shape above is refused whole, so nothing else the helper might say reaches the console. Its trail row records the call, not the lists.
 
+## Amendment: Anthropic in the model list, and jobs on another vendor
+
+An installation with only an Anthropic key had nothing to choose from, and `models.set` refused every model that was not from the main key's vendor. Both change; no request is added.
+
+- **`vendor-models.list` covers Anthropic, OpenAI and Mistral**, under the same rules: each key goes only to its own vendor, no key is in an answer or a log, and one vendor that fails does not stop the others. Everything Anthropic lists is a chat model, so nothing is filtered by family. Its list comes in pages. All pages are read within the one deadline and size limit a vendor has; if any page fails, the whole list is unavailable, because a short list would look complete.
+- **`vendor-key.set` and `vendor-key.remove` stay OpenAI and Mistral only.** The main key is replaced with `provider-key.swap` and never removed (ADR-0034, decision 8).
+- **`models.set`, like `lares models set`, takes a model from any of the three vendors that has a key**: the main key for the main model's vendor, otherwise the vendor's own key file. A vendor with no key is refused by name before anything is written. Prices, Not counted, putting back and finishing forward are unchanged.
+- **An agent with its own provider key** holds one for the main model's vendor only. Moving a job it uses to another vendor is refused, naming the agent (ADR-0034, decision 7). The command asks the keeper, over the host-only socket, which agents have a key of their own and which model names each uses (`budget.agents-with-own-key`: names only, never a key). When the keeper cannot say, the job is not moved. A change that stopped half-way is not asked again: it passed before its first write and is finished forward.
+
 ## Consequences
 
 - The boundary the keeper can cross is a fixed list of requests (four changes and one read-only question), readable in one file.

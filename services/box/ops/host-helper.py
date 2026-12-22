@@ -14,10 +14,10 @@ container only. It answers exactly five requests (docs/decisions/0043-the-host-h
   {"id": "<request id>", "action": "vendor-key.remove", "input": {"vendor": "openai" | "mistral"}}
   {"id": "<request id>", "action": "vendor-models.list", "input": {}}
 
-The last one changes nothing. It says, for OpenAI and Mistral, whether a key is saved and, for a vendor with a key, which
+The last one changes nothing. It says, for Anthropic, OpenAI and Mistral, whether a key is saved and, for a vendor with a key, which
 chat models the vendor lists for it. It is answered at once, takes no lock, and leaves no record in result.json. The key
 is sent only to its own vendor's model list and is never in the answer or a log; a vendor that cannot be asked is
-reported as "list unavailable" with a short fixed reason, and the other vendor still answers.
+reported as "list unavailable" with a short fixed reason, and the other vendors still answer.
 
 Anything else is refused and logged by its action name only, never its content. A key is never written to a log,
 to the result file, or to an answer.
@@ -53,6 +53,7 @@ import sys
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 from typing import Any
@@ -79,20 +80,23 @@ ACTIONS = ("provider-key.swap", "models.set", "vendor-key.set", "vendor-key.remo
 # The vendors whose extra key the helper may write or remove: the key file is `<vendor>-provider-key`, as the gateway's
 # stack file expects (lib/gateway-config.ts, vendorKeySecret). The main key stays with provider-key.swap.
 VENDORS = ("openai", "mistral")
-VENDOR_NAMES = {"openai": "OpenAI", "mistral": "Mistral"}
+# The vendors whose chat models vendor-models.list lists. Wider than VENDORS: the main key is asked with, never set or removed there.
+LISTED_VENDORS = ("anthropic", "openai", "mistral")
+VENDOR_NAMES = budget.VENDOR_NAMES
 JOB_NAMES = {"brain": "the main model", "writer": "Writer", "utility": "Utility", "gate": "Gate"}
 # The four prices of a typed price, the same as `--<job>-prices input,output,cacheRead,cacheWrite` on the terminal command.
 PRICE_FIELDS = ("input", "output", "cacheRead", "cacheWrite")
 PRICE_TEXT = re.compile(r"[0-9]{1,6}(\.[0-9]{1,6})?")
-VENDOR_KEY_DIRECTORY = "/etc/lares/secrets"
 # The cheapest call each provider has that proves a key: its model list. Same calls as `lares doctor --test-model`.
 KEY_CHECKS = {
     "anthropic": ("https://api.anthropic.com/v1/models?limit=1", lambda key: {"x-api-key": key, "anthropic-version": "2023-06-01"}),
     "openai": ("https://api.openai.com/v1/models", lambda key: {"authorization": f"Bearer {key}"}),
     "mistral": ("https://api.mistral.ai/v1/models", lambda key: {"authorization": f"Bearer {key}"}),
 }
-# vendor-models.list: the same model-list calls as the key check, read in full. Each vendor has its own deadline and the two
-# are asked side by side, so a slow vendor holds the answer up by LIST_SECONDS at most.
+# vendor-models.list: the same model-list calls as the key check, read in full. Each vendor has its own deadline and they
+# are asked side by side, so a slow vendor holds the answer up by LIST_SECONDS at most. Anthropic's list comes in pages (the
+# largest is 1000); all of them are read, together within the one deadline and the one size limit.
+LIST_URLS = {"anthropic": "https://api.anthropic.com/v1/models?limit=1000", "openai": KEY_CHECKS["openai"][0], "mistral": KEY_CHECKS["mistral"][0]}
 LIST_SECONDS = 10
 MAX_LIST_BYTES = 4_194_304
 MAX_MODELS = 300
@@ -242,10 +246,6 @@ def swap_provider_key(installation: Any, key: str) -> str:
     raise Failed(f"The key was not changed: {problem}. The old key is back and the model gateway is running with it.")
 
 
-def vendor_key_path(installation: Any, vendor: str) -> Path:
-    return installation.at(f"{VENDOR_KEY_DIRECTORY}/{vendor}-provider-key")
-
-
 def jobs_on_vendor(installation: Any, vendor: str) -> list[str]:
     """The jobs that run on a vendor, read from installation.env (the setting the gateway's config is built from), never from
     the request. A job with no model of its own runs on the main model. Returns the main provider as a vendor too."""
@@ -308,7 +308,7 @@ def set_vendor_key(installation: Any, vendor: str, key: str) -> str:
     if main == vendor:
         raise Refused(f"{name} is the main model's provider, so its key is the main AI key. Change that one instead. The key was not changed.")
     main_file = installation.at(budget.INSTALLATION_PROVIDER_KEY_FILE)
-    target = vendor_key_path(installation, vendor)
+    target = budget.vendor_key_path(installation, vendor)
     try:
         group = os.lstat(main_file).st_gid
     except OSError:
@@ -344,7 +344,7 @@ def remove_vendor_key(installation: Any, vendor: str) -> str:
     if on:
         jobs = [JOB_NAMES[job] for job in on]
         raise Refused(f"Move {' and '.join(jobs)} off {name} first. The {name} key was not removed.")
-    target = vendor_key_path(installation, vendor)
+    target = budget.vendor_key_path(installation, vendor)
     try:
         info = os.lstat(target)
     except FileNotFoundError:
@@ -368,33 +368,20 @@ def remove_vendor_key(installation: Any, vendor: str) -> str:
     return ""
 
 
-def saved_vendor_key(installation: Any, vendor: str, main: str) -> str | None:
-    """The key the gateway uses for a vendor: the main key when the vendor runs the main model, else its own key file.
-    None when there is none. Read here and sent only to the vendor's own model list."""
-    target = installation.at(budget.INSTALLATION_PROVIDER_KEY_FILE) if vendor == main else vendor_key_path(installation, vendor)
+def read_page(body: bytes) -> tuple[list[Any], dict[str, Any]]:
+    """The entries of one model-list answer, and the whole answer for its paging fields."""
     try:
-        info = os.lstat(target)
-    except FileNotFoundError:
-        return None
-    except OSError:
-        raise Unavailable("the key file could not be read") from None
-    if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
-        raise Unavailable("the key file is not a plain file")
-    try:
-        key = target.read_text(encoding="ascii").strip()
-    except (OSError, ValueError):
-        raise Unavailable("the key file could not be read") from None
-    return key or None
-
-
-def chat_models(vendor: str, body: bytes) -> list[dict[str, str]]:
-    """The chat models in a vendor's model list, sorted by id. Anything that is not a well-formed entry is skipped."""
-    try:
-        data = json.loads(body).get("data")
+        page = json.loads(body)
+        data = page.get("data")
     except (ValueError, AttributeError):
         data = None
     if not isinstance(data, list):
         raise Unavailable("the vendor's answer could not be read")
+    return data, page
+
+
+def chat_models(vendor: str, data: list[Any]) -> list[dict[str, str]]:
+    """The chat models among a vendor's model-list entries, sorted by id. Anything that is not a well-formed entry is skipped."""
     found: dict[str, dict[str, str]] = {}
     for entry in data:
         if not isinstance(entry, dict):
@@ -416,14 +403,13 @@ def chat_models(vendor: str, body: bytes) -> list[dict[str, str]]:
     return [found[model] for model in sorted(found)][:MAX_MODELS]
 
 
-def fetch_vendor_models(vendor: str, key: str, opener: Any = None) -> list[dict[str, str]]:
-    """Ask one vendor for its model list with its own key. Every failure is a fixed phrase: nothing the vendor or the
-    network says is repeated, so the key cannot travel back in an error."""
-    url, headers = KEY_CHECKS[vendor]
-    request = urllib.request.Request(url, headers={**headers(key), "Accept-Encoding": "identity"}, method="GET")
+def fetch_page(url: str, headers: dict[str, str], opener: Any, seconds: float, room: int) -> bytes:
+    """One model-list answer. Every failure is a fixed phrase: nothing the vendor or the network says is repeated, so the key
+    cannot travel back in an error."""
+    request = urllib.request.Request(url, headers={**headers, "Accept-Encoding": "identity"}, method="GET")
     try:
-        with (opener or urllib.request.build_opener(NoRedirect)).open(request, timeout=LIST_SECONDS) as answer:
-            status, body = answer.status, answer.read(MAX_LIST_BYTES + 1)
+        with (opener or urllib.request.build_opener(NoRedirect)).open(request, timeout=seconds) as answer:
+            status, body = answer.status, answer.read(room + 1)
     except urllib.error.HTTPError as error:
         if error.code in (401, 403):
             raise Unavailable(f"the vendor refused the saved key (HTTP {error.code})") from None
@@ -434,9 +420,33 @@ def fetch_vendor_models(vendor: str, key: str, opener: Any = None) -> list[dict[
         raise Unavailable("the vendor could not be reached") from None
     if not 200 <= status < 300:
         raise Unavailable(f"the vendor answered HTTP {status}")
-    if len(body) > MAX_LIST_BYTES:
+    if len(body) > room:
         raise Unavailable("the vendor's answer was too large")
-    return chat_models(vendor, body)
+    return body
+
+
+def fetch_vendor_models(vendor: str, key: str, opener: Any = None) -> list[dict[str, str]]:
+    """Ask one vendor for its model list with its own key: every page of it, or none. A list with a page missing would look
+    complete, so any page that fails makes the whole list unavailable."""
+    headers = KEY_CHECKS[vendor][1](key)
+    deadline = time.monotonic() + LIST_SECONDS
+    room, seconds = MAX_LIST_BYTES, float(LIST_SECONDS)
+    url, entries, asked = LIST_URLS[vendor], [], set()
+    while True:
+        body = fetch_page(url, headers, opener, seconds, room)
+        data, page = read_page(body)
+        entries += data
+        if vendor != "anthropic" or page.get("has_more") is not True:
+            return chat_models(vendor, entries)
+        after = page.get("last_id")
+        if not isinstance(after, str) or MODEL_ID.fullmatch(after) is None or after in asked:
+            raise Unavailable("the vendor's answer could not be read")
+        asked.add(after)
+        room -= len(body)
+        seconds = deadline - time.monotonic()
+        if seconds <= 0:
+            raise Unavailable("the vendor did not answer in time")
+        url = f"{LIST_URLS[vendor]}&after_id={urllib.parse.quote(after, safe='')}"
 
 
 def list_vendor_models(installation: Any, opener: Any = None) -> list[dict[str, Any]]:
@@ -457,10 +467,10 @@ def list_vendor_models(installation: Any, opener: Any = None) -> list[dict[str, 
         except Exception as error:  # the type only: nothing in an unexpected error is known to be free of the key
             answers[vendor] = {"unavailable": f"an unexpected error ({type(error).__name__})"}
 
-    for vendor in VENDORS:
+    for vendor in LISTED_VENDORS:
         try:
-            key = saved_vendor_key(installation, vendor, main)
-        except Unavailable as error:
+            key = budget.saved_vendor_key(installation, vendor, main)
+        except budget.KeyUnreadable as error:
             answers[vendor] = {"key": "saved", "unavailable": str(error)}
             continue
         if key is None:
@@ -476,7 +486,7 @@ def list_vendor_models(installation: Any, opener: Any = None) -> list[dict[str, 
         found = answers.get(vendor) if not thread.is_alive() else None
         answers[vendor] = {"key": "saved", **(found or {"unavailable": "the vendor did not answer in time"})}
     return [{"vendor": vendor, "name": VENDOR_NAMES[vendor], **({"main": True} if vendor == main else {}), **answers[vendor]}
-            for vendor in VENDORS]
+            for vendor in LISTED_VENDORS]
 
 
 def describe_lists(vendors: list[dict[str, Any]]) -> str:
