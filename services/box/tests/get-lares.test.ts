@@ -58,7 +58,7 @@ beforeEach(() => {
 
   copyFileSync(GET, join(fake, "get-lares.sh")); chmodSync(join(fake, "get-lares.sh"), 0o755);
   copyFileSync(join(OPS, "lares"), join(fake, "lares")); chmodSync(join(fake, "lares"), 0o755);
-  copyFileSync(join(OPS, "engine-run.sh"), join(fake, "engine-run.sh"));
+  for (const name of ["engine-run.sh", "host-helper-on.sh", "lares-host-helper.socket", "lares-host-helper.service"]) copyFileSync(join(OPS, name), join(fake, name));
   // curl: serves <served>/<basename of url>, or fails
   stub("curl",
     'out=""; url=""; while [ $# -gt 0 ]; do case "$1" in -o) out="$2"; shift 2;; http*) url="$1"; shift;; *) shift;; esac; done\n' +
@@ -507,6 +507,83 @@ describe("lares", () => {
     expect(lares(["notion"]).code).toBe(64);
     expect(lares(["notion", "recover", "--yes"]).code).toBe(64);
     expect(lares(["notion", "disconnect"]).code).toBe(64);
+  });
+
+  describe("the server helper", () => {
+    const helperDir = () => join(prefix, "run/lares-host-helper");
+    const keeperEnv = () => join(prefix, "etc/lares/keeper.env");
+    const systemctlCalls = () => calls().filter((l) => l.startsWith("systemctl ") && !/ is-(active|enabled) /.test(l));
+    /** systemd as a server runs it: the socket is on once `enable --now` has been asked for. */
+    const withSystemd = () => {
+      mkdirSync(join(prefix, "run/systemd/system"), { recursive: true });
+      stub("systemctl", `case "$*" in *"is-active --quiet lares-host-helper.service") exit 3 ;; is-*) [ -f "${dir}/socket-on" ] ;; enable*) touch "${dir}/socket-on" ;; esac`);
+    };
+    const keeperMounts = (source: string) =>
+      stub("docker", `case "$*" in *" ps -q lares-keeper"*) echo abc123 ;; "inspect "*lares-host-helper*) echo "${source}" ;; esac\nexit 0`);
+    const doctorWord = () => {
+      writeFileSync(log, "");
+      expect(lares(["doctor"]).code).toBe(0);
+      return / --host-helper (\S+)/.exec(calls().find((l) => l.startsWith("docker run ") && l.includes("bin/doctor.ts"))!)?.[1];
+    };
+    beforeEach(() => {
+      mkdirSync(join(prefix, "etc/lares"), { recursive: true });
+      writeFileSync(keeperEnv(), "LARES_ROOT=/x\nLARES_HOST_HELPER_DIR=/dev/null\nLARES_HOST_HELPER_TARGET=/run/lares-unused-host-helper\n");
+      writeFileSync(log, "");
+    });
+
+    it("enable turns it on, tells the keeper's settings, says how to finish, and changes nothing the second time", () => {
+      withSystemd();
+      const r = lares(["host-helper", "enable"]);
+      expect(r.code, r.stderr).toBe(0);
+      expect(systemctlCalls()).toEqual(["systemctl daemon-reload", "systemctl enable --now lares-host-helper.socket"]);
+      expect(existsSync(helperDir())).toBe(true);
+      const env = readFileSync(keeperEnv(), "utf8");
+      expect(env).toBe(`LARES_ROOT=/x\nLARES_HOST_HELPER_DIR=${helperDir()}\nLARES_HOST_HELPER_TARGET=/run/lares-host-helper\n`);
+      expect(r.stdout).toContain(`sudo lares update --release ${RC11}`);
+      writeFileSync(log, "");
+      keeperMounts(helperDir());
+      const again = lares(["host-helper", "enable"]);
+      expect(again.code, again.stderr).toBe(0);
+      expect(again.stdout).toContain("the keeper can reach it");
+      expect(systemctlCalls()).toEqual([]);
+      expect(readFileSync(keeperEnv(), "utf8")).toBe(env);
+    });
+
+    it("enable refuses on a server without systemd, and leaves the keeper's settings alone", () => {
+      const before = readFileSync(keeperEnv(), "utf8");
+      const r = lares(["host-helper", "enable"]);
+      expect(r.code).toBe(78);
+      expect(r.stderr).toContain("does not run systemd");
+      expect(readFileSync(keeperEnv(), "utf8")).toBe(before);
+      expect(calls().some((l) => l.startsWith("systemctl "))).toBe(false);
+    });
+
+    it("doctor is told whether the helper is on and whether the running keeper can reach it", () => {
+      expect(doctorWord()).toBe("no-systemd");
+      withSystemd();
+      expect(doctorWord()).toBe("off");
+      expect(lares(["host-helper", "enable"]).code).toBe(0);
+      expect(doctorWord()).toBe("on"); // no keeper is running, so nothing is known against it
+      keeperMounts("");
+      expect(doctorWord()).toBe("not-mounted");
+      keeperMounts(helperDir());
+      expect(doctorWord()).toBe("on");
+    });
+
+    it("a rollback works with the helper's units left behind, and touches none of them", () => {
+      withSystemd();
+      expect(lares(["update", "--release", RC12]).code).toBe(0);
+      expect(lares(["host-helper", "enable"]).code).toBe(0);
+      // The release rolled back to is from before the helper: it has none of these files.
+      const old = join(root(), "releases", RC11, "services/box/ops");
+      for (const name of ["host-helper-on.sh", "lares-host-helper.socket", "lares-host-helper.service"]) rmSync(join(old, name));
+      writeFileSync(log, "");
+      const r = lares(["rollback", "--yes"]);
+      expect(r.code, r.stderr).toBe(0);
+      expect(current()).toBe(`releases/${RC11}`);
+      expect(systemctlCalls()).toEqual([]);
+      expect(existsSync(join(prefix, "etc/systemd/system/lares-host-helper.socket"))).toBe(true);
+    });
   });
 
   describe("previous and rollback", () => {

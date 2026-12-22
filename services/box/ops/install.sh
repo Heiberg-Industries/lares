@@ -63,6 +63,8 @@ BOX_DIR="${LARES_BOX_DIR:-$(cd "$HERE/.." && pwd)}"
 # throwaway container of the engine image, never on this host. See ops/engine-run.sh.
 # shellcheck source=engine-run.sh
 . "$HERE/engine-run.sh"
+# shellcheck source=host-helper-on.sh
+. "$HERE/host-helper-on.sh"
 
 # `install.sh --backups ...` is the backup setup command: hand over to it with the other arguments.
 for arg in "$@"; do
@@ -1986,6 +1988,7 @@ run_keeper() {
   local keeper_vault_compose="$PREFIX/opt/lares/compose.lares-keeper-vault.yaml"
   local keeper_personal_compose="$PREFIX/opt/lares/compose.lares-keeper-personal.yaml"
   local personal_present=0 personal_changed=0
+  local helper_on=0 helper_changed=0 helper_mount="" helper_wanted="" keeper_seen="" keeper_asked=1
   local vault_ready=""
   local vault_mounts=""
   local -a compose_cmd
@@ -2090,6 +2093,16 @@ run_keeper() {
   }
   # The renderer checks the key file it is told about, so it needs to see that one folder.
   if [ -d "$outside_dir" ] && [ ! -L "$outside_dir" ]; then keeper_mounts+=(--ro "$outside_dir"); fi
+  # The server helper goes on before the settings are rendered, so the keeper comes up once, with the helper's folder
+  # mounted. A server that cannot run it still finishes: the keeper then keeps the inert mount.
+  if [ "$DRY" -eq 1 ]; then
+    say "$(host_helper_would "$PREFIX")"
+  elif host_helper_turn_on "$PREFIX" "$HERE"; then
+    helper_on=1
+    say "the server helper is on, so the console can change models and AI keys."
+  else
+    say "the server helper could not be turned on: $HOST_HELPER_PROBLEM. $HOST_HELPER_WITHOUT The rest of this run goes on. To turn it on later, when that is fixed, run: sudo lares host-helper enable"
+  fi
   if ! engine_run "${keeper_mounts[@]}" bin/render-keeper-config.ts \
       "$RELEASE_FILE" "$tmp" "$env_tmp" "$keeper_config" \
       "$LARES_PROJECT" "$root" "$agents_dir" "$retired_dir" "$backup_dir" "$egress_dir" \
@@ -2097,7 +2110,7 @@ run_keeper() {
       "$LARES_NETWORK" "$LARES_SUBNET" "$LARES_PROXY_ADDRESS" "$gateway_url" \
       "$db_name" "$OWNER_ID" "$(read_setting LARES_OWNER_EMAIL "$INSTALL_ENV")" \
       "$(read_setting LARES_DOMAIN "$INSTALL_ENV")" "$(read_setting OWNER_HOME_TZ "$INSTALL_ENV")" "${PREFIX:-/}" \
-      "$outside_key_fingerprint" "$([ -d "$(dirname "$host_socket_dir")/lares-host-helper" ] && echo 1 || echo 0)"; then
+      "$outside_key_fingerprint" "$helper_on"; then
     rm -f "$tmp" "$env_tmp" "$tmp.rendered"
     drop_new_outside_key
     die "the keeper's configuration could not be rendered from '$RELEASE_FILE' and the keeper.json already on this box (the reason is printed above; $keeper_config itself is untouched). The keeper has not been configured or started, and everything written before this — every secret, $INSTALL_ENV, the stack and its containers, the database, the owner — is left exactly as it is." "$EX_REFUSED"
@@ -2153,6 +2166,8 @@ run_keeper() {
   say "wrote $keeper_config — any first-agent role is bound to $OWNER_ID."
   [ "$DRY" -eq 1 ] || after_sum=$(sha256_of "$keeper_config")
 
+  # A changed compose file makes the plain `up -d` below recreate a running keeper, so it takes the save-the-log path too.
+  if [ -f "$keeper_compose" ] && ! cmp -s "$BOX_DIR/compose.lares-keeper.yaml" "$keeper_compose"; then personal_changed=1; fi
   do_or_say cp "$BOX_DIR/compose.lares-keeper.yaml" "$keeper_compose"
   do_or_say chmod 0640 "$keeper_compose"
 
@@ -2217,9 +2232,9 @@ run_keeper() {
 
   # The keeper reads keeper.json only when it starts, so a keeper that is already running keeps
   # its old settings until it is recreated, and a mount added to its compose files needs a recreate
-  # too (a plain restart does not add mounts). Recreate it only when this run changed the file
-  # or the personal mounts, or an earlier run stopped before the recreate it needed;
-  # an unchanged file leaves a healthy keeper alone.
+  # too (a plain restart does not add mounts). Recreate it only when this run changed the file,
+  # its compose file or the personal mounts, or an earlier run stopped before the recreate it needed, or (below) when the
+  # server helper's folder is not mounted as it should be; otherwise a healthy keeper is left alone.
   if [ "$DRY" -eq 0 ] && { { [ -n "$before_sum" ] && [ "$before_sum" != "$after_sum" ]; } || [ "$personal_changed" -eq 1 ] || [ -e "$keeper_recreate_pending" ] || [ -L "$keeper_recreate_pending" ]; }; then
     # A failed question is not "not running": the note then stays, so a later run asks again.
     keeper_running=$("${compose_cmd[@]}" ps -q lares-keeper 2>/dev/null) || { keeper_running=""; keeper_probed=0; }
@@ -2231,21 +2246,42 @@ run_keeper() {
       die "docker could not say whether the keeper is running, so this run stopped before starting or restarting it: a restart now could discard the keeper's log before it is saved. $keeper_config has been updated and the keeper has not been touched. Check that docker is running, then run this again: it saves the log and restarts the keeper if needed." "$EX_TEMPFAIL"
     fi
   fi
+  # Does the running keeper have the server helper's folder mounted, exactly when the helper is on? Read from the
+  # container, not from keeper.env: `lares host-helper enable` and a run that was cut off both leave keeper.env right
+  # and the keeper without the mount, and the plain `up -d` below would then recreate it without saving its log.
+  # No note is needed when docker cannot answer: the next run looks at the container again.
+  if [ "$DRY" -eq 0 ]; then
+    [ "$helper_on" -eq 0 ] || helper_wanted=$(host_helper_dir "$PREFIX")
+    keeper_seen="$keeper_running"
+    [ -n "$keeper_seen" ] || keeper_seen=$("${compose_cmd[@]}" ps -q lares-keeper 2>/dev/null) || keeper_asked=0
+    if [ -n "$keeper_seen" ]; then helper_mount=$(host_helper_mounted_in "$keeper_seen") || keeper_asked=0; fi
+    if [ "$keeper_asked" -eq 0 ] && [ -z "$keeper_running" ]; then
+      die "docker could not say whether the running keeper can reach the server helper, so this run stopped before starting or restarting it: a restart now could discard the keeper's log before it is saved. The keeper has not been touched. Check that docker is running, then run this again." "$EX_TEMPFAIL"
+    fi
+    if [ -n "$keeper_seen" ] && { [ "$keeper_asked" -eq 0 ] || [ "$helper_mount" != "$helper_wanted" ]; }; then
+      helper_changed=1
+      keeper_running="$keeper_seen"
+    fi
+  fi
   # The note holds the id of the keeper container that was running when the restart began. A later run that
   # finds a different id, with nothing changed by this run, knows the restart already happened (the run was cut
   # off before it could remove the note), so it removes the note instead of restarting the keeper again.
   keeper_note_id=""
   if [ "$DRY" -eq 0 ] && [ -f "$keeper_recreate_pending" ]; then keeper_note_id=$(tr -d '[:space:]' < "$keeper_recreate_pending" | head -c 200); fi
   if [ "$DRY" -eq 0 ] && [ -n "$keeper_running" ] && [ -n "$keeper_note_id" ] && [ "$keeper_note_id" != "$keeper_running" ] \
-     && [ "$before_sum" = "$after_sum" ] && [ "$personal_changed" -ne 1 ]; then
+     && [ "$before_sum" = "$after_sum" ] && [ "$personal_changed" -ne 1 ] && [ "$helper_changed" -ne 1 ]; then
     say "the keeper was already restarted by an earlier run, so it is not restarted again."
     rm -f -- "$keeper_recreate_pending"
   elif [ -n "$keeper_running" ]; then
-    say "keeper.json changed and the keeper is running, so it is being restarted to read it."
+    if [ "$helper_changed" -eq 1 ] && [ "$before_sum" = "$after_sum" ]; then
+      say "the keeper is running without this run's server helper setting, so it is being restarted to get it."
+    else
+      say "the keeper's settings changed and it is running, so it is being restarted to read them."
+    fi
     [ ! -L "$keeper_log_dir" ] || die "$keeper_log_dir is a symbolic link; refusing to save the keeper's log through it. Replace it with a folder, then run this again. The keeper has not been touched." "$EX_REFUSED"
     # A stored id is kept: it names the container the restart started from, and a new id would hide a restart that already happened.
     # Unless this run changed the settings again: then the restart owed is a new one, from the container running now.
-    { { [ -n "$keeper_note_id" ] && [ "$before_sum" = "$after_sum" ] && [ "$personal_changed" -ne 1 ]; } || printf '%s\n' "$keeper_running" > "$keeper_recreate_pending"; } || die "could not write $keeper_recreate_pending, the note that the keeper still has to be restarted with its new settings. The keeper has not been touched and keeps running with its old settings; $keeper_config has been updated. Make $(dirname "$keeper_recreate_pending") writable, then run this again." "$EX_REFUSED"
+    { { [ -n "$keeper_note_id" ] && [ "$before_sum" = "$after_sum" ] && [ "$personal_changed" -ne 1 ] && [ "$helper_changed" -ne 1 ]; } || printf '%s\n' "$keeper_running" > "$keeper_recreate_pending"; } || die "could not write $keeper_recreate_pending, the note that the keeper still has to be restarted with its new settings. The keeper has not been touched and keeps running with its old settings; $keeper_config has been updated. Make $(dirname "$keeper_recreate_pending") writable, then run this again." "$EX_REFUSED"
     # Recreating discards the container's log, which is the evidence of what went wrong, so it
     # is saved first, and the keeper is recreated only once that log is really on disk.
     keeper_log_file="$keeper_log_dir/keeper-before-recreate-$(date -u +%Y%m%dT%H%M%SZ).log"
@@ -2328,6 +2364,7 @@ run_finish() {
 
 if [ "$DRY_RUN" -eq 1 ]; then
   say "the four questions (domain, e-mail, name, model key) would be asked next, and the answers written to $INSTALL_ENV and $SECRETS_DIR/model-provider-key."
+  say "$(host_helper_would "$PREFIX")"
   say "then the release given with --release would be rendered, the database prepared and verified offline, and Console and Caddy started. The owner would sign in to confirm this host and finish explicit model budget setup before creating an agent. No model call or conversation would be tested. A real run needs --release <file>; a dry run asks nothing and writes nothing (on a server prepared before this release, the first run of any lares command, a dry run included, leaves one empty lock file under /var/lib/lares-maintenance)."
 else
   # Preserve the offline database boundary before starting the owner-facing services. Owner,

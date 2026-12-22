@@ -2175,7 +2175,7 @@ def wipe_server() -> None:
     timers = ["lares-backup.timer", "lares-backup-verify.timer", "lares-restore-drill.timer"]
     step("wipe:timers", "systemctl", "disable", "--now", *timers, ok=(0, 1, 5))
     units = sorted(pathlib.Path("/etc/systemd/system").glob("lares-*"))
-    running = [unit.name for unit in units if unit.suffix in (".service", ".timer")]
+    running = [unit.name for unit in units if unit.suffix in (".service", ".timer", ".socket")]
     if running:
         step("wipe:units", "systemctl", "stop", *running, ok=(0, 1, 5))
     if units:
@@ -2192,7 +2192,7 @@ def wipe_server() -> None:
     if shutil.which("nft"):
         step("wipe:firewall", "nft", "delete", "table", "inet", "lares_egress", ok=(0, 1))
     paths = ["/etc/lares", "/opt/lares", "/srv/lares", "/srv/taste", "/srv/vault", "/var/lib/lares", "/var/backups/pg",
-             "/run/lares", "/run/lares-host", "/usr/local/bin/lares", *map(str, pathlib.Path("/var/lib").glob("lares-*"))]
+             "/run/lares", "/run/lares-host", "/run/lares-host-helper", "/usr/local/bin/lares", *map(str, pathlib.Path("/var/lib").glob("lares-*"))]
     step("wipe:files", "rm", "-rf", "--one-file-system", *paths, timeout=300)
     left = [path for path in paths if os.path.lexists(path)]
     if left:
