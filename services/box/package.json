@@ -8,6 +8,7 @@
   "exports": {
     ".": "./lib/index.ts",
     "./lib/oauth-tokens.js": "./lib/oauth-tokens.ts",
+    "./lib/recommended-models.js": "./lib/recommended-models.ts",
     "./lib/notion-proposals.js": "./lib/notion-proposals.ts",
     "./lib/atlas-proposals.js": "./lib/atlas-proposals.ts",
     "./lib/crypto.js": "./lib/crypto.ts",

@@ -6,7 +6,8 @@
  *   1. GET /health/liveliness, no auth -> `ok` (200) vs `unreachable` (anything else)
  *   2. GET /health/readiness, no auth -> `ready` / `not-ready` (503 or db != "connected") / `unreadable`
  *   3. GET /v1/model/info, admin key -> `ok` (envelope {data:[{model_name, litellm_params.model}]}),
- *      and that NO api_key / api_base value appears in what the adapter returns
+ *      and that NO api_key / api_base value appears in what the adapter returns. A Mistral deployment (served as
+ *      openai/<model>) must come back as provider mistral, which needs the raw answer to carry its api_base
  *   4. GET /v1/model/info, no key and a deliberately wrong key -> the refusal status that becomes `refused`
  *   5. The `unreachable` and 3xx branches: a closed local port, and the raw status of each route
  * Optional (--read-only-key, informational, for the later external-gateway ticket): mint a throwaway
@@ -24,7 +25,9 @@
  *   LARES_ALIAS_PREFIX optional, default "lares": reported as served / not served
  * Run: pnpm -C services/keeper exec tsx tests/live/litellm-gateway-status.live.mts
  * Record below, after a run: LiteLLM version, date, and any shape that differed from the fixtures.
- *   Last run: NOT YET RUN.
+ *   Last run: 2026-12-22, LiteLLM 1.101.6 from PyPI (not the pinned image), no database, placeholder keys, one job at
+ *   Mistral's address. Model info carried api_base and no api_key, and that job was named mistral. The three refusal
+ *   checks failed there (no key -> 500, wrong key -> 400, expected without a database); run on a real install for those.
  */
 import { readFileSync } from "node:fs";
 import { GatewayAdmin, GATEWAY_ROUTES } from "../../lib/gateway-admin.js";
@@ -68,9 +71,12 @@ check("every deployment has model_name and litellm_params.model", rows.every(r =
 const adapter = await gw.modelInfo(key);
 check("model info adapter -> ok", adapter.kind === "ok", { kind: adapter.kind, aliases: adapter.kind === "ok" ? adapter.models.length : 0 });
 check("adapter output carries no key or api_base", !JSON.stringify(adapter).includes(key) && !JSON.stringify(adapter).includes("api_base") && !JSON.stringify(adapter).includes("api_key"), {});
-check("raw response: api_key / api_base values absent or redacted (informational: LiteLLM docstring says excluded)",
-  rows.every(r => { const p = (r.litellm_params ?? {}) as Record<string, unknown>; return !p.api_key && !p.api_base; }),
+check("raw response: no api_key value (api_base is expected: the pinned LiteLLM removes keys and leaves the address)",
+  rows.every(r => !((r.litellm_params ?? {}) as Record<string, unknown>).api_key),
   { deploymentsWithApiKeyField: rows.filter(r => (r.litellm_params as Record<string, unknown> | undefined)?.api_key).length, deploymentsWithApiBaseField: rows.filter(r => (r.litellm_params as Record<string, unknown> | undefined)?.api_base).length });
+const atMistral = rows.filter(r => (r.litellm_params as Record<string, unknown> | undefined)?.api_base === "https://api.mistral.ai/v1").map(r => r.model_name);
+if (atMistral.length) check("deployments at Mistral's address are named mistral", adapter.kind === "ok" && adapter.models.filter(m => atMistral.includes(m.alias)).every(m => m.target?.provider === "mistral"), { deployments: atMistral.length });
+else console.log("INFO no deployment reports Mistral's address: run against a gateway with a job on Mistral to check the Mistral naming");
 const prefix = process.env.LARES_ALIAS_PREFIX ?? "lares";
 for (const purpose of ["brain", "writer", "utility", "gate", "embed"])
   console.log(`INFO ${prefix}-${purpose}: ${adapter.kind === "ok" && adapter.models.some(m => m.alias === `${prefix}-${purpose}`) ? "served" : "not served"}`);

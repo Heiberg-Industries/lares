@@ -22,12 +22,19 @@ export type ModelInfoResult = { kind: "ok"; models: GatewayModel[] } | { kind: "
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
-/** Provider is everything before the first "/"; no other interpretation. */
-function targetOf(model: unknown): GatewayModel["target"] {
+/** Mistral is served over the OpenAI-compatible wire (box lib/gateway-config.ts renders it as `openai/<model>`), so the
+ *  address is what says whose model it is. */
+const MISTRAL_BASE_URL = "https://api.mistral.ai/v1";
+
+/** Provider is everything before the first "/", except that an `openai/` target at Mistral's address is Mistral's. */
+function targetOf(params: unknown): GatewayModel["target"] {
+  const { model, api_base } = isRecord(params) ? params : {};
   if (typeof model !== "string") return null;
   const i = model.indexOf("/");
   if (i < 1 || i === model.length - 1) return null;
-  return { provider: model.slice(0, i).slice(0, 200), model: model.slice(i + 1).slice(0, 200) };
+  const wire = model.slice(0, i);
+  const provider = wire === "openai" && api_base === MISTRAL_BASE_URL ? "mistral" : wire;
+  return { provider: provider.slice(0, 200), model: model.slice(i + 1).slice(0, 200) };
 }
 
 export class GatewayAdmin {
@@ -71,7 +78,7 @@ export class GatewayAdmin {
     const byAlias = new Map<string, GatewayModel["target"] | undefined>();
     for (const entry of body.data) {
       if (!isRecord(entry) || typeof entry.model_name !== "string" || !entry.model_name || entry.model_name.length > 200) return { kind: "invalid" };
-      const target = targetOf(isRecord(entry.litellm_params) ? entry.litellm_params.model : undefined);
+      const target = targetOf(entry.litellm_params);
       const seen = byAlias.get(entry.model_name);
       if (seen === undefined) byAlias.set(entry.model_name, target);
       else if (seen === null || target === null || seen.provider !== target.provider || seen.model !== target.model) byAlias.set(entry.model_name, null);
