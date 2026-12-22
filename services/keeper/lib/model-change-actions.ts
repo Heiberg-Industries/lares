@@ -8,7 +8,7 @@
 // action trail as `models.change.result` (who, when, which job, from which model to which, typed prices or Not counted),
 // by a watcher in this keeper, by the next keeper after a restart, or when the owner asks with `models.change.status`.
 //
-// `models.vendors` is the read-only question the model picker needs: for OpenAI and Mistral, whether a key is saved and,
+// `models.vendors` is the read-only question the model picker needs: for Anthropic, OpenAI and Mistral, whether a key is saved and,
 // with a key, the vendor's chat models. The keys stay with the helper; the keeper asks `vendor-models.list` and passes the
 // answer on unchanged, or refuses it whole when it is not that shape, so nothing else the helper might say reaches the console.
 import { randomUUID } from 'node:crypto';
@@ -46,13 +46,13 @@ const statusInput = z.strictObject({ sessionToken, request: z.uuid() });
 const listInput = z.strictObject({ sessionToken });
 
 /** The helper's answer to `vendor-models.list`: a vendor with no key, one with its chat models, or one whose list is unavailable. */
-const vendorName = { vendor: z.enum(['openai', 'mistral']), name: z.string().max(40), main: z.literal(true).optional() };
+const vendorName = { vendor: z.enum(['anthropic', 'openai', 'mistral']), name: z.string().max(40), main: z.literal(true).optional() };
 const vendorList = z.array(z.union([
   z.strictObject({ ...vendorName, key: z.literal('none') }),
   z.strictObject({ ...vendorName, key: z.literal('saved'),
     models: z.array(z.strictObject({ id: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:/@-]{0,127}$/), name: z.string().max(120).optional() })).max(300) }),
   z.strictObject({ ...vendorName, key: z.literal('saved'), unavailable: z.string().max(200) }),
-])).max(2);
+])).max(3);
 export type VendorModels = z.infer<typeof vendorList>;
 
 /** What the helper says moved. Anything else in its answer is dropped before it reaches the trail. */

@@ -3,6 +3,8 @@ import { parse } from "yaml";
 import { denylistPatterns } from "./helpers/denylist.js";
 import { assertDatabaseAuthDirectory, renderDatabaseBootstrapCompose, renderStackCompose } from "../lib/stack-compose.js";
 import { optionalRegularFile } from "../bin/render-stack.js";
+import { renderNativePolicy } from "../bin/render-native-policy.js";
+import { extraVendors, gatewayAdmissionProfile, gatewayOptionsFromSettings, renderGatewayConfig } from "../lib/gateway-config.js";
 import type { ReleaseManifest } from "../lib/release-manifest.js";
 
 const D = (n: string) => `example.invalid/lares-${n}@sha256:${"a".repeat(64)}`;
@@ -393,6 +395,35 @@ describe("the generated stack compose file", () => {
     // No other service sees it.
     for (const [name, service] of Object.entries<any>(doc.services))
       if (name !== "lares-gateway") expect(JSON.stringify(service)).not.toContain("embed-provider-key");
+  });
+
+  it.each([
+    ["openai", "gpt-5-mini", "https://api.openai.com/v1"], ["mistral", "mistral-small-latest", "https://api.mistral.ai/v1"],
+  ])("names %s in the config, profile, spending policy and key mount after a move, and is byte-identical after the move back", (vendor, model, base) => {
+    const rendered = (utility?: string) => {
+      const options = gatewayOptionsFromSettings({ LARES_MODEL_ALIAS: "lares-brain", LARES_MODEL: "anthropic/claude-opus-5", LARES_MODEL_UTILITY: utility });
+      return {
+        config: renderGatewayConfig(options), profile: JSON.stringify(gatewayAdmissionProfile(options)),
+        stack: renderStackCompose(MANIFEST, { ...OPTS, extraVendorKeys: extraVendors(options) }),
+        policy: renderNativePolicy({
+          alias: "lares-brain", providerModel: "anthropic/claude-opus-5", gatewayUrl: "http://lares-gateway:4000", installationLimit: "100", personLimit: "15",
+          prices: { input: "5", output: "25", cacheRead: "0.5", cacheWrite: "6.25" },
+          ...(options.purposeModels ? { purposeModels: options.purposeModels, aliasPrices: { "lares-utility": { input: "1", output: "2", cacheRead: "0", cacheWrite: "0" } } } : {}),
+        }),
+      };
+    };
+    const before = rendered(), moved = rendered(`${vendor}/${model}`);
+    const served = (parse(moved.config) as any).model_list.find((entry: any) => entry.model_name === "lares-utility").litellm_params;
+    expect(served).toMatchObject({ model: `openai/${model}`, api_base: base, api_key: `os.environ/LARES_${vendor.toUpperCase()}_PROVIDER_KEY` });
+    expect(JSON.parse(moved.profile).routes).toEqual({ "lares-utility": { provider: vendor, model, providerBaseUrl: base } });
+    // The policy is reviewed against the very profile the gateway runs.
+    for (const entry of moved.policy.policy.policies) expect(entry.capability).toEqual(JSON.parse(moved.profile));
+    expect(moved.policy.pricedAliases.find(entry => entry.alias === "lares-utility")!.model).toBe(`${vendor}/${model}`);
+    const gateway = (parse(moved.stack) as any).services["lares-gateway"];
+    expect(gateway.secrets).toContain(`${vendor}-provider-key`);
+    expect(gateway.environment[`${vendor.toUpperCase()}_PROVIDER_KEY_FILE`]).toBe(`/run/secrets/${vendor}-provider-key`);
+    // The change writes the main model's name for a job moved back, which is the same as naming none.
+    expect(rendered("anthropic/claude-opus-5")).toEqual(before);
   });
 
   it("hands the gateway a key file per extra vendor only when a job uses one, and is otherwise byte-identical", () => {

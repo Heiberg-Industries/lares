@@ -186,6 +186,9 @@ class BudgetCommandTests(unittest.TestCase):
         (self.prefix / "var/lib/lares").mkdir(parents=True)
         (etc / "installation.env").write_text("LARES_MODEL=anthropic/claude-opus-5\nLARES_MODEL_ALIAS=lares-brain\nGATEWAY_URL=http://lares-gateway:4000\n")
         (etc / "console-oauth.env").write_text('CONSOLE_BOOTSTRAP_IDENTITY={"ownerId":"stable-owner"}\n')
+        main_key = etc / "secrets/model-provider-key"
+        main_key.write_text("sk-main-installed-key\n")
+        main_key.chmod(0o440)
         operator = etc / "operator/database-password"
         operator.write_text("operator-secret\n")
         operator.chmod(0o600)
@@ -1020,11 +1023,13 @@ class BudgetCommandTests(unittest.TestCase):
                     self.assertEqual(after, before)
                     self.assertEqual(self.docker_calls(), [], "no container is run or stopped")
 
-    def test_models_set_refuses_another_provider_or_an_unpriced_model_and_changes_nothing(self) -> None:
+    def test_models_set_refuses_a_vendor_with_no_key_or_an_unpriced_model_and_changes_nothing(self) -> None:
         self.mark_models_ready()
         env = self.prefix / "etc/lares/installation.env"
         before = (env.read_text(), (self.prefix / "etc/lares/budget-setup.json").read_text())
-        for flags, words in ((("--utility-model", "openai/gpt-5"), "another provider"),
+        for flags, words in ((("--utility-model", "openai/gpt-5"), "There is no saved OpenAI key"),
+                             (("--gate-model", "mistral/mistral-small-latest", "--gate-prices", "0.2,0.6,0,0"), "Add the Mistral key first"),
+                             (("--gate-model", "elsewhere/some-model"), "not from a vendor a job can run on"),
                              (("--gate-model", "anthropic/claude-made-up-9"), "not in the price table"),
                              (("--gate-model", "anthropic/claude-made-up-9"), "--gate-prices input,output,cacheRead,cacheWrite"),
                              (("--gate-model", "claude-sonnet-5-5"), "<provider>/<model>")):
@@ -1034,6 +1039,179 @@ class BudgetCommandTests(unittest.TestCase):
             self.assertIn("Nothing was changed.", output)
         self.assertEqual((env.read_text(), (self.prefix / "etc/lares/budget-setup.json").read_text()), before)
         self.assertEqual(self.keeper.actions(), [])
+        self.assertEqual(self.docker_calls(), [])
+
+    # models set: a job on another vendor
+
+    MISTRAL = ("--utility-model", "mistral/mistral-small-latest", "--utility-prices", "0.2,0.6,0,0")
+
+    def save_vendor_key(self, vendor: str) -> Path:
+        path = self.prefix / f"etc/lares/secrets/{vendor}-provider-key"
+        path.write_text(f"sk-{vendor}-vendor-key\n")
+        path.chmod(0o440)
+        return path
+
+    def own_keys(self, *agents: tuple[str, list[str]]) -> None:
+        self.keeper.answers["budget.agents-with-own-key"] = ok({"agents": [{"name": name, "aliases": aliases} for name, aliases in agents]})
+
+    def ready_for_another_vendor(self, vendor: str) -> None:
+        self.mark_models_ready()
+        self.replacement_sequence(self.replacement(team="current"))
+        self.save_vendor_key(vendor)
+        self.own_keys()
+
+    def saved_state(self) -> dict:
+        return json.loads((self.prefix / "etc/lares/budget-setup.json").read_text())
+
+    def files_a_change_writes(self) -> list[bytes]:
+        return [(self.prefix / name).read_bytes() for name in ("etc/lares/installation.env", "etc/lares/budget-setup.json", "opt/lares/compose.yaml",
+                                                               "etc/lares/litellm-config.yaml", "etc/lares/litellm-config.yaml.profile.json")]
+
+    def test_models_set_moves_a_job_to_openai_at_the_tables_prices_and_back_again(self) -> None:
+        self.ready_for_another_vendor("openai")
+        code, output = self.run_command("models-set", "--yes", "--utility-model", "openai/gpt-5-mini")
+        self.assertEqual(code, 0, output)
+        self.assertEqual(self.last_request()["purposeModels"], {"utility": "openai/gpt-5-mini"})
+        self.assertIn("LARES_MODEL_UTILITY=openai/gpt-5-mini\n", (self.prefix / "etc/lares/installation.env").read_text())
+        self.assertEqual(self.saved_state()["aliasPrices"], {"lares-utility": budget.SUGGESTED_PRICES["openai/gpt-5-mini"]})
+        self.assertEqual((self.prefix / "opt/lares/compose.yaml").read_text(), "services: {staged: true}\n")
+        self.assertEqual((self.prefix / "etc/lares/litellm-config.yaml").read_text(), "staged-config\n")
+        self.assertTrue(self.called("up -d --force-recreate lares-gateway"))
+        self.assertNotIn("sk-", output)
+        # Back onto the main model: no key is needed but the main one, and no agent's own key stands in the way.
+        (self.prefix / "etc/lares/secrets/openai-provider-key").unlink()
+        self.replacement_sequence(self.replacement(team="current"))
+        asked = self.keeper.actions().count("budget.agents-with-own-key")
+        code, output = self.run_command("models-set", "--yes", "--utility-model", "anthropic/claude-opus-5")
+        self.assertEqual(code, 0, output)
+        self.assertIn("LARES_MODEL_UTILITY=anthropic/claude-opus-5\n", (self.prefix / "etc/lares/installation.env").read_text())
+        self.assertEqual(self.saved_state()["aliasPrices"], {})
+        self.assertNotIn("modelsChange", self.saved_state())
+        self.assertEqual(self.keeper.actions().count("budget.agents-with-own-key"), asked)
+
+    def test_models_set_moves_a_job_to_mistral_at_typed_prices_only(self) -> None:
+        self.ready_for_another_vendor("mistral")
+        before = self.files_a_change_writes()
+        code, output = self.run_command("models-set", "--yes", "--utility-model", "mistral/mistral-small-latest")
+        self.assertEqual(code, budget.EX_REFUSED, output)
+        self.assertIn("not in the price table", output)
+        self.assertEqual(self.files_a_change_writes(), before)
+        code, output = self.run_command("models-set", "--yes", *self.MISTRAL)
+        self.assertEqual(code, 0, output)
+        self.assertEqual(self.last_request()["purposeModels"], {"utility": "mistral/mistral-small-latest"})
+        self.assertEqual(self.saved_state()["aliasPrices"]["lares-utility"], {"input": "0.2", "output": "0.6", "cacheRead": "0", "cacheWrite": "0"})
+
+    def test_models_set_takes_not_counted_for_a_job_on_another_vendor(self) -> None:
+        self.ready_for_another_vendor("mistral")
+        code, output = self.run_command("models-set", "--yes", "--confirm-not-counted", "--gate-model", "mistral/mistral-small-latest", "--gate-not-counted")
+        self.assertEqual(code, 0, output)
+        self.assertEqual(self.saved_state()["notCounted"], ["lares-gate"])
+
+    def test_models_set_refuses_an_unusable_vendor_key_file_without_showing_it(self) -> None:
+        self.ready_for_another_vendor("mistral")
+        path = self.prefix / "etc/lares/secrets/mistral-provider-key"
+        elsewhere = self.prefix / "elsewhere"
+        path.rename(elsewhere)
+        path.symlink_to(elsewhere)
+        before = self.files_a_change_writes()
+        code, output = self.run_command("models-set", "--yes", *self.MISTRAL)
+        self.assertEqual(code, budget.EX_REFUSED, output)
+        self.assertIn("The saved Mistral key cannot be used: the key file is not a plain file", output)
+        self.assertNotIn("sk-", output)
+        path.unlink()
+        path.write_text("\n")
+        code, output = self.run_command("models-set", "--yes", *self.MISTRAL)
+        self.assertIn("There is no saved Mistral key", output)
+        self.assertEqual(self.files_a_change_writes(), before)
+        self.assertEqual(self.docker_calls(), [])
+
+    def test_models_set_refuses_to_move_a_job_used_by_an_agent_with_its_own_key_and_names_the_agent(self) -> None:
+        self.ready_for_another_vendor("mistral")
+        self.own_keys(("front-desk", ["lares-brain", "lares-utility"]), ("back-office", ["lares-brain"]))
+        before = self.files_a_change_writes()
+        code, output = self.run_command("models-set", "--yes", *self.MISTRAL)
+        self.assertEqual(code, budget.EX_REFUSED, output)
+        self.assertIn("front-desk pays with its own Anthropic key, uses the utility job and has no Mistral key", output)
+        self.assertNotIn("back-office", output)
+        self.assertIn("Nothing was changed.", output)
+        self.assertEqual(self.files_a_change_writes(), before)
+        self.assertEqual(self.docker_calls(), [])
+        # A job that agent does not use may move, and so may any job on the main model's own vendor.
+        code, output = self.run_command("models-set", "--yes", "--gate-model", "mistral/mistral-small-latest", "--gate-prices", "0.2,0.6,0,0")
+        self.assertEqual(code, 0, output)
+        self.replacement_sequence(self.replacement(team="current"))
+        code, output = self.run_command("models-set", "--yes", "--utility-model", "anthropic/claude-sonnet-5-5")
+        self.assertEqual(code, 0, output)
+
+    def test_models_set_moves_nothing_to_another_vendor_when_the_keeper_cannot_say_who_has_an_own_key(self) -> None:
+        self.ready_for_another_vendor("mistral")
+        before = self.files_a_change_writes()
+        for answer in ({"ok": False, "outcome": "refused", "error": "unknown action"}, {"ok": False, "error": "no"}, ok({}), ok(None)):
+            self.keeper.answers["budget.agents-with-own-key"] = answer
+            code, output = self.run_command("models-set", "--yes", *self.MISTRAL)
+            self.assertEqual(code, budget.EX_REFUSED, output)
+            self.assertIn("could not say which agents pay with their own key", output)
+        self.assertEqual(self.files_a_change_writes(), before)
+        self.assertEqual(self.docker_calls(), [])
+
+    def test_a_stopped_move_to_another_vendor_is_finished_forward_without_asking_about_own_keys_again(self) -> None:
+        self.ready_for_another_vendor("mistral")
+        with mock.patch.object(budget, "watch_gateway", side_effect=budget.Stop("down")):
+            self.assertEqual(self.run_command("models-set", "--yes", *self.MISTRAL)[0], budget.EX_REFUSED)
+        self.assertEqual(self.saved_state()["modelsChange"]["models"], {"utility": "mistral/mistral-small-latest"})
+        asked = self.keeper.actions().count("budget.agents-with-own-key")
+        code, output = self.run_command("models-set", "--yes", "--utility-model", "mistral/mistral-small-latest")
+        self.assertEqual(code, 0, output)
+        self.assertEqual(self.keeper.actions().count("budget.agents-with-own-key"), asked)
+        self.assertNotIn("modelsChange", self.saved_state())
+
+    def host_helper(self) -> object:
+        helper_spec = importlib.util.spec_from_file_location("host_helper", Path(budget.__file__).with_name("host-helper.py"))
+        helper = importlib.util.module_from_spec(helper_spec)
+        helper_spec.loader.exec_module(helper)
+        for name in ("ROOT_UID", "ROOT_GID", "GATEWAY_WATCH_SECONDS", "KEEPER_START_SECONDS"):
+            setattr(helper.budget, name, getattr(budget, name))
+        helper.wait_until_quiet = lambda installation, seconds=0: None
+        return helper
+
+    def test_the_host_helper_puts_a_move_to_another_vendor_back_when_the_gateway_does_not_hold(self) -> None:
+        self.ready_for_another_vendor("mistral")
+        policy = self.prefix / "etc/lares/native-policy.json"
+        policy.write_text('{"old": true}')
+        before = self.files_a_change_writes()
+        helper = self.host_helper()
+        installation = helper.budget.Installation(str(self.prefix), IMAGE, str(self.release))
+        prices = {"utility": {"input": "0.2", "output": "0.6", "cacheRead": "0", "cacheWrite": "0"}}
+        with mock.patch.object(helper.budget, "watch_gateway", side_effect=[helper.budget.Stop("The gateway did not stay up."), None]), \
+                contextlib.redirect_stdout(io.StringIO()), self.assertRaises(helper.Failed) as failed:
+            helper.change_models(installation, {"utility": "mistral/mistral-small-latest"}, prices)
+        self.assertIn("Everything is put back as it was", str(failed.exception))
+        self.assertEqual(self.files_a_change_writes(), before)
+        self.assertEqual(policy.read_text(), '{"old": true}')
+        self.assertNotIn("budget.retire-replaced-keys", self.keeper.actions())
+
+    def test_the_host_helper_does_not_put_back_once_the_old_keys_have_begun_to_move(self) -> None:
+        self.ready_for_another_vendor("mistral")
+        self.replacement_sequence(self.replacement(toSwitchOff=[self.owner_identity("lares-brain")]))
+        self.keeper.answers["budget.retire-replaced-keys"] = {"ok": False, "error": "no answer"}
+        helper = self.host_helper()
+        installation = helper.budget.Installation(str(self.prefix), IMAGE, str(self.release))
+        prices = {"utility": {"input": "0.2", "output": "0.6", "cacheRead": "0", "cacheWrite": "0"}}
+        with contextlib.redirect_stdout(io.StringIO()), self.assertRaises(helper.Failed) as failed:
+            helper.change_models(installation, {"utility": "mistral/mistral-small-latest"}, prices)
+        self.assertIn("The change is unfinished", str(failed.exception))
+        self.assertIn("budget.retire-replaced-keys", self.keeper.actions())
+        self.assertIn("LARES_MODEL_UTILITY=mistral/mistral-small-latest\n", (self.prefix / "etc/lares/installation.env").read_text())
+
+    def test_the_host_helper_passes_on_the_missing_key_refusal_and_restarts_nothing(self) -> None:
+        self.mark_models_ready()
+        before = self.files_a_change_writes()
+        helper = self.host_helper()
+        installation = helper.budget.Installation(str(self.prefix), IMAGE, str(self.release))
+        with self.assertRaises(helper.Failed) as failed:
+            helper.change_models(installation, {"utility": "openai/gpt-5-mini"})
+        self.assertIn("There is no saved OpenAI key", str(failed.exception))
+        self.assertEqual(self.files_a_change_writes(), before)
         self.assertEqual(self.docker_calls(), [])
 
     def test_models_set_takes_owner_typed_prices_for_a_model_outside_the_table_and_leaves_the_table_alone(self) -> None:
@@ -2044,6 +2222,7 @@ class BudgetCommandTests(unittest.TestCase):
         self.assertEqual(self.docker_calls(), [])
 
     def test_installation_key_set_refuses_when_there_is_no_installed_key_file(self) -> None:
+        (self.prefix / "etc/lares/secrets/model-provider-key").unlink()
         code, output = self.run_command("provider-key-set", "--key-file", str(self.key_file()))
         self.assertEqual(code, budget.EX_REFUSED)
         self.assertIn("There is no provider key file", output)

@@ -33,8 +33,9 @@ budget team to the new model set, makes and switches on each key again, and star
 Limits and the prices of every job whose model stayed are checked to be unchanged before anything is switched off.
 
 `lares models set --utility-model <provider/model> --gate-model <provider/model>` (also --writer-model) moves those jobs to
-another model on the installation's own provider. It refuses, changing nothing, a model that is on another provider or is not in
-the price table. Otherwise it saves the new reviewed policy (limits and the prices of the other models stay exactly as they
+another model, from Anthropic, OpenAI or Mistral. It refuses, changing nothing, a model whose vendor has no saved key, a model that
+is not in the price table and was given no prices, and a move to another vendor of a job used by an agent that pays with its own key.
+Otherwise it saves the new reviewed policy (limits and the prices of the other models stay exactly as they
 are), rewrites the gateway's settings, restarts only the model gateway, and then moves every spending key as
 `lares budget replace-keys` does.
 
@@ -79,6 +80,10 @@ OPERATOR_FILE = "/etc/lares/operator/database-password"
 STATE_FILE = "/etc/lares/budget-setup.json"
 INSTALLATION_PROVIDER_KEY_FILE = "/etc/lares/secrets/model-provider-key"
 PROVIDER_KEY_MODE = 0o440
+# The vendors a job may run on (lib/gateway-config.ts, GATEWAY_VENDORS). The main model's vendor uses the main key above; any
+# other has its own file, `<vendor>-provider-key` (vendorKeySecret).
+VENDOR_NAMES = {"anthropic": "Anthropic", "openai": "OpenAI", "mistral": "Mistral"}
+VENDOR_KEY_DIRECTORY = "/etc/lares/secrets"
 STAGE_PARENT = "/var/lib/lares-budget-setup"
 # Agents' own AI keys: the installer makes the folder, the keeper fills it and the gateway mounts it (render-stack.ts).
 AGENT_KEYS_DIRECTORY = "/srv/lares/secrets/gateway-provider-keys"
@@ -167,6 +172,10 @@ KEEPER_BUSY_NOT_STARTED = "The spending-key store was busy, so the agent was not
 KEEPER_BUSY_KEY_NOT_MADE = "The spending-key store was busy, so the key was not made."
 KEEPER_BUSY_KEY_NOT_SWITCHED_ON = "The spending-key store was busy, so the key was not switched on."
 KEY_STORE_BUSY = "The spending-key store was busy with other work"
+
+
+class KeyUnreadable(Exception):
+    """A saved vendor key could not be read. The message is a fixed phrase, never the key."""
 
 
 class KeeperRefused(Exception):
@@ -1248,8 +1257,31 @@ def replace_keys(installation: Installation, options: argparse.Namespace) -> int
 MODEL_NAME = re.compile(r"[A-Za-z0-9._:-]+/[A-Za-z0-9._:/-]+")
 
 
-def check_models(settings: dict[str, str], chosen: dict[str, str], typed: dict[str, str] | None = None) -> None:
-    """Every model asked for is on the installation's own provider and priced: in the table, or by the owner typing the prices
+def vendor_key_path(installation: Installation, vendor: str) -> Path:
+    return installation.at(f"{VENDOR_KEY_DIRECTORY}/{vendor}-provider-key")
+
+
+def saved_vendor_key(installation: Installation, vendor: str, main: str) -> str | None:
+    """The key the gateway uses for a vendor: the main key when the vendor runs the main model, else its own key file.
+    None when there is none. The one place a saved vendor key is read."""
+    target = installation.at(INSTALLATION_PROVIDER_KEY_FILE) if vendor == main else vendor_key_path(installation, vendor)
+    try:
+        info = os.lstat(target)
+    except FileNotFoundError:
+        return None
+    except OSError:
+        raise KeyUnreadable("the key file could not be read") from None
+    if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+        raise KeyUnreadable("the key file is not a plain file")
+    try:
+        key = target.read_text(encoding="ascii").strip()
+    except (OSError, ValueError):
+        raise KeyUnreadable("the key file could not be read") from None
+    return key or None
+
+
+def check_models(installation: Installation, settings: dict[str, str], chosen: dict[str, str], typed: dict[str, str] | None = None) -> None:
+    """Every model asked for is from a vendor with a saved key and is priced: in the table, or by the owner typing the prices
     in (`typed`, by purpose). Typed prices never enter the table. Nothing is written here."""
     typed = typed or {}
     provider = settings.get("LARES_MODEL", "").split("/", 1)[0]
@@ -1258,9 +1290,18 @@ def check_models(settings: dict[str, str], chosen: dict[str, str], typed: dict[s
     for purpose, model in chosen.items():
         if not MODEL_NAME.fullmatch(model):
             raise Stop(f"--{purpose}-model must be written <provider>/<model>, for example {provider}/<model>, not '{model}'. Nothing was changed.")
-        if model.split("/", 1)[0] != provider:
-            raise Stop(f"{model} is on another provider. This installation's key is for {provider}, so --{purpose}-model must be written "
-                       f"{provider}/<model>. Nothing was changed.")
+        vendor = model.split("/", 1)[0]
+        if vendor not in VENDOR_NAMES:
+            raise Stop(f"{model} is not from a vendor a job can run on. --{purpose}-model must start with one of: "
+                       + ", ".join(f"{name}/" for name in VENDOR_NAMES) + ". Nothing was changed.")
+        name = VENDOR_NAMES[vendor]
+        try:
+            has_key = saved_vendor_key(installation, vendor, provider) is not None
+        except KeyUnreadable as error:
+            raise Stop(f"The saved {name} key cannot be used: {error}. The {purpose} job was not moved to {model}. Nothing was changed.") from None
+        if not has_key:
+            raise Stop(f"There is no saved {name} key, so the {purpose} job cannot run {model}. Add the {name} key first, then try again. "
+                       "Nothing was changed.")
         if purpose in typed or model == settings.get("LARES_MODEL"):
             # The main model's prices are the ones budget setup saved; a job moving back to it needs no entry of its own.
             continue
@@ -1268,6 +1309,32 @@ def check_models(settings: dict[str, str], chosen: dict[str, str], typed: dict[s
         if suggested is None or set(suggested) != {name for name, _ in PRICE_NAMES}:
             raise Stop(f"{model} is not in the price table, so its spending cannot be counted. Type its prices in with "
                        f"--{purpose}-prices input,output,cacheRead,cacheWrite (US dollars per million tokens). Nothing was changed.")
+
+
+def check_agents_own_keys(installation: Installation, settings: dict[str, str], moving: dict[str, str], prefix: str) -> None:
+    """An agent's own key belongs to the main model's vendor, and there is no fallback to the installation's key (ADR-0034,
+    decision 7). So a job such an agent uses does not move to another vendor. Asked only when a job does; changes nothing."""
+    main = settings["LARES_MODEL"].split("/", 1)[0]
+    away = {purpose: model.split("/", 1)[0] for purpose, model in moving.items() if model.split("/", 1)[0] != main}
+    if not away:
+        return
+    try:
+        agents = [(entry["name"], set(entry["aliases"])) for entry in installation.host_action("budget.agents-with-own-key", {})["agents"]]
+    except (KeeperRefused, KeeperUnclear, KeyError, TypeError) as error:
+        detail = f" ({error})" if isinstance(error, (KeeperRefused, KeeperUnclear)) else ""
+        raise Stop(f"The keeper could not say which agents pay with their own key{detail}, so no job was moved to another vendor. "
+                   "Check with: sudo lares doctor. Nothing was changed.") from None
+    problems = []
+    for name, aliases in agents:
+        jobs = [purpose for purpose in away if f"{prefix}-{purpose}" in aliases]
+        if jobs:
+            vendors = " or ".join(dict.fromkeys(VENDOR_NAMES[away[purpose]] for purpose in jobs))
+            problems.append(f"{name} pays with its own {VENDOR_NAMES.get(main, main)} key, uses the {' and '.join(jobs)} job"
+                            f"{'s' if len(jobs) > 1 else ''} and has no {vendors} key of its own.")
+    if problems:
+        raise Stop(" ".join(problems) + " The installation's key is never used in its place, so the move is refused. Keep the job on "
+                   f"{VENDOR_NAMES.get(main, main)}, or first put the agent back on the installation's key with: "
+                   "sudo lares agent provider-key remove <name>. Nothing was changed.")
 
 
 def write_model_settings(installation: Installation, changes: dict[str, str]) -> None:
@@ -1354,7 +1421,7 @@ def models_set(installation: Installation, options: argparse.Namespace) -> int:
     main_model = settings.get("LARES_MODEL", "")
     current = {purpose: settings.get(f"LARES_MODEL_{purpose.upper()}") or main_model for purpose in chosen}
     # A job that stays on its current model keeps the prices saved for it, so it needs no price flag either.
-    check_models(settings, chosen, {**{purpose: "" for purpose in chosen if (f"{prefix}-{purpose}" in saved or f"{prefix}-{purpose}" in saved_uncounted)
+    check_models(installation, settings, chosen, {**{purpose: "" for purpose in chosen if (f"{prefix}-{purpose}" in saved or f"{prefix}-{purpose}" in saved_uncounted)
                                        and (resuming or current[purpose] == chosen[purpose])}, **typed, **{purpose: "" for purpose in uncounted}})
     # Prices typed again that are exactly the saved ones change nothing: running the same command again stays safe.
     for purpose in list(typed):
@@ -1385,6 +1452,9 @@ def models_set(installation: Installation, options: argparse.Namespace) -> int:
     if not resuming and all(current[purpose] == model for purpose, model in chosen.items()):
         say("Those jobs already run those models. Nothing was changed.")
         return 0
+    if not resuming:
+        # A resumed change passed this before its first write, and is finished forward; the keeper may also be down until it is.
+        check_agents_own_keys(installation, settings, {purpose: model for purpose, model in chosen.items() if current[purpose] != model}, prefix)
 
     new_settings = {**settings, **{f"LARES_MODEL_{purpose.upper()}": model for purpose, model in chosen.items()}}
     old_prices = state.get("aliasPrices") or {}
@@ -2042,7 +2112,7 @@ def parse_arguments(argv: list[str]) -> argparse.Namespace:
     setup.add_argument("--yes", action="store_true", help="do not ask for confirmation")
     replace = commands.add_parser("replace-keys", help="move every spending key onto the model set the reviewed policy names")
     replace.add_argument("--yes", action="store_true", help="do not ask for confirmation")
-    models = commands.add_parser("models-set", help="move the writer, utility or gate job to another model on the installation's provider")
+    models = commands.add_parser("models-set", help="move the writer, utility or gate job to another model, from any vendor that has a key")
     for purpose in PURPOSES:
         models.add_argument(f"--{purpose}-model", help=f"<provider>/<model> for the {purpose} job")
         models.add_argument(f"--{purpose}-prices", help=f"input,output,cacheRead,cacheWrite in US dollars per million tokens, for a {purpose} model that is not in the price table")

@@ -592,7 +592,7 @@ class VendorKeyTests(unittest.TestCase):
         self.assertEqual(self.rig.restarts, [])
 
     def test_bad_requests_are_refused(self) -> None:
-        for action, payload in (("vendor-key.set", {"vendor": "anthropic", "key": KEY}), ("vendor-key.set", {"vendor": "openai"}),
+        for action, payload in (("vendor-key.set", {"vendor": "anthropic", "key": KEY}), ("vendor-key.set", {"vendor": "openai"}), ("vendor-key.remove", {"vendor": "anthropic"}),
                                 ("vendor-key.set", {"vendor": "openai", "key": KEY, "x": 1}), ("vendor-key.remove", {"vendor": "../x"}),
                                 ("vendor-key.remove", {"vendor": "openai", "key": KEY})):
             self.assertFalse(self.rig.ask({"id": "request-0009", "action": action, "input": payload})["ok"], payload)
@@ -610,6 +610,11 @@ MISTRAL_LIST = {"object": "list", "data": [
     {"id": "mistral-ocr-latest", "capabilities": {"completion_chat": True}},
     {"id": "voxtral-mini-transcribe", "capabilities": {"completion_chat": False, "audio": True}},
     {"id": "mistral-small-latest", "name": "mistral-small-latest", "capabilities": {"completion_chat": True}}]}
+
+
+ANTHROPIC_LIST = {"data": [{"type": "model", "id": "claude-opus-5-5", "display_name": "Claude Opus 5.5"},
+                           {"type": "model", "id": "claude-haiku-5-5", "display_name": "Claude Haiku 5.5"}],
+                  "has_more": False, "first_id": "claude-opus-5-5", "last_id": "claude-haiku-5-5"}
 
 
 class Answer:
@@ -636,8 +641,12 @@ class Vendors:
     def open(self, request, timeout=None):
         sent = dict(request.header_items())
         self.sent.append((request.full_url, json.dumps(sent)))
-        vendor = "openai" if urlsplit(request.full_url).hostname == "api.openai.com" else "mistral"
+        vendor = {"api.openai.com": "openai", "api.mistral.ai": "mistral", "api.anthropic.com": "anthropic"}[urlsplit(request.full_url).hostname]
         reply = self.replies[vendor]
+        if isinstance(reply, BaseException):
+            raise reply
+        if isinstance(reply, list):
+            reply = reply.pop(0)
         if isinstance(reply, BaseException):
             raise reply
         if callable(reply):
@@ -651,7 +660,7 @@ class VendorModelListTests(unittest.TestCase):
     def setUp(self) -> None:
         self.rig = Rig()
         self.addCleanup(self.rig.dir.cleanup)
-        self.vendors = Vendors({"openai": OPENAI_LIST, "mistral": MISTRAL_LIST})
+        self.vendors = Vendors({"anthropic": ANTHROPIC_LIST, "openai": OPENAI_LIST, "mistral": MISTRAL_LIST})
         self.rig.helper.opener = self.vendors
         self.secrets = Path(self.rig.prefix, "etc/lares/secrets")
 
@@ -668,9 +677,11 @@ class VendorModelListTests(unittest.TestCase):
         return next(entry for entry in answer["result"]["vendors"] if entry["vendor"] == name)
 
     def test_no_vendor_key_means_no_key_and_no_call(self) -> None:
+        (self.secrets / "model-provider-key").unlink()
         answer, _ = self.ask()
         self.assertTrue(answer["ok"])
         self.assertEqual(answer["result"], {"state": "done", "vendors": [
+            {"vendor": "anthropic", "name": "Anthropic", "main": True, "key": "none"},
             {"vendor": "openai", "name": "OpenAI", "key": "none"}, {"vendor": "mistral", "name": "Mistral", "key": "none"}]})
         self.assertEqual(self.vendors.sent, [])
 
@@ -683,26 +694,70 @@ class VendorModelListTests(unittest.TestCase):
         self.assertEqual(self.vendor(answer, "mistral")["models"], [{"id": "mistral-large-latest", "name": "Mistral Large"},
                                                                     {"id": "mistral-small-latest"}])
 
+    def test_an_installation_with_only_an_anthropic_key_has_models_to_choose_from(self) -> None:
+        answer, _ = self.ask()
+        self.assertEqual(self.vendor(answer, "anthropic"), {
+            "vendor": "anthropic", "name": "Anthropic", "main": True, "key": "saved",
+            "models": [{"id": "claude-haiku-5-5", "name": "Claude Haiku 5.5"}, {"id": "claude-opus-5-5", "name": "Claude Opus 5.5"}]})
+        self.assertEqual(len(self.vendors.sent), 1)
+
+    def page(self, *models: str, more: bool = True, **changes: object) -> dict:
+        return {"data": [{"type": "model", "id": model} for model in models], "has_more": more, "last_id": models[-1] if models else None, **changes}
+
+    def test_every_page_of_anthropics_list_is_read_with_its_key(self) -> None:
+        self.vendors.replies["anthropic"] = [self.page("claude-c", "claude-b"), self.page("claude-a", more=False)]
+        answer, _ = self.ask()
+        self.assertEqual([model["id"] for model in self.vendor(answer, "anthropic")["models"]], ["claude-a", "claude-b", "claude-c"])
+        self.assertEqual([url for url, _ in self.vendors.sent], ["https://api.anthropic.com/v1/models?limit=1000",
+                                                                 "https://api.anthropic.com/v1/models?limit=1000&after_id=claude-b"])
+
+    def test_a_list_with_a_page_missing_is_unavailable_not_short(self) -> None:
+        first = self.page("claude-b")
+        for replies, reason in (([first, urllib.error.HTTPError("https://api.anthropic.com/", 500, f"down {OLD}", None, None)], "HTTP 500"),
+                                ([first, TimeoutError(OLD)], "did not answer in time"),
+                                ([first, first], "could not be read"),
+                                ([self.page("claude-b", last_id=None)], "could not be read"),
+                                ([self.page("claude-b", last_id="x&limit=1 ")], "could not be read"),
+                                ([{"error": OLD}], "could not be read")):
+            self.save("openai", KEY)
+            self.vendors.replies["anthropic"] = list(replies)
+            answer, logged = self.ask()
+            self.assertIn(reason, self.vendor(answer, "anthropic")["unavailable"])
+            self.assertNotIn("models", self.vendor(answer, "anthropic"))
+            self.assertEqual(len(self.vendor(answer, "openai")["models"]), 2)
+            self.assertNotIn(OLD, json.dumps(answer) + logged)
+
+    def test_the_pages_share_one_size_limit_and_one_deadline(self) -> None:
+        first = self.page("claude-b")
+        self.addCleanup(setattr, helper, "MAX_LIST_BYTES", helper.MAX_LIST_BYTES)
+        helper.MAX_LIST_BYTES = len(json.dumps(first)) + 20
+        self.vendors.replies["anthropic"] = [first, self.page("claude-a", more=False)]
+        self.assertIn("too large", self.vendor(self.ask()[0], "anthropic")["unavailable"])
+        helper.MAX_LIST_BYTES = 4_194_304
+        self.addCleanup(setattr, helper, "LIST_SECONDS", helper.LIST_SECONDS)
+        helper.LIST_SECONDS = 0
+        self.vendors.sent.clear()
+        self.vendors.replies["anthropic"] = [first, self.page("claude-a", more=False)]
+        self.assertIn("did not answer in time", self.vendor(self.ask()[0], "anthropic")["unavailable"])
+        self.assertEqual(len(self.vendors.sent), 1)
+
     def test_mistral_audio_models_marked_as_chat_are_left_out(self) -> None:
         listed = {"data": [{"id": "voxtral-small-2507", "name": "Voxtral Small", "capabilities": {"completion_chat": True}},
                            {"id": "voxtral-small-latest", "capabilities": {"completion_chat": True}},
                            {"id": "Voxtral-Mini-Latest", "capabilities": {"completion_chat": True}},
                            {"id": "mistral-medium-latest", "capabilities": {"completion_chat": True}}]}
-        self.assertEqual(helper.chat_models("mistral", json.dumps(listed).encode()), [{"id": "mistral-medium-latest"}])
+        self.assertEqual(helper.chat_models("mistral", listed["data"]), [{"id": "mistral-medium-latest"}])
 
     def test_each_key_goes_only_to_its_own_vendor(self) -> None:
         self.save("openai", KEY)
         self.save("mistral", self.MISTRAL_KEY)
         self.ask()
         for url, headers in self.vendors.sent:
-            if urlsplit(url).hostname == "api.openai.com":
-                self.assertIn(KEY, headers)
-                self.assertNotIn(self.MISTRAL_KEY, headers)
-            else:
-                self.assertIn(self.MISTRAL_KEY, headers)
-                self.assertNotIn(KEY, headers)
-        self.assertNotIn(OLD, json.dumps(self.vendors.sent))
-        self.assertEqual(sorted(url for url, _ in self.vendors.sent), ["https://api.mistral.ai/v1/models", "https://api.openai.com/v1/models"])
+            own = {"api.openai.com": KEY, "api.mistral.ai": self.MISTRAL_KEY, "api.anthropic.com": OLD}[urlsplit(url).hostname]
+            for key in (KEY, self.MISTRAL_KEY, OLD):
+                (self.assertIn if key == own else self.assertNotIn)(key, url + headers)
+            self.assertNotIn(own, url)
+        self.assertEqual(sorted(url for url, _ in self.vendors.sent), ["https://api.anthropic.com/v1/models?limit=1000", "https://api.mistral.ai/v1/models", "https://api.openai.com/v1/models"])
 
     def test_a_failed_vendor_is_unavailable_and_the_other_still_answers(self) -> None:
         self.save("openai", KEY)
@@ -741,6 +796,7 @@ class VendorModelListTests(unittest.TestCase):
         self.assertEqual(self.vendor(answer, "openai")["main"], True)
         self.assertEqual(len(self.vendor(answer, "openai")["models"]), 2)
         self.assertEqual(self.vendor(answer, "mistral")["key"], "none")
+        self.assertEqual(self.vendor(answer, "anthropic"), {"vendor": "anthropic", "name": "Anthropic", "key": "none"})
         self.assertEqual(len(self.vendors.sent), 1)
         self.assertIn(OLD, self.vendors.sent[0][1])
 
@@ -749,7 +805,7 @@ class VendorModelListTests(unittest.TestCase):
         self.save("mistral", self.MISTRAL_KEY)
         before = {path: path.read_bytes() for path in Path(self.rig.prefix).rglob("*") if path.is_file()}
         answer, logged = self.ask()
-        self.assertIn("vendor-models.list answered: openai 2 chat models, mistral 2 chat models", logged)
+        self.assertIn("vendor-models.list answered: anthropic 2 chat models, openai 2 chat models, mistral 2 chat models", logged)
         for key in (KEY, self.MISTRAL_KEY, OLD, KEY[-8:], self.MISTRAL_KEY[-8:]):
             self.assertNotIn(key, json.dumps(answer))
             self.assertNotIn(key, logged)

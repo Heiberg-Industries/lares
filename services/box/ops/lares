@@ -29,8 +29,9 @@
 #   lares budget replace-keys [--yes]                   after a job's model changed: move every agent's
 #                                                       spending keys onto the new model set
 #   lares models set --utility-model <provider/model> --gate-model <provider/model>
-#                                                       move those jobs to another model on the installation's
-#                                                       provider (also --writer-model), then move the spending keys
+#                                                       move those jobs to another model, from any vendor
+#                                                       (anthropic, openai, mistral) that has a saved key (also
+#                                                       --writer-model), then move the spending keys
 #   lares budget setup [options]                        ask for the monthly limits and switch model
 #                                                       spending on for this installation
 #   lares db [psql options]                             open a read-only look at the installation's database
