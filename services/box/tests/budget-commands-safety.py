@@ -180,6 +180,8 @@ class BudgetCommandTests(unittest.TestCase):
         (etc / "operator").mkdir()
         (self.prefix / "opt/lares").mkdir(parents=True)
         (self.prefix / "srv/lares/agents").mkdir(parents=True)
+        self.agent_keys = self.prefix / "srv/lares/secrets/gateway-provider-keys"
+        self.agent_keys.mkdir(parents=True, mode=0o700)
         (self.prefix / "var/lib/lares-maintenance").mkdir(parents=True)
         (self.prefix / "var/lib/lares").mkdir(parents=True)
         (etc / "installation.env").write_text("LARES_MODEL=anthropic/claude-opus-5\nLARES_MODEL_ALIAS=lares-brain\nGATEWAY_URL=http://lares-gateway:4000\n")
@@ -997,6 +999,29 @@ class BudgetCommandTests(unittest.TestCase):
         path.write_text(json.dumps(state))
         (self.prefix / "etc/lares/litellm-config.yaml").write_text("old-config\n")
         (self.prefix / "etc/lares/litellm-config.yaml.profile.json").write_text("{}\n")
+
+    def test_a_missing_or_redirected_folder_of_agents_own_keys_stops_setup_and_a_model_change_before_anything_is_written(self) -> None:
+        elsewhere = self.prefix / "elsewhere"
+        elsewhere.mkdir()
+        etc = self.prefix / "etc/lares"
+        for finished in (False, True):
+            if finished:
+                self.mark_setup_done()
+            command = ("models-set", "--yes", "--gate-model", "anthropic/claude-sonnet-5-5") if finished else self.setup_answers()
+            for link in (False, True):
+                with self.subTest(finished=finished, link=link):
+                    self.agent_keys.unlink() if self.agent_keys.is_symlink() else self.agent_keys.rmdir() if self.agent_keys.exists() else None
+                    if link:
+                        self.agent_keys.symlink_to(elsewhere)
+                    before = {path: path.read_bytes() for path in etc.rglob("*") if path.is_file() and path.name != ".budget-commands.lock"}
+                    code, output = self.run_command(*command)
+                    self.assertEqual(code, budget.EX_REFUSED, output)
+                    self.assertIn("is not an ordinary folder" if link else "is missing", output)
+                    self.assertIn(f"sudo install -d -m 0700 -o root -g root {self.agent_keys}", output)
+                    self.assertIn("Nothing was changed.", output)
+                    after = {path: path.read_bytes() for path in etc.rglob("*") if path.is_file() and path.name != ".budget-commands.lock"}
+                    self.assertEqual(after, before)
+                    self.assertEqual(self.docker_calls(), [], "no container is run or stopped")
 
     def test_models_set_refuses_a_vendor_with_no_key_or_an_unpriced_model_and_changes_nothing(self) -> None:
         self.mark_models_ready()

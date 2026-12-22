@@ -85,6 +85,8 @@ PROVIDER_KEY_MODE = 0o440
 VENDOR_NAMES = {"anthropic": "Anthropic", "openai": "OpenAI", "mistral": "Mistral"}
 VENDOR_KEY_DIRECTORY = "/etc/lares/secrets"
 STAGE_PARENT = "/var/lib/lares-budget-setup"
+# Agents' own AI keys: the installer makes the folder, the keeper fills it and the gateway mounts it (render-stack.ts).
+AGENT_KEYS_DIRECTORY = "/srv/lares/secrets/gateway-provider-keys"
 # Written by update.sh when an update has to stop the agents to upgrade their stores: which
 # release, how far the upgrade got, and which agents it stopped (see update.sh, WORKFLOW_STATE_FILE).
 WORKFLOW_STEP_FILE = "/var/lib/lares-maintenance/update/workflow-step.json"
@@ -566,6 +568,24 @@ def check_ready(installation: Installation) -> None:
         raise Stop(f"{operator} is missing or is not a root-only file. Nothing was changed.")
 
 
+def check_agent_keys_folder(installation: Installation) -> None:
+    """The gateway mounts this folder and Docker never makes it, so without it the gateway would not start. Checked here because
+    the container that renders the gateway's settings is not given agents' keys. A folder that is gone is not made again
+    silently: an agent may have had its own key in it."""
+    path = installation.at(AGENT_KEYS_DIRECTORY)
+    try:
+        usable = stat.S_ISDIR(path.lstat().st_mode)
+        problem = "is not an ordinary folder. Move it away first, then make the folder"
+    except FileNotFoundError:
+        usable, problem = False, "is missing. Make it again"
+    except OSError:
+        raise Stop(f"{path}, the folder with agents' own AI keys, could not be checked. Nothing was changed.") from None
+    if not usable:
+        raise Stop(f"{path}, the folder with agents' own AI keys, {problem} with: sudo install -d -m 0700 -o root -g root {path} "
+                   "and run this command again. The gateway cannot start without the folder. An agent that had its own key needs "
+                   "it set again. Nothing was changed.")
+
+
 def prepare_ledger(installation: Installation, directory: str, key: str, step: str, arguments: list[str]) -> str | None:
     """Create one ledger. The one step here that cannot be repeated once it has written anything."""
     if key in installation.keeper_config():
@@ -687,6 +707,7 @@ def budget_setup(installation: Installation, options: argparse.Namespace) -> int
         say("Model budget setup is already done. Limits cannot be changed with this command.")
         return 0
     check_ready(installation)
+    check_agent_keys_folder(installation)
     if state:
         say("Continuing the model budget setup that was stopped earlier, with the answers you gave then.")
     else:
@@ -1377,6 +1398,7 @@ def models_set(installation: Installation, options: argparse.Namespace) -> int:
             state.pop("modelsChange", None)
             installation.save_state(state)
         raise Stop("A change of the spending keys is not finished yet. Run sudo lares budget replace-keys first. Nothing was changed.")
+    check_agent_keys_folder(installation)
     settings = installation.read_settings("/etc/lares/installation.env")
     typed = {purpose: getattr(options, f"{purpose}_prices") for purpose in PURPOSES if getattr(options, f"{purpose}_prices")}
     if set(typed) - set(chosen):

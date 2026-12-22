@@ -76,7 +76,7 @@ export function optionalRegularFile(path: string): string | null {
 
 /** Missing is the legacy optional case. A present but unsafe path must stop rendering so a
  * configured signer can never silently become an unsigned Console path. */
-function optionalConfiguredRegularFile(path: string): string | null {
+export function optionalConfiguredRegularFile(path: string): string | null {
   try {
     const info = lstatSync(path);
     if (!info.isFile() || info.size === 0) throw new Error("Console model-purpose signing key is present but is not a non-empty regular file");
@@ -85,6 +85,13 @@ function optionalConfiguredRegularFile(path: string): string | null {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
     throw error;
   }
+}
+
+/** The calendar is mounted only when it is already there, so a stranger without one gets no mount and an installation that
+ *  added one keeps it on every re-run of the installer and every model change. */
+export function optionalDeadlineCalendar(installationDir: string): string | null {
+  const file = join(installationDir, "deadline-calendar.json");
+  return existsSync(file) ? file : null;
 }
 
 /** The gateway this render is for: the alias and model it was given, plus any model of its own that
@@ -174,7 +181,6 @@ export function main(argv: readonly string[], out: (s: string) => void): number 
         "It is the gateway container's entrypoint, so the stack cannot be rendered without it.",
     );
   }
-  const calendarFile = join(at("installationDir"), "deadline-calendar.json");
   const gatewayBinding = preparedGatewayBinding(join(dirname(at("gatewayConfigFile")), "keeper.json"), at("domain"));
   const gatewayOptions = gatewayOptionsFor(at("gatewayConfigFile"), at("alias"), at("providerModel"));
   const gatewayProfile = gatewayAdmissionProfile(gatewayOptions);
@@ -205,9 +211,7 @@ export function main(argv: readonly string[], out: (s: string) => void): number 
     ownerHomeTz: at("ownerHomeTz"),
     modelAlias: at("alias"),
     pgDatabase: at("pgDatabase"),
-    // The calendar is mounted only when it is already there, so a stranger without one gets no
-    // mount and an installation that added one keeps it on every re-run of the installer.
-    deadlineCalendarFile: existsSync(calendarFile) ? calendarFile : null,
+    deadlineCalendarFile: optionalDeadlineCalendar(at("installationDir")),
     ...(embeddingKey ? { embeddingKey } : {}),
     ...(extraVendorKeys.length ? { extraVendorKeys } : {}),
     // Budget setup has bound the gateway: keep that binding on every re-run and update.
