@@ -11,7 +11,7 @@ import {resetActions,runAction} from '../lib/actions.js';
 import {auditor} from '../lib/audit.js';
 import {provisionBudgetAccounts} from '../lib/budget-account-provisioning.js';
 import {NativeCustodyBusy} from '../lib/budget-native-custody.js';
-import {readAgentStartStatus,registerBudgetAgentStartActions,type AgentStartStatus} from '../lib/budget-agent-start.js';
+import {readAgentStartStatus,readAgentsWithOwnKey,registerBudgetAgentStartActions,type AgentStartStatus} from '../lib/budget-agent-start.js';
 import {HostFinancialJournal} from '../lib/financial-journal.js';
 import {prepareFinancialCustody} from '../lib/financial-continuity.js';
 import {provisionEngineDatabasePrivileges} from '../../box/lib/database-privileges.js';
@@ -158,4 +158,34 @@ it('sees access, the account and the binding once they exist',async()=>{
   // A limit is part of the account once it exists: the default must not touch it.
   await expect(runAction('budget.apply-default-member-limit',{memberId:owner,monthlyLimit:'99'},context(),{host:true})).resolves.toEqual({saved:false});
   expect(await limitOf(owner)).toBe('15');
+});
+
+it('tells the host which agents pay with their own key and the model names each uses, on the financial login only',async()=>{
+  const ask=()=>runAction('budget.agents-with-own-key',{},context(),{host:true});
+  expect(await ask()).toEqual({agents:[]});
+  const other=randomUUID();
+  for(const [name,state] of [['own-key','valid'],['own-key-two','valid'],['shared-key','valid'],['gone-agent','retired']])
+    await selected.query("INSERT INTO agent_definitions(name,definition,hash,status) VALUES($1,$2::jsonb,'h',$3)",[name,JSON.stringify({model:'lares-brain'}),state]);
+  for(const [name,state] of [['own-key','active'],['own-key-two','active'],['gone-agent','active'],['shared-key','candidate']])
+    await selected.query("INSERT INTO agent_provider_keys(agent,revision,state,set_by) VALUES($1,$2,$3,'host')",[name,randomUUID(),state]);
+  // Only the columns the question reads matter here, so the ledger's own links are left out.
+  const db=await selected.connect();
+  try{
+    await db.query('BEGIN');await db.query("SET LOCAL session_replication_role='replica'");
+    for(const [name,alias,state] of [['own-key','lares-utility','active'],['own-key','lares-gate','revoked'],['shared-key','lares-writer','active']])
+      await db.query(`INSERT INTO budget_gateway_bindings(id,installation_account_id,member_account_id,live_member_id,endpoint_hash,credential_generation,
+        key_fingerprint,agent,incarnation,purpose_alias,profile_hash,maximum_liability,state) VALUES($1,$2,$2,$3,$4,0,$4,$5,$2,$6,$4,1,$7)`,
+        [randomUUID(),other,owner,'a'.repeat(64),name,alias,state]);
+    await db.query('COMMIT');
+    expect(await ask()).toEqual({agents:[{name:'own-key',aliases:['lares-brain','lares-utility']},{name:'own-key-two',aliases:['lares-brain']}]});
+  }finally{
+    await db.query('ROLLBACK');await db.query("SET session_replication_role='replica'");
+    await db.query('DELETE FROM budget_gateway_bindings WHERE installation_account_id=$1',[other]);
+    await db.query("SET session_replication_role='origin'");db.release();
+    await selected.query("DELETE FROM agent_provider_keys");
+    await selected.query("DELETE FROM agent_definitions WHERE name IN('own-key','own-key-two','shared-key','gone-agent')");
+  }
+  await expect(runAction('budget.agents-with-own-key',{},{actor:'owner@example.test',audit:auditor(selected)},{host:false})).rejects.toThrow(/host command/);
+  // The keeper's ordinary login may not read the spending keys, which is why the question runs on the financial one.
+  await expect(readAgentsWithOwnKey(poolFor('lares_app',passwords.application))).rejects.toThrow(/permission denied/);
 });

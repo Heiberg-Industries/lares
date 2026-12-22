@@ -103,11 +103,25 @@ export async function applyDefaultMemberLimit(pool:Pool,input:z.infer<typeof def
   },undefined,{deadlineAtMs:Date.now()+5_000});
 }
 
+/** The agents that pay with a provider key of their own, and the model names each one uses: its definition's own, and every one
+ * it holds a spending key for. `lares models set` asks before it moves a job to another vendor (ADR-0034, decision 7). Names
+ * only. It must run on the financial login: the application login may not read the spending keys' table. */
+export async function readAgentsWithOwnKey(pool:Pick<Pool,'query'>):Promise<{agents:{name:string;aliases:string[]}[]}>{
+  const found=await pool.query(`SELECT k.agent AS name,array_remove(array_agg(DISTINCT used.alias),NULL) AS aliases
+    FROM agent_provider_keys k JOIN agent_definitions d ON d.name=k.agent AND d.status<>'retired'
+    LEFT JOIN LATERAL(SELECT d.definition->>'model' AS alias
+      UNION SELECT b.purpose_alias FROM budget_gateway_bindings b WHERE b.agent=k.agent AND b.state='active') used ON true
+    WHERE k.state='active' GROUP BY k.agent ORDER BY k.agent`);
+  return {agents:found.rows.map((row:Row)=>({name:String(row.name),aliases:(row.aliases as string[]).map(String).sort()}))};
+}
+
 export function registerBudgetAgentStartActions(options:{pool:Pool;designatedOwnerId:string|undefined;keyPhases?:NativeKeyPhases}):void{
   registerAction({name:'budget.agent-start-status',hostOnly:true,input:agentStartStatusInput,secretFields:['member'],run:async input=>{
     if(!options.designatedOwnerId)throw unavailable();
     return readAgentStartStatus(options.pool,input,options.designatedOwnerId,options.keyPhases);
   },successDetail:()=> 'agent start status read'});
+  registerAction({name:'budget.agents-with-own-key',hostOnly:true,input:z.strictObject({}),run:()=>readAgentsWithOwnKey(options.pool),
+    successDetail:result=>`agents with their own provider key read (${result.agents.length})`});
   registerAction({name:'budget.apply-default-member-limit',hostOnly:true,input:defaultMemberLimitInput,secretFields:['memberId'],run:input=>applyDefaultMemberLimit(options.pool,input),
     successDetail:result=>result.saved?'default member limit applied':'existing member limit kept'});
 }
