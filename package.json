@@ -34,7 +34,8 @@
       "cross-spawn@>=7.0.0 <7.1.1": "7.1.1",
       "glob@>=9.0.0 <14.0.6": "14.0.6",
       "semver@>=7.0.0 <7.8.6": "7.8.6",
-      "papaparse@<5.7.1": "5.7.2"
+      "papaparse@<5.7.1": "5.7.2",
+      "parse5@>=7.0.0 <8.1.1": "8.1.1"
     },
     "patchedDependencies": {
       "eve@1.0.1": "patches/eve.patch"
