@@ -25,7 +25,9 @@
  *   LARES_ALIAS_PREFIX optional, default "lares": reported as served / not served
  * Run: pnpm -C services/keeper exec tsx tests/live/litellm-gateway-status.live.mts
  * Record below, after a run: LiteLLM version, date, and any shape that differed from the fixtures.
- *   Last run: NOT YET RUN.
+ *   Last run: 2026-12-22, LiteLLM 1.101.6 from PyPI (not the pinned image), no database, placeholder keys, one job at
+ *   Mistral's address. Model info carried api_base and no api_key, and that job was named mistral. The three refusal
+ *   checks failed there (no key -> 500, wrong key -> 400, expected without a database); run on a real install for those.
  */
 import { readFileSync } from "node:fs";
 import { GatewayAdmin, GATEWAY_ROUTES } from "../../lib/gateway-admin.js";
