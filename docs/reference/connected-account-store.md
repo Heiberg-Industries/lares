@@ -112,9 +112,18 @@ a second pool connection. Errors contain no provider or credential details.
 
 Mail bodies retain quoted, bounded pages and third-party taint. Personal console reads report
 sender history as `I could not check`; they do not consult another account's sent mailbox.
-This slice enables only read/search. Signatures, calendar, drafting/sending and shared/company
-accounts have no personal-account execution path here. A successful consent alone does not
+These two tools only read and search. Drafting and sending go through the mailbox the agent's owner
+chooses (below). Shared and company accounts have no execution path here. A successful consent alone does not
 establish live provider health or complete connection acceptance.
+
+### The mailbox an agent works on
+
+The agent's owner can choose one of their own connected Google accounts as the agent's mailbox
+(`036_agent_account_bindings.sql`). The agent sorts that mail and writes drafts there. Sending e-mail
+and calendar invites is a separate switch, off by default (`043_agent_mailbox_send.sql`); it also
+needs the account to have been connected with the send permission, and each e-mail and invite has
+its own approval card. Choosing another account turns sending off, and a reconnect pauses the choice
+until the owner confirms it.
 
 ### Keeper-managed personal client files
 

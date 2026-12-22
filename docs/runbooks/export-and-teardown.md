@@ -605,6 +605,8 @@ yourself, from wherever you escrowed it:
 - **The token key** (`/etc/lares/secrets/token-enc-key`).
 - **The OAuth client** — the client id and client secret the installation authenticates with.
 - **The model gateway key** and its URL.
+- **Every model provider key**: the main one, any OpenAI or Mistral key added under Connections,
+  and agents' own keys.
 - **Every channel token** — the chat bots' tokens, the workspace app's tokens.
 - **The backup repository password**, if the new server is to back itself up. Lose it and every
   existing snapshot is unreadable noise.
@@ -699,8 +701,9 @@ settings — this runbook does not walk you through anyone else's screens, becau
 - **The workspace chat service:** uninstall the app from the workspace, and rotate or revoke its
   tokens.
 - **The messaging bot service:** revoke the bot's token, or delete the bot outright.
-- **The model gateway:** delete the API key this installation used, and check the billing page
-  afterwards to confirm nothing is still calling with it.
+- **The model providers:** delete every API key this installation used (the main one, any OpenAI
+  or Mistral key, and agents' own keys), and check each billing page afterwards to confirm nothing
+  is still calling with it.
 - **Anything reached over SSH** — a backup target, a git host: remove this server's public key
   from that host's authorised keys.
 

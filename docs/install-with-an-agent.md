@@ -101,8 +101,9 @@ Ask these one at a time. Explain why each one is needed in one sentence.
 3. **Their name**, as it should appear in the console.
 4. **Their time zone**, for example `Europe/Oslo`. The installer does not ask; it reads the
    server's clock. Set it before installing: `timedatectl set-timezone <zone>`.
-5. **Whether they have a model key.** The shipped setup uses an Anthropic API key (from the
-   Anthropic Console, not a chat subscription). Do not ask for the key itself; they type it in
+5. **Whether they have an AI key.** Installing needs an Anthropic API key (from the Anthropic
+   Console, not a chat subscription). The installer recognises the service from the key and refuses
+   an OpenAI or Mistral key in this release. Do not ask for the key itself; they type it in
    step 4.
 6. **Whether they have a Google sign-in client.** If not, relay step 3.
 
@@ -211,10 +212,10 @@ What the exit code means, and what to do:
 | Exit | Meaning | What to do |
 | --- | --- | --- |
 | 0 | Finished | Go to step 6. |
-| 64 | Bad arguments, or an answer it could not use | Read the message. Usually a typo in a flag, a missing `--yes`, or a model key file that is not one clean line (have the person run the step 4 command again). |
+| 64 | Bad arguments, or an answer it could not use | Read the message. Usually a typo in a flag, a missing `--yes`, or a model key file that is not one clean line (have the person run the step 4 command again). If it says the key does not say which service it is from, ask the person which it is; for an Anthropic key add `--model-service anthropic`. |
 | 75 | A download, the image pull or a service did not work in time | Usually the internet connection, slow image pulls or a slow first start. Run the same command again. If it repeats, read `docker compose -f /opt/lares/compose.yaml logs --tail 200` and tell the person what it says. |
 | 77 | Not root | Reconnect as root. |
-| 78 | A check failed; the reason is printed | Do what the message says, then run the same command again. Common causes: the domain does not point at this server yet, or the Google client file is missing or its ID is malformed. The installer does not make a model-provider call. |
+| 78 | A check failed; the reason is printed | Do what the message says, then run the same command again. Common causes: the domain does not point at this server yet, the Google client file is missing or its ID is malformed, or the key is an OpenAI or Mistral key (remove `/root/lares-model-key` and have the person save an Anthropic key). The installer does not make a model-provider call. |
 
 When the run finished, remove the model key file. The installer has copied the key into its own
 secrets folder:
@@ -289,6 +290,9 @@ Stop here. These are the person's to do, in the console and with their own keys:
   but the private age key never goes to the server or into the chat.
 - **Doors and integrations** (Slack, Telegram, e-mail), after the first agent runs (install.md
   section 8).
+- **Other models (optional).** Changing a job's model or adding an OpenAI or Mistral key in the
+  console needs the server helper, which the install turns on. If `sudo lares doctor` says it is not
+  on, follow install.md section 6, "The server helper".
 
 Finish by giving the person the console address, whether owner sign-in was actually confirmed
 (or the explicit identity-adoption step remains pending), that no agent runs yet, and that

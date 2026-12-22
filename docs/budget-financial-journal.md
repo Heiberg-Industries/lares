@@ -1,10 +1,10 @@
-# Inactive financial custody and continuity
+# Financial custody and continuity
 
-This is a protected custody, continuity and transaction foundation.
-`productionGatewayBudgetAuthority` remains closed. Preparation, a clean restart,
-matching database checkpoints and matching journal heads never authorize spending.
-The optional transaction adapter is available to the five existing financial
-store writers; this does not connect every financial owner or activate production.
+This is the protected custody, continuity and transaction layer under the spending
+limits. `sudo lares budget setup` creates it and switches the limits on. By
+themselves, preparation, a clean restart, matching database checkpoints and matching
+journal heads never authorize spending: each call is still checked
+([budget authority](gateway-budget-authority.md)).
 
 ## Dedicated host custody
 
@@ -63,16 +63,16 @@ Any existing custody directory, receipt, partial ceremony, nonempty budget state
 or conflicting writer requires recovery. Do not retry a failed preparation by
 removing files. Concurrent ceremonies cannot adopt or replace the winner's files.
 
-After successful preparation, add this optional field to the existing root-owned
-`/etc/lares/keeper.json`, preserving mode 0600, then restart the keeper. Keep the
-other fields in its JSON object:
+After successful preparation, `lares budget setup` adds this field to the root-owned
+`/etc/lares/keeper.json` and later restarts the keeper:
 
 ```json
 "budgetFinancial": {"directory": "/var/lib/lares/budget-financial"}
 ```
 
 Startup opens existing custody and verifies continuity before exposing sockets.
-These steps prepare custody only. Spending remains closed.
+These steps prepare custody only. Spending stays closed until a key is switched on for a
+started agent.
 
 Three startup outcomes follow. When continuity holds, Keeper takes the writer lease.
 When the journal is frozen, or the check durably freezes it, Keeper keeps running with
@@ -466,9 +466,8 @@ policy, verifies the native key is blocked, then performs explicit activation.
 Both commands use the host Keeper socket with a bounded deadline. A timeout,
 missing acknowledgement or malformed response does not retry or fall back;
 inspect the financial journal and native custody before another attempt.
-This describes source-level host wiring. The compiled image and complete
-first-use path still require separate release proof before these commands are a
-tested installation path.
+An owner does not run these two commands by hand: `lares budget setup` and
+`lares agent start` do the work.
 
 Native custody is excluded from ordinary backups and encrypted secret bundles.
 Restore refuses when configured custody is missing or cannot be opened. Keeper
@@ -499,10 +498,8 @@ There is no reconciliation shortcut; `lares budget recover` lifts this freeze on
 
 ## Remaining activation boundaries and verification
 
-Native shared-team/user provisioning and activation now have explicit source-level
-host commands, but neither command is a tested installation path until the
-compiled-image and complete first-use proof above passes. Do not run either on a
-live installation before that gate. Distinct nonowner application and keeper
+Provisioning and activation run through `sudo lares budget setup` and
+`sudo lares agent start <name>` ([install guide](install.md), section 6). Distinct nonowner application and keeper
 financial database logins, host-only access, privilege guards and comprehensive
 mutation guards remain required. SQL025's immutable checkpoint is an integration
 aid, not database role isolation. Never bypass existing triggers to simulate

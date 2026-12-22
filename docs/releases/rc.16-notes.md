@@ -14,6 +14,10 @@ what is on main for rc.16 and follow rc.15 (`releases/2026-12-02-rc.15.json`).
   in a channel, anyone there can ask it by mentioning it, and **you pay**. Each channel has the switch
   **Others may ask here** under Settings, Connections, Slack, **on by default**. They get general
   knowledge, the public Lares pages, public transport and Public lookups, and nothing of yours.
+- **A small root helper on the server is turned on by the install and by `lares update`.** The console
+  needs it to list the vendors' models, change a job's model and save an OpenAI or Mistral key.
+  `sudo lares doctor` says whether it is on; "The server helper" in the install guide says what to do
+  if it is not.
 - **Outside tools have three levels:** Public lookup, Private lookup and Changes something. The old
   "run without asking" switch for lookups is gone. An earlier choice is carried over as a Private
   lookup when the tool's description is unchanged; otherwise the tool asks again. You confirm levels
@@ -42,12 +46,29 @@ what is on main for rc.16 and follow rc.15 (`releases/2026-12-02-rc.15.json`).
 - Connect **Readability**, **Karakeep** and a CRM (**Twenty**) from the console. Karakeep and the CRM
   are not on the tested path.
 - Public lookups work in Slack channels.
+- **Three AI services.** The built-in gateway serves Anthropic, OpenAI and Mistral. Save an OpenAI or
+  Mistral key under Settings, Connections, then move the Writer, Utility or Gate job to one of its
+  models on **Models and keys**, or with `sudo lares models set`. The Brain job stays on the
+  installation's main AI key. Lares has not marked any model as tested for a job yet.
+- **Prices for models Lares does not know.** You type the price per million tokens, or choose not to
+  count a job's spending; an uncounted job has no spending limit.
 - `sudo lares budget replace-keys` moves spending keys onto a changed model set.
+- The installer asks for one AI key and recognises which service it is from. In this release it goes
+  on only with an Anthropic key.
+- On the CRM's page, **Fields and pipelines** says which of the CRM's fields Lares reads and writes,
+  how outreach states map, and what each pipeline is for.
+- Say "report this" to an agent and it drafts a public GitHub issue with a pre-filled link. You
+  submit it yourself; nothing is sent.
+- An **Open alpha** badge in the console says who Lares is for and how to report a problem.
 - Briefs, drafts, writing style and the agent form share one list of languages: English, Norwegian,
   Swedish, Danish, Finnish, German, French and Spanish.
 
 ### Behaves differently
 
+- The owner's settings pages use plainer words. **Quiet hours and delivery** shows do not disturb,
+  quiet hours and the briefs first; the rest is under **Advanced**. The Mac helper setup on
+  **Account** is hidden until the helper can be installed.
+- `lares update` checks there is room before it downloads, and clears old images afterwards.
 - If you change CRM, Notion People pages from the old one are kept and marked **(previous CRM)**. A
   person in the new CRM with the same email takes the page over instead of getting a second one.
 - An edit to only how an agent talks keeps its open web chats and waiting cards, and the page says
@@ -124,6 +145,12 @@ no file numbered `010`.
   Slack or Telegram chats.
 - Telegram groups get no outside tools. Channels are listed by their id when no name is known.
 - A creative agent does not answer other people in a channel.
+- **Models and keys** cannot change the Brain job. No model shows "★ Recommended" yet, and "Not
+  counted" shows only during the visit where it was saved.
+- The memory search key cannot be replaced from the console or with a command.
+- Pipedrive is not in rc.16.
+- The server helper has not been tried on a real server in three cases: updating a server that does
+  not have it yet, restarting the whole machine, and rolling back to a release from before it.
 - After a talk-only edit, an approved outside-tool call is refused until the tool's token is connected
   again.
 - Twenty is the only CRM that can be connected from the console. The key check was tried against a
@@ -181,6 +208,9 @@ The only patch is `patches/eve.patch`, unchanged.
 
 The prompt-cache live probe was not required: none of eve, the AI SDK, the Anthropic package or the
 gateway changed.
+
+After that check, further published security fixes went in: protobufjs, cross-spawn, glob, semver,
+undici, Next.js, papaparse and parse5. The check is run again when the release is cut.
 
 ## Model prices
 

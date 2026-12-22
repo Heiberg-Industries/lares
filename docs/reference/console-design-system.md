@@ -210,7 +210,7 @@ The console's menu is data in `services/console/components/Nav.tsx`:
   equal to what the page itself enforces.
 - A `coming` entry in `SETTINGS_MENU` is a page that is announced but not built. It shows greyed with
   a "Coming" tag and is plain text, not a link. When one ships, replace it with the page.
-- `mainMenuFor` and `settingsMenuFor` pick what each person sees from those lists by level; a member who is not the owner sees Chat, and in Settings Your accounts and Account.
+- `mainMenuFor` and `settingsMenuFor` pick what each person sees from those lists by level; a member sees Chat, and in Settings Your accounts and Account; an admin also sees the pages marked for admins.
 - Exactly one entry is current: the one whose address is the longest match for the page address.
 - Each entry has its own icon, from `@lares/ui/icons`. An icon that is missing is added there.
 

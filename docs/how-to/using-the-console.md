@@ -16,7 +16,9 @@ The menu on the left holds **Home**, **Chat**, **Reviews** and **Activity** (wit
 - **Advanced** (folded until you click it): Models and keys, Business data and CRM, Quiet hours and
   delivery, Alert routing, Backups, Updates.
 
-Knowledge and Brands are greyed out with a "Coming" tag; they are not built yet.
+Knowledge and Brands are greyed out with a "Coming" tag; they are not built yet. Under the Lares
+mark, the **Open alpha** badge opens a short page on who Lares is for, what to expect and how to
+report a problem.
 
 ## Signing in and out
 
@@ -38,7 +40,8 @@ not admission authority. See
 
 Your agent with a "What's on your mind?" box that starts a chat, **Waiting for you** (approvals an
 agent is waiting for, with a link to **Reviews**), **Alerts** (work that failed, with a link to all
-alerts) and three greyed "Coming soon" tiles.
+alerts) and greyed "Coming soon" tiles. When an agent cannot be chatted with, **Agents that need a
+look** says which one and why.
 
 ## Reviews
 
@@ -64,6 +67,10 @@ meeting follow-up to send) arrives as the facts plus a Reply. The approval card 
 that chat, and in **Reviews**. Meeting follow-ups routed to web chat are never sent
 automatically for this reason.
 
+If something is broken, say "report this" in web chat or in a direct message. The agent drafts a
+public GitHub issue and shows you the exact text and one pre-filled link. Nothing is sent: you read
+it, open the link and submit it yourself.
+
 ## Personality
 
 This is where your agents are. With one agent it opens that agent's page directly; with more it
@@ -80,7 +87,9 @@ An agent's page has four tabs and two buttons, **Chat** and **Edit agent**:
 - **Overview**: who it is and its state.
 - **Access**: what it may touch, grouped as reads, acts without asking, and you decide. Locked
   outside-tool descriptions are accepted here
-  ([`outside-tool-tokens.md`](../runbooks/outside-tool-tokens.md)). For a chief of staff it also
+  ([`outside-tool-tokens.md`](../runbooks/outside-tool-tokens.md)). The owner also sets who may use
+  or edit the agent here, and its **Own model key**: chats with the agent are then paid for with
+  that key instead of the installation's. The key is not tested. For a chief of staff the tab also
   holds **Mailbox**: which of your Google accounts it sorts mail and writes reply drafts in.
   Choose the account under "Works on"; only the agent's owner can. If you disconnect or reconnect
   the account, the line says "Mailbox paused" and why; press **Confirm** after a reconnect, or
@@ -172,10 +181,20 @@ custom connection** (marked MCP), adds a tool server from outside Lares. Only th
 changes them.
 
 Readability, Karakeep and **Twenty CRM** are connected on their own pages with an address and a key:
-press **Check**, then **Save** (Karakeep and the CRM are not on the tested path). The CRM page also
-asks **Which one**; Twenty is the only choice so far. Saving or disconnecting the CRM stops a People
-sync that reads it until you accept a new preview. With no CRM connected, the CRM tools are not
-offered and the agent says so.
+press **Check**, then **Save** (Karakeep and the CRM are not on the tested path). **OpenAI** and
+**Mistral** take a key only, for the model gateway Lares runs; with a key saved, a job can be moved
+to that service on **Models and keys**. **Remove key** is refused while a job uses it. A saved key
+is never shown again. The CRM page also asks **Which one**; Twenty is the only choice so far. Saving
+or disconnecting the CRM stops a People sync that reads it until you accept a new preview. With no
+CRM connected, the CRM tools are not offered and the agent says so. Saving an OpenAI or Mistral key,
+like changing a model on **Models and keys**, goes through a small helper on the server, which the
+install and every update turn on; see [The server helper](../install.md#the-server-helper).
+
+Below the CRM's address and key, **Fields and pipelines** says which of the CRM's fields Lares reads
+and writes: the organisation number, "do not contact" and its reason, the outreach state and which
+value means each state, and the deal field that splits your pipelines, each with a line on what it
+is for and its won and lost stages. A field left as **Not used** switches that feature off. **Save
+choices** restarts the agents that use the CRM.
 
 The **Notion** page is about the connection only: agents read and write the pages and databases you
 share with it. One sentence at the top says where things stand ("Notion is not connected yet",
@@ -295,16 +314,29 @@ Slack target) and **Telegram** (bot username), and the **Console address**.
 
 ## Models and keys
 
-Under Advanced, owner only. **Models** is read-only: the gateway's address, whether it answers and,
-for each job, which model serves it and which agents use it; it never makes a paid request. **Agent
-keys** says for each agent whether it uses its own key or the installation's; the installation's key
-is replaced on the server with `lares provider-key set`. **Limits** holds the agent limit.
+Under Advanced, owner only. **Models** shows the gateway's address, whether it answers and, for
+each job, which model serves it and which agents use it. Opening the page makes no paid request.
+
+With the gateway Lares runs, and the
+[server helper](../install.md#the-server-helper) on, you can change the model for **Writer**, **Utility** and **Gate** to
+one from Anthropic, OpenAI or Mistral, when that service has a saved key (see **Connections**).
+Choose a model and press **Save**; your agents pause for about a minute. A model Lares has not tested
+for that job says so: switch back if replies break. If Lares has no price for the model, the page
+asks for its price in US dollars per million tokens, or lets you tick **Don't count spending for
+this job**: that job can then spend without any limit. **Brain** is shown but cannot be changed
+here. With your own gateway, your gateway decides the models and nothing can be changed here.
+
+**Agent keys** says for each agent whether it uses its own key or the installation's. An agent's own
+key is set on its page, on the **Access** tab; the installation's main AI key is replaced on the
+server with `lares provider-key set`. The memory search key cannot be replaced from the console or
+with a command. **Limits** holds the agent limit.
 
 ## Business data and CRM
 
-Under Advanced, owner only. **Business data** (CRM tracks, commercial brands, authority sender
-domains) and **CRM** (organisation number field). A list setting is edited as one box per value, with
-Add and Remove. Saving restarts the agents that read the value, and each setting says whether it was
+Under Advanced, owner only. Where your customer and business records come from, such as commercial
+brands and authority sender domains. Which CRM fields and pipelines Lares uses is chosen on the
+CRM's connection page, not here. A list setting is edited as one box per value, with Add and Remove.
+Saving restarts the agents that read the value, and each setting says whether it was
 saved here or still comes from the installation file. See the install guide, "Business data and other
 agent settings". Changes to CRM records can be approved by the installation owner only.
 
@@ -316,7 +348,9 @@ available yet" there. **Updates** says "Coming soon".
 ## Quiet hours and delivery
 
 The one gate every unprompted message passes
-([ADR-0014](../decisions/0014-proactivity-contract.md)):
+([ADR-0014](../decisions/0014-proactivity-contract.md)). The page opens with **Do not disturb**,
+**Quiet hours** and **Morning and evening brief**; the rest is folded under **Advanced: other hours,
+limits and what the agents decided**.
 
 - **Do not disturb**, for every agent or one agent: nothing starts at all, including reminders
   you set yourself.
@@ -326,8 +360,8 @@ The one gate every unprompted message passes
   the window ends. This card also sets the language of the briefs. Briefs, drafts and the agent form
   offer English, Norwegian, Swedish, Danish, Finnish, German, French and Spanish. Writing-style
   notes exist for English and Norwegian only.
-- **When the agents speak**: the hour of each brief and similar schedule, with a sentence about
-  each. A change is picked up within about five minutes. A brief can go out any time in the first 30
+- **Morning and evening brief**: the hour each brief arrives. Under Advanced, **Other times the
+  agents speak** has the hours for the digest, pipeline suggestions and the weekly summary. A change is picked up within about five minutes. A brief can go out any time in the first 30
   minutes of its hour, once a day. Moving a brief's hour after today's has gone out does not send a
   second one. With no Google account connected, or on an agent shared with someone else, no brief is
   sent and you get one plain message saying why, once.
@@ -359,5 +393,6 @@ test. It runs nothing itself. Switching backups on is
 ## Account
 
 **Account** shows who you are signed in as, your role, and the **Sign out** and **Sign out
-everywhere** buttons. **Appearance**, at the foot of the menu, switches the console between light,
+everywhere** buttons. A fold, **Advanced: look up what a connected outside tool can do**, asks a
+saved connection for its tool descriptions; it turns nothing on and runs nothing. **Appearance**, at the foot of the menu, switches the console between light,
 dark and following your device.
