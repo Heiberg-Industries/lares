@@ -11,7 +11,8 @@ NOT part of `pnpm test`, and not run in CI. Run it BY HAND:
 With no key file given it only sends a key that is invalid on purpose. It prints model ids and verdicts, never a key or
 an answer body.
 
-LAST RUN: never. Written from Anthropic's published API reference, so what it checks is not yet proven by a live call.
+LAST RUN: 2026-12-22, PASSED, by hand with a real key. An invalid key gave "list unavailable" (HTTP 401); a real key
+listed 16 chat models, none matched the not-chat filter, and the list read in pages of 5 was the same list.
 """
 import importlib.util
 import os
