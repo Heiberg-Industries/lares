@@ -221,6 +221,12 @@ const run = () => {
   assert.equal(completion.version, 2);
   assert.match(completion.sourceCommitment, /^[a-f0-9]{64}$/);
   assert(!Object.values(completion).includes(key.toString("hex")));
+  // The stage replaces the installer's compose file, so the two must be the same. The render-stack run above wrote its gateway
+  // files and Caddyfile to the root folder instead of the installation's, and that is the only difference allowed.
+  const installerStackText = ["litellm-config.yaml", "gateway-start.sh", "Caddyfile"]
+    .reduce((text, name) => text.replaceAll(join(root, name), join(etc, name)), keptStackText);
+  assert.deepEqual(parseYaml(readFileSync(join(stage, "compose.yaml"), "utf8")), parseYaml(installerStackText),
+    "the staged compose file must be the one the installer renders");
   const stageSnapshot = () => readdirSync(stage).sort().map(name => [name, readFileSync(join(stage, name)).toString("hex"), statSync(join(stage, name)).mode & 0o777]);
   const exactStage = stageSnapshot();
   const stagedHelper = join(stage, "gateway-start.sh.gateway_admission.py");

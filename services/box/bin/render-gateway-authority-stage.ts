@@ -4,11 +4,12 @@ import { dirname, isAbsolute, join, normalize, parse, relative, sep } from "node
 import { fileURLToPath } from "node:url";
 import { parse as parseYaml } from "yaml";
 import { parseReleaseManifest } from "../lib/release-manifest.js";
-import { assertDatabaseAuthDirectory, renderStackCompose } from "../lib/stack-compose.js";
-import { extraVendors, gatewayAdmissionProfile, gatewayOptionsFromSettings, renderGatewayConfig } from "../lib/gateway-config.js";
+import { assertDatabaseAuthDirectory, renderStackCompose, type StackComposeOptions } from "../lib/stack-compose.js";
+import { extraVendors, gatewayAdmissionProfile, gatewayOptionsFromSettings, renderGatewayConfig, type GatewayConfigOptions } from "../lib/gateway-config.js";
+import { optionalConfiguredRegularFile, optionalDeadlineCalendar, optionalRegularFile } from "./render-stack.js";
 import { renderKeeperConfig } from "../lib/keeper-config.js";
 import { renderKeeperComposeEnvironment, validateMaintenanceAdmissionIdentity } from "./render-keeper-config.js";
-import { assertSafeAuthorityAncestors, readProtectedInstallationSettings, resolveGatewayAuthority, recheckGatewayAuthoritySources } from "../lib/gateway-authority.js";
+import { assertSafeAuthorityAncestors, readProtectedInstallationSettings, resolveGatewayAuthority, recheckGatewayAuthoritySources, type ResolvedGatewayAuthority } from "../lib/gateway-authority.js";
 import { gatewayCanonical } from "@lares/agent-kit/gateway-admission-protocol";
 import { rejectDuplicateJsonKeys } from "../../keeper/lib/budget-native-client.js";
 import type { KeeperConfig } from "../../keeper/lib/config.js";
@@ -380,6 +381,49 @@ function assertExistingRenderedAuthority(prefix: string, authority: Parameters<t
   }, authority);
 }
 
+/** What the staged compose file is rendered from. It replaces the installer's compose file, so every value here must be the
+ *  one ops/install.sh gives bin/render-stack.ts: tests/stage-stack-parity.test.ts compares the two rendered files. */
+export function stageStackOptions(
+  request: GatewayAuthorityStageRequest,
+  gateway: GatewayConfigOptions,
+  authority: Pick<ResolvedGatewayAuthority, "origin" | "endpointHash" | "serviceKeyFile" | "domain" | "consoleAllowedEmails" | "ownerId" | "ownerHomeTz" | "modelAlias">,
+  maintenanceAdmission: StackComposeOptions["maintenanceAdmission"],
+): StackComposeOptions {
+  const { prefix } = request;
+  const etc = join(prefix, "etc", "lares");
+  const secretsDir = join(etc, "secrets");
+  const root = join(prefix, "srv", "lares");
+  return {
+    secretsDir,
+    consoleVaultSigningKeyFile: optionalRegularFile(join(secretsDir, "console-vault-signing-key")),
+    consoleModelPurposeSigningKeyFile: optionalConfiguredRegularFile(join(secretsDir, "console-model-purpose-signing-key")),
+    socketDir: join(prefix, "run", "lares"),
+    tasteDir: join(prefix, "srv", "taste"),
+    gatewayConfigFile: join(etc, "litellm-config.yaml"),
+    gatewayStartScript: join(etc, "gateway-start.sh"),
+    caddyfile: join(etc, "Caddyfile"),
+    caddyDataDir: join(prefix, "var", "lib", "lares", "caddy"),
+    dbDataDir: join(prefix, "var", "lib", "lares", "postgres"),
+    databaseAuthDir: join(prefix, "var", "lib", "lares-maintenance", "postgres-auth"),
+    // Agents' own keys. This program runs in a container that is not given the folder, on purpose, so it cannot check that
+    // the folder exists: ops/budget-commands.py does, on the host, before it changes anything.
+    providerKeysDir: join(root, "secrets", "gateway-provider-keys"),
+    maintenanceAdmission,
+    network: request.network,
+    subnet: request.subnet,
+    domain: authority.domain,
+    consoleAllowedEmails: authority.consoleAllowedEmails,
+    ownerId: authority.ownerId,
+    ownerHomeTz: authority.ownerHomeTz,
+    modelAlias: authority.modelAlias,
+    pgDatabase: request.pgDatabase,
+    deadlineCalendarFile: optionalDeadlineCalendar(join(root, "installation")),
+    ...(gateway.embedding ? { embeddingKey: true } : {}),
+    ...(extraVendors(gateway).length ? { extraVendorKeys: extraVendors(gateway) } : {}),
+    gatewayAuthority: { origin: authority.origin, endpointHash: authority.endpointHash, serviceKeyFile: authority.serviceKeyFile },
+  };
+}
+
 function stageOutput(request: GatewayAuthorityStageRequest): StageBuild {
   const prefix = request.prefix;
   // Bind staged Keeper config to the same completed receipt used by ordinary Keeper rendering.
@@ -394,8 +438,6 @@ function stageOutput(request: GatewayAuthorityStageRequest): StageBuild {
   const keeperConfigFile = join(etc, "keeper.json");
   const installationEnvFile = join(etc, "installation.env");
   const consoleOauthEnvFile = join(etc, "console-oauth.env");
-  const gatewayConfigFile = join(etc, "litellm-config.yaml");
-  const gatewayStartScript = join(etc, "gateway-start.sh");
 
   // Resolve first from protected files, including the real reviewed policy and the fixed key
   // inode. Values returned here are configuration paths/identity only; key bytes are discarded.
@@ -418,14 +460,10 @@ function stageOutput(request: GatewayAuthorityStageRequest): StageBuild {
   const egressDir = join(root, "egress");
   const socketDir = join(prefix, "run", "lares");
   const hostSocketDir = join(prefix, "run", "lares-host");
-  const caddyfile = join(etc, "Caddyfile");
-  const caddyDataDir = join(prefix, "var", "lib", "lares", "caddy");
-  const dbDataDir = join(prefix, "var", "lib", "lares", "postgres");
-  const tasteDir = join(prefix, "srv", "taste");
   const installationDir = join(root, "installation");
   const policy = authority.previousKeeperConfig as KeeperConfig;
   const runtime = policy.lifecycle?.runtime;
-  const modelPurposeKey = optionalPlainFile(join(secretsDir, "console-model-purpose-signing-key"));
+  const modelPurposeKey = optionalConfiguredRegularFile(join(secretsDir, "console-model-purpose-signing-key"));
   const deadlineCalendarFile = optionalPlainFile(join(installationDir, "deadline-calendar.json"));
   const keeper = renderKeeperConfig(manifest, {
     ...(policy.budgetFinancial ? { previousBudgetFinancial: policy.budgetFinancial } : {}),
@@ -467,32 +505,7 @@ function stageOutput(request: GatewayAuthorityStageRequest): StageBuild {
     throw new Error("prepared Keeper custody bindings did not survive rendering unchanged");
 
   const profile = gatewayAdmissionProfile(gateway);
-  const stack = renderStackCompose(manifest, {
-    secretsDir,
-    consoleVaultSigningKeyFile: optionalPlainFile(join(secretsDir, "console-vault-signing-key")),
-    consoleModelPurposeSigningKeyFile: modelPurposeKey,
-    socketDir,
-    tasteDir,
-    gatewayConfigFile,
-    gatewayStartScript,
-    caddyfile,
-    caddyDataDir,
-    dbDataDir,
-    databaseAuthDir,
-    maintenanceAdmission,
-    network: request.network,
-    subnet: request.subnet,
-    domain: authority.domain,
-    consoleAllowedEmails: authority.consoleAllowedEmails,
-    ownerId: authority.ownerId,
-    ownerHomeTz: authority.ownerHomeTz,
-    modelAlias: authority.modelAlias,
-    pgDatabase: request.pgDatabase,
-    deadlineCalendarFile,
-    ...(gateway.embedding ? { embeddingKey: true } : {}),
-    ...(extraVendors(gateway).length ? { extraVendorKeys: extraVendors(gateway) } : {}),
-    gatewayAuthority: { origin: authority.origin, endpointHash: authority.endpointHash, serviceKeyFile: authority.serviceKeyFile },
-  });
+  const stack = renderStackCompose(manifest, stageStackOptions(request, gateway, authority, maintenanceAdmission));
   const keeperEnv = renderKeeperComposeEnvironment(manifest, {
     root, keeperConfig: keeperConfigFile, socketDir, hostSocketDir, egressDir, secretsDir,
     proxyAddress: request.proxyAddress, network: request.network,
