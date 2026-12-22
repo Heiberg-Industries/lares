@@ -57,6 +57,13 @@ describe("the export-and-teardown runbook", () => {
     expect(missing).toEqual([]);
   });
 
+  it("stops and removes the server helper's socket unit and its folder", () => {
+    const stop = runbook.indexOf("systemctl disable --now lares-host-helper.socket");
+    expect(stop).toBeGreaterThan(-1);
+    expect(stop).toBeLessThan(runbook.indexOf("/etc/systemd/system/lares-*.socket"));
+    expect(runbook).toContain("rm -rf /run/lares-host-helper");
+  });
+
   it("names every kind of file the archive holds", () => {
     for (const name of ["globals.sql", ".dump", ".bundle", ".tar", "manifest.json"]) {
       expect(runbook).toContain(name);

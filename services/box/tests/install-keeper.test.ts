@@ -1230,4 +1230,166 @@ describe("the keeper the installer configures and starts", () => {
       expect(readFileSync(keeperConfigPath(), "utf8")).toBe("{ not json");
     });
   });
+
+  // The server helper (ops/host-helper-on.sh). The check for systemd is below the prefix, so only a case that makes
+  // run/systemd/system there ever reaches (a stub of) systemctl for it.
+  describe("the server helper", () => {
+    const helperDir = () => join(prefix, "run", "lares-host-helper");
+    const unit = (name: string) => join(prefix, "etc", "systemd", "system", name);
+    const committed = (name: string) => readFileSync(join(here, "..", "ops", name), "utf8");
+    const helperEnv = () => [keeperEnv().LARES_HOST_HELPER_DIR, keeperEnv().LARES_HOST_HELPER_TARGET];
+    const INERT = ["/dev/null", "/run/lares-unused-host-helper"];
+    const recreates = () => (calls().match(/up -d --force-recreate lares-keeper/g) ?? []).length;
+    const helperSystemctl = () => calls().split("\n").filter((l) => /^systemctl .*lares-host-helper/.test(l) && !/ is-(active|enabled) /.test(l));
+    const savedLogs = () => {
+      const folder = join(prefix, "var", "log", "lares");
+      return existsSync(folder) ? readdirSync(folder).filter((f) => f.startsWith("keeper-before-recreate-")) : [];
+    };
+    const withSystemd = (enable = `touch "${dir}/socket-on"`) => {
+      mkdirSync(join(prefix, "run", "systemd", "system"), { recursive: true });
+      stub("systemctl", `case "$*" in *"is-active --quiet lares-host-helper.service") exit 3 ;; is-*) [ -f "${dir}/socket-on" ]; exit ;; "enable --now lares-host-helper.socket") ${enable} ;; esac\nexit 0`);
+    };
+    /** A keeper that is running with `source` mounted as the helper's folder; a recreate gives it what keeper.env says. */
+    const keeperRuns = (source = "", logs = "echo keeper-log-line") => {
+      writeFileSync(join(dir, "mounted"), source);
+      stub("docker", `case "$*" in *" ps -q lares-keeper"*) echo abc123 ;; "inspect "*lares-host-helper*) cat "${dir}/mounted" ;; ` +
+        `*" logs --no-color lares-keeper"*) ${logs} ;; ` +
+        `*"--force-recreate lares-keeper"*) sed -n 's/^LARES_HOST_HELPER_DIR=//p' "${keeperEnvPath()}" | grep -v /dev/null > "${dir}/mounted" ;; esac\nexit 0`);
+    };
+
+    it("a new install turns it on before the keeper starts, so the keeper starts once with the folder mounted", () => {
+      withSystemd();
+      const r = install();
+      expect(r.code, r.stderr).toBe(0);
+      for (const name of ["lares-host-helper.socket", "lares-host-helper.service"]) expect(readFileSync(unit(name), "utf8")).toBe(committed(name));
+      expect(statSync(helperDir()).mode & 0o777).toBe(0o700);
+      expect(helperEnv()).toEqual([helperDir(), "/run/lares-host-helper"]);
+      expect(helperSystemctl()).toEqual(["systemctl enable --now lares-host-helper.socket"]);
+      expect(at(/systemctl enable --now lares-host-helper\.socket/)).toBeLessThan(at(/docker compose --env-file \S+keeper\.env up -d/));
+      expect((calls().match(/keeper\.env up -d/g) ?? []).length).toBe(1);
+      expect(recreates()).toBe(0);
+    });
+
+    it("an update without it turns it on and recreates the running keeper once, its log saved first; running again changes nothing", () => {
+      expect(install().code).toBe(0);
+      expect(helperEnv()).toEqual(INERT);
+      withSystemd();
+      keeperRuns();
+      const configBefore = readFileSync(keeperConfigPath(), "utf8");
+      const r = install();
+      expect(r.code, r.stderr).toBe(0);
+      // keeper.json is the same, so the mount alone is what this restart is for.
+      expect(readFileSync(keeperConfigPath(), "utf8")).toBe(configBefore);
+      expect(helperEnv()).toEqual([helperDir(), "/run/lares-host-helper"]);
+      expect(recreates()).toBe(1);
+      expect(savedLogs()).toHaveLength(1);
+      expect(readFileSync(join(prefix, "var", "log", "lares", savedLogs()[0]!), "utf8")).toBe("keeper-log-line\n");
+      expect(at(/logs --no-color lares-keeper/)).toBeLessThan(at(/--force-recreate lares-keeper/));
+      const envBefore = readFileSync(keeperEnvPath(), "utf8");
+      const inode = statSync(unit("lares-host-helper.socket")).ino;
+      writeFileSync(log, "");
+      expect(install().code).toBe(0);
+      expect(helperSystemctl()).toEqual([]);
+      expect(recreates()).toBe(0);
+      expect(savedLogs()).toHaveLength(1);
+      expect(readFileSync(keeperEnvPath(), "utf8")).toBe(envBefore);
+      expect(statSync(unit("lares-host-helper.socket")).ino).toBe(inode);
+    }, 60_000);
+
+    it("an update with it on refreshes a unit file that changed and leaves the keeper alone", () => {
+      withSystemd();
+      expect(install().code).toBe(0);
+      keeperRuns(helperDir());
+      writeFileSync(unit("lares-host-helper.service"), "[Unit]\nDescription=older\n");
+      writeFileSync(log, "");
+      expect(install().code).toBe(0);
+      expect(readFileSync(unit("lares-host-helper.service"), "utf8")).toBe(committed("lares-host-helper.service"));
+      expect(calls()).toContain("systemctl daemon-reload");
+      expect(helperSystemctl()).toEqual([]);
+      // A running socket takes changed settings only when it is restarted.
+      writeFileSync(unit("lares-host-helper.socket"), "[Socket]\n");
+      expect(install().code).toBe(0);
+      expect(helperSystemctl()).toEqual(["systemctl restart lares-host-helper.socket"]);
+      expect(recreates()).toBe(0);
+    }, 60_000);
+
+    it("recreates a keeper that was left without the mount although keeper.env already names it", () => {
+      withSystemd();
+      expect(install().code).toBe(0);
+      expect(helperEnv()[0]).toBe(helperDir());
+      keeperRuns(""); // as `lares host-helper enable`, or a run that was cut off, leaves it
+      expect(install().code).toBe(0);
+      expect(recreates()).toBe(1);
+      expect(savedLogs()).toHaveLength(1);
+    }, 60_000);
+
+    it("saves the log first when a release changes the keeper's compose file on a server that has the helper", () => {
+      withSystemd();
+      expect(install().code).toBe(0);
+      keeperRuns(helperDir());
+      writeFileSync(join(prefix, "opt", "lares", "compose.lares-keeper.yaml"), "services: {}\n");
+      expect(install().code).toBe(0);
+      expect(recreates()).toBe(1);
+      expect(savedLogs()).toHaveLength(1);
+      expect(install().code).toBe(0);
+      expect(recreates()).toBe(1);
+    }, 60_000);
+
+    it("lets docker make the folder again, so a missing one after a server restart cannot stop the keeper", () => {
+      const volumes = parse(readFileSync(COMMITTED_KEEPER_COMPOSE, "utf8")).services["lares-keeper"].volumes as any[];
+      const mount = volumes.find((v) => typeof v === "object" && String(v.source).includes("LARES_HOST_HELPER_DIR"));
+      expect(mount).toMatchObject({ read_only: true, bind: { create_host_path: true } });
+    });
+
+    it("does not recreate the keeper when its log cannot be saved, and does it on the next run", () => {
+      expect(install().code).toBe(0);
+      withSystemd();
+      keeperRuns("", "exit 1");
+      const upsBefore = (calls().match(/keeper\.env up -d/g) ?? []).length;
+      const r = install();
+      expect(r.code).toBe(78);
+      expect(r.stderr).toContain("The keeper was NOT restarted");
+      expect((calls().match(/keeper\.env up -d/g) ?? []).length).toBe(upsBefore);
+      keeperRuns();
+      expect(install().code).toBe(0);
+      expect(recreates()).toBe(1);
+    }, 60_000);
+
+    it("stops before touching the keeper when docker cannot say what it has mounted, and owes no restart for it", () => {
+      withSystemd();
+      expect(install().code).toBe(0);
+      stub("docker", 'case "$*" in *" ps -q lares-keeper"*) echo abc123 ;; "inspect "*lares-host-helper*) exit 1 ;; esac\nexit 0');
+      const upsBefore = (calls().match(/keeper\.env up -d/g) ?? []).length;
+      expect(install().code).toBe(75);
+      expect((calls().match(/keeper\.env up -d/g) ?? []).length).toBe(upsBefore);
+      keeperRuns(helperDir());
+      expect(install().code).toBe(0);
+      expect(recreates()).toBe(0);
+    }, 60_000);
+
+    it.each([
+      ["the server does not run systemd", () => {}, "does not run systemd"],
+      ["systemd cannot start the socket", () => withSystemd("exit 1"), "could not start lares-host-helper.socket"],
+    ])("still finishes when %s, says what will not work, and keeps the inert mount", (_name, setUp, reason) => {
+      setUp();
+      const r = install();
+      expect(r.code, r.stderr).toBe(0);
+      expect(r.stdout).toContain(reason);
+      expect(r.stdout).toContain("the console cannot list models");
+      expect(r.stdout).toContain("sudo lares host-helper enable");
+      expect(helperEnv()).toEqual(INERT);
+      expect(calls()).toMatch(/keeper\.env up -d/);
+    });
+
+    it("a dry run says it would turn it on, and changes nothing", () => {
+      withSystemd();
+      const r = run(["--release", releaseFile, "--dry-run"]);
+      expect(r.code, r.stderr).toBe(0);
+      expect(r.stdout).toContain("would turn on the server helper");
+      expect(existsSync(helperDir())).toBe(false);
+      expect(existsSync(unit("lares-host-helper.socket"))).toBe(false);
+      expect(helperSystemctl()).toEqual([]);
+      expect(calls()).not.toContain("daemon-reload");
+    });
+  });
 });

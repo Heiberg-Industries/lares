@@ -68,14 +68,17 @@ services:
         read_only: true
         bind:
           create_host_path: false
-      # The host helper's socket folder (ops/lares-host-helper.socket), when `lares host-helper enable` has set it up. Inert
-      # otherwise. The keeper reaches the two fixed requests the helper answers through it, and nothing else of the host.
+      # The host helper's socket folder (ops/lares-host-helper.socket), which the installer turns on. Inert when it could not.
+      # The keeper reaches the fixed requests the helper answers through it, and nothing else of the host.
+      # The folder is under /run, which a restart of the server empties. The socket unit makes it again before docker
+      # starts; create_host_path:true is for when that unit failed or was removed: docker then makes an empty
+      # folder and the keeper starts without the helper. With false, docker would refuse to start the keeper at all.
       - type: bind
         source: ${LARES_HOST_HELPER_DIR:-/dev/null}
         target: ${LARES_HOST_HELPER_TARGET:-/run/lares-unused-host-helper}
         read_only: true
         bind:
-          create_host_path: false
+          create_host_path: true
       # The dedicated outside credential key is visible only as the exact read-only file;
       # create_host_path:false prevents compose from manufacturing an absent source.
       - type: bind

@@ -113,8 +113,8 @@ export function renderKeeperComposeEnvironment(manifest: ReleaseManifest, input:
     `LARES_KEEPER_CONFIG=${input.keeperConfig}`,
     `LARES_SOCKET_DIR=${input.socketDir}`,
     `LARES_HOST_SOCKET_DIR=${input.hostSocketDir}`,
-    // The host helper's socket folder (ops/lares-host-helper.socket) sits beside the keeper's own; `lares host-helper enable`
-    // makes it. Until then the mount is inert.
+    // The host helper's socket folder (ops/lares-host-helper.socket) sits beside the keeper's own. The installer
+    // turns the helper on before it calls this, and says here whether that worked. If not, the mount is inert.
     ...(input.hostHelperEnabled === true ? [
       `LARES_HOST_HELPER_DIR=${join(dirname(input.hostSocketDir), "lares-host-helper")}`,
       "LARES_HOST_HELPER_TARGET=/run/lares-host-helper",

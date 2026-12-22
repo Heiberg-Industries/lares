@@ -71,3 +71,22 @@ describe("lares doctor: the agent stores' permissions", () => {
     expect(parseArgs(["--workflow-password-file", "/x/y"]).workflowPasswordFile).toBe("/x/y");
   });
 });
+
+describe("lares doctor: the server helper", () => {
+  const helper = async (hostHelper?: Parameters<typeof runDoctor>[0]["hostHelper"], installed = true) =>
+    (await runDoctor({ db, ledgerDb: db, env: {}, sqlDir: SQL_DIR, now: new Date(), installed, ...(hostHelper ? { hostHelper } : {}) })).find((r) => r.id === "host-helper");
+
+  it("says it is on, or that it is not and how to turn it on", async () => {
+    expect(await helper("on")).toMatchObject({ state: "ok", fix: null });
+    expect(await helper("off")).toMatchObject({ state: "warn", fix: "sudo lares host-helper enable" });
+    expect(await helper("no-systemd")).toMatchObject({ state: "warn", say: expect.stringContaining("systemd"), fix: expect.stringContaining("sudo lares host-helper enable") });
+    expect(await helper("not-mounted")).toMatchObject({ state: "warn", say: expect.stringContaining("keeper cannot reach it"), fix: expect.stringContaining("lares update") });
+    expect(await helper()).toMatchObject({ state: "unknown" });
+    expect(await helper("off", false)).toBeUndefined();
+  });
+
+  it("reads the host's one word from --host-helper and refuses anything else", () => {
+    expect(parseArgs(["--host-helper", "off"]).hostHelper).toBe("off");
+    expect(() => parseArgs(["--host-helper", "maybe"])).toThrow(/--host-helper must be/);
+  });
+});

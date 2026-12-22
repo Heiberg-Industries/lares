@@ -1,7 +1,7 @@
 # ADR 0043 — The host helper
 
 **Date:** 2026-12-11
-**Status:** Accepted
+**Status:** Accepted. Point 7 (opt in) was replaced on 2026-12-22: the helper is on by default (last amendment)
 **Relates to:** ADR-0033 (connector settings), ADR-0034 (models per job), ADR-0040 (replacing spending keys)
 
 ## Context
@@ -73,3 +73,15 @@ The OpenAI and Mistral keys are rows on the console's shared connector form: a k
 - **The Check is the keeper's own.** The helper checks a key only as part of saving it, so the Check button before saving is one `GET /v1/models` the keeper makes itself, with the key as a bearer token, through the egress proxy. The key is held in the keeper's memory for that call and never logged or kept; the list that comes back is never kept.
 - **The keeper may reach exactly `api.openai.com` and `api.mistral.ai`, port 443**, added to the keeper's own check hosts beside the Notion one. Not a wider suffix, and no agent gains a host.
 - **Status** is the keeper's own record of which vendors hold a key, set when the helper reports a save or removal done (the keeper cannot read the host's key files, and the helper's request list does not change). A key put there by hand, outside the console, shows as not connected until it is saved once from the console. The Check needs a typed key, so it is unavailable while the saved key is kept. A save or removal is accepted at once and applied in the background, since the gateway restart outlasts the console's wait; the row reads "Restarting" until the helper says how it ended, and shows the helper's own sentence when it refused (a job still uses that vendor) or put the old key back.
+
+## Amendment, 2026-12-22: on by default
+
+This replaces point 7, "Opt in".
+
+- **What changes.** The installer turns the helper on, for a new install and for every `lares update`, before it writes the keeper's settings, so the keeper comes up once with the folder mounted. `lares host-helper enable` stays, for a server where that failed, and runs the same code (`ops/host-helper-on.sh`).
+- **Why.** The console's model and key pages do nothing without the helper. Opt in meant that every owner met an error there first, then had to run a command on the server and get the keeper recreated.
+- **What still limits it.** Nothing about what the helper accepts or who can reach it changes. It answers the fixed list of requests above and refuses everything else. Its socket is root-only (0600) in a root-only folder (0700), and that folder is mounted, read-only, into the keeper container and into nothing else.
+- **When it cannot be turned on** (a server without systemd, for example), the install or update still finishes. It says what will not work and which command to run later, and the keeper keeps the inert mount. `lares doctor` says whether the helper is on.
+- **A keeper that is running** is recreated only when the helper's folder is not mounted in it as it should be, and only after its log is saved. That is read from the running container, not from the settings file, so an earlier `enable` or a run that was cut off is caught too.
+- **After a restart of the server.** The folder is under `/run`, which starts empty. The socket unit makes it again: systemd starts sockets before ordinary services, docker included, so no extra ordering is needed. If that unit fails or was removed, docker makes an empty folder and the keeper starts without the helper; before this change, docker refused to start the keeper.
+- **After a rollback** to a release from before the helper, the units stay behind and do nothing: that release's keeper never connects to the socket.

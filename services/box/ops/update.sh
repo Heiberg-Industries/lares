@@ -1042,6 +1042,13 @@ fi
 if [ "$DRY_RUN" -eq 1 ]; then
   # When the stores need upgrading, every one gets this release's permissions anyway (9b).
   [ "$WORKFLOW_NEEDED" = 1 ] || workflow_refresh_permissions check
+  # `lares update` runs the installer after this script, and the installer turns the server helper on.
+  if [ -r "$HERE/host-helper-on.sh" ]; then
+    # shellcheck source=host-helper-on.sh
+    . "$HERE/host-helper-on.sh"
+    host_helper_prefix="$ADMISSION_PREFIX"
+    echo "update: the installer, which lares update runs after this: $(host_helper_would "${host_helper_prefix%/}")"
+  fi
   echo "update: this was a dry run. Nothing has been changed."
   exit 0
 fi
