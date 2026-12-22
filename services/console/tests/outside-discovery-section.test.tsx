@@ -94,7 +94,7 @@ it.each(['normal response','uncertain response reconciliation'] as const)('clear
   expect(actions.inspect).toHaveBeenCalledTimes(1);
   fireEvent.click(screen.getByRole('button',{name:'Review connection'}));
   await screen.findByText('https://exact.example.test/mcp');
-  fireEvent.change(screen.getByLabelText('Bearer credential'),{target:{value:'new-private-token'}});
+  fireEvent.change(screen.getByLabelText('Sign-in key for this connection'),{target:{value:'new-private-token'}});
   fireEvent.click(screen.getByRole('checkbox'));
   fireEvent.click(screen.getByRole('button',{name:'Send one discovery request'}));
   await screen.findByText('Exact current tool descriptions are ready for your review. No credential has been staged.');
@@ -116,7 +116,7 @@ it('keeps removal uncertainty bound to account A when only B or a reconnected A 
   render(<OutsideDiscoverySection memberId="member-a"/>);
   fireEvent.click(await screen.findByRole('button',{name:'Stop use and remove stored credential'}));
   await screen.findByText('Removal could not be confirmed for the exact account version. Refresh the credential status before another action; do not repeat an uncertain request.');
-  expect(screen.getByText(/Removal is unconfirmed for worker · connector at generation 4/)).toBeTruthy();
+  expect(screen.getByText(/Removal is unconfirmed for worker · connector \(version 4\)/)).toBeTruthy();
   expect(screen.queryByText(/the removal did not happen/i)).toBeNull();
   fireEvent.click(screen.getByRole('button',{name:'Refresh uncertain removal status'}));
   await screen.findByText(/Removal remains unconfirmed for worker · connector/);
@@ -139,7 +139,7 @@ async function prepareConsent(){
   await waitFor(()=>expect((screen.getByRole('button',{name:'Review connection'}) as HTMLButtonElement).disabled).toBe(false));
   fireEvent.click(screen.getByRole('button',{name:'Review connection'}));
   await screen.findByText('https://exact.example.test/mcp');
-  fireEvent.change(screen.getByLabelText('Bearer credential'),{target:{value:'private-token'}});
+  fireEvent.change(screen.getByLabelText('Sign-in key for this connection'),{target:{value:'private-token'}});
 }
 
 it('saves only the recovery tuple before enabling one explicit consent and never stores the credential',async()=>{
@@ -154,7 +154,7 @@ it('saves only the recovery tuple before enabling one explicit consent and never
   await screen.findByText('Exact current tool descriptions are ready for your review. No credential has been staged.');
   expect(actions.discover).toHaveBeenCalledTimes(1);
   expect(actions.inspect).not.toHaveBeenCalled();
-  expect((screen.getByLabelText('Bearer credential') as HTMLInputElement).value).toBe('');
+  expect((screen.getByLabelText('Sign-in key for this connection') as HTMLInputElement).value).toBe('');
   expect((screen.getByRole('button',{name:'Send one discovery request'}) as HTMLButtonElement).disabled).toBe(true);
 });
 
@@ -304,7 +304,7 @@ it('ignores a descriptor preview response after the selected connection changes'
   render(<OutsideDiscoverySection memberId="member-a"/>);
   fireEvent.click(await screen.findByRole('button',{name:'Review connection'}));
   await screen.findByText('https://exact.example.test/mcp');
-  fireEvent.change(screen.getByLabelText('Bearer credential'),{target:{value:'private-token'}});
+  fireEvent.change(screen.getByLabelText('Sign-in key for this connection'),{target:{value:'private-token'}});
   fireEvent.click(screen.getByRole('checkbox'));fireEvent.click(screen.getByRole('button',{name:'Send one discovery request'}));
   await waitFor(()=>expect(actions.review).toHaveBeenCalledTimes(1));
   fireEvent.change(screen.getByLabelText('Agent connection'),{target:{value:'worker\0connector-two'}});

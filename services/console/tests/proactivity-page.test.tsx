@@ -131,8 +131,7 @@ describe("/settings/quiet-hours-and-delivery", () => {
 
     // The owner clock and its source.
     expect(html).toContain("America/New_York");
-    expect(html).toContain("slack-profile");
-    expect(html).toContain("OWNER_HOME_TZ");
+    expect(html).toContain("your Slack profile");
 
     // Stored values are the shown values; the highest allowed number is printed beside each limit.
     expect(html).toContain('value="22:00"');
@@ -176,14 +175,6 @@ describe("/settings/quiet-hours-and-delivery", () => {
     expect(html).toContain('value="20"');
     expect(html).not.toContain('value="50"');
     expect(html).toContain("stored 50 — the engine uses 20");
-  });
-
-  it("renders a space between OWNER_HOME_TZ and 'on the box' (the owner's reported leftover)", async () => {
-    // Reported as rendering "OWNER_HOME_TZon the box" with no space. Asserted directly on the
-    // rendered markup rather than the JSX source, because a JSX whitespace bug is exactly the kind
-    // of thing that looks fine in the editor and wrong in the browser.
-    const html = await render([]);
-    expect(html).toContain("OWNER_HOME_TZ</span> on the box");
   });
 
   it("a hand-written quiet window under the floor renders the ENGINE window and names the stored one", async () => {
@@ -238,12 +229,12 @@ describe("/settings/quiet-hours-and-delivery — when the agents speak", () => {
   it("renders after Quiet hours, states the owner's clock, the five-minute/next-slot rule, and the no-second-send rule", async () => {
     const html = await render([]);
 
-    expect(html).toContain("When the agents speak");
-    expect(html.indexOf("Quiet hours")).toBeLessThan(html.indexOf("When the agents speak"));
-    expect(html.indexOf("When the agents speak")).toBeLessThan(html.indexOf("Limits"));
+    expect(html).toContain("Morning and evening brief");
+    expect(html.indexOf("Quiet hours")).toBeLessThan(html.indexOf("Morning and evening brief"));
+    expect(html.indexOf("Morning and evening brief")).toBeLessThan(html.indexOf("Limits"));
 
     // The owner's clock (this view's is America/New_York).
-    expect(html).toMatch(/When the agents speak[\s\S]*America\/New_York/);
+    expect(html).toMatch(/Morning and evening brief[\s\S]*America\/New_York/);
     // Picked up within about five minutes, and a brief can go out in the first 30 minutes of its hour.
     expect(html).toMatch(/within about five minutes/);
     expect(html).toMatch(/first 30 minutes\s+of its hour, once a day/);
@@ -254,7 +245,7 @@ describe("/settings/quiet-hours-and-delivery — when the agents speak", () => {
   // The schedule-hours section only — "· default" also marks a door's quiet-hours row when
   // nothing is stored for it, so counting over the WHOLE page would count someone else's markers.
   const scheduleSection = (html: string): string =>
-    html.slice(html.indexOf("When the agents speak"), html.indexOf("Limits"));
+    html.slice(html.indexOf("Morning and evening brief"), html.indexOf("Limits"));
 
   it("shows the five owner-facing schedules with their default hours, marked as defaults", async () => {
     const html = await render([]);
@@ -263,7 +254,7 @@ describe("/settings/quiet-hours-and-delivery — when the agents speak", () => {
     expect(section).toContain("Morning brief");
     expect(section).toContain("Evening brief");
     expect(section).toContain("Digest");
-    expect(section).toContain("track routing");
+    expect(section).toContain("Pipeline suggestions");
     expect(section).toContain("Weekly summary");
     // dream and voice-learn are internal night jobs — never offered here.
     expect(section).not.toMatch(/\bdream\b/i);
@@ -276,7 +267,7 @@ describe("/settings/quiet-hours-and-delivery — when the agents speak", () => {
     // A schedule with several hours has one box per hour, in order.
     const boxes = (label: string) => [...section.matchAll(new RegExp(`<input[^>]*aria-label="${label} hour \\d"[^>]*>`, "g"))].map((m) => /value="([^"]*)"/.exec(m[0])?.[1]);
     expect(boxes("Digest")).toEqual(["9", "17"]);
-    expect(boxes("track routing")).toEqual(["9", "13", "17"]);
+    expect(boxes("Pipeline suggestions")).toEqual(["9", "13", "17"]);
   });
 
   it("a stored hour overrides the default and drops the default marker for that row only", async () => {

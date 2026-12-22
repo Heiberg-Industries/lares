@@ -164,6 +164,7 @@ describe('changing a job\'s model through the host helper', () => {
 
 describe('listing the vendors\' chat models through the host helper', () => {
   const VENDORS = [
+    { vendor: 'anthropic', name: 'Anthropic', main: true, key: 'saved', models: [{ id: 'claude-opus-5-5', name: 'Claude Opus 5.5' }] },
     { vendor: 'openai', name: 'OpenAI', key: 'saved', models: [{ id: 'gpt-5.2' }, { id: 'o4-mini' }] },
     { vendor: 'mistral', name: 'Mistral', key: 'saved', unavailable: 'the vendor did not answer in time' },
   ];
@@ -180,7 +181,7 @@ describe('listing the vendors\' chat models through the host helper', () => {
   });
 
   it('reports every vendor with no key as no key', async () => {
-    const none = [{ vendor: 'openai', name: 'OpenAI', key: 'none' }, { vendor: 'mistral', name: 'Mistral', key: 'none' }];
+    const none = [{ vendor: 'anthropic', name: 'Anthropic', key: 'none' }, { vendor: 'openai', name: 'OpenAI', key: 'none' }, { vendor: 'mistral', name: 'Mistral', key: 'none' }];
     const { ctx } = rig({ helper: listed(none) });
     expect(await runAction('models.vendors', { sessionToken: token }, ctx)).toEqual({ vendors: none });
   });
@@ -200,7 +201,8 @@ describe('listing the vendors\' chat models through the host helper', () => {
     const log = vi.spyOn(console, 'log').mockImplementation(line => { lines.push(String(line)); });
     const error = vi.spyOn(console, 'error').mockImplementation(line => { lines.push(String(line)); });
     try {
-      for (const vendors of [[{ ...VENDORS[0], key }], [{ ...VENDORS[0], apiKey: key }], [{ ...VENDORS[1], models: [{ id: 'x' }] }], 'nope']) {
+      for (const vendors of [[{ ...VENDORS[0], key }], [{ ...VENDORS[0], apiKey: key }], [{ ...VENDORS[2], models: [{ id: 'x' }] }],
+        [{ ...VENDORS[0], vendor: 'elsewhere' }], [...VENDORS, VENDORS[0]], 'nope']) {
         const { rows, ctx } = rig({ helper: listed(vendors) });
         const failure = await runAction('models.vendors', { sessionToken: token }, ctx).then(() => undefined, (e: Error) => e);
         expect(failure?.message).toMatch(/could not be read/);
