@@ -33,9 +33,11 @@ member-budget enforcement for that legacy setup.
 - **A domain name** whose A record already points at the server (for example `example.com`).
   The installer checks this before it writes anything and stops if the name does not resolve to
   this machine.
-- **A model provider key.** The shipped gateway configuration uses an Anthropic API key. A chat
-  subscription does not include API access. In this release only Anthropic models are on the tested path; setting an OpenAI or other model by hand is not, and chat will be refused. The installer does not test the key with a model call;
-  after sign-in, the owner completes explicit model budget setup before creating an agent.
+- **An AI key.** To install, you need an Anthropic API key. A chat subscription does not include
+  API access. In this release only Anthropic models are on the tested path. OpenAI and Mistral keys
+  can be added after the install, for some jobs (section 6, "Change the model for a job"). The
+  installer does not test the key with a model call; after sign-in, the owner completes explicit
+  model budget setup before creating an agent.
 - **A Google OAuth client for console sign-in.** Create an OAuth web client in your Google Cloud
   project and register the redirect address `https://example.com/api/auth/callback` (with your
   own domain). You need its client id and client secret. Letting the chief of staff work on your
@@ -133,10 +135,16 @@ every saved sign-in to an outside service becomes unreadable (you would reconnec
 1. the domain,
 2. your e-mail address,
 3. your name,
-4. the model key (read without echo, written straight to its secret file).
+4. one AI key (read without echo, written straight to its secret file).
+
+The installer recognises the service from how the key starts: `sk-ant-` is Anthropic, another
+`sk-` key is OpenAI. A key with neither start (a Mistral key, for example) makes it ask which
+service it is. In this release only an Anthropic key completes the install: an OpenAI or Mistral
+key is refused, and a key pasted in that run is not kept.
 
 You can answer without prompts: `--domain`, `--email`, `--name`, and `--model-key-file <path>`
-(a file holding only the key). Never pass the key itself as an argument.
+(a file holding only the key). `--model-service anthropic` names the service when the key's start
+does not. Never pass the key itself as an argument.
 
 The same file also gets `OWNER_HOME_TZ`, the legacy `CONSOLE_ALLOWED_EMAILS` setting, the
 gateway address and the default model alias. The legacy email list no longer admits anyone.
@@ -201,8 +209,8 @@ bash get-lares.sh --release <release-name> --yes \
 
 The installer then, in order: generates the secrets, writes the four answers, renders the stack,
 prepares and verifies the database offline, starts Console and Caddy, makes you the first member
-of the installation, configures the keeper and checks that Console answers at
-`https://example.com`. It does not start the gateway or make a model call. After the owner
+of the installation, configures the keeper, waits until the keeper answers and checks that
+Console answers at `https://example.com`. It does not start the gateway or make a model call. After the owner
 confirms this host and completes explicit model budget setup, they can create an agent. Only after
 the installer succeeds does `get-lares.sh` switch `/opt/lares/current` to the release and install
 the `lares` command.
@@ -326,7 +334,7 @@ These limits apply today:
 - Deleting an agent switches off its spending keys. The person can start another agent, which
   spends from the same monthly limit.
 
-**After a job's model changed.** Each spending key is tied to the set of models the reviewed
+**After the spending policy's models changed.** Each spending key is tied to the set of models the reviewed
 spending policy names. If that set changes, no existing key can spend until you run this on the
 server:
 
@@ -339,8 +347,9 @@ running. Agents cannot use a model until it has finished. Limits and what was sp
 unchanged; if the new policy would change limits or the price of a job whose model stayed, it refuses
 and changes nothing. If it is interrupted, run it again. Until it has finished, deleting an agent,
 removing a member and giving a new agent a key are refused. When every key already matches, it says
-so and changes nothing. There is no command for changing a job's model, and this guide does not
-describe editing the spending policy.
+so and changes nothing. Changing a job's model moves the keys itself (see "Change the model for a
+job" below), so you need this command only when another command tells you to run it. This guide does
+not describe editing the spending policy.
 
 To end the session, use **Sign out** at the bottom of the sidebar.
 
@@ -383,7 +392,50 @@ model gateway, the only service that reads the key; a model call under way at th
 off, and nothing else is restarted. With `--key-file -` it reads a key piped to it, for example
 from a password manager's command line; it is not meant for typing, because the key would show on
 screen. Delete your copy of the file afterwards. An agent that has a key of its own
-(`lares agent provider-key set`) keeps using that one.
+(`lares agent provider-key set`) keeps using that one. The console cannot replace this key.
+
+### Turn on the server helper
+
+Two things you can do in the console change files on the server: changing the model for a job, and
+saving or removing an OpenAI or Mistral key. A small root helper on the server does them. The
+installer does not turn it on, and neither does an update. To turn it on, save the keeper's log,
+then run the two commands:
+
+```bash
+env -u COMPOSE_FILE docker compose --env-file /etc/lares/keeper.env logs --no-color lares-keeper > /root/keeper-before-helper.log
+sudo lares host-helper enable
+sudo bash /opt/lares/current/services/box/ops/install.sh --yes --release /opt/lares/current/release.json
+```
+
+The last command restarts the keeper so that it can reach the helper (the next `lares update` would
+do the same). `lares provider-key set` and `lares models set` work without the helper.
+
+### Change the model for a job
+
+Lares uses a main model (**Brain**) and three other jobs, **Writer**, **Utility** and **Gate**. Each
+of those three can run on a model from Anthropic, OpenAI or Mistral, when that service has a saved
+key. The Anthropic key is the one you installed with. You add an OpenAI or Mistral key in the
+console under **Settings → Connections** (this needs the server helper). The main model cannot be
+changed in this release. Only Anthropic models are on the tested path.
+
+In the console, the owner opens **Settings → Advanced → Models and keys**, chooses a model and
+presses **Save** (this needs the server helper). On the server, after model budget setup, the same
+change is:
+
+```bash
+sudo lares models set --utility-model <provider/model>
+```
+
+`--writer-model` and `--gate-model` work the same way. It shows the prices and asks before it changes
+anything. For a model it has no price for, give the price with
+`--utility-prices input,output,cacheRead,cacheWrite` (US dollars per million tokens), or leave the
+job out of the spending limits with `--utility-not-counted`, which asks you to confirm: that job can
+then spend without any limit.
+
+The change restarts the model gateway and the keeper and moves the spending keys, and agents cannot
+use a model while the keys move. Limits and what was spent this month stay as they are. A job used by
+an agent that pays with its own key cannot move to another service. If the command stops half-way,
+run it again with the same models, or run what it tells you to.
 
 ### Bring your existing agents
 
@@ -779,12 +831,11 @@ transcripts between your Vault and Notion are not part of it yet.
 ### Business data and other agent settings
 
 A few chief-of-staff settings are set in the console, one block per area, not by editing
-`/etc/lares/keeper.json`:
+`/etc/lares/keeper.json` (the CRM's fields are chosen on the CRM's page, see "The CRM" above):
 
 | Page | Block | What you set |
 | --- | --- | --- |
-| **Settings → Advanced → Business data and CRM** | Business data | CRM tracks, commercial brands, authority sender domains (each a short list; the form shows the shape) |
-| **Settings → Advanced → Business data and CRM** | CRM | The name of the company field that holds the organisation number |
+| **Settings → Advanced → Business data and CRM** | Business data | Commercial brands, authority sender domains (each a short list) |
 | **Settings → General** | Digest | Whether saved articles are filed `shared` or `private`, and the Slack user or channel the digest goes to |
 | **Settings → General** | Telegram | Your Telegram bot's username |
 | **Settings → General** | Console address | The https address where you open the console |
@@ -835,6 +886,12 @@ do this. Agents with the `crm` capability get the key and restart; agents withou
 **Disconnect** takes it away again. Saving or disconnecting stops a People sync that reads the CRM
 until you run and accept a new preview. Connecting a CRM is not on the tested path.
 
+Below the address and key, **Fields and pipelines** says which of the CRM's fields Lares reads and
+writes: the organisation number, "do not contact" and its reason, the outreach state and which value
+means each state, and the deal field that splits your pipelines, with what each pipeline is for and
+its won and lost stages. A field left as **Not used** switches that feature off. **Save choices**
+restarts the agents that use the CRM.
+
 Optional: back up agent definitions to a private Git repository. It is off by default; see
 [definition backups](runbooks/definition-backups.md). It is not a server backup.
 
@@ -868,6 +925,9 @@ Connectors on the console form:
   cannot be disconnected, because it cannot run without its key.
 - **Karakeep** (not on the tested path, see above): Check tests the key you typed. It can be
   disconnected.
+- **OpenAI** and **Mistral** (not on the tested path): a key only, no address, for the model gateway.
+  Check asks the service for its list of models. Saving or removing needs the server helper (section
+  6) and restarts the gateway. **Remove key** is refused while a job uses it.
 
 ## 9. Backups and the restore drill
 
@@ -1141,5 +1201,8 @@ The backup and restore checks need free disk too: keep some room.
 ## Getting help
 
 Lares is a tested path, not supported software. There is no promised response time. Where to ask
-and how to report problems is in the [README](../README.md#help). If you get stuck anywhere in
+and how to report problems is in the [README](../README.md#help). Once a chief of staff runs, you
+can also say "report this" to it in web chat or in a direct message: it drafts a public GitHub issue
+and gives you a link. You read it and submit it yourself; nothing is sent for you. The **Open alpha**
+marker in the console's sidebar opens a page on what to expect. If you get stuck anywhere in
 this guide, a note saying where is the most useful thing you can send.

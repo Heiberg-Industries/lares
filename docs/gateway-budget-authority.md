@@ -1,6 +1,7 @@
 # Keeper gateway budget authority
 
-This is an inactive production integration. The keeper exposes a separate bounded
+This checks every model call on the included gateway against the spending limits, once
+`sudo lares budget setup` has run. The keeper exposes a separate bounded
 HTTP Unix socket and the console relays the two exact HTTPS POST paths
 `/v1/gateway-budget/admit` and `/v1/gateway-budget/settle`. The console forwards
 original bytes and signatures, holds no gateway signing key, claims no browser or
@@ -21,9 +22,10 @@ first activation opens the installation and selected member; later preprovisione
 members preserve the existing installation endpoint, epoch, windows and caps.
 The key is made active only after exact native readback, acknowledged SQL commit,
 same-client projection observation and durable custody publication. SQL openness
-alone never enables dispatch. This source slice adds no Keeper startup wiring,
-operator command, live activation, automatic recovery, unfreeze or restore
-acceptance; those remain separate gates.
+alone never enables dispatch. On a server, `sudo lares budget setup` and
+`sudo lares agent start <name>` drive this; a frozen ledger is lifted with
+`sudo lares budget recover`
+([financial journal](budget-financial-journal.md)).
 
 ## Wire and transaction boundary
 
@@ -62,7 +64,7 @@ opening a separate authenticated Unix socket to Keeper. That request is bound by
 domain-separated runtime-control HMAC to the POST path, exact body hash, ticket,
 agent incarnation, nonce and deadline. Keeper looks up the persisted prepared ticket
 and rechecks its request identity before using native custody. Only the two fixed
-routes `/v1/messages` and `/v1/chat/completions` are accepted; query strings,
+routes `/v1/messages`, `/v1/chat/completions` and `/v1/embeddings` are accepted; query strings,
 alternate methods and redirects are refused.
 
 The socket accepts request bodies up to 8 MiB, has bounded connections and a small
@@ -85,7 +87,7 @@ does not establish provider readiness, live spending or restore safety.
 
 SQL024 adds a nullable `pricing_profile` to each immutable gateway binding. Legacy
 bindings are not assigned invented prices and cannot pass this gate. A reviewed
-snapshot has exactly these fields:
+snapshot has these fields:
 
 ```json
 {
@@ -98,6 +100,11 @@ snapshot has exactly these fields:
   }
 }
 ```
+
+`format` may also be `embedding`, which is priced on input tokens only. Two optional
+markers may be present, both only as `true`: `otherVendor` (the job runs a vendor other
+than the main one) and `notCounted` (all rates zero; a call holds and costs nothing,
+[ADR-0042](decisions/0042-owner-prices-and-uncounted-jobs.md)).
 
 These numbers are synthetic test data, not provider prices or supported model
 limits. Provisioning must bind real reviewed values to the exact capability hash.
@@ -148,8 +155,8 @@ starts at zero, and attempts with no final cost stay charged to the month they b
 
 Focused protocol, pricing, relay/socket and real PostgreSQL tests exercise this
 integration. The manual keeper/neutral-image workflow must also prove SQL024 in
-the actual runtime images before merge. Passing these checks establishes the
-inactive integration, not production activation or restore acceptance.
+the actual runtime images before merge. Passing these checks does not establish
+restore acceptance.
 
 Native custody records use the current protected snapshot format. This format
 was introduced before release; there is no released older native-custody

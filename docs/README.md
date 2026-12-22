@@ -30,13 +30,17 @@ Start with `decisions/0015-…` (agents are definitions), `decisions/0017-the-va
 - [`0031-status-of-background-work.md`](decisions/0031-status-of-background-work.md) — Background work says where it is
 - [`0032-one-chief-of-staff-with-helpers.md`](decisions/0032-one-chief-of-staff-with-helpers.md) — One chief of staff with skills and helpers is the default
 - [`0033-connector-settings.md`](decisions/0033-connector-settings.md) — One console form for connector keys and addresses
-- [`0034-models-per-job.md`](decisions/0034-models-per-job.md) — The owner chooses the model per job (not built yet)
+- [`0034-models-per-job.md`](decisions/0034-models-per-job.md) — The owner chooses the model per job: writer, utility and gate, on Anthropic, OpenAI or Mistral
 - [`0035-one-crm-connector.md`](decisions/0035-one-crm-connector.md) — One CRM contract, one adapter per CRM
 - [`0036-web-chats-survive-talk-edits.md`](decisions/0036-web-chats-survive-talk-edits.md) — Web chats survive an edit to how the agent talks
 - [`0037-outside-tools-in-channels.md`](decisions/0037-outside-tools-in-channels.md) — Outside tools at three levels, on every door
-- [`0038-one-crm-connector.md`](decisions/0038-one-crm-connector.md) — Contacts as a core concept and closing deals (not built yet)
+- [`0038-one-crm-connector.md`](decisions/0038-one-crm-connector.md) — Contacts as a core concept and closing deals (partly built: Twenty is the only CRM, and there is no close-deal operation yet)
 - [`0039-people-across-sources.md`](decisions/0039-people-across-sources.md) — People looked up across sources (not built yet)
 - [`0040-replacing-spending-keys-after-a-model-change.md`](decisions/0040-replacing-spending-keys-after-a-model-change.md) — Replacing spending keys after a model change
+- [`0041-one-refusal-list.md`](decisions/0041-one-refusal-list.md) — One list of refusals, so the log, the person and the owner are told why
+- [`0042-owner-prices-and-uncounted-jobs.md`](decisions/0042-owner-prices-and-uncounted-jobs.md) — Owner-entered model prices, and an explicit "Not counted" choice per job
+- [`0043-the-host-helper.md`](decisions/0043-the-host-helper.md) — A small root helper that changes AI keys and a job's model when the keeper asks
+- [`0044-report-a-problem.md`](decisions/0044-report-a-problem.md) — "Report this": a pre-filled public bug report that the person sends
 
 Numbering has gaps; see [`decisions/README.md`](decisions/README.md).
 
@@ -49,19 +53,24 @@ Numbering has gaps; see [`decisions/README.md`](decisions/README.md).
 
 - [`using-the-console.md`](how-to/using-the-console.md) — A tour of the console's pages
 - [`erasing-a-person.md`](how-to/erasing-a-person.md) — Erase one person from an installation
-- [`tracing-with-langfuse.md`](how-to/tracing-with-langfuse.md) — Sending traces to your own Langfuse
+- [`tracing-with-langfuse.md`](how-to/tracing-with-langfuse.md) — Sending traces to hosted Langfuse
 
 ## runbooks
 
 - [`definition-backups.md`](runbooks/definition-backups.md) — Optional Git backups of agent definitions
 - [`export-and-teardown.md`](runbooks/export-and-teardown.md) — Export, restore and tear down an installation
-- [`outside-tool-tokens.md`](runbooks/outside-tool-tokens.md) — Placing the token file for an outside tool
+- [`outside-tool-tokens.md`](runbooks/outside-tool-tokens.md) — Outside tools: access, tokens, levels and removal
 - [`vault-import.md`](runbooks/vault-import.md) — Bringing an existing folder of notes into the Vault
 
 ## reference
 
 - [`console-design-system.md`](reference/console-design-system.md) — The console's look: its values, grid and shared parts, and the tests that hold pages to them
 - [`connected-account-store.md`](reference/connected-account-store.md) — How member-owned connected accounts are stored
+- [`member-authority.md`](member-authority.md) — Members, sign-in, console levels and who a conversation acts for
+- [`gateway-admission.md`](gateway-admission.md) — How the model gateway asks permission before a call, and settles it
+- [`gateway-budget-authority.md`](gateway-budget-authority.md) — The keeper's side of that check, and pricing
+- [`budget-financial-journal.md`](budget-financial-journal.md) — The spending journal, its recovery and restore rules
+- [`private-metadata-api.md`](private-metadata-api.md) — The contract for the private metadata device API
 
 ## releases
 
@@ -80,6 +89,8 @@ Release notes say what changed, what breaks and how to upgrade. The newest publi
 ## contributing
 
 - [`pr-ci.md`](pr-ci.md) — What CI runs on a pull request
+- [`release-dependency-check.md`](release-dependency-check.md) — The dependency check before each release candidate
+- [`public-docs-corpus.md`](public-docs-corpus.md) — Which pages are packaged for agents to read
 - [`solutions/2026-11-24-process-group-exit-depends-on-pid-1.md`](solutions/2026-11-24-process-group-exit-depends-on-pid-1.md) — Lesson: how long a killed process group stays visible depends on PID 1
 - [`website-repository.md`](website-repository.md) — Where the public website lives
 - [`tools/design-preview/README.md`](../tools/design-preview/README.md) — standalone visual and interaction preview; sample state only

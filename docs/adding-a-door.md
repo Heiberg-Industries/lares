@@ -3,8 +3,9 @@
 This guide is for a contributor who wants people to reach a Lares agent through a new chat
 platform. It follows [ADR-0025](decisions/0025-one-door-layer.md). Read that record first.
 
-**Status.** The shared layer described here is decided but not built yet. Until it is, this
-guide tells you what a door will look like, so a new door is not written the old way.
+**Status.** The shared layer is partly built. The rules for cards and for who may start a turn are
+in the kit, and Slack, Telegram and web chat use them. There is no single adapter interface yet: a
+new door adds rows to the kit's tables and a channel file. See "Build status" in ADR-0025.
 
 ## What a door is
 
@@ -117,8 +118,10 @@ An in-memory state store is for local development only. It forgets everything on
   list admits nobody from it. The one exception is a mention in a shared room by someone else, which
   the kit's `room-admission.ts` decides (ADR-0037); a door passes it facts only. The check is one shared function in the kit
   (`packages/agent-kit/src/principals.ts`); a door calls it and must not carry its own copy.
-- [ ] **The shared contract test passes.** It runs your adapter against a fake platform and
-  checks the rules in ADR-0025. You do not write rule tests of your own.
+- [ ] **The card layer knows the door.** Add its row to `CARD_DOORS`
+  (`packages/agent-kit/src/card-layer.ts`) and to the door table in `door-kinds.ts`. A door without a
+  row is refused. `packages/agent-kit/tests/card-layer.test.ts` runs the card rules over every row;
+  you do not write rule tests of your own.
 - [ ] **Model permission.** Add one row for the door's eve authenticator to the kit's door model
   authority (`packages/agent-kit/src/door-model-authority.ts`), and the door's name to the checks
   that accept only known doors: the `ChatDoor` type (`packages/agent-kit/src/door-authority.ts`),

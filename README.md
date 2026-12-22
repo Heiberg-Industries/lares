@@ -24,17 +24,29 @@ neutral role templates:
 
 Across all of them:
 
-- **Approvals before anything leaves.** Sending mail or changing something outside the server
-  goes through an approval card the owner taps.
+- **Approvals before anything leaves.** Sending mail or a calendar invite is off until you switch
+  it on, and each one gets an approval card with the exact recipient and text. Other changes outside
+  the server ask with a card too, unless you have chosen to let that action run without asking.
 - **One gate for unprompted messages.** Briefs and nudges run on named slots, respect quiet
   hours on the owner's clock, stay silent when there is nothing to say, and keep a record of
   what was sent and why.
 - **You choose where each message goes.** For every kind of message an agent starts itself, you
   rank the doors to try (web chat, Slack, Telegram). If none is connected the message lands in
   web chat, which every agent has, so nothing is dropped, and the record says why.
+- **Connections you choose.** Google (mail, calendar, Drive files), Notion, a CRM (Twenty is the
+  only one so far), a Readability worker, Karakeep, and tools from outside servers (MCP). Each
+  outside tool gets a level: public lookup, private lookup, or changes something. The CRM and
+  Karakeep are not on the tested path.
+- **Memory you can read.** What agents keep is Markdown in Git, and you can export it or erase what
+  is held about one person.
+- **You choose the models.** With a key saved for Anthropic, OpenAI or Mistral, you can move the
+  Writer, Utility and Gate jobs to that service's models from the console, once you have turned on a
+  small helper on the server. Lares has not marked any model as tested for a job yet, so switch back
+  if replies break.
 - **A web console.** Sign in with Google to chat with agents, read what they left for you in the
   web chat inbox, decide what they are waiting on, create and edit them, grant or revoke what they
-  may touch, connect integrations, and check backups and model status. A
+  may touch, connect integrations, and check backups and models. Say "report this" to an agent and
+  it drafts a public GitHub issue that you read and submit yourself. A
   [tour of the console](docs/how-to/using-the-console.md) is in the docs.
 - **Backups you can prove.** Nightly encrypted backups (restic), a monthly restore drill, an
   export of everything, and erasure of one person's data on request.
@@ -55,7 +67,9 @@ Across all of them:
   agent is or is not granted. Facts with a date or an owner live in Postgres, and each one can be
   exported.
 - **Doors.** The ways in: web chat in the console first, then Slack and Telegram, each connected
-  from the agent's page by pasting a credential and pressing Connect. A chief of staff can also work
+  from the agent's page by pasting a credential and pressing Connect. In a Slack channel where you
+  have mentioned a chief of staff, others there can ask it too and you pay; each channel has a
+  switch, on by default. A chief of staff can also work
   on one of your own Google mailboxes, which you connect as an account and choose on the agent's
   page.
 - **Runtime.** Agents run on [eve](https://github.com/vercel/eve), self-hosted. Caddy is the one
@@ -71,7 +85,9 @@ The tested path is:
 - a fresh Ubuntu 24.04 x86-64 server with at least 6 GiB of memory and 20 GiB free disk, root
   SSH access by key, and ports 80 and 443 free
 - a domain name whose A record points at that server
-- an Anthropic API key (a consumer chat subscription does not include API access). In this release only Anthropic models are on the tested path; setting an OpenAI or other model by hand is not, and chat will be refused.
+- an Anthropic API key (a consumer chat subscription does not include API access). The installer
+  starts with Anthropic models only, and they are the tested path. An OpenAI or Mistral key can be
+  added afterwards, in the console under **Settings → Connections**.
 - a Google OAuth client for signing in to the console; connecting Gmail and Calendar needs a
   second client with those scopes
 - Docker with Compose v2, `curl` and `python3` on the server (no Node.js or pnpm)
@@ -82,7 +98,7 @@ distributions and macOS are best-effort: expected to work, not tried.
 ## Installing
 
 There is one **tested path**: a fresh Ubuntu server and one installer that asks four questions
-(domain, e-mail, name and model key) and offers to start fresh or check a backup archive. It does
+(domain, e-mail, name and AI key) and offers to start fresh or check a backup archive. It does
 not test the model key with a call. See
 [the tested install path](docs/decisions/0022-the-tested-install-path.md) for what that means.
 The installer is `services/box/ops/install.sh`, started by `get-lares.sh`.

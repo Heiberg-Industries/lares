@@ -1,10 +1,13 @@
 # Gateway admission adapter contract
 
-This is an engine adapter for the digest-pinned LiteLLM 1.101.6 image. It is not
-an enabled production spending authority. Account provisioning, reviewed prices,
-maximum liability calculation, durable admission and a recovery witness outside
-the restored database are required before activation. An absent authority refuses
-model calls. The isolated CI fixture is never a production configuration option.
+This is the engine's adapter for the digest-pinned LiteLLM 1.101.6 image. On the
+included gateway, `sudo lares budget setup` switches spending checks on
+([install guide](install.md), section 6): it creates the ledgers, the reviewed
+prices and the signing key. An absent authority refuses model calls. The isolated
+CI fixture is never a production configuration option.
+
+A job may run on Anthropic, OpenAI or Mistral. Agents keep calling the same route
+and the gateway translates; only the usage format follows the vendor.
 
 The included gateway uses the original upstream image, with engine Python files
 mounted read-only. The native CLI prepares its database before the outer ASGI
@@ -65,7 +68,9 @@ receives headers, so native request snapshots cannot retain it.
 
 An allow response contains exactly `version`, `state: "allowed"`, `nonce`,
 `requestHash`, `profileHash`, `endpointHash`, `keyFingerprint`, `purposeAlias`,
-`attemptId`, `bindingId`, `providerKey` and integer `validForMs` between 1 and 3000. All echoed
+`attemptId`, `bindingId`, `providerKey` and integer `validForMs` between 1 and 3000, plus
+`notCounted: true` only for a job the owner chose not to count
+([ADR-0042](decisions/0042-owner-prices-and-uncounted-jobs.md)). All echoed
 fields must match. IDs are UUIDs. Local validity ends at the earlier of the
 request's five-second monotonic deadline and RPC-start plus `validForMs`; server
 wall clocks are not used to extend it. The authority reports its whole RPC window in
@@ -112,7 +117,8 @@ model-provider key. It is chosen inside the admission transaction from the agent
 ticket belongs to, so it applies to conversation steps and to that agent's scheduled work
 and tools alike, and it is part of the grant hash: a settle receipt must echo it exactly.
 Embeddings always use the installation's embedding key; an embeddings grant that names
-an agent key is refused. An agent with no key of its own gets `installation`.
+an agent key is refused. An agent with no key of its own gets `installation`. An agent's own key belongs to the main
+model's vendor, so its call to a job on another vendor is refused before anything is reserved.
 
 Only the id crosses the wire. The key is a root-only file, `<revision>`, in
 `secrets/gateway-provider-keys/` under the keeper-owned root (mode 0400, directory 0700).
