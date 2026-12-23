@@ -895,13 +895,13 @@ async function checkProviderKey(deps: ProviderKeyTestDeps | undefined): Promise<
   return { id: "provider-key", state: PROVIDER_KEY_STATE[verdict], say, fix: PROVIDER_KEY_FIX[verdict] };
 }
 
-const HOST_HELPER_MISSING = "Until then the console cannot list models, change a job's model, replace the main AI key, or save or remove an OpenAI or Mistral key. Everything else works.";
+const HOST_HELPER_MISSING = "Until then the console cannot list models, change a job's model, or save or remove an OpenAI or Mistral key. Everything else works.";
 
 function checkHostHelper(state: HostHelperState | undefined): CheckResult {
   const id = "host-helper";
   switch (state) {
     case "on":
-      return { id, state: "ok", say: "The server helper is on, so the console can change models and AI keys.", fix: null };
+      return { id, state: "ok", say: "The server helper is on, so the console can change models and save OpenAI or Mistral keys.", fix: null };
     case "not-mounted":
       return { id, state: "warn", say: `The server helper is on, but the running keeper cannot reach it until it is recreated. ${HOST_HELPER_MISSING}`, fix: "Run `sudo lares update` again with the release this server is on. It saves the keeper's log, then recreates it." };
     case "off":

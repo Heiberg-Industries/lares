@@ -17,6 +17,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { execFileSync } from "node:child_process";
 import {
   mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, chmodSync, rmSync, statSync, realpathSync,
+  readdirSync, symlinkSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname, relative } from "node:path";
@@ -93,6 +94,15 @@ const calls = () => readFileSync(log, "utf8");
 function at(re: RegExp): number {
   const m = re.exec(calls());
   return m ? m.index : -1;
+}
+
+const gatewayLogDir = () => join(prefix, "var", "log", "lares");
+const savedGatewayLogs = () =>
+  existsSync(gatewayLogDir()) ? readdirSync(gatewayLogDir()).filter((f) => f.startsWith("gateway-before-recreate-")) : [];
+
+/** A box whose gateway container already exists; `logs` is what asking docker for its log does. */
+function existingGateway(logs: string) {
+  stub("docker", `case "$*" in *"ps -a -q lares-gateway"*) echo gateway-container ;; *"logs --no-color lares-gateway"*) ${logs} ;; *"ps -q db"*) case "$*" in *compose.bootstrap*) echo bootstrap-container ;; *) echo normal-container ;; esac ;; *"inspect -f"*) exit 0 ;; *"inspect bootstrap-container"*) exit 1 ;; *"exec -T db psql"*) cat >/dev/null ;; esac\nexit 0`);
 }
 
 beforeEach(() => {
@@ -363,6 +373,9 @@ describe("the stack the installer brings up", () => {
     expect(calls()).not.toMatch(/--test-model|lares-doctor/);
     expect(calls()).not.toMatch(/curl .*127\.0\.0\.1:4000/);
     expect(calls()).not.toMatch(/up -d --force-recreate lares-gateway/);
+    // No gateway yet, so there is no gateway log to save.
+    expect(calls()).not.toMatch(/logs --no-color lares-gateway/);
+    expect(savedGatewayLogs()).toEqual([]);
   });
 
   it("recreates a gateway that already exists, after its start script, code and configuration were rewritten", () => {
@@ -377,6 +390,43 @@ describe("the stack the installer brings up", () => {
     expect(readFileSync(join(prefix, "etc", "lares", "gateway-start.sh.lares_gateway.py"), "utf8").length).toBeGreaterThan(0);
     expect(r.stdout + r.stderr).toContain("the gateway was restarted onto this run's start script, code and configuration");
     expect(calls()).not.toMatch(/curl .*127\.0\.0\.1:4000/);
+  });
+
+  it("saves the existing gateway's log to an owner-only file before recreating it", () => {
+    existingGateway("echo gateway-log-line");
+    const r = okRun(run(["--release", releaseFile]));
+    const [file, ...others] = savedGatewayLogs();
+    expect(others).toEqual([]);
+    const saved = join(gatewayLogDir(), file!);
+    expect(readFileSync(saved, "utf8")).toBe("gateway-log-line\n");
+    expect(statSync(saved).mode & 0o777).toBe(0o600);
+    expect(r.stdout).toContain(`saved the gateway's log to ${saved}`);
+    expect(at(/logs --no-color lares-gateway/)).toBeLessThan(at(/--force-recreate lares-gateway/));
+  });
+
+  it("leaves the gateway alone when its log cannot be saved, and restarts it on the next run", () => {
+    existingGateway('echo "log read failed" >&2; exit 1');
+    const r = run(["--release", releaseFile]);
+    expect(r.code).toBe(78);
+    expect(r.stderr).toMatch(/the gateway's log could not be saved to \S+gateway-before-recreate-\S+\.log/);
+    expect(r.stderr).toContain("The gateway was NOT restarted");
+    expect(calls()).not.toMatch(/--force-recreate lares-gateway/);
+
+    existingGateway("echo gateway-log-line");
+    okRun(run(["--release", releaseFile]));
+    expect(calls()).toMatch(/--force-recreate lares-gateway/);
+  });
+
+  it("does not save the gateway's log through a symbolic link, and leaves the gateway alone", () => {
+    existingGateway("echo gateway-log-line");
+    mkdirSync(join(dir, "logs-elsewhere"));
+    mkdirSync(dirname(gatewayLogDir()), { recursive: true });
+    symlinkSync(join(dir, "logs-elsewhere"), gatewayLogDir());
+    const r = run(["--release", releaseFile]);
+    expect(r.code).toBe(78);
+    expect(r.stderr).toContain("is a symbolic link");
+    expect(readdirSync(join(dir, "logs-elsewhere"))).toEqual([]);
+    expect(calls()).not.toMatch(/--force-recreate lares-gateway/);
   });
 
   it("stops, saying so, when the existing gateway cannot be restarted onto the new files", () => {

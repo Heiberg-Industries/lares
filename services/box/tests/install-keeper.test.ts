@@ -1376,6 +1376,7 @@ describe("the keeper the installer configures and starts", () => {
       expect(r.code, r.stderr).toBe(0);
       expect(r.stdout).toContain(reason);
       expect(r.stdout).toContain("the console cannot list models");
+      expect(r.stdout).not.toMatch(/main AI key|and AI keys/);
       expect(r.stdout).toContain("sudo lares host-helper enable");
       expect(helperEnv()).toEqual(INERT);
       expect(calls()).toMatch(/keeper\.env up -d/);

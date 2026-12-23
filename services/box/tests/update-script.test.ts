@@ -14,7 +14,7 @@
 // No real docker, Postgres, restic or network is ever touched, and no server exists.
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, chmodSync, chownSync, existsSync, rmSync, renameSync } from "node:fs";
+import { statSync, readdirSync, mkdtempSync, mkdirSync, writeFileSync, readFileSync, chmodSync, chownSync, existsSync, rmSync, renameSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -223,6 +223,13 @@ beforeEach(() => {
       "    ;;",
       '  *"up -d"*)',
       '    [ -z "${STUB_UP_FAIL:-}" ] || { echo "docker: could not start" >&2; exit 1; }',
+      "    ;;",
+      '  *"ps -a -q lares-gateway"*)',
+      '    printf "%s\\n" ${STUB_GATEWAY:-}',
+      "    ;;",
+      '  *"logs --no-color lares-gateway"*)',
+      '    [ -z "${STUB_GATEWAY_LOGS_FAIL:-}" ] || { echo "log read failed" >&2; exit 1; }',
+      '    echo "gateway-log-line"',
       "    ;;",
       '  *ps*--services*)',
       '    printf "%s\\n" ${STUB_RUNNING-lares-console lares-chief-of-staff}',
@@ -653,6 +660,39 @@ describe("updating this installation", { timeout: 30_000 }, () => {
     expect(calls()).toMatch(/record finish 41 failed/);
     // It stopped. It did not pull or start anything a second time.
     expect(calls().match(new RegExp(UP.source, "g"))!.length).toBe(1);
+  });
+
+  describe("the model gateway's log", () => {
+    const withGateway = () => composeYaml().replace("networks:\n", "  lares-gateway:\n    image: example.invalid/gateway:local\nnetworks:\n");
+    const logDir = () => join(prefix, "var", "log", "lares");
+    const saved = () => (existsSync(logDir()) ? readdirSync(logDir()).filter((f) => f.startsWith("gateway-before-recreate-")) : []);
+    beforeEach(() => writeFileSync(composeFile, withGateway()));
+
+    it("is saved to an owner-only file before the new images start", () => {
+      const r = run(["--release", release, "--yes"], { STUB_GATEWAY: "gateway-container" });
+      expect(r.code, r.stderr).toBe(0);
+      expect(saved()).toHaveLength(1);
+      expect(readFileSync(join(logDir(), saved()[0]!), "utf8")).toBe("gateway-log-line\n");
+      expect(statSync(join(logDir(), saved()[0]!)).mode & 0o777).toBe(0o600);
+      expect(at(/logs --no-color lares-gateway/)).toBeGreaterThan(-1);
+      expect(at(/logs --no-color lares-gateway/)).toBeLessThan(at(UP));
+    });
+
+    it("stops the switch when it cannot be saved", () => {
+      const r = run(["--release", release, "--yes"], { STUB_GATEWAY: "gateway-container", STUB_GATEWAY_LOGS_FAIL: "1" });
+      expect(r.code).toBe(70);
+      expect(r.stderr).toMatch(/the gateway's log could not be saved to \S+/);
+      expect(r.stderr).toContain("the gateway was not touched");
+      expect(at(UP)).toBe(-1);
+      expect(compose()).toBe(withGateway());
+      expect(calls()).toMatch(/record finish 41 failed/);
+    });
+
+    it("is not asked for when there is no gateway container yet", () => {
+      expect(run(["--release", release, "--yes"]).code).toBe(0);
+      expect(calls()).not.toMatch(/logs --no-color lares-gateway/);
+      expect(saved()).toEqual([]);
+    });
   });
 
   it("puts the release's digests into the compose file, and leaves everything else alone", () => {

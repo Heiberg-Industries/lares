@@ -16,7 +16,8 @@ runs them from there. This works for rc.12 and later.
 | `rollback.sh` | Put the previous images back, one step only (see below). Run it through `lares rollback` |
 | `restore.sh` | Restore an installation from a nightly restic snapshot onto a fresh install (`--snapshot <id\|latest>`, `--dry-run`). Run it through `lares restore` |
 | `unpack-engine.sh`, `engine-run.sh` | Inside `get-lares.sh` and the other scripts: unpack the files out of the engine image, and run one of the box's programs in a throwaway container of it |
-| `host-helper-on.sh`, `host-helper.py`, `lares-host-helper.*` | The server helper the console needs to change models and AI keys (ADR-0043). `install.sh` turns it on through `host-helper-on.sh`; `lares host-helper enable` does the same by hand |
+| `save-service-log.sh` | Saves a service's log before `install.sh` or `update.sh` replaces its container |
+| `host-helper-on.sh`, `host-helper.py`, `lares-host-helper.*` | The server helper the console needs to change models and save OpenAI or Mistral keys (ADR-0043). `install.sh` turns it on through `host-helper-on.sh`; `lares host-helper enable` does the same by hand |
 | `export.sh` | Export an installation's data as an archive, without secrets |
 | `vault-purge.sh` | Erase named material from the vault, with an audit record |
 | `Caddyfile` | Reverse-proxy example for the console |

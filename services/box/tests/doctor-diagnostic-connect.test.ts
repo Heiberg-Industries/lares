@@ -85,6 +85,12 @@ describe("lares doctor: the server helper", () => {
     expect(await helper("off", false)).toBeUndefined();
   });
 
+  it("never says the console replaces the main AI key", async () => {
+    for (const state of ["on", "off", "not-mounted", "no-systemd"] as const) {
+      expect((await helper(state))!.say).not.toMatch(/main AI key|and AI keys/);
+    }
+  });
+
   it("reads the host's one word from --host-helper and refuses anything else", () => {
     expect(parseArgs(["--host-helper", "off"]).hostHelper).toBe("off");
     expect(() => parseArgs(["--host-helper", "maybe"])).toThrow(/--host-helper must be/);

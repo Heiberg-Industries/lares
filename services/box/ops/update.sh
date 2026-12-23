@@ -260,6 +260,9 @@ workflow_last_word() {
 
 TAB=$(printf '\t')
 
+# shellcheck source=save-service-log.sh
+. "$HERE/save-service-log.sh"
+
 # --- the seam into this repository's own TypeScript ----------------------------------------
 # The release rules (lib/release-manifest.ts) and the update record (lib/update-history.ts)
 # are engine code, not something to restate in shell where the two copies would drift.
@@ -1224,6 +1227,28 @@ elif ! workflow_refresh_permissions repair; then
     echo "update: fix the cause and run the same update again." >&2
   fi
   exit "$EX_FAILED"
+fi
+
+# --- 9d. the model gateway's log, before the switch replaces its container -------------------
+# A fresh installation has no gateway yet, and a compose file need not define one.
+gateway_stop() {
+  restore_compose_files
+  close_record failed "$1"
+  echo "update: $1, so the new images have not been started and the gateway was not touched. $2" >&2
+  workflow_say_moved
+  exit "$EX_FAILED"
+}
+if cat <(cut -f1 "$WORK/current.tsv") "$WORK/not-pinned.txt" | grep -qx lares-gateway; then
+  if ! GATEWAY_IDS=$(docker compose ${COMPOSE_ARGS[@]+"${COMPOSE_ARGS[@]}"} ps -a -q lares-gateway); then
+    gateway_stop "the gateway's container could not be listed, so its log could not be saved" "Check that docker is running, then run the same update again."
+  fi
+  if [ -n "$GATEWAY_IDS" ]; then
+    GATEWAY_LOG_DIR="${ADMISSION_PREFIX%/}/var/log/lares"
+    if ! save_service_log "$GATEWAY_LOG_DIR" lares-gateway docker compose ${COMPOSE_ARGS[@]+"${COMPOSE_ARGS[@]}"}; then
+      gateway_stop "the gateway's log could not be saved to $SERVICE_LOG" "Free disk space, or make $GATEWAY_LOG_DIR a folder that can be written (not a symbolic link), then run the same update again."
+    fi
+    echo "update: saved the gateway's log to $SERVICE_LOG before replacing it."
+  fi
 fi
 
 # --- 10. the switch — the first moment anything changes -------------------------------------

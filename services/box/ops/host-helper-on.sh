@@ -11,7 +11,7 @@
 HOST_HELPER_UNITS="lares-host-helper.socket lares-host-helper.service"
 # Where compose.lares-keeper.yaml mounts the folder inside the keeper when the helper is on.
 HOST_HELPER_TARGET=/run/lares-host-helper
-HOST_HELPER_WITHOUT="Without it, the console cannot list models, change a job's model, replace the main AI key, or save or remove an OpenAI or Mistral key. Everything else works, and the terminal commands sudo lares models set and sudo lares provider-key set still do."
+HOST_HELPER_WITHOUT="Without it, the console cannot list models, change a job's model, or save or remove an OpenAI or Mistral key. Everything else works, and the terminal commands sudo lares models set and sudo lares provider-key set still do."
 # Set when host_helper_turn_on fails: one sentence saying why.
 HOST_HELPER_PROBLEM=""
 
@@ -68,7 +68,7 @@ host_helper_would() {
   elif host_helper_is_on "$1"; then
     printf 'the server helper is already on; its two unit files would be refreshed if this release changes them.\n'
   else
-    printf 'would turn on the server helper (lares-host-helper.socket), so the console can change models and AI keys, and give the keeper its folder. A keeper that is running would be recreated once, after its log is saved.\n'
+    printf 'would turn on the server helper (lares-host-helper.socket), so the console can change models and save OpenAI or Mistral keys, and give the keeper its folder. A keeper that is running would be recreated once, after its log is saved.\n'
   fi
 }
 
