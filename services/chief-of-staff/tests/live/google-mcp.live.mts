@@ -38,7 +38,7 @@ import { google } from 'googleapis';
 import { discoverSignIn } from '@lares/agent-kit/mcp-oauth';
 import { googlePersonalConsentScopes } from '@lares/agent-kit/personal-consent';
 import { ACTIONS, McpProbeClient, PRODUCTS, dayCountLine, describeReply, eventArguments, eventIdArguments, matchTool, redact,
-  serverUrl, short, verdictOf, type Product, type Tool } from './google-mcp.shared.mjs';
+  serverUrl, short, tookEffect, verdictOf, type Product, type Tool } from './google-mcp.shared.mjs';
 
 const env = process.env;
 if (env.RUN_GOOGLE_MCP_LIVE !== '1') throw new Error('Manual opt-in required');
@@ -220,9 +220,8 @@ async function writeCycle(mcp: Grant, verify: ReturnType<typeof rest>): Promise<
     const args = eventIdArguments(found.inputSchema, event.id, title);
     if ('problem' in args) { line(`${name}: not tried, ${args.problem}. Schema: ${short(found.inputSchema, 2000)}`); continue; }
     const reply = await client.callTool(found.name, args.args);
-    const after = await verify.calendar.events.get({ calendarId: 'primary', eventId: event.id }).then(r => r.data, () => undefined);
-    const done = title ? after?.summary === title : !after || after.status === 'cancelled';
-    line(`${found.name}: ${describeReply(reply)}; took effect: ${done ? 'yes' : 'no'}`);
+    const done = await tookEffect(async () => (await verify.calendar.events.get({ calendarId: 'primary', eventId: event.id! })).data, title);
+    line(`${found.name}: ${describeReply(reply)}; took effect: ${done}`);
   }
 }
 

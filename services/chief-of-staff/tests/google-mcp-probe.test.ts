@@ -2,7 +2,7 @@
 // Google's servers answer is NOT asserted here; only the hand-run probe can say that.
 import { describe, expect, it } from "vitest";
 
-import { McpProbeClient, dayCountLine, describeReply, eventArguments, eventIdArguments, matchTool, redact, verdictOf } from "./live/google-mcp.shared.mjs";
+import { McpProbeClient, dayCountLine, describeReply, eventArguments, eventIdArguments, matchTool, redact, tookEffect, verdictOf } from "./live/google-mcp.shared.mjs";
 
 type Body = { id?: number; method: string; params?: Record<string, unknown> };
 const server = (answer: (body: Body) => Response) => {
@@ -71,6 +71,16 @@ describe("Google MCP probe helpers", () => {
     expect(eventArguments({ properties: { summary: {} }, required: ["timeZone"] }, event)).toHaveProperty("problem");
     expect(eventArguments({ properties: { summary: {} } }, { ...event, attendee: "guest@example.test" })).toHaveProperty("problem");
     expect(eventIdArguments({ properties: { eventId: {}, calendarId: {} } }, "e1")).toEqual({ args: { eventId: "e1", calendarId: "primary" } });
+  });
+
+  it("counts a delete only when the event is confirmed gone", async () => {
+    const fails = (status?: number) => () => Promise.reject(Object.assign(new Error("x"), status ? { response: { status } } : {}));
+    expect(await tookEffect(fails(404))).toBe("yes");
+    expect(await tookEffect(async () => ({ status: "cancelled" }))).toBe("yes");
+    expect(await tookEffect(async () => ({ status: "confirmed" }))).toBe("no");
+    expect(await tookEffect(fails(403))).toContain("unknown");
+    expect(await tookEffect(fails())).toContain("unknown");
+    expect(await tookEffect(fails(404), "new title")).toContain("unknown");
   });
 
   it("names a tool or says none, redacts, and compares a day's count with the cap", () => {

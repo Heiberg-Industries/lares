@@ -248,6 +248,19 @@ export function eventIdArguments(inputSchema: unknown, eventId: string, summary?
   return { args };
 }
 
+/** Did a change or a delete happen? Read back afterwards. Only an event Google says is missing or
+ *  cancelled counts as deleted; a read that failed any other way proves nothing. */
+export async function tookEffect(read: () => Promise<{ summary?: string | null; status?: string | null }>, newTitle?: string): Promise<string> {
+  try {
+    const event = await read();
+    return (newTitle === undefined ? event.status === 'cancelled' : event.summary === newTitle) ? 'yes' : 'no';
+  } catch (error) {
+    const status = Number((error as { response?: { status?: unknown } }).response?.status);
+    if (newTitle === undefined && (status === 404 || status === 410)) return 'yes';
+    return `unknown, reading the event back failed (${status || 'no answer'})`;
+  }
+}
+
 export const DAILY_FREE_CAP = 5000;
 
 export function dayCountLine(product: Product, raw: string | undefined): string {
