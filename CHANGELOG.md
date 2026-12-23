@@ -4,6 +4,8 @@ The history starts at the first public release, v0.1.0. Earlier work is not reco
 
 ## Unreleased: rc.16 (not yet cut)
 
+- `lares update` and the installer save the model gateway's log to `/var/log/lares/` before they replace the gateway, and leave it alone if the log cannot be saved.
+
 - A small root helper on the server, which install and update now turn on by themselves, lets the keeper swap the main AI key and change a job's model. It does only those two things, checks a key before writing it, and puts everything back if the gateway does not come up. `lares provider-key set` and `lares models set` work as before.
 
 - A writer, utility or gate job can run on a model from Anthropic, OpenAI or Mistral, whichever vendor has a saved key, with `sudo lares models set`. A vendor with no key is refused before anything changes, and so is moving a job used by an agent that pays with its own key. The server's model list now includes Anthropic. OpenAI and Mistral are not on the tested path.

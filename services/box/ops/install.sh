@@ -65,6 +65,8 @@ BOX_DIR="${LARES_BOX_DIR:-$(cd "$HERE/.." && pwd)}"
 . "$HERE/engine-run.sh"
 # shellcheck source=host-helper-on.sh
 . "$HERE/host-helper-on.sh"
+# shellcheck source=save-service-log.sh
+. "$HERE/save-service-log.sh"
 
 # `install.sh --backups ...` is the backup setup command: hand over to it with the other arguments.
 for arg in "$@"; do
@@ -1662,6 +1664,12 @@ run_online_stack() {
   gateway_ids=$(docker compose -f "$compose_file" ps -a -q lares-gateway 2>/dev/null) \
     || die "the gateway's container could not be listed, so it may still run the previous files. Run the installer again." "$EX_REFUSED"
   if [ -n "$gateway_ids" ]; then
+    local gateway_log_dir="$PREFIX/var/log/lares"
+    [ ! -L "$gateway_log_dir" ] || die "$gateway_log_dir is a symbolic link; refusing to save the gateway's log through it. Replace it with a folder, then run this again. The gateway has not been touched." "$EX_REFUSED"
+    if ! save_service_log "$gateway_log_dir" lares-gateway docker compose -f "$compose_file"; then
+      die "the gateway's log could not be saved to $SERVICE_LOG (the message above says why: a folder that cannot be written, a full disk, or docker failing to read the log; anything already in that file is incomplete). The gateway was NOT restarted, because restarting it would discard that log; it keeps running on the files it started with, so model calls may be refused. Free disk space or make $gateway_log_dir writable, then run this again: it saves the log and restarts the gateway." "$EX_REFUSED"
+    fi
+    say "saved the gateway's log to $SERVICE_LOG before recreating it."
     if ! docker compose -f "$compose_file" up -d --force-recreate lares-gateway; then
       die "the gateway could not be restarted onto this run's files, so model calls may be refused. Run the installer again." "$EX_REFUSED"
     fi
@@ -1997,7 +2005,7 @@ run_keeper() {
   # Written when this run needs the keeper recreated but stopped before it was, so the next run
   # still recreates it even though keeper.json no longer differs from what that run renders.
   local keeper_recreate_pending="$PREFIX/etc/lares/keeper.recreate-pending"
-  local keeper_log_dir="$PREFIX/var/log/lares" keeper_log_file=""
+  local keeper_log_dir="$PREFIX/var/log/lares"
 
   [ -n "$OWNER_ID" ] || die "the keeper cannot be configured before the owner exists: every first-agent role default is bound to the owner's id, and nothing has set one. Fix: in the dispatch block at the foot of this script, run_keeper goes after run_first_owner. Nothing has been brought up, and nothing already written has been changed." "$EX_REFUSED"
 
@@ -2099,7 +2107,7 @@ run_keeper() {
     say "$(host_helper_would "$PREFIX")"
   elif host_helper_turn_on "$PREFIX" "$HERE"; then
     helper_on=1
-    say "the server helper is on, so the console can change models and AI keys."
+    say "the server helper is on, so the console can change models and save OpenAI or Mistral keys."
   else
     say "the server helper could not be turned on: $HOST_HELPER_PROBLEM. $HOST_HELPER_WITHOUT The rest of this run goes on. To turn it on later, when that is fixed, run: sudo lares host-helper enable"
   fi
@@ -2282,15 +2290,11 @@ run_keeper() {
     # A stored id is kept: it names the container the restart started from, and a new id would hide a restart that already happened.
     # Unless this run changed the settings again: then the restart owed is a new one, from the container running now.
     { { [ -n "$keeper_note_id" ] && [ "$before_sum" = "$after_sum" ] && [ "$personal_changed" -ne 1 ] && [ "$helper_changed" -ne 1 ]; } || printf '%s\n' "$keeper_running" > "$keeper_recreate_pending"; } || die "could not write $keeper_recreate_pending, the note that the keeper still has to be restarted with its new settings. The keeper has not been touched and keeps running with its old settings; $keeper_config has been updated. Make $(dirname "$keeper_recreate_pending") writable, then run this again." "$EX_REFUSED"
-    # Recreating discards the container's log, which is the evidence of what went wrong, so it
-    # is saved first, and the keeper is recreated only once that log is really on disk.
-    keeper_log_file="$keeper_log_dir/keeper-before-recreate-$(date -u +%Y%m%dT%H%M%SZ).log"
-    # noclobber: the timestamped file is created new, never written through something already there.
-    if ! mkdir -p "$keeper_log_dir" || ! ( set -o noclobber; "${compose_cmd[@]}" logs --no-color lares-keeper > "$keeper_log_file" ); then
-      die "the keeper's log could not be saved to $keeper_log_file (the message above says why: a folder that cannot be written, a full disk, or docker failing to read the log; anything already in that file is incomplete). The keeper was NOT restarted, because restarting it would discard that log; it keeps running with its old settings, and $keeper_config has been updated. Free disk space or make $keeper_log_dir writable, then run this again: it saves the log and restarts the keeper." "$EX_REFUSED"
+    # The keeper is recreated only once its log is really on disk (ops/save-service-log.sh).
+    if ! save_service_log "$keeper_log_dir" lares-keeper "${compose_cmd[@]}"; then
+      die "the keeper's log could not be saved to $SERVICE_LOG (the message above says why: a folder that cannot be written, a full disk, or docker failing to read the log; anything already in that file is incomplete). The keeper was NOT restarted, because restarting it would discard that log; it keeps running with its old settings, and $keeper_config has been updated. Free disk space or make $keeper_log_dir writable, then run this again: it saves the log and restarts the keeper." "$EX_REFUSED"
     fi
-    chmod 0600 "$keeper_log_file" 2>/dev/null || true
-    say "saved the keeper's log to $keeper_log_file before recreating it."
+    say "saved the keeper's log to $SERVICE_LOG before recreating it."
     if ! "${compose_cmd[@]}" up -d --force-recreate lares-keeper; then
       die "the keeper could not be restarted with its new settings (docker's own message is above). $keeper_config has been updated and everything else is left exactly as it is; fix what it named, then run this again." "$EX_REFUSED"
     fi

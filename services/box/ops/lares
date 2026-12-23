@@ -50,7 +50,7 @@
 #   lares notion recover                                finish a change to the Notion key that stopped
 #                                                       half-way: put it back and start its agents again
 #   lares host-helper enable                            turn on the server helper the console needs to change
-#                                                       models and AI keys (install and update do this)
+#                                                       models and save OpenAI or Mistral keys (install and update do this)
 #   lares provider-key set --key-file <path>            replace the installation's own model-provider
 #                                                       key (path "-" reads a key piped to it) and
 #                                                       restart the model gateway, nothing else

@@ -260,6 +260,9 @@ workflow_last_word() {
 
 TAB=$(printf '\t')
 
+# shellcheck source=save-service-log.sh
+. "$HERE/save-service-log.sh"
+
 # --- the seam into this repository's own TypeScript ----------------------------------------
 # The release rules (lib/release-manifest.ts) and the update record (lib/update-history.ts)
 # are engine code, not something to restate in shell where the two copies would drift.
@@ -748,6 +751,14 @@ workflow_say_stuck() {
   echo "update: do not use rollback.sh for this: the previous software cannot run on upgraded stores." >&2
 }
 
+# For a stop before the switch after step 9c gave stores this release's permissions, with the
+# keeper and the agents still running. Says nothing when it repaired none.
+workflow_say_repaired() {
+  [ -n "$WORKFLOW_REPAIRED" ] || return 0
+  echo "update: before that, this update already gave this release's permissions to: $WORKFLOW_REPAIRED. Your server keeps running as it is now, but the keeper you are running checks for its own release's permissions exactly, so it would refuse these the next time it starts." >&2
+  echo "update: so do not restart the keeper or the server until this update has been run again and has finished." >&2
+}
+
 # For a failure of the switch after the stores were upgraded: rollback.sh puts the software back,
 # and the previous software cannot run on upgraded stores.
 workflow_say_moved() {
@@ -1217,13 +1228,35 @@ elif ! workflow_refresh_permissions repair; then
     workflow_say_moved
   else
     echo "update: nothing was switched and nothing was stopped for this: the software you were running is still running." >&2
-    if [ -n "$WORKFLOW_REPAIRED" ]; then
-      echo "update: before that, this update already gave this release's permissions to: $WORKFLOW_REPAIRED. Your server keeps running as it is now, but the keeper you are running checks for its own release's permissions exactly, so it would refuse these the next time it starts." >&2
-      echo "update: so do not restart the keeper or the server until this update has been run again and has finished." >&2
-    fi
+    workflow_say_repaired
     echo "update: fix the cause and run the same update again." >&2
   fi
   exit "$EX_FAILED"
+fi
+
+# --- 9d. the model gateway's log, before the switch replaces its container -------------------
+# A fresh installation has no gateway yet, and a compose file need not define one.
+gateway_stop() {
+  restore_compose_files
+  close_record failed "$1"
+  echo "update: $1, so the new images have not been started and the gateway was not touched. $2" >&2
+  workflow_say_moved
+  workflow_say_repaired
+  exit "$EX_FAILED"
+}
+# Read both lists with no pipe: under pipefail, a reader that stops at the first match can kill the
+# writer and turn "found" into "not found".
+if awk -F'\t' '$1 == "lares-gateway" { found = 1 } END { exit !found }' "$WORK/current.tsv" "$WORK/not-pinned.txt"; then
+  if ! GATEWAY_IDS=$(docker compose ${COMPOSE_ARGS[@]+"${COMPOSE_ARGS[@]}"} ps -a -q lares-gateway); then
+    gateway_stop "the gateway's container could not be listed, so its log could not be saved" "Check that docker is running, then run the same update again."
+  fi
+  if [ -n "$GATEWAY_IDS" ]; then
+    GATEWAY_LOG_DIR="${ADMISSION_PREFIX%/}/var/log/lares"
+    if ! save_service_log "$GATEWAY_LOG_DIR" lares-gateway docker compose ${COMPOSE_ARGS[@]+"${COMPOSE_ARGS[@]}"}; then
+      gateway_stop "the gateway's log could not be saved to $SERVICE_LOG" "Free disk space, or make $GATEWAY_LOG_DIR a folder that can be written (not a symbolic link), then run the same update again."
+    fi
+    echo "update: saved the gateway's log to $SERVICE_LOG before replacing it."
+  fi
 fi
 
 # --- 10. the switch — the first moment anything changes -------------------------------------

@@ -38,6 +38,7 @@ required=(
   "$box/ops/install.sh"
   "$box/ops/engine-run.sh"
   "$box/ops/host-helper-on.sh"
+  "$box/ops/save-service-log.sh"
   "$box/ops/lares-host-helper.socket"
   "$box/ops/lares-host-helper.service"
   "$box/ops/maintenance-custody.py"
