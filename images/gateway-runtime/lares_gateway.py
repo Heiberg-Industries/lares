@@ -29,8 +29,8 @@ from litellm.llms.custom_httpx.http_handler import AsyncHTTPHandler
 from openai import AsyncOpenAI
 
 from admission_contract import (
-    ADMIT_PATH, SETTLE_PATH, INSTALLATION_KEY, ADMISSION_REFUSED_TYPE, ADMISSION_REFUSED_TEXT, CONTROL_ROUTES, HASH, MAX_RPC_BYTES, MODEL_ROUTES,
-    NATIVE_MASTER_ROUTES, MAX_NATIVE_LOOKUP_BODY, native_lookup_query, native_lookup_key_hash, native_unblock_key_hash,
+    ADMIT_PATH, SETTLE_PATH, INSTALLATION_KEY, ADMISSION_REFUSED_TYPE, ADMISSION_REFUSED_TEXT, HASH, HEALTH_ROUTES, MAX_RPC_BYTES, MODEL_ROUTES,
+    NATIVE_MASTER_ROUTES, MAX_NATIVE_LOOKUP_BODY, check_native_body, check_native_query,
     RPC_TIMEOUT, TICKET, VERSION, Profile, Refused, RequestState, TerminalEvidence, WireEvidence, canonical,
     https_url, native_route_allowed, parse_json, protected_key, sign, valid_anthropic_safety_metadata, verify,
     MAIN_KEY_ENV, PHYSICAL_HEADER_SECONDS, PHYSICAL_BODY_SECONDS, TERMINAL_TAIL_SECONDS, CLEANUP_SECONDS, NATIVE_POLICY_SECONDS,
@@ -889,24 +889,22 @@ class GatewayApp:
         try:
             if scope["type"] != "http" or scope.get("raw_path", scope["path"].encode()) != scope["path"].encode(): raise Refused()
             route = (scope["method"], scope["path"])
-            if route in NATIVE_MASTER_ROUTES:
-                query = scope.get("query_string", b"")
-                if route[0] == "GET": native_lookup_query(route[1], query)
-                elif query: raise Refused()
-
-                # These native operations expose or change key state. Only
-                # the configured gateway master Bearer may reach LiteLLM's own auth.
-                # A role-bearing virtual key is still a virtual key and is refused here.
+            if route in NATIVE_MASTER_ROUTES or route in HEALTH_ROUTES:
+                check_native_query(route[1], scope.get("query_string", b""))
                 headers = {}
                 admin_headers = {b"host", b"connection", b"content-type", b"content-length", b"authorization", b"accept", b"accept-encoding", b"accept-language", b"sec-fetch-mode", b"user-agent"}
                 for name, value in scope["headers"]:
                     name = name.lower()
                     if name in headers or name not in admin_headers: raise Refused()
                     headers[name] = value
-                authorization = headers.get(b"authorization", b"")
-                configured_master = runtime.master_key
-                if (not authorization.startswith(b"Bearer ") or not configured_master or
-                    not hmac.compare_digest(authorization[7:], configured_master.encode("utf-8"))): raise Refused()
+                # The native operations expose or change key state. Only the configured gateway master Bearer
+                # may reach LiteLLM's own auth; a role-bearing virtual key is still a virtual key and is refused
+                # here. The two health routes need no key and are held to every other check.
+                if route not in HEALTH_ROUTES:
+                    authorization = headers.get(b"authorization", b"")
+                    configured_master = runtime.master_key
+                    if (not authorization.startswith(b"Bearer ") or not configured_master or
+                        not hmac.compare_digest(authorization[7:], configured_master.encode("utf-8"))): raise Refused()
 
                 maximum = MAX_NATIVE_LOOKUP_BODY if route[0] == "POST" else 0
                 if route[0] == "POST":
@@ -925,23 +923,18 @@ class GatewayApp:
                         if len(raw) > maximum: raise Refused()
                         if not message.get("more_body", False): break
                 if length is not None and int(length) != len(raw): raise Refused()
-                if route == ("POST", "/key/unblock"): native_unblock_key_hash(bytes(raw))
-                elif route[0] == "POST": native_lookup_key_hash(bytes(raw))
+                if route[0] == "POST": check_native_body(route[1], bytes(raw))
                 consumed = False
-                async def replay_lookup():
+                async def replay_native():
                     nonlocal consumed
                     if not consumed:
                         consumed = True
                         return {"type": "http.request", "body": bytes(raw), "more_body": False}
                     return await receive()
                 native_invoked = True
-                await self.native(scope, replay_lookup, outward_send)
+                await self.native(scope, replay_native, outward_send)
                 return
             if scope.get("query_string"): raise Refused()
-            if route in CONTROL_ROUTES:
-                native_invoked = True
-                await self.native(scope, receive, outward_send)
-                return
             if route[0] != "POST" or route[1] not in MODEL_ROUTES: raise Refused()
             diagnostic = begin_model_request_diagnostic()
             runtime.check_runtime()

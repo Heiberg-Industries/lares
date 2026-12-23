@@ -1190,24 +1190,28 @@ exec litellm --config "$CONFIG_FILE_PATH"
         require(result["status"]==200,"Native fixture provisioning refused")
         return result["body"]
 
-    def provision(self,url,exact=False,models=("lares-brain",)):
+    def mint(self,url,team,member,alias,models=("lares-brain",)):
+        """A member key exactly as the keeper creates it: its own secret, blocked until it is unblocked by its fingerprint."""
+        key="sk-"+secrets.token_urlsafe(32);self.disposable_secrets.append(key.encode())
+        reply=self.admin(url,"/key/generate",{"key":key,"key_alias":alias,"key_type":"llm_api","team_id":team,"user_id":member,
+            "max_budget":100,"budget_duration":"1d","models":list(models),"blocked":True})
+        require(reply.get("key")==key,"Blocked fixture key was not returned exactly")
+        return key,hashlib.sha256(key.encode()).hexdigest()
+
+    def provision(self,url,models=("lares-brain",)):
         team="team-"+uuid.uuid4().hex;member="member-"+uuid.uuid4().hex
         self.admin(url,"/team/new",{"team_id":team,"max_budget":100,"models":list(models),"budget_duration":"1d"})
-        user={"user_id":member,"max_budget":100,"auto_create_key":False}
-        if exact:user["user_role"]="internal_user"
-        self.admin(url,"/user/new",user)
-        self.admin(url,"/team/member_add",{"team_id":team,"max_budget_in_team":100,"member":{"role":"user","user_id":member}})
-        key_request={"team_id":team,"user_id":member,"max_budget":100,"models":list(models),"budget_duration":"1d","key_type":"llm_api"}
-        if exact:key_request.update({"blocked":False})
-        result=self.admin(url,"/key/generate",key_request)
-        self.disposable_secrets.append(result["key"].encode())
-        fingerprint=hashlib.sha256(result["key"].encode()).hexdigest()
+        self.admin(url,"/user/new",{"user_id":member,"max_budget":100,"auto_create_key":False,"user_role":"internal_user"})
+        self.admin(url,"/team/member_add",{"team_id":team,"max_budget_in_team":100,"budget_duration":"1d",
+            "allowed_models":list(models),"member":{"role":"user","user_id":member}})
+        key,fingerprint=self.mint(url,team,member,"probe-member-"+uuid.uuid4().hex,models)
+        self.admin(url,"/key/unblock",{"key":fingerprint})
         readback=self.admin(url,"/v2/key/info",{"keys":[fingerprint]})
         rows=readback.get("info",[])
         require(readback.get("key")==[fingerprint] and len(rows)==1 and type(rows[0]) is dict and
             rows[0].get("key_type")=="llm_api" and rows[0].get("allowed_routes")==["llm_api_routes"],
             "Native model key did not retain the exact pinned llm_api_routes grant")
-        return result["key"],team,member
+        return key,team,member
 
     def sdk(self,url,key,lane,**opts):
         return self.client({"kind":"sdk","url":url,"key":key,"lane":lane,"ticket":secrets.token_urlsafe(32),**opts})
@@ -1678,7 +1682,7 @@ exec litellm --config "$CONFIG_FILE_PATH"
         restore_membership=f'''BEGIN; DELETE FROM "LiteLLM_TeamMembership" WHERE {membership_where}; INSERT INTO "LiteLLM_TeamMembership" SELECT * FROM json_populate_record(NULL::"LiteLLM_TeamMembership", '{membership_json}'::json); COMMIT;'''
         mutations=[
             ("blocked-key",f'''UPDATE "LiteLLM_VerificationToken" SET blocked=true WHERE token='{fingerprint}' ''',f'''UPDATE "LiteLLM_VerificationToken" SET blocked=false WHERE token='{fingerprint}' '''),
-            ("member-models",f'''UPDATE "LiteLLM_BudgetTable" SET allowed_models=ARRAY['another-model'] WHERE budget_id=(SELECT budget_id FROM "LiteLLM_TeamMembership" WHERE {membership_where})''',f'''UPDATE "LiteLLM_BudgetTable" SET allowed_models=ARRAY[]::text[] WHERE budget_id=(SELECT budget_id FROM "LiteLLM_TeamMembership" WHERE {membership_where})'''),
+            ("member-models",f'''UPDATE "LiteLLM_BudgetTable" SET allowed_models=ARRAY['another-model'] WHERE budget_id=(SELECT budget_id FROM "LiteLLM_TeamMembership" WHERE {membership_where})''',f'''UPDATE "LiteLLM_BudgetTable" SET allowed_models=ARRAY['lares-brain'] WHERE budget_id=(SELECT budget_id FROM "LiteLLM_TeamMembership" WHERE {membership_where})'''),
             ("member-cap",f'''UPDATE "LiteLLM_BudgetTable" SET max_budget=0 WHERE budget_id=(SELECT budget_id FROM "LiteLLM_TeamMembership" WHERE {membership_where})''',f'''UPDATE "LiteLLM_BudgetTable" SET max_budget=100 WHERE budget_id=(SELECT budget_id FROM "LiteLLM_TeamMembership" WHERE {membership_where})'''),
             ("removed-membership",f'''DELETE FROM "LiteLLM_TeamMembership" WHERE {membership_where}''',restore_membership),
             ("blocked-team",f'''UPDATE "LiteLLM_TeamTable" SET blocked=true WHERE team_id='{team}' ''',f'''UPDATE "LiteLLM_TeamTable" SET blocked=false WHERE team_id='{team}' '''),
@@ -1712,21 +1716,15 @@ exec litellm --config "$CONFIG_FILE_PATH"
         self.case(provider+"-concurrent-isolation",concurrency)
 
     def guarded_native_lookups(self,provider,url):
-        key,team,user=self.provision(url,exact=True)
+        key,team,user=self.provision(url)
         ordinary_hash=hashlib.sha256(key.encode()).hexdigest()
         role_keys={"ordinary":key};role_hashes={"ordinary":ordinary_hash}
         for role in ("management","read_only"):
-            minted=self.admin(url,"/key/generate",{"team_id":team,"user_id":user,"key_alias":"probe-"+role+"-"+uuid.uuid4().hex,
-                "key_type":role,"blocked":False,"max_budget":100,"models":["lares-brain"],"budget_duration":"1d"})
-            role_keys[role]=minted["key"];role_hashes[role]=hashlib.sha256(minted["key"].encode()).hexdigest()
-            self.disposable_secrets.append(minted["key"].encode())
-        blocked_key="sk-"+secrets.token_urlsafe(32)
-        blocked_hash=hashlib.sha256(blocked_key.encode()).hexdigest()
-        blocked_alias="probe-blocked-"+uuid.uuid4().hex
-        blocked_reply=self.admin(url,"/key/generate",{"key":blocked_key,"key_alias":blocked_alias,"key_type":"llm_api",
-            "team_id":team,"user_id":user,"blocked":True,"max_budget":100,"models":["lares-brain"],"budget_duration":"1d"})
-        require(blocked_reply.get("key")==blocked_key,"Atomic blocked fixture key was not returned exactly")
-        self.disposable_secrets.append(blocked_key.encode())
+            # The gateway forwards no request that creates such a key, so its row is given the role directly.
+            role_keys[role],role_hashes[role]=self.mint(url,team,user,"probe-role-"+uuid.uuid4().hex)
+            self.sql(f'''UPDATE "LiteLLM_VerificationToken" SET key_type='{role}',blocked=false,
+                allowed_routes=ARRAY['{"management_routes" if role=="management" else "info_routes"}'] WHERE token='{role_hashes[role]}' ''')
+        blocked_key,blocked_hash=self.mint(url,team,user,"probe-blocked-"+uuid.uuid4().hex)
         def counters_unchanged(before,after):
             return (before.get("upstream")==after.get("upstream") and before.get("gates")==after.get("gates") and
                 before.get("traps")==after.get("traps") and before.get("receipts")==after.get("receipts"))
@@ -1740,11 +1738,7 @@ exec litellm --config "$CONFIG_FILE_PATH"
 
         def authenticated_role_keys():
             before=self.control()
-            native_checks=[
-                lookup("GET","/v1/model/info",credential=role_keys["ordinary"]),
-                lookup("GET","/key/info",credential=role_keys["management"]),
-                lookup("GET","/key/info",credential=role_keys["read_only"]),
-            ]
+            model_reply=lookup("GET","/v1/model/info",credential=self.master)
             team_reply=lookup("GET","/team/info?team_id="+team,credential=self.master)
             user_reply=lookup("GET","/user/info?user_id="+user,credential=self.master)
             inventory=lookup("GET","/key/list?user_id="+user,credential=self.master)
@@ -1773,11 +1767,13 @@ exec litellm --config "$CONFIG_FILE_PATH"
                 for reply,rows,role in zip(role_readbacks,role_rows,("management","read_only"))),"Role-bearing key readback differed")
             require(blocked_readback.get("status")==200 and len(blocked_rows)==1 and type(blocked_rows[0]) is dict and
                 blocked_rows[0].get("key_type")=="llm_api" and blocked_rows[0].get("blocked") is True,"Atomic blocked key readback differed")
-            require([reply.get("status") for reply in native_checks]==[200,200,200],"Native authentication failed for a valid role-bearing key")
-            require(lookup("GET","/v1/model/info",credential=blocked_key).get("status") in (401,403),"Atomic blocked key authenticated on a read route")
+            served=model_reply.get("body",{}).get("data",[]) if type(model_reply.get("body")) is dict else []
+            require(model_reply.get("status")==200 and "lares-brain" in [item.get("model_name") for item in served if type(item) is dict],
+                "Master model list did not name the served models")
+            require(all(lookup("GET",path).get("status")==200 for path in ("/health/liveliness","/health/readiness")),"A health route needed a key")
             after_reads=self.control()
             require(counters_unchanged(before,after) and counters_unchanged(after,after_reads),"Native lookup or auth check reached model/provider dispatch")
-            forbidden=[(method,path) for method,path in (("GET","/team/info?team_id="+team),("GET","/key/list?user_id="+user),("GET","/user/info?user_id="+user),("POST","/v2/key/info"))]
+            forbidden=[(method,path) for method,path in (("GET","/team/info?team_id="+team),("GET","/key/list?user_id="+user),("GET","/user/info?user_id="+user),("GET","/v1/model/info"),("POST","/v2/key/info"),("POST","/key/delete"))]
             denied=[]
             for method,path in forbidden:
                 body={"keys":[ordinary_hash]} if method=="POST" else None
@@ -1812,26 +1808,34 @@ exec litellm --config "$CONFIG_FILE_PATH"
                 lookup("GET","/user/info",credential=self.master),
                 lookup("POST","/user/info?user_id="+user,credential=self.master),
                 lookup("GET","/user/info/?user_id="+user,credential=self.master),
+                lookup("GET","/health/readiness?extra=x"),
+                lookup("GET","/health/readiness",headers={"content-type":"application/json"}),
+                lookup("GET","/v1/model/info?extra=x",credential=self.master),
+                lookup("GET","/v1/model/info",credential=self.master,headers={"content-type":"application/json"}),
+                lookup("POST","/key/delete",credential=self.master,body={"keys":[ordinary_hash],"extra":True}),
+                lookup("POST","/key/delete",credential=self.master,body={"keys":[ordinary_hash]},headers={"content-type":"application/json; charset=utf-8"}),
+                lookup("POST","/team/new",credential=self.master,body={"team_id":team}),
+                lookup("GET","/v1/models",credential=self.master),
+                lookup("GET","/key/info",credential=self.master),
+                lookup("POST","/key/update",credential=self.master,body={"key":ordinary_hash}),
+                lookup("POST","/user/update",credential=self.master,body={"user_id":user}),
+                lookup("POST","/team/member_delete",credential=self.master,body={"team_id":team,"user_id":user}),
             ]
             require(all(type(reply) is dict and reply.get("status")==400 for reply in malformed),"Malformed lookup boundary was accepted")
             after_malformed=self.control()
             require(counters_unchanged(after_denied,after_malformed),"Malformed lookup reached model/provider dispatch")
             hashes=sorted([*role_hashes.values(),blocked_hash])
-            deleted=lookup("POST","/key/delete",credential=self.master,body={"keys":hashes})
+            deleted=[lookup("POST","/key/delete",credential=self.master,body={"keys":[item]}) for item in hashes]
             absent=[lookup("POST","/v2/key/info",credential=self.master,body={"keys":[item]}) for item in hashes]
             after_delete=self.control()
-            require(deleted.get("status")==200 and all(reply.get("status")==200 and reply.get("body",{}).get("key")==[item] and
+            require(all(reply.get("status")==200 for reply in deleted) and all(reply.get("status")==200 and reply.get("body",{}).get("key")==[item] and
                 reply.get("body",{}).get("info")==[] for item,reply in zip(hashes,absent)),"Deleted fixture key was not strictly absent")
             require(counters_unchanged(after_malformed,after_delete),"Native lookup or deletion reached model/provider dispatch")
         self.case(provider+"-guarded-native-lookups-auth-refusal-and-cleanup",authenticated_role_keys)
 
         def guarded_native_unblock():
-            key="sk-"+secrets.token_urlsafe(32);fingerprint=hashlib.sha256(key.encode()).hexdigest()
             alias="probe-unblock-"+uuid.uuid4().hex
-            minted=self.admin(url,"/key/generate",{"key":key,"key_alias":alias,"key_type":"llm_api","team_id":team,"user_id":user,
-                "max_budget":100,"models":["lares-brain"],"budget_duration":"1d","blocked":True})
-            require(minted.get("key")==key,"Blocked unblock fixture key was not returned exactly")
-            self.disposable_secrets.append(key.encode())
+            key,fingerprint=self.mint(url,team,user,alias)
             before=self.control()
             malformed=[
                 lookup("GET","/key/unblock",credential=self.master),
@@ -1849,20 +1853,23 @@ exec litellm --config "$CONFIG_FILE_PATH"
             acknowledgement=lookup("POST","/key/unblock",credential=self.master,body={"key":fingerprint})
             readback=lookup("POST","/v2/key/info",credential=self.master,body={"keys":[fingerprint]})
             rows=readback.get("body",{}).get("info",[]) if type(readback.get("body")) is dict else []
-            auth=lookup("GET","/v1/models",credential=key)
             after_allowed=self.control()
             require(acknowledgement.get("status")==200 and readback.get("status")==200 and readback.get("body",{}).get("key")==[fingerprint] and
                 len(rows)==1 and type(rows[0]) is dict and rows[0].get("key_alias")==alias and rows[0].get("key_type")=="llm_api" and
                 rows[0].get("team_id")==team and rows[0].get("user_id")==user and rows[0].get("max_budget")==100 and
                 rows[0].get("budget_duration")=="1d" and rows[0].get("models")==["lares-brain"] and
-                rows[0].get("blocked") is False and auth.get("status")==200,
-                "Master unblock acknowledgement did not match exact unblocked native readback/authentication")
-            require(counters_unchanged(after_denied,after_allowed),"Native unblock/readback/auth check reached model/provider dispatch")
+                rows[0].get("blocked") is False,
+                "Master unblock acknowledgement did not match exact unblocked native readback")
+            require(counters_unchanged(after_denied,after_allowed),"Native unblock/readback reached model/provider dispatch")
+            # The unblocked key then authenticates: one model request against the fixture provider.
+            self.warm(url,key)
+            after_model=self.control()
+            require(after_model["upstream"]>after_allowed["upstream"],"The unblocked key made no model request")
             deleted=lookup("POST","/key/delete",credential=self.master,body={"keys":[fingerprint]})
             absent=lookup("POST","/v2/key/info",credential=self.master,body={"keys":[fingerprint]})
             require(deleted.get("status")==200 and absent.get("status")==200 and absent.get("body",{}).get("key")==[fingerprint] and
                 absent.get("body",{}).get("info")==[],"Unblock fixture key cleanup did not confirm exact absence")
-            require(counters_unchanged(after_allowed,self.control()),"Unblock fixture cleanup reached model/provider dispatch")
+            require(counters_unchanged(after_model,self.control()),"Unblock fixture cleanup reached model/provider dispatch")
         self.case(provider+"-guarded-native-unblock-master-only-exact-readback",guarded_native_unblock)
 
         def fresh_user_policy():

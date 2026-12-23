@@ -237,6 +237,8 @@ export function renderGatewayConfig(opts: GatewayConfigOptions): string {
       use_chat_completions_url_for_anthropic_messages: true,
     },
     router_settings: { num_retries: 0, fallbacks: [], context_window_fallbacks: [], content_policy_fallbacks: [] },
+    // `disable_error_logs` is deliberately not set. In the pinned LiteLLM it skips more than the log rows: the cost of a reply that
+    // broke off partway is then not added to `spend` either, and the admission adapter compares `spend` with every native cap.
     general_settings: {
       master_key: "os.environ/LARES_GATEWAY_MASTER_KEY",
       background_health_checks: false,

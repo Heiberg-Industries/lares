@@ -85,8 +85,9 @@ console.log(`INFO model_group_alias entries present in the envelope: ${info.body
 // 4. refusal statuses
 const none = await raw(GATEWAY_ROUTES.modelInfo);
 const wrong = await raw(GATEWAY_ROUTES.modelInfo, "sk-deliberately-wrong-0000000000");
-check("no key -> 401/403", [401, 403].includes(none.status), { status: none.status });
-check("wrong key -> 401/403", [401, 403].includes(wrong.status), { status: wrong.status });
+// 400 is the Lares gateway's own request check, which answers before LiteLLM; 401/403 is LiteLLM on its own.
+check("no key -> 400/401/403", [400, 401, 403].includes(none.status), { status: none.status });
+check("wrong key -> 400/401/403", [400, 401, 403].includes(wrong.status), { status: wrong.status });
 check("adapter maps a wrong key to refused", (await gw.modelInfo("sk-deliberately-wrong-0000000000")).kind === "refused", {});
 
 // 5. unreachable branch: a closed local port
@@ -99,7 +100,8 @@ for (const path of Object.values(GATEWAY_ROUTES)) {
   check(`${path} does not redirect`, r.status < 300 || r.status >= 400, { status: r.status });
 }
 
-// Optional: read-only key questions for the later external-gateway ticket. Mints then deletes a key.
+// Optional: read-only key questions for the later external-gateway ticket. Mints then deletes a key. Only on LiteLLM on its
+// own: the Lares gateway forwards no key of this kind.
 if (process.argv.includes("--read-only-key")) {
   if (process.env.LARES_PROBE_APPROVED !== "1") throw new Error("--read-only-key mints a key: set LARES_PROBE_APPROVED=1");
   const roKey = `sk-probe-${Math.random().toString(36).slice(2)}${Math.random().toString(36).slice(2)}`;

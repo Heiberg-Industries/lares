@@ -1,3 +1,5 @@
+import { BUDGET_ADMISSION_REFUSED_TYPE } from "@lares/agent-kit/gateway-budget";
+
 /**
  * Read-only adapter for the gateway (LiteLLM), used only by the keeper's `gateway.status` action.
  *
@@ -71,6 +73,11 @@ export class GatewayAdmin {
     let response: Response;
     try { response = await this.call(GATEWAY_ROUTES.modelInfo, key); } catch { return { kind: "unavailable" }; }
     if (response.status === 401 || response.status === 403) return { kind: "refused" };
+    // The gateway's own request check answers a wrong key before LiteLLM sees it, with one fixed 400.
+    if (response.status === 400) {
+      const refusal: unknown = await response.json().catch(() => null);
+      return { kind: isRecord(refusal) && isRecord(refusal.error) && refusal.error.type === BUDGET_ADMISSION_REFUSED_TYPE ? "refused" : "unavailable" };
+    }
     if (response.status !== 200) return { kind: "unavailable" };
     let body: unknown;
     try { body = await response.json(); } catch { return { kind: "invalid" }; }
