@@ -189,7 +189,8 @@ async function mcpCheck(grant: Grant, tools: Map<Product, Tool[]>): Promise<Set<
   return works;
 }
 
-const PREFIX = 'Lares MCP probe';
+// Its own per run, so clean-up never touches another run's events.
+const PREFIX = `Lares MCP probe ${randomUUID().slice(0, 8)}`;
 const eventTimes = () => {
   const start = new Date(Date.now() + 30 * 86_400_000);
   return { start: start.toISOString(), end: new Date(start.getTime() + 30 * 60_000).toISOString() };
