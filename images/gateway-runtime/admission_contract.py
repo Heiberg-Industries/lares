@@ -46,21 +46,25 @@ PROVIDER_KEY_MAX_BYTES = 4096
 KEY_REVISION = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\Z")
 MODEL_ROUTES = frozenset(("/v1/messages", "/v1/chat/completions", EMBEDDINGS_PATH))
 NATIVE_MODEL_ROUTE_GROUP = "llm_api_routes"
-# Every forwarded route still executes LiteLLM's native authentication. /health is paid.
-CONTROL_ROUTES = frozenset((
-    ("GET", "/health/liveliness"), ("GET", "/health/readiness"),
-    ("GET", "/v1/model/info"), ("GET", "/v1/models"), ("GET", "/key/info"),
-    ("POST", "/key/generate"), ("POST", "/key/delete"), ("POST", "/key/update"),
-    ("POST", "/team/new"), ("POST", "/team/member_add"),
-    ("POST", "/team/member_delete"), ("POST", "/user/new"), ("POST", "/user/update"),
-))
+# The only routes forwarded without a key, and always without contents. /health itself is paid and is not forwarded.
+HEALTH_ROUTES = frozenset((("GET", "/health/liveliness"), ("GET", "/health/readiness")))
 HASH = re.compile(r"[0-9a-f]{64}\Z")
 TICKET = re.compile(r"[A-Za-z0-9_-]{43}\Z")
 NATIVE_LOOKUP_ROUTES = frozenset((("POST", "/v2/key/info"), ("GET", "/team/info"), ("GET", "/key/list"), ("GET", "/user/info")))
-NATIVE_MASTER_ROUTES = NATIVE_LOOKUP_ROUTES | frozenset((("POST", "/key/unblock"),))
+# Every other forwarded route that is not a model route. Each one needs the gateway's master key and has a caller in this
+# repository; a route without a caller is not listed, so it is refused.
+NATIVE_MASTER_ROUTES = NATIVE_LOOKUP_ROUTES | frozenset((
+    ("GET", "/v1/model/info"), ("POST", "/key/generate"), ("POST", "/key/delete"), ("POST", "/key/unblock"),
+    ("POST", "/team/new"), ("POST", "/team/member_add"), ("POST", "/user/new"),
+))
 NATIVE_LOOKUP_GET_QUERY = {"/team/info": "team_id", "/key/list": "user_id", "/user/info": "user_id"}
 MAX_NATIVE_LOOKUP_BODY = 1024
 OPAQUE_NATIVE_ID = re.compile(r"[A-Za-z0-9-]{1,80}\Z")
+NATIVE_KEY = re.compile(r"sk-[A-Za-z0-9_-]{13,256}\Z")
+NATIVE_DURATION = re.compile(r"[1-9][0-9]{0,3}[smhdwMy]\Z")
+NATIVE_AGENT_NAME = re.compile(r"[a-z][a-z0-9-]{1,30}\Z")
+MAX_NATIVE_MODELS = 16
+MAX_NATIVE_BUDGET = 1_000_000_000
 
 
 def valid_anthropic_safety_metadata(value, path, provider):
@@ -113,7 +117,7 @@ def native_lookup_query(path, query_string):
 
 
 def native_lookup_key_hash(raw):
-    """Require one bounded, exact hash lookup document with no extra authority."""
+    """Require one bounded, exact document naming one key by its hash, with no extra authority."""
     if not isinstance(raw, bytes) or len(raw) > MAX_NATIVE_LOOKUP_BODY: raise Refused()
     body = parse_json(raw)
     keys = body.get("keys")
@@ -129,6 +133,70 @@ def native_unblock_key_hash(raw):
     key = body.get("key")
     if set(body) != {"key"} or not isinstance(key, str) or not HASH.fullmatch(key): raise Refused()
     return key
+
+
+def native_text(pattern):
+    return lambda value: type(value) is str and pattern.fullmatch(value) is not None
+
+
+def native_budget(value):
+    return type(value) in (int, float) and 0 < value <= MAX_NATIVE_BUDGET
+
+
+def native_models(value):
+    return (type(value) is list and 1 <= len(value) <= MAX_NATIVE_MODELS and all(map(native_text(MODEL_NAME), value))
+            and len(set(value)) == len(value))
+
+
+def native_fields(value, checks):
+    """Exactly these fields, each passing its own check. Nothing optional and nothing extra."""
+    return type(value) is dict and set(value) == set(checks) and all(check(value[name]) for name, check in checks.items())
+
+
+def native_team_document(body):
+    return native_fields(body, {"team_id": native_text(OPAQUE_NATIVE_ID), "max_budget": native_budget, "models": native_models,
+                                "budget_duration": native_text(NATIVE_DURATION)})
+
+
+def native_user_document(body):
+    return native_fields(body, {"user_id": native_text(OPAQUE_NATIVE_ID), "max_budget": native_budget,
+                                "auto_create_key": lambda value: value is False, "user_role": lambda value: value == "internal_user"})
+
+
+def native_member_document(body):
+    member = lambda value: native_fields(value, {"role": lambda role: role == "user", "user_id": native_text(OPAQUE_NATIVE_ID)})
+    return native_fields(body, {"team_id": native_text(OPAQUE_NATIVE_ID), "max_budget_in_team": native_budget,
+                                "budget_duration": native_text(NATIVE_DURATION), "allowed_models": native_models, "member": member})
+
+
+def native_generate_document(body):
+    """The two keys the keeper creates: a person's, always created blocked, and an agent's, named after the agent."""
+    common = {"key": native_text(NATIVE_KEY), "key_type": lambda value: value == "llm_api", "models": native_models,
+              "max_budget": native_budget, "budget_duration": native_text(NATIVE_DURATION)}
+    person = {**common, "key_alias": native_text(OPAQUE_NATIVE_ID), "team_id": native_text(OPAQUE_NATIVE_ID),
+              "user_id": native_text(OPAQUE_NATIVE_ID), "blocked": lambda value: value is True}
+    metadata = lambda value: native_fields(value, {"managed_by": lambda name: name == "lares", "agent": native_text(NATIVE_AGENT_NAME)})
+    agent = {**common, "key_alias": lambda value: type(value) is str, "metadata": metadata}
+    return native_fields(body, person) or (native_fields(body, agent) and body["key_alias"] == "lares-agent-" + body["metadata"]["agent"])
+
+
+NATIVE_WRITE_DOCUMENTS = {"/key/generate": native_generate_document, "/team/new": native_team_document,
+                          "/team/member_add": native_member_document, "/user/new": native_user_document}
+
+
+def check_native_query(path, query_string):
+    """A lookup carries its one exact query. No other forwarded route carries any."""
+    if path in NATIVE_LOOKUP_GET_QUERY: native_lookup_query(path, query_string)
+    elif query_string: raise Refused()
+
+
+def check_native_body(path, raw):
+    """Accept only the document a real caller sends to this route."""
+    if path == "/key/unblock": native_unblock_key_hash(raw)
+    elif path in ("/v2/key/info", "/key/delete"): native_lookup_key_hash(raw)
+    else:
+        document = NATIVE_WRITE_DOCUMENTS.get(path)
+        if document is None or not isinstance(raw, bytes) or len(raw) > MAX_NATIVE_LOOKUP_BODY or not document(parse_json(raw)): raise Refused()
 
 
 def native_route_allowed(allowed_routes, path):
