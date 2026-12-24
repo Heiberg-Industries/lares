@@ -25,7 +25,7 @@ import fcntl
 ROOT = pathlib.Path(__file__).resolve().parents[3]
 import sys
 sys.path.insert(0, str(ROOT / "images/gateway-runtime"))
-from admission_contract import ADMIT_PATH, RequestState, Refused, request_hash, sign, verify, parse_json, canonical, Profile, TerminalEvidence, WireEvidence, MAX_RESPONSE_BYTES, native_lookup_query, native_lookup_key_hash, native_unblock_key_hash, NATIVE_LOOKUP_ROUTES, NATIVE_MASTER_ROUTES, MAX_NATIVE_LOOKUP_BODY, MODEL_ROUTES, native_route_allowed, valid_anthropic_safety_metadata, ADMISSION_REFUSED_TEXT
+from admission_contract import ADMIT_PATH, RequestState, Refused, request_hash, sign, verify, parse_json, canonical, Profile, TerminalEvidence, WireEvidence, MAX_RESPONSE_BYTES, native_lookup_query, native_lookup_key_hash, native_unblock_key_hash, check_native_body, check_native_query, HEALTH_ROUTES, NATIVE_MASTER_ROUTES, MAX_NATIVE_LOOKUP_BODY, MODEL_ROUTES, native_route_allowed, valid_anthropic_safety_metadata, ADMISSION_REFUSED_TEXT
 
 
 class ContractTests(unittest.TestCase):
@@ -1019,8 +1019,8 @@ class RefusalProvenanceTests(unittest.IsolatedAsyncioTestCase):
         self.runtime = types.SimpleNamespace(profile=self.profile, endpoint="a" * 64, check_runtime=lambda **kwargs: None,
             validation_stage="not-started", master_key="fixture-master-key")
         self.namespace = {"asyncio":asyncio,"time":time,"hmac":__import__("hmac"),"re":__import__("re"),"current_request":self.request_context,"runtime":self.runtime,
-            "CONTROL_ROUTES":frozenset(),"NATIVE_LOOKUP_ROUTES":NATIVE_LOOKUP_ROUTES,"NATIVE_MASTER_ROUTES":NATIVE_MASTER_ROUTES,"MAX_NATIVE_LOOKUP_BODY":MAX_NATIVE_LOOKUP_BODY,
-            "native_lookup_query":native_lookup_query,"native_lookup_key_hash":native_lookup_key_hash,"native_unblock_key_hash":native_unblock_key_hash,
+            "HEALTH_ROUTES":HEALTH_ROUTES,"NATIVE_MASTER_ROUTES":NATIVE_MASTER_ROUTES,"MAX_NATIVE_LOOKUP_BODY":MAX_NATIVE_LOOKUP_BODY,
+            "check_native_body":check_native_body,"check_native_query":check_native_query,
             "MODEL_ROUTES":frozenset(("/v1/messages",)),"TICKET":__import__("re").compile(r"[A-Za-z0-9_-]{43}\Z"),
             "Refused":Refused,"RequestState":RequestState,"canonical":lambda value:json.dumps(value,sort_keys=True,separators=(",",":"),ensure_ascii=True).encode(),
             "ADMISSION_REFUSED_TYPE":"budget_admission_refused","ADMISSION_REFUSED_TEXT":"I could not verify permission to spend. Please check the gateway setup.",
@@ -1055,7 +1055,7 @@ class RefusalProvenanceTests(unittest.IsolatedAsyncioTestCase):
     def tearDown(self): self.diag_dir.cleanup()
 
     async def native(self, scope, receive, send):
-        if (scope.get("method"), scope.get("path")) in NATIVE_MASTER_ROUTES:
+        if (scope.get("method"), scope.get("path")) in NATIVE_MASTER_ROUTES | HEALTH_ROUTES:
             self.native_calls += 1
             self.native_scope = scope
             self.native_body = await receive()
@@ -1237,6 +1237,190 @@ class RefusalProvenanceTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(sent[0]["status"],400);self.assertEqual(self.native_calls,0)
         sent=await self.call_lookup("GET","/user/info",query=b"user_id=user-123",auth=None)
         self.assertEqual(sent[0]["status"],400);self.assertEqual(self.native_calls,0)
+
+    # What each caller in this repository sends: the keeper's two gateway clients and the restore script.
+    WRITES = {
+        "/team/new": {"team_id":"team-123","max_budget":100,"models":["lares-brain","lares-gate"],"budget_duration":"1d"},
+        "/user/new": {"user_id":"user-123","max_budget":12.5,"auto_create_key":False,"user_role":"internal_user"},
+        "/team/member_add": {"team_id":"team-123","max_budget_in_team":100,"budget_duration":"1d","allowed_models":["lares-brain"],"member":{"role":"user","user_id":"user-123"}},
+        "/key/generate": {"key":"sk-"+"a"*43,"key_alias":"alias-123","key_type":"llm_api","team_id":"team-123","user_id":"user-123","max_budget":100,"budget_duration":"1d","models":["lares-brain"],"blocked":True},
+        "/key/delete": {"keys":["a"*64]},
+        "/v2/key/info": {"keys":["a"*64]},
+        "/key/unblock": {"key":"a"*64},
+    }
+    AGENT_KEY = {"key":"sk-"+"a"*43,"key_alias":"lares-agent-example","key_type":"llm_api","models":["lares-brain","lares-writer","lares-utility","lares-gate","lares-embed"],"max_budget":5,"budget_duration":"1d","metadata":{"managed_by":"lares","agent":"example"}}
+    READS = (("/v1/model/info",b""),("/team/info",b"team_id=team-123"),("/key/list",b"user_id=user-123"),("/user/info",b"user_id=user-123"))
+    HEALTH = ("/health/liveliness","/health/readiness")
+
+    def every_master_request(self):
+        for path,query in self.READS: yield "GET",path,query,b""
+        for path,document in self.WRITES.items(): yield "POST",path,b"",json.dumps(document).encode()
+
+    async def refused(self, method, path, **request):
+        self.native_calls=self.model_native_calls=0
+        sent=await self.call_lookup(method,path,**request)
+        self.assertEqual((sent[0]["status"],self.native_calls,self.model_native_calls),(400,0,0))
+        self.assertEqual(json.loads(sent[1]["body"])["error"]["type"],"budget_admission_refused")
+
+    async def forwarded(self, method, path, **request):
+        self.native_calls=0
+        sent=await self.call_lookup(method,path,**request)
+        self.assertEqual((sent[0]["status"],self.native_calls),(200,1))
+        self.assertEqual(self.native_body["body"],request.get("body",b""))
+
+    async def test_every_forwarded_route_is_listed_here(self):
+        listed={(method,path) for method,path,_,_ in self.every_master_request()}
+        self.assertEqual(NATIVE_MASTER_ROUTES,listed)
+        self.assertEqual(HEALTH_ROUTES,{("GET",path) for path in self.HEALTH})
+
+    async def test_every_real_management_request_is_forwarded_unchanged(self):
+        for method,path,query,body in self.every_master_request():
+            with self.subTest(path=path): await self.forwarded(method,path,query=query,body=body)
+        await self.forwarded("POST","/key/generate",body=json.dumps(self.AGENT_KEY).encode())
+
+    async def test_the_keepers_own_clients_send_only_requests_that_are_forwarded(self):
+        # Runs the production clients against a recording fetch, so a changed caller cannot drift from this check.
+        script = """
+import { mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { BudgetNativeCredentialClient } from './services/keeper/lib/budget-native-client.ts';
+import { LiteLLMGatewayKeys } from './services/keeper/lib/gateway-keys.ts';
+import { GatewayAdmin } from './services/keeper/lib/gateway-admin.ts';
+const sent = [], origin = 'http://gateway.invalid:4000', master = 'sk-fixture-master-key-000000';
+let info = [];
+const record = async (input, init) => {
+  const url = new URL(input);
+  sent.push({ method: init.method, path: url.pathname, query: url.search.slice(1), headers: [...new Headers(init.headers)], body: init.body ?? '' });
+  return new Response(JSON.stringify({ info }), { headers: { 'content-type': 'application/json' } });
+};
+const client = new BudgetNativeCredentialClient(origin, master, record);
+const policy = { maxBudget: 12.5, budgetDuration: '1d', models: ['lares-brain', 'lares-gate'] };
+const ids = { teamId: '00000000-0000-4000-8000-000000000000', userId: '00000000-0000-4000-8000-000000000001' }, hash = 'a'.repeat(64);
+await client.gatewayReady();
+await client.createTeam({ ...policy, teamId: ids.teamId });
+await client.createUser({ userId: ids.userId, maxBudget: 1e-7, userRole: 'internal_user' });
+await client.addMember({ ...policy, ...ids, role: 'user' });
+await client.createBlockedKey({ ...policy, ...ids, key: 'sk-' + '_-'.repeat(21) + 'a', keyAlias: ids.userId });
+await client.unblockKey(hash); await client.deleteKey(hash); await client.lookupKeyHashOnly(hash, hash); await client.listOwnedKeys(ids.userId);
+await client.readTeamPolicy({ teamId: ids.teamId, teamMaxBudget: 1, teamBudgetDuration: '1d', teamModels: ['lares-brain'] });
+await client.readUser({ userId: ids.userId, maxBudget: 1, userRole: 'internal_user' });
+const folder = mkdtempSync(join(tmpdir(), 'lares-gateway-callers-')), masterKeyFile = join(folder, 'master'), secretFile = join(folder, 'key');
+writeFileSync(masterKeyFile, master);
+const keys = new LiteLLMGatewayKeys(record), options = { gatewayUrl: origin, masterKeyFile, secretFile, name: 'example', aliasPrefix: 'lares' };
+await keys.ensure(options).catch(() => {});
+info = [{}];
+await keys.remove(options).catch(() => {});
+const admin = new GatewayAdmin(origin, record);
+await admin.liveliness(); await admin.readiness(); await admin.modelInfo(master);
+console.log(JSON.stringify({ master, sent }));
+"""
+        rendered=subprocess.run(["node","--import","tsx","--input-type=module","-e",script],cwd=ROOT,check=True,capture_output=True,text=True,timeout=30)
+        recorded=json.loads(rendered.stdout)
+        self.runtime.master_key=recorded["master"]
+        for request in recorded["sent"]:
+            body=request["body"].encode();self.native_calls=0;sent=[]
+            scope={"type":"http","method":request["method"],"path":request["path"],"raw_path":request["path"].encode(),"query_string":request["query"].encode(),
+                "headers":[(name.encode(),value.encode()) for name,value in request["headers"]]}
+            async def receive(): return {"type":"http.request","body":body,"more_body":False}
+            async def send(message): sent.append(message)
+            with self.subTest(method=request["method"],path=request["path"]):
+                await self.app(scope,receive,send)
+                self.assertEqual((sent[0]["status"],self.native_calls),(200,1))
+        # Every forwarded route has one of these callers: a route nobody calls has to go.
+        self.assertEqual({(request["method"],request["path"]) for request in recorded["sent"]},NATIVE_MASTER_ROUTES|HEALTH_ROUTES)
+
+    async def test_every_management_request_needs_the_exact_master_key(self):
+        for method,path,query,body in self.every_master_request():
+            for auth in (None,b"",b"Bearer ",b"Bearer wrong-master-key",b"Bearer sk-an-agents-own-valid-key",b"Bearer fixture-master-ke",
+                         b"Bearer fixture-master-key ",b"bearer fixture-master-key",b"fixture-master-key",b"Basic fixture-master-key"):
+                with self.subTest(path=path,auth=auth): await self.refused(method,path,query=query,body=body,auth=auth)
+        self.runtime.master_key=None
+        for method,path,query,body in self.every_master_request():
+            with self.subTest(path=path,configured=False): await self.refused(method,path,query=query,body=body,auth=b"Bearer ")
+
+    async def test_health_needs_no_key_and_accepts_no_contents(self):
+        for path in self.HEALTH:
+            await self.forwarded("GET",path,auth=None)
+            await self.forwarded("GET",path)
+            await self.forwarded("GET",path,auth=None,headers=[(b"content-length",b"0")])
+
+    async def test_reads_accept_no_contents_and_no_other_query(self):
+        reads=[*self.READS,*((path,b"") for path in self.HEALTH)]
+        for path,query in reads:
+            for name,request in (("body",{"body":b"{}"}),("content-type",{"headers":[(b"content-type",b"application/json")]}),
+                                 ("content-length",{"headers":[(b"content-length",b"2")]}),
+                                 ("chunked",{"headers":[(b"transfer-encoding",b"chunked")]}),
+                                 ("query",{"query":(query+b"&" if query else b"")+b"extra=x"}),
+                                 ("unknown-header",{"headers":[(b"x-anything",b"x")]}),
+                                 ("duplicate-header",{"headers":[(b"accept",b"*/*")]})):
+                with self.subTest(path=path,case=name): await self.refused("GET",path,**{"query":query,**request})
+            with self.subTest(path=path,case="method"): await self.refused("POST",path,query=query,body=b"{}")
+            with self.subTest(path=path,case="late-body"):
+                messages=[{"type":"http.request","body":b"","more_body":True},{"type":"http.request","body":b"x","more_body":False}]
+                async def receive(): return messages.pop(0)
+                await self.refused("GET",path,query=query,receive=receive)
+
+    async def test_writes_accept_one_content_type_known_headers_and_a_bounded_size(self):
+        async def raw_headers(path, body, headers):
+            self.native_calls=0
+            scope={"type":"http","method":"POST","path":path,"raw_path":path.encode(),"query_string":b"","headers":headers}
+            async def receive(): return {"type":"http.request","body":body,"more_body":False}
+            sent=[]
+            async def send(message): sent.append(message)
+            await self.app(scope,receive,send)
+            return sent[0]["status"],self.native_calls
+        for path,document in self.WRITES.items():
+            body=json.dumps(document).encode()
+            auth=(b"authorization",b"Bearer fixture-master-key")
+            self.assertEqual(await raw_headers(path,body,[auth,(b"content-type",b"application/json")]),(200,1))
+            for value in (None,b"",b"application/json; charset=utf-8",b"Application/JSON",b"application/json ",b"text/plain",b"application/x-www-form-urlencoded",b"multipart/form-data"):
+                with self.subTest(path=path,content_type=value):
+                    self.assertEqual(await raw_headers(path,body,[auth]+([(b"content-type",value)] if value is not None else [])),(400,0))
+            for name,request in (("unknown-header",{"headers":[(b"x-anything",b"x")]}),("encoding",{"headers":[(b"content-encoding",b"gzip")]}),
+                                 ("duplicate-header",{"headers":[(b"content-type",b"application/json")]}),("query",{"query":b"extra=x"}),
+                                 ("too-large",{"body":body+b" "*(MAX_NATIVE_LOOKUP_BODY+1-len(body))})):
+                with self.subTest(path=path,case=name): await self.refused("POST",path,**{"body":body,**request})
+            self.assertEqual(await raw_headers(path,body,[auth,(b"content-type",b"application/json"),(b"content-length",str(len(body)-1).encode())]),(400,0))
+            await self.forwarded("POST",path,body=body+b" "*(MAX_NATIVE_LOOKUP_BODY-len(body)))
+
+    async def test_writes_accept_only_the_exact_fields_and_types(self):
+        documents=[*self.WRITES.items(),("/key/generate",self.AGENT_KEY)]
+        for path,document in documents:
+            body=json.dumps(document)
+            for raw in (b"",b"[]",b"null",b"{",json.dumps([document]).encode(),(body[:-1]+',"extra":1}').encode(),(body[:-1]+","+body[1:]).encode()):
+                with self.subTest(path=path,raw=raw[:40]): await self.refused("POST",path,body=raw)
+            for field in document:
+                without={name:value for name,value in document.items() if name!=field}
+                with self.subTest(path=path,missing=field): await self.refused("POST",path,body=json.dumps(without).encode())
+                # No field takes null, an object, a nested list, or a value of another simple type.
+                for value in (None,{},{"a":"b"},[["a"]],[],"", "not valid!",-1,0):
+                    with self.subTest(path=path,field=field,value=value): await self.refused("POST",path,body=json.dumps({**document,field:value}).encode())
+        changes=(
+            ("/team/new",{"max_budget":True}),("/team/new",{"max_budget":"100"}),("/team/new",{"max_budget":1_000_000_001}),
+            ("/team/new",{"models":["lares-brain","lares-brain"]}),("/team/new",{"models":["m"+str(i) for i in range(17)]}),("/team/new",{"models":"lares-brain"}),
+            ("/team/new",{"budget_duration":"1 day"}),("/team/new",{"team_id":"a"*81}),("/team/new",{"team_id":"team-123\n"}),
+            ("/user/new",{"user_role":"proxy_admin"}),("/user/new",{"auto_create_key":True}),
+            ("/team/member_add",{"member":{"role":"admin","user_id":"user-123"}}),
+            ("/team/member_add",{"member":{"role":"user","user_id":"user-123","extra":1}}),
+            ("/team/member_add",{"member":[{"role":"user","user_id":"user-123"}]}),
+            ("/key/generate",{"key_type":"management"}),("/key/generate",{"key_type":"read_only"}),("/key/generate",{"blocked":False}),
+            ("/key/generate",{"key":"a"*46}),("/key/generate",{"metadata":{}}),
+            ("/key/delete",{"keys":["a"*64,"b"*64]}),("/key/delete",{"keys":["sk-"+"a"*43]}),
+        )
+        for path,change in changes:
+            with self.subTest(path=path,change=change): await self.refused("POST",path,body=json.dumps({**self.WRITES[path],**change}).encode())
+        for change in ({"metadata":{"managed_by":"lares","agent":"other"}},{"metadata":{"managed_by":"other","agent":"example"}},
+                       {"metadata":{"managed_by":"lares","agent":"example","extra":1}},{"key_alias":"example"},{"blocked":True}):
+            with self.subTest(agent_key=change): await self.refused("POST","/key/generate",body=json.dumps({**self.AGENT_KEY,**change}).encode())
+        for constant in ("NaN","Infinity","1e999"):
+            raw=json.dumps({**self.WRITES["/team/new"],"max_budget":7}).replace(": 7",": "+constant).encode()
+            with self.subTest(constant=constant): await self.refused("POST","/team/new",body=raw)
+
+    async def test_routes_without_a_caller_are_not_forwarded(self):
+        for method,path in (("GET","/v1/models"),("GET","/key/info"),("POST","/key/update"),("POST","/team/member_delete"),("POST","/user/update"),
+                            ("GET","/health"),("GET","/health/"),("GET","/v1/model/info/"),("GET","/model/info"),("GET","/key/generate"),("POST","/v1/model/info")):
+            with self.subTest(method=method,path=path): await self.refused(method,path,body=b"{}" if method=="POST" else b"")
 
     async def test_master_lookup_slow_body_is_bounded(self):
         async def slow_receive():

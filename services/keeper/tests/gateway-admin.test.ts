@@ -81,6 +81,13 @@ describe("model info", () => {
     expect(text).not.toContain(CANARY); expect(text).not.toContain("secret.internal");
   });
   it.each([401, 403])("refused on %s", async s => expect(await admin(async () => json({ error: CANARY }, s)).gw.modelInfo(CANARY)).toEqual({ kind: "refused" }));
+  it("refused when the gateway's own request check refuses the key, unavailable on any other 400", async () => {
+    const refusal = { error: { type: "budget_admission_refused", code: "budget_admission_refused", message: "x" } };
+    expect(await admin(async () => json(refusal, 400)).gw.modelInfo(CANARY)).toEqual({ kind: "refused" });
+    for (const body of [{ error: { type: "invalid_request_error" } }, { error: "x" }, [1]])
+      expect(await admin(async () => json(body, 400)).gw.modelInfo(CANARY)).toEqual({ kind: "unavailable" });
+    expect(await admin(async () => new Response("x", { status: 400 })).gw.modelInfo(CANARY)).toEqual({ kind: "unavailable" });
+  });
   it.each([500, 503, 302])("unavailable on %s", async s => expect(await admin(async () => new Response("x", { status: s })).gw.modelInfo(CANARY)).toEqual({ kind: "unavailable" }));
   it("unavailable on network error", async () => expect(await admin(async () => { throw new Error(CANARY); }).gw.modelInfo(CANARY)).toEqual({ kind: "unavailable" }));
   it.each([["not json", new Response("nope")], ["no data", json({})], ["data not array", json({ data: {} })], ["entry without name", json({ data: [{ litellm_params: {} }] })], ["entry not object", json({ data: [1] })]])(

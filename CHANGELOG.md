@@ -4,6 +4,8 @@ The history starts at the first public release, v0.1.0. Earlier work is not reco
 
 ## Unreleased: rc.16 (not yet cut)
 
+- The model gateway checks management requests more strictly: they need the gateway's master key and exactly the shape Lares itself sends. Routes Lares never uses are no longer forwarded.
+
 - `lares update` and the installer save the model gateway's log to `/var/log/lares/` before they replace the gateway, and leave it alone if the log cannot be saved.
 
 - A small root helper on the server, which install and update now turn on by themselves, lets the keeper swap the main AI key and change a job's model. It does only those two things, checks a key before writing it, and puts everything back if the gateway does not come up. `lares provider-key set` and `lares models set` work as before.
