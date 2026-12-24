@@ -4,6 +4,8 @@ The history starts at the first public release, v0.1.0. Earlier work is not reco
 
 ## Unreleased: rc.16 (not yet cut)
 
+- The suggested model prices gain Claude Opus 5.6 and Claude Sonnet 5.6, and drop `openai/gpt-5`, `openai/gpt-5-mini`, `openai/gpt-5-nano` and `anthropic/claude-sonnet-4-5`, which their vendors have shut down or retired. An installation that already uses one keeps its saved prices. Choosing one anew means typing its prices in. Also a published security fix in `@opentelemetry/core`.
+
 - The model gateway checks management requests more strictly: they need the gateway's master key and exactly the shape Lares itself sends. Routes Lares never uses are no longer forwarded.
 
 - `lares update` and the installer save the model gateway's log to `/var/log/lares/` before they replace the gateway, and leave it alone if the log cannot be saved.

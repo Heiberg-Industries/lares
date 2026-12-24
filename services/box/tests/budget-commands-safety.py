@@ -262,16 +262,16 @@ class BudgetCommandTests(unittest.TestCase):
 
     def test_setup_prices_a_purpose_model_of_its_own_from_the_table_and_lists_it(self) -> None:
         env = self.prefix / "etc/lares/installation.env"
-        env.write_text(env.read_text() + "LARES_MODEL_WRITER=anthropic/claude-sonnet-4-5\nLARES_MODEL_GATE=anthropic/claude-haiku-4-5\n")
+        env.write_text(env.read_text() + "LARES_MODEL_WRITER=anthropic/claude-sonnet-4-6\nLARES_MODEL_GATE=anthropic/claude-haiku-4-5\n")
         code, output = self.run_command(*self.setup_answers())
         self.assertEqual(code, 0, output)
         sent = self.last_request()
-        self.assertEqual(sent["purposeModels"], {"writer": "anthropic/claude-sonnet-4-5", "gate": "anthropic/claude-haiku-4-5"})
-        self.assertEqual(sent["aliasPrices"], {"lares-writer": budget.SUGGESTED_PRICES["anthropic/claude-sonnet-4-5"],
+        self.assertEqual(sent["purposeModels"], {"writer": "anthropic/claude-sonnet-4-6", "gate": "anthropic/claude-haiku-4-5"})
+        self.assertEqual(sent["aliasPrices"], {"lares-writer": budget.SUGGESTED_PRICES["anthropic/claude-sonnet-4-6"],
                                                "lares-gate": budget.SUGGESTED_PRICES["anthropic/claude-haiku-4-5"]})
         self.assertNotIn("lares-utility", sent["aliasPrices"])
         self.assertNotIn("Not priced yet", output)
-        self.assertIn("lares-writer (anthropic/claude-sonnet-4-5): input $3, output $15, cache read $0.3, cache write $3.75", output)
+        self.assertIn("lares-writer (anthropic/claude-sonnet-4-6): input $3, output $15, cache read $0.3, cache write $3.75", output)
         self.assertIn("lares-utility (anthropic/claude-opus-5)", output)
         self.assertEqual(json.loads((self.prefix / "etc/lares/budget-setup.json").read_text())["aliasPrices"], sent["aliasPrices"])
 
@@ -312,6 +312,39 @@ class BudgetCommandTests(unittest.TestCase):
                 self.assertEqual(set(prices), {"input"}, key)
             if key.startswith("openai/"):
                 self.assertEqual(prices["cacheWrite"], "0", key)
+
+    def test_an_installation_on_models_the_table_no_longer_has_keeps_its_saved_prices_and_updates(self) -> None:
+        removed = ("anthropic/claude-sonnet-4-5", "openai/gpt-5", "openai/gpt-5-mini", "openai/gpt-5-nano")
+        for model in removed:
+            self.assertNotIn(model, budget.SUGGESTED_PRICES)
+        # Set up by an earlier release: the main model and two jobs on removed models, with the prices saved then.
+        self.mark_models_ready()
+        env = self.prefix / "etc/lares/installation.env"
+        env.write_text(env.read_text().replace("LARES_MODEL=anthropic/claude-opus-5", "LARES_MODEL=anthropic/claude-sonnet-4-5")
+                       + "LARES_MODEL_WRITER=openai/gpt-5\nLARES_MODEL_UTILITY=openai/gpt-5-mini\n")
+        main = {"input": "3", "output": "15", "cacheRead": "0.3", "cacheWrite": "3.75"}
+        saved = {"lares-writer": {"input": "1.25", "output": "10", "cacheRead": "0.125", "cacheWrite": "0"},
+                 "lares-utility": {"input": "0.25", "output": "2", "cacheRead": "0.025", "cacheWrite": "0"}}
+        path = self.prefix / "etc/lares/budget-setup.json"
+        path.write_text(json.dumps({**self.saved_state(), "prices": main, "aliasPrices": saved}))
+        before = path.read_bytes()
+        # The update's last step, and budget setup run again, ask for no price and change none.
+        self.keeper.answers["definition.list"] = ok([{"name": "first", "status": "valid", "hash": "a" * 64}])
+        self.keeper.answers["definition.refresh-image"] = ok({"moved": True, "running": True, "healthy": True})
+        with mock.patch("builtins.input", side_effect=AssertionError("no price should be asked")):
+            for command in (("agent-refresh",), self.setup_answers()):
+                code, output = self.run_command(*command)
+                self.assertEqual(code, 0, output)
+                self.assertEqual(path.read_bytes(), before)
+            # Another job can still move, and everything on a removed model keeps its saved price.
+            self.replacement_sequence(self.replacement(team="current"))
+            self.save_vendor_key("openai")
+            self.own_keys()
+            code, output = self.run_command("models-set", "--yes", "--gate-model", "anthropic/claude-sonnet-5-6")
+        self.assertEqual(code, 0, output)
+        self.assertNotIn("not in the price table", output)
+        self.assertEqual(self.last_request()["prices"], main)
+        self.assertEqual(self.saved_state()["aliasPrices"], {**saved, "lares-gate": budget.SUGGESTED_PRICES["anthropic/claude-sonnet-5-6"]})
 
     def test_setup_does_not_guess_the_other_half_of_an_embedding_model(self) -> None:
         env = self.prefix / "etc/lares/installation.env"
@@ -1027,7 +1060,7 @@ class BudgetCommandTests(unittest.TestCase):
         self.mark_models_ready()
         env = self.prefix / "etc/lares/installation.env"
         before = (env.read_text(), (self.prefix / "etc/lares/budget-setup.json").read_text())
-        for flags, words in ((("--utility-model", "openai/gpt-5"), "There is no saved OpenAI key"),
+        for flags, words in ((("--utility-model", "openai/gpt-5.4-nano"), "There is no saved OpenAI key"),
                              (("--gate-model", "mistral/mistral-small-latest", "--gate-prices", "0.2,0.6,0,0"), "Add the Mistral key first"),
                              (("--gate-model", "elsewhere/some-model"), "not from a vendor a job can run on"),
                              (("--gate-model", "anthropic/claude-made-up-9"), "not in the price table"),
@@ -1069,11 +1102,11 @@ class BudgetCommandTests(unittest.TestCase):
 
     def test_models_set_moves_a_job_to_openai_at_the_tables_prices_and_back_again(self) -> None:
         self.ready_for_another_vendor("openai")
-        code, output = self.run_command("models-set", "--yes", "--utility-model", "openai/gpt-5-mini")
+        code, output = self.run_command("models-set", "--yes", "--utility-model", "openai/gpt-5.4-mini")
         self.assertEqual(code, 0, output)
-        self.assertEqual(self.last_request()["purposeModels"], {"utility": "openai/gpt-5-mini"})
-        self.assertIn("LARES_MODEL_UTILITY=openai/gpt-5-mini\n", (self.prefix / "etc/lares/installation.env").read_text())
-        self.assertEqual(self.saved_state()["aliasPrices"], {"lares-utility": budget.SUGGESTED_PRICES["openai/gpt-5-mini"]})
+        self.assertEqual(self.last_request()["purposeModels"], {"utility": "openai/gpt-5.4-mini"})
+        self.assertIn("LARES_MODEL_UTILITY=openai/gpt-5.4-mini\n", (self.prefix / "etc/lares/installation.env").read_text())
+        self.assertEqual(self.saved_state()["aliasPrices"], {"lares-utility": budget.SUGGESTED_PRICES["openai/gpt-5.4-mini"]})
         self.assertEqual((self.prefix / "opt/lares/compose.yaml").read_text(), "services: {staged: true}\n")
         self.assertEqual((self.prefix / "etc/lares/litellm-config.yaml").read_text(), "staged-config\n")
         self.assertTrue(self.called("up -d --force-recreate lares-gateway"))
@@ -1209,7 +1242,7 @@ class BudgetCommandTests(unittest.TestCase):
         helper = self.host_helper()
         installation = helper.budget.Installation(str(self.prefix), IMAGE, str(self.release))
         with self.assertRaises(helper.Failed) as failed:
-            helper.change_models(installation, {"utility": "openai/gpt-5-mini"})
+            helper.change_models(installation, {"utility": "openai/gpt-5.4-mini"})
         self.assertIn("There is no saved OpenAI key", str(failed.exception))
         self.assertEqual(self.files_a_change_writes(), before)
         self.assertEqual(self.docker_calls(), [])
@@ -1306,13 +1339,13 @@ class BudgetCommandTests(unittest.TestCase):
         priced = json.loads(path.read_text())["aliasPrices"]["lares-utility"]
         self.replacement_sequence(self.replacement(team="current"))
         # Moving only the writer: the gate stays not counted without being asked or confirmed again, the utility keeps its prices.
-        code, output = self.run_command("models-set", "--yes", "--writer-model", "anthropic/claude-sonnet-4-5", "--gate-model", "anthropic/claude-made-up-9",
+        code, output = self.run_command("models-set", "--yes", "--writer-model", "anthropic/claude-sonnet-4-6", "--gate-model", "anthropic/claude-made-up-9",
                                         "--utility-model", "anthropic/claude-sonnet-5-5")
         self.assertEqual(code, 0, output)
         saved = json.loads(path.read_text())
         self.assertEqual(saved["notCounted"], ["lares-gate"])
         self.assertEqual(saved["aliasPrices"]["lares-utility"], priced)
-        self.assertEqual(saved["aliasPrices"]["lares-writer"], budget.SUGGESTED_PRICES["anthropic/claude-sonnet-4-5"])
+        self.assertEqual(saved["aliasPrices"]["lares-writer"], budget.SUGGESTED_PRICES["anthropic/claude-sonnet-4-6"])
         self.assertNotIn("WARNING", output)
 
     def test_models_set_moving_a_not_counted_job_to_a_priced_model_counts_it_again(self) -> None:

@@ -534,7 +534,7 @@ describe("the reviewed budget policy", () => {
   });
 
   it("renders a job the owner chose not to count with no price, no hold, and every other job exactly as before", () => {
-    const purposeModels = { writer: "anthropic/claude-sonnet-4-5", gate: "anthropic/claude-made-up-9" };
+    const purposeModels = { writer: "anthropic/claude-sonnet-4-6", gate: "anthropic/claude-made-up-9" };
     const counted = renderNativePolicy({ ...request, purposeModels, aliasPrices: { "lares-writer": sonnet, "lares-gate": haiku } });
     const result = renderNativePolicy({ ...request, purposeModels, aliasPrices: { "lares-writer": sonnet }, notCounted: ["lares-gate"] });
     const gate = result.policy.policies[3]!;
@@ -576,7 +576,7 @@ describe("the reviewed budget policy", () => {
   });
 
   it("refuses Not counted for anything but a job's own model name, for prices given as well, and for a name given twice", () => {
-    const purposeModels = { writer: "anthropic/claude-sonnet-4-5" };
+    const purposeModels = { writer: "anthropic/claude-sonnet-4-6" };
     expect(() => renderNativePolicy({ ...request, notCounted: ["lares-brain"] })).toThrow(/only a job's own model name/i);
     expect(() => renderNativePolicy({ ...request, notCounted: ["lares-gate"] })).not.toThrow();
     expect(() => renderNativePolicy({ ...request, notCounted: ["lares-nope"] })).toThrow(/only a job's own model name/i);
@@ -589,8 +589,8 @@ describe("the reviewed budget policy", () => {
 
   it("prices a job moved to another vendor on that vendor's wire, and leaves every virtual key's shape as it was", () => {
     const plain = renderNativePolicy(request);
-    const purposeModels = { writer: "openai/gpt-5", utility: "mistral/mistral-small-latest" };
-    const openai = { input: "1.25", output: "10", cacheRead: "0.125", cacheWrite: "0" };
+    const purposeModels = { writer: "openai/gpt-5.4-nano", utility: "mistral/mistral-small-latest" };
+    const openai = { input: "0.2", output: "1.25", cacheRead: "0.02", cacheWrite: "0" };
     const mistral = { input: "0.2", output: "0.6", cacheRead: "0", cacheWrite: "0" };
     const moved = renderNativePolicy({ ...request, purposeModels, aliasPrices: { "lares-writer": openai, "lares-utility": mistral } });
     const [, writer, utility] = moved.policy.policies;
@@ -601,7 +601,7 @@ describe("the reviewed budget policy", () => {
     expect([writer, utility].map(entry => (entry!.pricing as { otherVendor?: boolean }).otherVendor)).toEqual([true, true]);
     expect("otherVendor" in moved.policy.policies[0]!.pricing).toBe(false);
     expect(moved.pricedAliases.map(entry => entry.model)).toEqual(
-      ["anthropic/claude-opus-5", "openai/gpt-5", "mistral/mistral-small-latest", "anthropic/claude-opus-5"]);
+      ["anthropic/claude-opus-5", "openai/gpt-5.4-nano", "mistral/mistral-small-latest", "anthropic/claude-opus-5"]);
     // A job needs its price: a vendor change does not borrow the brain's.
     expect(() => renderNativePolicy({ ...request, purposeModels })).toThrow(/openai\/gpt-5.*needs its prices/);
     // Per-agent virtual keys name only job aliases, so moving a job to another vendor changes none of them.
@@ -617,7 +617,7 @@ describe("the reviewed budget policy", () => {
 
   it("reviews the exact profile the gateway runs and prices a purpose that has a model of its own from that model's rates", () => {
     const plain = renderNativePolicy(request);
-    const purposeModels = { writer: "anthropic/claude-sonnet-4-5", gate: "anthropic/claude-haiku-4-5" };
+    const purposeModels = { writer: "anthropic/claude-sonnet-4-6", gate: "anthropic/claude-haiku-4-5" };
     const result = renderNativePolicy({ ...request, purposeModels, aliasPrices: { "lares-writer": sonnet, "lares-gate": haiku } });
     const [brain, writer, utility, gate] = result.policy.policies;
     expect(brain!.capability).toEqual(gatewayAdmissionProfile({ alias: request.alias, providerModel: request.providerModel, purposeModels }));
@@ -629,7 +629,7 @@ describe("the reviewed budget policy", () => {
     expect(writer!.maximumLiability).toBe("0.62076");
     expect(brain!.pricing.capabilityHash).not.toBe(plain.policy.policies[0]!.pricing.capabilityHash);
     expect(result.pricedAliases.map(entry => [entry.alias, entry.model])).toEqual([
-      ["lares-brain", "anthropic/claude-opus-5"], ["lares-writer", "anthropic/claude-sonnet-4-5"],
+      ["lares-brain", "anthropic/claude-opus-5"], ["lares-writer", "anthropic/claude-sonnet-4-6"],
       ["lares-utility", "anthropic/claude-opus-5"], ["lares-gate", "anthropic/claude-haiku-4-5"],
     ]);
     expect(parseBudgetNativePolicyDocument(JSON.stringify(result.policy))).toEqual(result.policy);
@@ -638,7 +638,7 @@ describe("the reviewed budget policy", () => {
     const same = renderNativePolicy({ ...request, purposeModels: { writer: request.providerModel } });
     expect(same.policy).toEqual(plain.policy);
     expect(() => renderNativePolicy({ ...request, purposeModels })).toThrow(/lares-writer.*needs its prices/);
-    expect(() => renderNativePolicy({ ...request, purposeModels: { writer: "anthropic/claude-sonnet-4-5" }, aliasPrices: { "lares-writer": { ...sonnet, input: "cheap" } } })).toThrow(/input price/);
+    expect(() => renderNativePolicy({ ...request, purposeModels: { writer: "anthropic/claude-sonnet-4-6" }, aliasPrices: { "lares-writer": { ...sonnet, input: "cheap" } } })).toThrow(/input price/);
     expect(() => renderNativePolicy({ ...request, aliasPrices: { "lares-embed": { input: "0.1" } } })).toThrow(/does not serve/);
     expect(() => renderNativePolicy({ ...request, aliasPrices: { "lares-brain": sonnet } })).toThrow(/does not serve/);
     expect(() => renderNativePolicy({ ...request, purposeModels: { writer: "openai/gpt-4o-mini" } })).toThrow(/openai\/gpt-4o-mini.*needs its prices/);
@@ -669,7 +669,7 @@ describe("the reviewed budget policy", () => {
   });
 
   it("checks the per-person limit against every alias, and keeps five policies under the custody size limit", () => {
-    const purposeModels = { writer: "anthropic/claude-sonnet-4-5", utility: "anthropic/claude-haiku-4-5", gate: "anthropic/claude-haiku-4-5" };
+    const purposeModels = { writer: "anthropic/claude-sonnet-4-6", utility: "anthropic/claude-haiku-4-5", gate: "anthropic/claude-haiku-4-5" };
     const aliasPrices = { "lares-writer": sonnet, "lares-utility": haiku, "lares-gate": haiku, "lares-embed": { input: "0.1" } };
     const five = renderNativePolicy({ ...request, purposeModels, embedding, aliasPrices });
     expect(five.policy.policies).toHaveLength(5);
@@ -680,7 +680,7 @@ describe("the reviewed budget policy", () => {
   });
 
   it("selects each served alias from the document by its key, as the keeper does", () => {
-    const five = renderNativePolicy({ ...request, purposeModels: { writer: "anthropic/claude-sonnet-4-5" }, embedding, aliasPrices: { "lares-writer": sonnet, "lares-embed": { input: "0.1" } } });
+    const five = renderNativePolicy({ ...request, purposeModels: { writer: "anthropic/claude-sonnet-4-6" }, embedding, aliasPrices: { "lares-writer": sonnet, "lares-embed": { input: "0.1" } } });
     const document = parseBudgetNativePolicyDocument(JSON.stringify(five.policy));
     for (const [index, alias] of ["lares-brain", "lares-writer", "lares-utility", "lares-gate", "lares-embed"].entries())
       expect(selectBudgetNativeReviewedPolicy(document, alias)).toEqual(five.policy.policies[index]);

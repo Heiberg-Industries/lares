@@ -124,6 +124,8 @@ PRICES_CHECKED = "15 December 2026"
 # Mistral https://docs.mistral.ai/models/model-cards/mistral-embed-23-12 (the embedding entry).
 # The Anthropic page was read again on 10 December 2026 and every entry above matches it. The OpenAI and Mistral pages could not be
 # reached that day, so their entries are as of PRICES_CHECKED. Claude Mythos models (limited access) are left out.
+# The Claude Opus 5.6 and Sonnet 5.6 entries were read from the Anthropic page on 23 December 2026. A model its vendor has shut down
+# or retired is taken out; an installation that already uses one keeps the prices saved with it.
 # OpenAI models have no cache-write charge, so theirs is 0. Models whose price changes with prompt length (for example
 # Claude Haiku 5.5 and the GPT-5.5/5.6/6 families) are left out on purpose.
 SUGGESTED_PRICES = {
@@ -131,19 +133,17 @@ SUGGESTED_PRICES = {
     "anthropic/claude-fable-5-1": {"input": "10", "output": "50", "cacheRead": "0.25", "cacheWrite": "12.5"},
     "anthropic/claude-fable-5": {"input": "10", "output": "50", "cacheRead": "1", "cacheWrite": "12.5"},
     "anthropic/claude-opus-5": {"input": "5", "output": "25", "cacheRead": "0.5", "cacheWrite": "6.25"},
+    "anthropic/claude-opus-5-6": {"input": "4", "output": "20", "cacheRead": "0.2", "cacheWrite": "5"},
     "anthropic/claude-opus-5-5": {"input": "4", "output": "20", "cacheRead": "0.2", "cacheWrite": "5"},
     "anthropic/claude-opus-4-8": {"input": "5", "output": "25", "cacheRead": "0.5", "cacheWrite": "6.25"},
     "anthropic/claude-opus-4-7": {"input": "5", "output": "25", "cacheRead": "0.5", "cacheWrite": "6.25"},
     "anthropic/claude-opus-4-6": {"input": "5", "output": "25", "cacheRead": "0.5", "cacheWrite": "6.25"},
     "anthropic/claude-opus-4-5": {"input": "5", "output": "25", "cacheRead": "0.5", "cacheWrite": "6.25"},
+    "anthropic/claude-sonnet-5-6": {"input": "2", "output": "10", "cacheRead": "0.1", "cacheWrite": "2.5"},
     "anthropic/claude-sonnet-5-5": {"input": "2", "output": "10", "cacheRead": "0.1", "cacheWrite": "2.5"},
     "anthropic/claude-sonnet-5": {"input": "2", "output": "10", "cacheRead": "0.2", "cacheWrite": "2.5"},
     "anthropic/claude-sonnet-4-6": {"input": "3", "output": "15", "cacheRead": "0.3", "cacheWrite": "3.75"},
-    "anthropic/claude-sonnet-4-5": {"input": "3", "output": "15", "cacheRead": "0.3", "cacheWrite": "3.75"},
     "anthropic/claude-haiku-4-5": {"input": "1", "output": "5", "cacheRead": "0.1", "cacheWrite": "1.25"},
-    "openai/gpt-5": {"input": "1.25", "output": "10", "cacheRead": "0.125", "cacheWrite": "0"},
-    "openai/gpt-5-mini": {"input": "0.25", "output": "2", "cacheRead": "0.025", "cacheWrite": "0"},
-    "openai/gpt-5-nano": {"input": "0.05", "output": "0.4", "cacheRead": "0.005", "cacheWrite": "0"},
     "openai/gpt-5.4-mini": {"input": "0.75", "output": "4.5", "cacheRead": "0.075", "cacheWrite": "0"},
     "openai/gpt-5.4-nano": {"input": "0.2", "output": "1.25", "cacheRead": "0.02", "cacheWrite": "0"},
     "openai/gpt-4.1": {"input": "2", "output": "8", "cacheRead": "0.5", "cacheWrite": "0"},
