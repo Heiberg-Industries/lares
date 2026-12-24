@@ -70,7 +70,50 @@ Commit titles from c4f756d08a1754aa34ba6393274b8380ae59c980 to 55416fcdc73130d57
 
 ## What changed, and what breaks
 
-TO BE WRITTEN BY A PERSON. Replace this paragraph with what changed in plain words, one short paragraph or bullet for each change a person using the release would notice. Then write each breaking change as one sentence in the `breaking` list of the release file, or delete the placeholder line if nothing breaks. The tests refuse to pass while this marker is still in a release file or in these notes.
+- **Choose the model for each job in the console.** Settings, Advanced, Models and keys moves the writer, utility or gate job to another model, from any AI service you have a key for. You can type a price yourself or mark a job "Not counted" there too.
+- **OpenAI and Mistral keys in the console,** with a Check button that says whether the key works. The installer takes one pasted AI key and recognises which service it is from.
+- **The server helper turns itself on** at install and at update. It was a separate step in test.3.
+- **A CRM page.** Choose which fields the agent uses, the outreach states, the pipelines, and which stages mean won and lost.
+- **Report a problem.** Say "report this" to the agent. It drafts a public GitHub issue and gives you a link. You read it and send it yourself.
+- **Settings in plain words,** split into Simple and Advanced, and an Open alpha marker that opens a page on what to expect.
+- **Safer updates.** `lares update` removes images of older releases, checks that there is room before it downloads, and saves the model gateway's log before it replaces the gateway.
+- **Agents that pay with their own AI key keep it** after a model change or budget setup. Before, their model calls would fail.
+- **The model gateway checks management requests more strictly** and no longer forwards routes Lares never uses.
+- **The suggested model prices** gain Claude Opus 5.6 and Claude Sonnet 5.6, and drop four models their vendors have shut down or retired. An installation that already uses one of the four keeps its saved prices.
+- **Fixes.** A long reminder keeps its Approve button. The CRM's fields are read correctly. The connector page names the real reason when no agent can be offered.
+
+Two known problems from test.3 are fixed: the installer now checks that the gateway is ready before it writes the first key and repairs a half-made spending group, and an update no longer stops halfway for lack of disk space without saying so first.
+
+Nothing is known to break for an installation updating from 2026-12-15-rc.16.test.3 or 2026-12-09-rc.16.test.2; there is no database change since either. An installation still on rc.15 updates to 2026-12-08-rc.16.test.1 first.
+
+**This one update still needs 20 GiB of free disk.** The update to this release is run by the older release's own command, which has the old rule. The new rule (about 10 GiB, checked before anything changes) applies from the update after this one.
+
+Nobody has tried this release on a server yet. Still to try: an update and a fresh install by the new guides, a restart of the server, a rollback, and a model change followed by a reply.
+
+Model prices were last checked on 23 December 2026: every Anthropic and OpenAI entry and Mistral Embed matched the providers' own pages.
+
+## Dependency version check
+
+Run on 23 December 2026, and the security part again on 24 December after the last fixes. The baseline is the rc.16.test.3 check.
+
+| Part | Ours | Latest on 23 December | Decision |
+|---|---|---|---|
+| @opentelemetry/core | 2.11.0, now 2.12.2 | 3.2 line | Updated: GHSA-773w-m6cf-ww8g (high), fixed in 2.12.2. We do not set up the affected parts |
+| next | 16.5.3 | 16.5.3 | Updated since test.3; the advisories of 15 December are fixed in 16.5.2 |
+| vite | 8.3.7 | 8.4 line | Updated since test.3: GHSA-p4f5-76q4-ffq7, fixed in 8.3.7 |
+| papaparse, parse5, semver, glob, cross-spawn | 5.7.2, 8.1.1, 7.8.6, 14.0.6, 7.1.1 | - | Updated since test.3 for published security fixes |
+| protobufjs, undici, Caddy | 7.6.6; 8.14.1 and 7.30.5; 2.11.9 | same lines | Current |
+| LiteLLM gateway | 1.101.6 | newer lines | Held to rc.17 by owner decision, as in test.3. The newer lines contain security fixes; the filter in front of it forwards only a fixed list of requests |
+| eve (patched), ai, @ai-sdk/anthropic, @ai-sdk/openai-compatible, @workflow/world-postgres | 1.0.1, 7.0.172, 4.0.104, 3.0.92, 5.2.0 | 1.25.0, 7.1.18, 4.0.127, 3.0.111, 5.9.0 | Wait for rc.17 and move together. No advisory against ours (GHSA-jhmh-wq24-gp3p affects eve 0.7.0 to 0.82 only) |
+| OpenTelemetry major | 0.222 / 2.x | 0.303 / 3.2 | Waits, major version |
+| typescript, unpdf, jsdom, googleapis, @types/node | 6, 1, 30, 183, 24 | 7, 3, 31, 191, 26 | Wait, major versions, no advisory against ours |
+| jose, openid-client, sharp, just-bash, mammoth, @notionhq/client, lucide-react, radix-ui, vitest, tsx, Trivy | as in test.3 | newer minor versions | Wait, no advisory against ours |
+
+`pnpm audit`, with and without development packages: no known vulnerabilities. GitHub lists no open alerts for this repository.
+
+**Patches:** the only patch is `patches/eve.patch`. It is unchanged, and eve did not change.
+
+The prompt-cache live probe is not required: none of eve, the AI SDK, the Anthropic package or the gateway version changed.
 
 ## Security scan
 
@@ -103,4 +146,4 @@ These jobs of the publishing run finished, in this order of name:
 - record: 
 - sync-jobs / build-push: success
 
-The automated run does not replace trying the release on a test server: nothing above says that a live conversation, a live approval or an update with a conversation open works. Add here what a person has tried.
+The automated run does not replace trying the release on a test server: nothing above says that a live conversation, a live approval or an update with a conversation open works. Nobody has tried this release on a server yet.

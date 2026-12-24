@@ -118,14 +118,12 @@ RETIRED_ROLES = ("travel",)
 # (tests/price-table-fresh.test.ts fails when that date falls more than 14 days behind the newest
 # release). The owner confirms them; any other model means typing prices in. A model whose price
 # changes with prompt length is left out, because the budget system has no way to express that.
-PRICES_CHECKED = "15 December 2026"
+PRICES_CHECKED = "23 December 2026"
 # Sources: Anthropic https://platform.claude.com/docs/en/about-claude/pricing (every Anthropic entry below);
 # OpenAI https://developers.openai.com/api/docs/pricing (standard tier, every OpenAI entry);
 # Mistral https://docs.mistral.ai/models/model-cards/mistral-embed-23-12 (the embedding entry).
-# The Anthropic page was read again on 10 December 2026 and every entry above matches it. The OpenAI and Mistral pages could not be
-# reached that day, so their entries are as of PRICES_CHECKED. Claude Mythos models (limited access) are left out.
-# The Claude Opus 5.6 and Sonnet 5.6 entries were read from the Anthropic page on 23 December 2026. A model its vendor has shut down
-# or retired is taken out; an installation that already uses one keeps the prices saved with it.
+# All three were read on the date in PRICES_CHECKED and every entry matched. Claude Mythos models (limited access) are left out.
+# A model its vendor has shut down or retired is taken out; an installation that already uses one keeps the prices saved with it.
 # OpenAI models have no cache-write charge, so theirs is 0. Models whose price changes with prompt length (for example
 # Claude Haiku 5.5 and the GPT-5.5/5.6/6 families) are left out on purpose.
 SUGGESTED_PRICES = {
